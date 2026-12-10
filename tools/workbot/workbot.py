@@ -683,7 +683,9 @@ class Bot:
         if self.unmet(prereqs):
             self.reply(number, comment, f"@{actor} cannot move to In Progress: prerequisites are not done.\n\n{self.prereq_lines(prereqs)}", reaction="-1")
             return
-        self.set_status(issue, "in_progress")
+        # An open, non-draft PR keeps the issue In Review; /start only matters before that.
+        in_review = any(not pr["isDraft"] for pr in self.linked_open_prs(number))
+        self.set_status(issue, "in_review" if in_review else "in_progress")
         if comment:
             self.gh.react(comment["id"], "+1")
 

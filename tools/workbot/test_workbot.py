@@ -483,3 +483,13 @@ def test_failed_command_is_reported_on_the_issue(gh, monkeypatch):
     with pytest.raises(wb.GitHubError):
         wb.handle_event(bot, "issue_comment", comment_event(gh, 1, "alice", "/claim"))
     assert "failed inside workbot" in gh.comments_[1][-1]["body"]
+
+
+def test_start_keeps_in_review_when_a_pr_is_open(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    add_pr(gh, 10, "alice", [1])
+    bot.gate_pr(10)
+    bot.cmd_start(gh.issues[1], "alice", gh.add_comment(1, "alice", "/start", T0))
+    assert "status:in-review" in gh.label_names(1) and "status:in-progress" not in gh.label_names(1)
