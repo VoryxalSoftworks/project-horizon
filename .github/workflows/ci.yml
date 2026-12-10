@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest==8.3.4
-      - run: python -m pytest -q tools/workbot
+      - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
     runs-on: ubuntu-latest
