@@ -37,6 +37,8 @@ def _run(args: argparse.Namespace) -> int:
 def _compare(args: argparse.Namespace) -> int:
     base, head = Result.read(args.base), Result.read(args.head)
     print(f"{base.dataset}: {base.commit[:12]} -> {head.commit[:12]}")
+    if base.host != head.host:
+        print("note: the results come from different machines or library versions; run times are not comparable")
     for change in compare(base, head):
         relative = "" if change.relative is None else f" ({change.relative:+.2%})"
         flag = f"  <- {change.reason}" if change.flagged else ""

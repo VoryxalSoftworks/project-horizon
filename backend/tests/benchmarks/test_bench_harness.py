@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, dataset_sha256, load_panel
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
-from horizon.benchmarks.runner import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, dataset_sha256, run
+from horizon.benchmarks.runner import run
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "benchmarks" / "datasets.toml"
@@ -123,3 +124,26 @@ def test_object_storage_datasets_are_not_loadable_yet(manifest: Manifest, data_d
     changed = replace(manifest, datasets={"public": public})
     with pytest.raises(ValueError, match="object storage"):
         run(changed, "public", data_dir)
+
+
+def test_a_period_with_no_row_in_any_series_stays_on_the_axis(manifest: Manifest, tmp_path: Path) -> None:
+    run(manifest, "synthetic-tiny", tmp_path)
+    directory = tmp_path / "datasets" / "synthetic-tiny"
+    demand = directory / DEMAND_FILE
+    lines = demand.read_bytes().splitlines(keepends=True)
+    demand.write_bytes(b"".join([lines[0], *(line for line in lines[1:] if not line.startswith(b"2025-06-02"))]))
+    pinned = replace(manifest.get("synthetic-tiny"), sha256=dataset_sha256(directory) or "")
+    panel = load_panel(pinned, tmp_path)
+    assert len(panel.periods) == 104
+    column = panel.periods.index(date(2025, 6, 2))
+    assert not panel.quantity[:, column].any()
+
+
+def test_a_date_off_the_calendar_is_refused(manifest: Manifest, tmp_path: Path) -> None:
+    run(manifest, "synthetic-tiny", tmp_path)
+    directory = tmp_path / "datasets" / "synthetic-tiny"
+    demand = directory / DEMAND_FILE
+    demand.write_bytes(demand.read_bytes().replace(b"2025-06-02", b"2025-06-03", 1))
+    pinned = replace(manifest.get("synthetic-tiny"), sha256=dataset_sha256(directory) or "")
+    with pytest.raises(ValueError, match="not week starts"):
+        load_panel(pinned, tmp_path)
