@@ -136,7 +136,9 @@ class FakeGitHub(wb.GitHub):
                 return [i for i in self.issues.values() if label in {l["name"] for l in i["labels"]}
                         and (state == "all" or i["state"] == state)]
             if path == "/git/trees":
-                return {"sha": "emptytree"}
+                if not body["tree"]:  # like GitHub: "Invalid tree info"
+                    raise wb.GitHubError(422, "Invalid tree info")
+                return {"sha": f"t{next(self.ids)}"}
             if path == "/git/commits" and method == "POST":
                 sha = f"c{next(self.ids)}"
                 self.commits[sha] = {"sha": sha, "message": body["message"], "committer": {"date": wb.iso(self.clock)}}
@@ -458,3 +460,26 @@ def test_deploy_gate(gh):
     assert bot.deploy_gate("production", "alice", "refs/tags/v1.0.0", "maintain") is False  # role
     assert bot.deploy_gate("production", "mia", "refs/heads/main", "maintain") is False  # not a tag
     assert bot.deploy_gate("production", "mia", "refs/tags/v1.0.0", "maintain") is True
+
+
+# --------------------------------------------------------------------------- event dispatch
+
+
+def comment_event(gh, n, who, text):
+    c = gh.add_comment(n, who, text, gh.clock)
+    return {"action": "created", "sender": {"login": who}, "issue": gh.issues[n], "comment": c}
+
+
+def test_claim_through_event_dispatch(gh):
+    gh.add_issue(1, body())
+    wb.handle_event(make_bot(gh), "issue_comment", comment_event(gh, 1, "alice", "/claim"))
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]
+
+
+def test_failed_command_is_reported_on_the_issue(gh, monkeypatch):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    monkeypatch.setattr(bot, "cmd_claim", lambda *a: (_ for _ in ()).throw(wb.GitHubError(500, "boom")))
+    with pytest.raises(wb.GitHubError):
+        wb.handle_event(bot, "issue_comment", comment_event(gh, 1, "alice", "/claim"))
+    assert "failed inside workbot" in gh.comments_[1][-1]["body"]

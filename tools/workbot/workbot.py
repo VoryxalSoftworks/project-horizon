@@ -411,7 +411,9 @@ class Bot:
     def try_lock(self, number: int, owner: str, by: str) -> tuple[bool, Claim | None]:
         """Atomically create the claim ref. Returns ``(won, current_claim)``."""
         claim = Claim(owner, self.now(), "", by)
-        tree = self.gh.post(f"{self.gh.r}/git/trees", {"tree": []})["sha"]
+        # GitHub refuses empty trees: the lock commit carries the claim as a small file too.
+        tree = self.gh.post(f"{self.gh.r}/git/trees", {"tree": [
+            {"path": "claim.json", "mode": "100644", "type": "blob", "content": claim.as_message() + "\n"}]})["sha"]
         commit = self.gh.post(
             f"{self.gh.r}/git/commits",
             {"message": claim.as_message(), "tree": tree, "parents": []},
@@ -1067,24 +1069,42 @@ def handle_event(bot: Bot, name: str, event: dict) -> None:
                 bot.gate_pr(issue["number"])
             return
         issue = bot.gh.issue(issue["number"])
-        if verb == "claim":
-            bot.cmd_claim(issue, actor, rest, comment)
-        elif verb == "update":
-            bot.cmd_update(issue, actor, comment)
-        elif verb == "start":
-            bot.cmd_start(issue, actor, comment)
-        elif verb == "release":
-            bot.cmd_release(issue, actor, rest, comment)
-        elif verb == "accept":
-            bot.cmd_accept(issue, actor, comment)
-        elif verb == "evidence":
-            bot.gh.react(comment["id"], "eyes")
-            if issue["state"] == "closed":
-                bot.on_closed(issue)
-        elif verb == "recheck":
-            bot.refresh(issue["number"])
-            bot.refresh_prs_for_issue(issue["number"])
+        try:
+            dispatch_command(bot, issue, verb, rest, actor, comment)
+        except Exception:
+            bot.gh.comment(issue["number"], f"⚠️ @{actor} `/{verb}` failed inside workbot; nothing was changed by this "
+                           f"command. A maintainer can see the error in the [workflow run]({run_url()}).")
+            raise
         return
+    _handle_non_comment(bot, name, event, action, actor)
+
+
+def run_url() -> str:
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+
+
+def dispatch_command(bot: Bot, issue: dict, verb: str, rest: str, actor: str, comment: dict) -> None:
+    if verb == "claim":
+        bot.cmd_claim(issue, actor, rest, comment)
+    elif verb == "update":
+        bot.cmd_update(issue, actor, comment)
+    elif verb == "start":
+        bot.cmd_start(issue, actor, comment)
+    elif verb == "release":
+        bot.cmd_release(issue, actor, rest, comment)
+    elif verb == "accept":
+        bot.cmd_accept(issue, actor, comment)
+    elif verb == "evidence":
+        bot.gh.react(comment["id"], "eyes")
+        if issue["state"] == "closed":
+            bot.on_closed(issue)
+    elif verb == "recheck":
+        bot.refresh(issue["number"])
+        bot.refresh_prs_for_issue(issue["number"])
+
+
+def _handle_non_comment(bot: Bot, name: str, event: dict, action: str | None, actor: str) -> None:
     if name == "issues":
         issue = event["issue"]
         if action in ("opened", "edited", "milestoned", "demilestoned"):
