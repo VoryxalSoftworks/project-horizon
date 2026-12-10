@@ -16,6 +16,7 @@ permissions:
   pull-requests: write
   statuses: write       # the horizon/dependencies commit status
   actions: read
+  checks: read          # merged-pr evidence reads check runs
   deployments: read
 
 jobs:
