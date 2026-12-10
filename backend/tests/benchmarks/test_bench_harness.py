@@ -10,7 +10,7 @@ import pytest
 
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
-from horizon.benchmarks.runner import DatasetMismatch, run
+from horizon.benchmarks.runner import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, dataset_sha256, run
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "benchmarks" / "datasets.toml"
@@ -69,9 +69,33 @@ def test_result_is_stored_by_dataset_and_commit(first: tuple[Result, Path], data
     assert Result.from_dict(json.loads(path.read_text(encoding="utf-8"))) == result
 
 
-def test_same_input_gives_identical_metrics(manifest: Manifest, data_dir: Path, first: tuple[Result, Path]) -> None:
-    again, _ = run(manifest, "synthetic-tiny", data_dir)  # reuses the generated data
+def test_same_input_and_seed_give_identical_metrics_from_scratch(
+    manifest: Manifest, tmp_path: Path, first: tuple[Result, Path]
+) -> None:
+    again, _ = run(manifest, "synthetic-tiny", tmp_path)  # a fresh directory: the data is generated again
     assert {m: r.metrics for m, r in again.models.items()} == {m: r.metrics for m, r in first[0].models.items()}
+
+
+def test_an_edited_cache_is_regenerated_not_scored(
+    manifest: Manifest, tmp_path: Path, first: tuple[Result, Path]
+) -> None:
+    run(manifest, "synthetic-tiny", tmp_path)
+    items = tmp_path / "datasets" / "synthetic-tiny" / ITEMS_FILE
+    items.write_bytes(items.read_bytes().replace(b",", b";", 3))
+    again, _ = run(manifest, "synthetic-tiny", tmp_path)
+    assert {m: r.metrics for m, r in again.models.items()} == {m: r.metrics for m, r in first[0].models.items()}
+
+
+def test_duplicate_rows_for_a_series_and_period_are_refused(manifest: Manifest, tmp_path: Path) -> None:
+    run(manifest, "synthetic-tiny", tmp_path)
+    directory = tmp_path / "datasets" / "synthetic-tiny"
+    demand = directory / DEMAND_FILE
+    lines = demand.read_bytes().splitlines(keepends=True)
+    demand.write_bytes(b"".join([*lines, lines[1]]))
+    pinned = replace(manifest.get("synthetic-tiny"), sha256=dataset_sha256(directory) or "")
+    changed = replace(manifest, datasets={**manifest.datasets, "synthetic-tiny": pinned})
+    with pytest.raises(ValueError, match="more than one row"):
+        run(changed, "synthetic-tiny", tmp_path)
 
 
 def test_data_that_does_not_match_the_manifest_stops_the_run(manifest: Manifest, data_dir: Path) -> None:

@@ -29,6 +29,8 @@ def _run(args: argparse.Namespace) -> int:
         scores = "  ".join(f"{metric} {_number(value)}" for metric, value in model.metrics.items())
         print(f"  {name} ({model.seconds:.2f} s): {scores}")
     print(f"written to {path}")
+    if result.commit == "unknown":
+        print("warning: not in a git repository, so the result records no commit", file=sys.stderr)
     return 0
 
 

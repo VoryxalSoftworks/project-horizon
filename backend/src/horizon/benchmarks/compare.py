@@ -41,6 +41,8 @@ def compare(base: Result, head: Result) -> list[Change]:
             reason = ""
             if metric in GATED and relative is not None and relative > REGRESSION_LIMIT:
                 reason = f"regression over {REGRESSION_LIMIT:.0%}"
+            elif metric in GATED and b == 0 and h is not None and h > 0:
+                reason = "regression from zero"
             elif metric == "coverage_80" and h is not None and not COVERAGE_BAND[0] <= h <= COVERAGE_BAND[1]:
                 reason = f"outside {COVERAGE_BAND[0]:.0%}-{COVERAGE_BAND[1]:.0%}"
             changes.append(Change(model, metric, b, h, relative, bool(reason), reason))

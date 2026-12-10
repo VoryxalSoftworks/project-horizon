@@ -1,7 +1,8 @@
 """Run every registered model on one dataset of the manifest and store the result.
 
 The panel is the demand as a customer would upload it (recorded quantities, canonical format), one row per
-series of item × location × customer × channel. Periods without a row count as zero: cleansing and
+series of item × location × customer × channel. Periods without a row count as zero and censored periods
+(stockouts) count at their recorded quantity, in training and in the test window alike: cleansing and
 imputation are not part of the harness (#24), so a model is scored on the same raw input it gets today.
 """
 
@@ -29,7 +30,11 @@ from horizon.ml.metrics import Matrix
 from horizon.synthetic import resolve, write_dataset
 
 QUANTILES = (0.1, 0.5, 0.9)
-DEMAND_FILE = "canonical/demand_history.csv"  # the file the manifest's sha256 pins
+# The files the harness reads. The manifest's sha256 is the hash of their sha256sum listing, so every
+# byte that reaches a metric is pinned.
+DEMAND_FILE = "canonical/demand_history.csv"
+ITEMS_FILE = "canonical/items.csv"
+PINNED_FILES = (DEMAND_FILE, ITEMS_FILE)
 SERIES_KEYS = ("item_code", "location_code", "customer_code", "channel_code")
 
 Model = Callable[[Matrix, int, int, Sequence[float]], Forecast]
@@ -62,19 +67,26 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def dataset_sha256(directory: Path) -> str | None:
+    """sha256 of the `sha256sum` listing of PINNED_FILES; None if one is missing."""
+    if not all((directory / name).is_file() for name in PINNED_FILES):
+        return None
+    listing = "".join(f"{_sha256(directory / name)}  {name}\n" for name in PINNED_FILES)
+    return hashlib.sha256(listing.encode()).hexdigest()
+
+
 def _synthetic_files(dataset: Dataset, data_dir: Path) -> Path:
     """Generate the dataset once into the cache; regenerate if the cached copy does not match."""
     assert dataset.profile is not None and dataset.bucket is not None
     directory = data_dir / "datasets" / dataset.name
-    demand = directory / DEMAND_FILE
-    cached = (directory / "manifest.json").is_file() and demand.is_file()
-    if not cached or _sha256(demand) != dataset.sha256:
+    complete = (directory / "manifest.json").is_file()
+    if not complete or dataset_sha256(directory) != dataset.sha256:
         profile = resolve(dataset.profile, seed=dataset.seed, bucket=dataset.bucket)
         write_dataset(profile, directory, overwrite=True)
-    actual = _sha256(demand)
+    actual = dataset_sha256(directory)
     if actual != dataset.sha256:
         raise DatasetMismatch(
-            f"{dataset.name}: {DEMAND_FILE} has sha256 {actual}, the manifest pins {dataset.sha256}. "
+            f"{dataset.name}: the data has sha256 {actual}, the manifest pins {dataset.sha256}. "
             "The generator changed its output: if that is intended, update sha256 in benchmarks/datasets.toml."
         )
     return directory
@@ -84,10 +96,17 @@ def load_panel(dataset: Dataset, data_dir: Path) -> Panel:
     if dataset.source != "synthetic":
         raise ValueError(f"{dataset.name}: datasets in object storage cannot be loaded yet (#159)")
     directory = _synthetic_files(dataset, data_dir)
-    demand = pl.read_parquet(
-        directory / "canonical/demand_history.parquet", columns=["period_start", *SERIES_KEYS, "quantity"]
+    # Read the pinned CSV files themselves, with explicit types: codes stay text, never numbers.
+    demand = pl.read_csv(
+        directory / DEMAND_FILE,
+        columns=["period_start", *SERIES_KEYS, "quantity"],
+        schema_overrides={"period_start": pl.Date, "quantity": pl.Int64, **dict.fromkeys(SERIES_KEYS, pl.String)},
     )
-    prices = pl.read_parquet(directory / "canonical/items.parquet", columns=["item_code", "unit_price"])
+    prices = pl.read_csv(
+        directory / ITEMS_FILE,
+        columns=["item_code", "unit_price"],
+        schema_overrides={"item_code": pl.String, "unit_price": pl.Float64},
+    )
 
     series = (
         demand.select(SERIES_KEYS)
@@ -101,6 +120,8 @@ def load_panel(dataset: Dataset, data_dir: Path) -> Panel:
         raise ValueError(f"{dataset.name}: some items have no unit_price")
     periods = demand.select("period_start").unique().sort("period_start").with_row_index("column")
     cells = demand.join(series.select(*SERIES_KEYS, "row"), on=list(SERIES_KEYS)).join(periods, on="period_start")
+    if cells.select("row", "column").is_duplicated().any():
+        raise ValueError(f"{dataset.name}: the demand file has more than one row for a series and period")
 
     quantity = np.zeros((series.height, periods.height))
     quantity[cells["row"].to_numpy(), cells["column"].to_numpy()] = cells["quantity"].to_numpy()
@@ -166,7 +187,8 @@ def run(manifest: Manifest, name: str, data_dir: Path) -> tuple[Result, Path]:
         )
         models[model_name] = ModelResult(metrics=scores, seconds=round(seconds, 6))
 
-    root = manifest.root
+    # The repository the manifest is in, wherever the manifest sits inside it.
+    root = Path(_git(manifest.path.resolve().parent, "rev-parse", "--show-toplevel") or manifest.root)
     commit = _git(root, "rev-parse", "HEAD") or "unknown"
     dirty = bool(_git(root, "status", "--porcelain")) if commit != "unknown" else False
     lock = root / "backend" / "uv.lock"

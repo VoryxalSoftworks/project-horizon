@@ -1,6 +1,8 @@
 # Benchmark datasets (testing-strategy §5). Data is never in git: synthetic datasets are regenerated from
 # their profile and seed, and other datasets live in object storage (`source = "object-storage"`, with
-# `uri` and `license`). `sha256` pins the demand file; a mismatch stops the run instead of scoring other data.
+# `uri` and `license`). `sha256` pins every file the harness reads (for synthetic data, the sha256 of the
+# `sha256sum` listing of canonical/demand_history.csv and canonical/items.csv); a mismatch stops the run
+# instead of scoring other data.
 # The split is frozen: training is every period before `test_start`, the test window is `horizon` periods.
 format_version = 1
 
@@ -13,7 +15,7 @@ bucket = "week"
 season_length = 52
 test_start = 2026-08-31
 horizon = 13
-sha256 = "56d67c8f011c0fe59e4474f252c25aaa51222efaf9f305bf623913d84a568b0b"
+sha256 = "ad16b7b169ad4111b004beff09cfa18d2881a2bb5343f4e560003f962667dc62"
 
 [datasets.synthetic-default]
 description = "20 000 weekly series, 3 years: the local benchmark"
@@ -24,4 +26,4 @@ bucket = "week"
 season_length = 52
 test_start = 2026-08-31
 horizon = 13
-sha256 = "51bda0549726eeaabc9b1060836221b2ff852ffa8b31024ffe38f42d8a29ab51"
+sha256 = "52e9d5c4d3c0b3fe72526ed59d7eaaee54fb3de4372a523cb605ef19adc53875"

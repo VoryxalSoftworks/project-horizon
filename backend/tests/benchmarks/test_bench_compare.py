@@ -56,6 +56,10 @@ def test_pinball_regression_is_flagged() -> None:
     assert flagged(result("base"), result("head", pinball=0.21)) == {"pinball"}
 
 
+def test_a_gated_metric_rising_from_zero_is_flagged() -> None:
+    assert flagged(result("base", wape=0.0), result("head", wape=0.5)) == {"wape"}
+
+
 def test_coverage_outside_75_to_85_percent_is_flagged() -> None:
     assert flagged(result("base"), result("head", coverage_80=0.7)) == {"coverage_80"}
     assert flagged(result("base"), result("head", coverage_80=0.86)) == {"coverage_80"}

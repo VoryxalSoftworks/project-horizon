@@ -14,12 +14,22 @@ DEV_TOOLS = ("horizon.synthetic", "horizon.benchmarks")
 
 
 def _imports(path: Path) -> set[str]:
+    return imported_names(path.read_text(encoding="utf-8"), ".".join(path.relative_to(SRC).parent.parts))
+
+
+def imported_names(source: str, package: str) -> set[str]:
+    """Every module the source imports, `from a import b` counted as `a` and `a.b`, relative imports resolved."""
     names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names.add(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parent = package.split(".")[: len(package.split(".")) - node.level + 1]
+                base = ".".join([*parent, base] if base else parent)
+            names.add(base)
+            names.update(f"{base}.{alias.name}" for alias in node.names)
     return names
 
 
@@ -48,7 +58,10 @@ def test_the_generator_imports_no_module_or_core() -> None:
         for name in _imports(path):
             if _within(name, "horizon"):
                 # `horizon` itself only for __version__.
-                assert name == "horizon" or _within(name, "horizon.synthetic"), (path.name, name)
+                assert name in ("horizon", "horizon.__version__") or _within(name, "horizon.synthetic"), (
+                    path.name,
+                    name,
+                )
 
 
 def test_the_harness_imports_only_the_engine_and_the_generator() -> None:
@@ -57,3 +70,9 @@ def test_the_harness_imports_only_the_engine_and_the_generator() -> None:
         for name in _imports(path):
             if _within(name, "horizon"):
                 assert name == "horizon" or any(_within(name, a) for a in allowed), (path.name, name)
+
+
+def test_import_scan_sees_from_imports_and_relative_imports() -> None:
+    assert "horizon.synthetic" in imported_names("from horizon import synthetic", "horizon.modules.demo")
+    assert "horizon.benchmarks.runner" in imported_names("from ..benchmarks import runner", "horizon.modules")
+    assert "horizon.synthetic.output" in imported_names("from .output import write_dataset", "horizon.synthetic")

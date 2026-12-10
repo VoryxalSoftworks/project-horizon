@@ -42,7 +42,7 @@ class Dataset:
     season_length: int  # periods in a season (52 for weekly data with a yearly cycle)
     test_start: date  # first period of the test window; training is every period before it
     horizon: int  # periods in the test window
-    sha256: str  # of the demand file: canonical/demand_history.csv for synthetic data
+    sha256: str  # of the files the harness reads (runner.dataset_sha256 for synthetic data)
     profile: str | None = None
     seed: int | None = None
     bucket: str | None = None
