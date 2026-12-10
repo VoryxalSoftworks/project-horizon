@@ -35,3 +35,4 @@
 /tools/governance/                  @VoryxalSoftworks/horizon-maintainers
 /CONTRIBUTING.md                    @VoryxalSoftworks/horizon-maintainers
 /SECURITY.md                        @VoryxalSoftworks/horizon-maintainers
+/.gitleaks.toml                     @VoryxalSoftworks/horizon-maintainers

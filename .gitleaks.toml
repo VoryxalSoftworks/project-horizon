@@ -1,0 +1,10 @@
+# Secret scanning (gitleaks). Default rules plus narrow, reviewed allowlists.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Roadmap backlog item keys are identifiers, not secrets"
+condition = "AND"
+paths = ['''^\.github/roadmap/backlog\.toml$''']
+regexTarget = "line"
+regexes = ['''^key = "(p\d|phase)-[a-z0-9-]+"$''']
