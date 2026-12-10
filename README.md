@@ -2,6 +2,52 @@
 
 > **Horizon** is the working codename for Voryxal Softworks' B2B SaaS for demand forecasting, inventory optimization and S&OP. The name is a placeholder; it lives in this README, [`docs/glossary.md`](docs/glossary.md) and the UI copy, so changing it later is cheap.
 
+---
+
+## Quickstart
+
+### What runs today
+
+| Runs today | Arrives with M0.1 Local foundation |
+|---|---|
+| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
+
+You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three.
+
+```bash
+git clone https://github.com/VoryxalSoftworks/forecasting-saas-project.git
+cd forecasting-saas-project
+uv sync --project backend --all-groups --locked     # install the backend from the lock file
+uv run --project backend tools/check.py             # every check; prints only failures
+uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
+```
+
+Then open <http://localhost:8000/healthz>; it answers `{"status":"ok"}`.
+
+With GNU make installed, `make help` lists the shortcuts for the same actions (`make setup`, `make check`, `make test`, `make api` …). Make is optional; on Windows, install it with `winget install ezwinports.make`. To build the image CI ships: `docker build -f infra/docker/api.Dockerfile -t horizon-api .`
+
+### Run it with synthetic data
+
+Horizon never needs real data. Once the local stack ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)) and the synthetic demand generator ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)) land, this is the whole loop:
+
+```bash
+make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit
+make seed    # a demo tenant with about 20 000 synthetic series
+make api
+```
+
+Until then, `make up` and `make seed` stop with a message naming the issue that delivers them.
+
+### First workflow to try
+
+Pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [CONTRIBUTING](CONTRIBUTING.md). With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
+
+The rest of this README describes the **target** product and architecture. The [roadmap](docs/00-product/roadmap.md) says what is built when.
+
+---
+
+## What Horizon does
+
 Horizon helps manufacturers and distributors answer three questions every week, with less spreadsheet work and better numbers than they have today:
 
 1. **What will we sell?** Probabilistic demand forecasts per item, location, customer and channel, built and checked automatically.
@@ -9,30 +55,6 @@ Horizon helps manufacturers and distributors answer three questions every week, 
 3. **What do we agree to do?** A structured S&OP cycle where sales, marketing, supply and finance adjust one shared plan. Every adjustment is measured for whether it helped.
 
 The first market is **Brazil and Latin America**. The product ships in Portuguese first, with native connectors for the ERPs that market uses (TOTVS, SAP, Sankhya, Omie and others). The design is built to compete with **[Plannera](https://plannera.com/)**, the leading Brazilian S&OP vendor, by being faster to adopt, priced openly, more rigorous in its forecasting, and self-serve where Plannera depends on consultants.
-
----
-
-## Quickstart: what runs today
-
-| Runs today | Arrives with M0.1 Local foundation |
-|---|---|
-| Backend skeleton (FastAPI, `/healthz`), the shared check command, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the root workspace and `make` ([#1](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/1)) |
-
-You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv can install it). Docker is optional.
-
-```bash
-git clone https://github.com/VoryxalSoftworks/forecasting-saas-project.git
-cd forecasting-saas-project
-uv sync --project backend --all-groups              # install the backend from the lock file
-uv run --project backend tools/check.py             # every check; prints only failures
-uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
-```
-
-Then open <http://localhost:8000/healthz>; it answers `{"status":"ok"}`. To build the same image CI ships: `docker build -f infra/docker/api.Dockerfile -t horizon-api .`
-
-**First workflow to try:** pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [CONTRIBUTING](CONTRIBUTING.md). With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
-
-The rest of this README describes the **target** product and architecture. The [roadmap](docs/00-product/roadmap.md) says what is built when.
 
 ---
 
