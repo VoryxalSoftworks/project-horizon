@@ -64,14 +64,32 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 
 Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyproject.toml`, `backend/uv.lock`). TypeScript uses the root pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`). Optional pre-commit hooks are described in [CONTRIBUTING](../../CONTRIBUTING.md#optional-pre-commit).
 
-### After the local stack and synthetic data
+### Synthetic data
 
-Planned in [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70) and [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73). Until they land, these targets stop with a message naming the issue:
+`make seed` (or `uv run --project backend python -m horizon.synthetic`, `--help` for every option) writes a deterministic dataset to `data/synthetic/`. The generator (`backend/src/horizon/synthetic/`) produces realistic demand (trend, yearly seasonality, Brazilian national holidays, Black Friday and year-end peaks, promotions, smooth, erratic, intermittent and lumpy series, stockouts) so the whole stack, including forecasting, can be exercised on a laptop. It reads no input and uses no network.
+
+| Profile | Series × history | Time | Disk |
+|---|---|---|---|
+| `tiny` | 200 × 2 years | < 1 s | ~3 MB |
+| `default` | 20 000 × 3 years | ~7 s | ~400 MB |
+| `large` | 200 000 × 3 years | ~70 s | ~4 GB |
+
+Measured on a laptop (Windows, Python 3.14). Memory stays around 60 MB at any size: series are generated in chunks and streamed to disk. `--series`, `--years`, `--bucket week|month` and `--seed` override a profile; sizes are capped at 200 000 series and 10 years.
+
+| Output | What it holds |
+|---|---|
+| `canonical/` | The upload format, CSV and Parquet: `items`, `locations`, `customers`, `channels`, `hierarchy_levels`, `hierarchy_nodes` (product hierarchy with 8 levels, location 4, customer 3, channel 2) and `demand_history` at item × location × customer × channel × period, with `observation_state` ([domain model §4.1](../01-architecture/01-domain-model.md#41-grain-and-observation-states)). Provisional until the canonical data model item fixes the format. |
+| `erp/` | A Protheus-style extract, one CSV per entity (`SB1`, `SM0`, `SA1`, `SD2`): missing periods have no row, recorded zeros have a zero row, stockout periods carry the censored quantity |
+| `truth/truth.parquet` | Every series-period with its true demand, state (`inactive`, `observed`, `recorded_zero`, `missing`, `censored`), demand class, promotion and holiday flags: the answer key for data quality and forecasting tests |
+| `manifest.json` | Profile, seed, grain, row counts and a SHA-256 per file. Written last: a directory without it is incomplete |
+
+The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes); only the generator's own files are replaced.
+
+### After the local stack
+
+Planned in [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70). Until it lands, these targets stop with a message naming the issue:
 
 ```bash
 make up              # postgres, clickhouse, valkey, minio, temporal, keycloak, mailpit (Docker Compose)
 make down            # stop the stack
-make seed            # synthetic tenant with ~20k series
 ```
-
-The synthetic data generator produces realistic demand (seasonality, promotions, intermittent tails, stockouts) so the whole stack, including forecasting, can be exercised on a laptop.

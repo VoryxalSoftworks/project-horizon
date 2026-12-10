@@ -10,7 +10,7 @@
 
 | Runs today | Arrives with M0.1 Local foundation |
 |---|---|
-| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
+| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI, the contribution tooling (workbot, roadmap sync) and the synthetic demand generator (`make seed`) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
 
 You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
@@ -28,15 +28,22 @@ With GNU make installed, `make help` lists the shortcuts for the same actions (`
 
 ### Run it with synthetic data
 
-Horizon never needs real data. Once the local stack ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)) and the synthetic demand generator ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)) land, this is the whole loop:
+Horizon never needs real data. The synthetic demand generator writes a deterministic dataset (about 20 000 series by default) to `data/synthetic/`, which git ignores:
+
+```bash
+make seed                  # or: uv run --project backend python -m horizon.synthetic --out data/synthetic
+make seed PROFILE=tiny     # 200 series, 2 years: seconds
+```
+
+Once the local stack ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)) and ingestion land, `make seed` loads the same data into a demo tenant and this is the whole loop:
 
 ```bash
 make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit
-make seed    # a demo tenant with about 20 000 synthetic series
+make seed
 make api
 ```
 
-Until then, `make up`, `make down` and `make seed` stop with an error naming the issue that delivers them.
+Until then, `make up` and `make down` stop with an error naming the issue that delivers them.
 
 ### First workflow to try
 
