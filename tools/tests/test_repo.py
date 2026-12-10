@@ -116,6 +116,16 @@ def test_unbuilt_targets_fail_loudly() -> None:
         assert "$(error" in body and issue in body, target
 
 
+@pytest.mark.skipif(not (shutil.which("make") and shutil.which("uv")), reason="GNU make not installed")
+def test_make_targets_behave() -> None:
+    # Runs in the quickstart workflow on Linux, macOS and Windows, where make is installed.
+    dry = subprocess.run(["make", "-n", "check"], cwd=ROOT, capture_output=True, text=True)
+    assert dry.returncode == 0 and "tools/check.py" in dry.stdout, dry.stderr
+    for target, issue in (("up", "70"), ("down", "70"), ("seed", "73")):
+        proc = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
+        assert proc.returncode != 0 and f"issue {issue}" in proc.stderr, (target, proc.stderr)
+
+
 def test_check_py_web_area_runs_pnpm_recursive() -> None:
     web = check.CHECKS["web"]
     assert web and all(cmd[:3] == ["pnpm", "-r", "--if-present"] for _, cmd, _, _ in web)

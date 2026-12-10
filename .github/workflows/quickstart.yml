@@ -55,17 +55,32 @@ jobs:
         with:
           version: "0.13.13" # no python-version: the README says uv installs Python when it's missing
       - run: uv sync --project backend --all-groups --locked
-      - run: uv run --project backend tools/check.py
+      - name: Install GNU make on Windows # make is optional; installed here so its Windows behaviour is tested
+        if: runner.os == 'Windows'
+        run: choco install make -y --no-progress
+      - run: uv run --project backend tools/check.py # includes tools/tests, which run make where it exists
+      - name: The same check from PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: uv run --project backend tools/check.py backend
       - name: The API answers /healthz
         run: |
           uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src > api.log 2>&1 &
+          pid=$!
+          stop() {
+            if [ "$RUNNER_OS" = Windows ]; then
+              taskkill //F //T //PID "$(cat /proc/$pid/winpid)" > /dev/null 2>&1 || true
+            else
+              pkill -P "$pid" 2> /dev/null || true
+              kill "$pid" 2> /dev/null || true
+            fi
+          }
+          trap stop EXIT
           for _ in $(seq 1 45); do
-            if curl -fsS http://localhost:8000/healthz; then kill %1 || true; exit 0; fi
+            if curl -fsS http://localhost:8000/healthz; then exit 0; fi
             sleep 2
           done
           cat api.log
           echo "::error::the API did not answer /healthz within 90 s"
           exit 1
-      - name: make help
-        if: runner.os != 'Windows' # make is optional; Windows runners don't ship GNU make
-        run: make help
+      - run: make help

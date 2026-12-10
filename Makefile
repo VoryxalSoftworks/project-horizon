@@ -26,6 +26,7 @@ down: ## Stop the local stack
 seed: ## Load a synthetic demo tenant
 	@$(error make seed arrives with issue 73, the synthetic demand generator)
 
+# --directory backend: pytest, ruff and mypy read their settings from backend/pyproject.toml.
 test: ## Run the backend and tools tests
 	uv run --directory backend pytest -q
 	$(UV) python -m pytest -q tools
