@@ -17,7 +17,7 @@ outcome = "The repository has the documented layout, one task runner drives ever
 acceptance = [
   "Layout matches docs/03-engineering/repository-structure.md for backend, frontend, infra and tools",
   "Root `uv` workspace and `pnpm` workspace; `make help` lists setup, up, down, seed, test, lint, fmt, check",
-  "`make check` runs every check with quiet output and prints only failures (used by agents, ai-workflow §6)",
+  "`make check` wraps `tools/check.py` (every check, quiet, failures only) and grows with each new area (web, Go)",
   "Pre-commit hooks (ruff, format, gitleaks, end-of-file) documented and optional",
   "README local setup is ≤ 5 commands and works on Windows, macOS and Linux",
   "README opens with what runs today, how to run it with synthetic data, and the first workflow to try",

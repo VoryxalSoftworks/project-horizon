@@ -30,7 +30,7 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 
 1. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`.
 2. Use [Conventional Commits](https://www.conventionalcommits.org/).
-3. Write `Closes #<issue>` in the PR description. The `horizon/dependencies` check passes only if you own that issue and its prerequisites are done.
+3. Write `Closes #<issue>` in the PR description. The `horizon/dependencies` check passes only if you own that issue and its prerequisites are done. The `horizon/approval` check passes for Tier 2–3 changes only once a maintainer has applied `plan:approved` to the issue ([risk tiers](docs/03-engineering/ai-workflow.md#3-risk-tiers)). Run `uv run --project backend tools/check.py` before pushing.
 4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
 5. All `ci` checks must be green and a code owner must approve. Maintainers squash-merge.
 

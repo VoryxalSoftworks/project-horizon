@@ -12,15 +12,27 @@ The first market is **Brazil and Latin America**. The product ships in Portugues
 
 ---
 
-## Status
+## Quickstart: what runs today
 
-| Item | State |
+| Runs today | Arrives with M0.1 Local foundation |
 |---|---|
-| Phase | **Architecture & design** (no production code yet) |
-| Docs version | v1.0, 2026-12-09 |
-| Owners | Voryxal Softworks engineering |
+| Backend skeleton (FastAPI, `/healthz`), the shared check command, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the root workspace and `make` ([#1](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/1)) |
 
-This repository holds the **architecture, product definition and engineering standards**. Application code will be added under the monorepo layout in [`docs/03-engineering/repository-structure.md`](docs/03-engineering/repository-structure.md).
+You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv can install it). Docker is optional.
+
+```bash
+git clone https://github.com/VoryxalSoftworks/forecasting-saas-project.git
+cd forecasting-saas-project
+uv sync --project backend --all-groups              # install the backend from the lock file
+uv run --project backend tools/check.py             # every check; prints only failures
+uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
+```
+
+Then open <http://localhost:8000/healthz>; it answers `{"status":"ok"}`. To build the same image CI ships: `docker build -f infra/docker/api.Dockerfile -t horizon-api .`
+
+**First workflow to try:** pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [CONTRIBUTING](CONTRIBUTING.md). With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
+
+The rest of this README describes the **target** product and architecture. The [roadmap](docs/00-product/roadmap.md) says what is built when.
 
 ---
 

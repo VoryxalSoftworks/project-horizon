@@ -8,3 +8,21 @@ approver_min_role = "maintain" # minimum role to accept evidence, claim for othe
 status_context = "horizon/dependencies"
 # GitHub App bot logins of AI agents allowed to claim work (apps are not collaborators).
 agent_logins = []
+approval_context = "horizon/approval"
+plan_label = "plan:approved"   # applied to the work item by a maintainer (approver_min_role); checked on every PR
+
+# Risk tiers (docs/03-engineering/ai-workflow.md §3). horizon/approval computes the tier of a PR from the
+# paths it changes: Tier 3 patterns first, then Tier 1, everything else is Tier 2. Files inside a single
+# module's internals count as Tier 1. A work item in a Tier 3 area is Tier 3 whatever it touches.
+# Tier 2 and 3 need plan:approved. Changing this table is itself a Tier 3 change.
+[tiers]
+tier3_paths = [
+  "infra/**", ".github/**", "tools/**", "AGENTS.md", "CLAUDE.md", "**/CLAUDE.md", ".claude/**",
+  "docs/00-product/**", "docs/01-architecture/**", "docs/02-adr/**", "backend/src/horizon/core/**",
+  ".gitleaks.toml", "SECURITY.md", "CONTRIBUTING.md", "LICENSE",
+]
+tier1_paths = [
+  "docs/03-engineering/**", "docs/04-operations/**", "docs/glossary.md", "README.md", "backend/tests/**",
+]
+tier3_areas = ["security", "infra"]
+single_module_tier1 = '^backend/src/horizon/modules/(?P<module>[^/]+)/(domain|application|infrastructure|tests)/'

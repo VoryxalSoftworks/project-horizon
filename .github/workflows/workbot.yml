@@ -4,7 +4,7 @@ name: workbot
 # Runs default-branch code only: pull_request_target never checks out PR code.
 on:
   issues:
-    types: [opened, edited, closed, reopened, labeled, assigned, unassigned]
+    types: [opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned]
   issue_comment:
     types: [created]
   pull_request_target:
@@ -14,7 +14,7 @@ permissions:
   contents: write       # claim locks are refs under refs/claims/
   issues: write
   pull-requests: write
-  statuses: write       # the horizon/dependencies commit status
+  statuses: write       # the horizon/dependencies and horizon/approval commit statuses
   actions: read
   checks: read          # merged-pr evidence reads check runs
   deployments: read
@@ -24,8 +24,10 @@ jobs:
     if: >-
       github.actor != 'github-actions[bot]' &&
       (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/')) &&
-      (github.event_name != 'issues' || github.event.action != 'labeled' ||
-       startsWith(github.event.label.name, 'status:') || github.event.label.name == 'kind:work')
+      (github.event_name != 'issues' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+       (github.event.action == 'labeled' && (startsWith(github.event.label.name, 'status:') ||
+                                             github.event.label.name == 'kind:work')) ||
+       github.event.label.name == 'plan:approved')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

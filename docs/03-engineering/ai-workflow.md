@@ -32,7 +32,7 @@ In operator mode, the agent acts through the operator's own Git and `gh` identit
 
 ## 3. Risk tiers
 
-The highest tier among the issue's area and the paths the change touches wins.
+The highest tier among the issue's area and the paths the change touches wins. **Workbot enforces it:** the `horizon/approval` status on every PR computes the tier from the files the PR actually changes and the linked issue's area, and fails Tier 2–3 PRs until a maintainer has applied `plan:approved` to the issue. Applying or removing the label re-checks open PRs at once. The path rules live in `[tiers]` in [`.github/workbot.toml`](../../.github/workbot.toml): Tier 3 patterns, then Tier 1 patterns, everything else Tier 2; files inside one module's internals count as Tier 1.
 
 | Tier | Typical scope | Before code | Before merge |
 |---|---|---|---|
@@ -144,8 +144,9 @@ The operator answers and removes the label. The agent continues from that answer
 
 | Trigger | Does | Limits |
 |---|---|---|
-| Label `ai:review` on a PR | Reviews the diff against the linked issue and posts findings | Read-only; one sticky comment; ≤ 15 turns |
-| A comment containing `@claude` by an owner, member or collaborator | Answers, or pushes a fix to that PR's branch | Never merges, tags, approves or touches infra; ≤ 30 turns |
+| Label `ai:review` on a PR | Reviews the diff against the linked issue and posts findings | Read-only; ≤ 15 turns |
+| `@claude <question>` in a PR comment by an owner or member | Answers on the PR | Read-only token: cannot push; ≤ 15 turns |
+| `/ai-edit <request>` in a PR comment by a **maintainer** (role checked in the job) | Pushes a change to that PR's branch | The only write path. Never merges, tags, approves or touches infra; the push re-runs CI and both workbot gates; ≤ 30 turns |
 
 Claiming issues autonomously needs a GitHub App identity listed in `agent_logins` ([work management §7](work-management.md#7-ai-agents)). Until then, issues are claimed in operator mode.
 

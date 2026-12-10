@@ -12,6 +12,8 @@
       "Bash(uv run mypy:*)",
       "Bash(uv run pytest:*)",
       "Bash(py -m pytest:*)",
+      "Bash(uv run --project backend pytest:*)",
+      "Bash(uv run --project backend tools/check.py:*)",
       "Bash(make check)",
       "Bash(make lint)",
       "Bash(make test)",

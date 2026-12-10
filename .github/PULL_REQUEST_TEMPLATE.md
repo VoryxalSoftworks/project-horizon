@@ -15,7 +15,7 @@ Closes #
 
 ## Checklist
 
-- [ ] Tier (ai-workflow §3): 1 / 2 / 3. Tier 2–3 issue has `plan:approved`
+- [ ] Tier (ai-workflow §3): 1 / 2 / 3. Tier 2–3 issue has `plan:approved` (the `horizon/approval` check verifies it)
 
 - [ ] Tenant context and permissions are respected (no query without `tenant_id`)
 - [ ] Migrations are backward-compatible (expand / contract)

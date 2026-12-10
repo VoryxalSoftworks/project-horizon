@@ -31,7 +31,8 @@
           { "context": "infra", "integration_id": 15368 },
           { "context": "secrets", "integration_id": 15368 },
           { "context": "preview", "integration_id": 15368 },
-          { "context": "horizon/dependencies", "integration_id": 15368 }
+          { "context": "horizon/dependencies", "integration_id": 15368 },
+          { "context": "horizon/approval", "integration_id": 15368 }
         ]
       }
     }

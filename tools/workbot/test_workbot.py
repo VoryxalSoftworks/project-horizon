@@ -39,6 +39,8 @@ class FakeGitHub(wb.GitHub):
         self.roles: dict[str, str] = {}
         self.pr_links: dict[int, list[int]] = {}  # pr -> issues it closes
         self.prs: dict[int, dict] = {}
+        self.pr_files: dict[int, list[str]] = {}
+        self.events: dict[int, list[dict]] = {}
         self.ids = itertools.count(1000)
         self.clock = T0
         self.lock = threading.Lock()
@@ -163,12 +165,16 @@ class FakeGitHub(wb.GitHub):
             m = re.fullmatch(r"/pulls/(\d+)", path)
             if m:
                 return self.prs[int(m.group(1))]
+            m = re.fullmatch(r"/pulls/(\d+)/files", path)
+            if m:
+                return [{"filename": f} for f in self.pr_files.get(int(m.group(1)), [])]
             m = re.fullmatch(r"/statuses/(\w+)", path)
             if m:
                 self.statuses.append({"sha": m.group(1), **body})
                 return {}
-            if re.fullmatch(r"/issues/\d+/events", path):
-                return []
+            m = re.fullmatch(r"/issues/(\d+)/events", path)
+            if m:
+                return list(self.events.get(int(m.group(1)), []))
             raise AssertionError(f"unrouted {method} {path}")
 
 
@@ -398,6 +404,10 @@ def test_expired_claim_with_open_prerequisite_returns_to_blocked(gh):
 # --------------------------------------------------------------------------- pull requests
 
 
+def status(gh, context):
+    return next(s["state"] for s in reversed(gh.statuses) if s["context"] == context)
+
+
 def add_pr(gh, number, author, closes):
     gh.prs[number] = {"number": number, "state": "open", "user": {"login": author, "type": "User"},
                       "head": {"sha": f"sha{number}"}, "html_url": "u", "labels": []}
@@ -414,7 +424,7 @@ def test_pr_gate(gh):
     assert bot.gate_pr(10) is False  # claimed by someone else
     add_pr(gh, 11, "bob", [1])
     assert bot.gate_pr(11) is True
-    assert gh.statuses[-1]["state"] == "success" and gh.statuses[-1]["context"] == "horizon/dependencies"
+    assert status(gh, "horizon/dependencies") == "success"
     assert "status:in-review" in gh.label_names(1)
 
     add_pr(gh, 12, "alice", [])
@@ -432,7 +442,7 @@ def test_pr_gate_fails_on_unmet_prerequisite_and_recovers(gh):
     gh.issues[1].update(state="closed", state_reason="completed")
     gh.issues[1]["labels"].append({"name": wb.VERIFIED_LABEL})
     bot.refresh_dependents(1)
-    assert gh.statuses[-1]["state"] == "success"
+    assert status(gh, "horizon/dependencies") == "success"
 
 
 def test_acceptance_evidence(gh):
@@ -493,3 +503,79 @@ def test_start_keeps_in_review_when_a_pr_is_open(gh):
     bot.gate_pr(10)
     bot.cmd_start(gh.issues[1], "alice", gh.add_comment(1, "alice", "/start", T0))
     assert "status:in-review" in gh.label_names(1) and "status:in-progress" not in gh.label_names(1)
+
+
+# --------------------------------------------------------------------------- risk tiers
+
+
+@pytest.mark.parametrize("paths, tier", [
+    ([], 1),
+    (["docs/03-engineering/testing-strategy.md", "backend/tests/test_api.py"], 1),
+    (["backend/src/horizon/modules/planning/domain/cell.py", "backend/src/horizon/modules/planning/tests/t.py"], 1),
+    (["backend/src/horizon/modules/planning/domain/a.py", "backend/src/horizon/modules/data/domain/b.py"], 2),
+    (["backend/src/horizon/modules/planning/api.py"], 2),
+    (["backend/pyproject.toml"], 2),
+    (["Makefile"], 2),
+    (["docs/03-engineering/x.md", "infra/helm/horizon-api/values.yaml"], 3),
+    (["backend/src/horizon/core/tenancy.py"], 3),
+    (["tools/CLAUDE.md"], 3),
+    ([".github/workflows/ci.yml"], 3),
+])
+def test_change_tier(paths, tier):
+    assert wb.change_tier(paths, wb.Config())[0] == tier
+
+
+def label_event(gh, n, who, label="plan:approved"):
+    gh.events.setdefault(n, []).append({"event": "labeled", "label": {"name": label}, "actor": {"login": who}})
+    gh.issues[n]["labels"].append({"name": label})
+
+
+def test_tier1_change_needs_no_approval(gh):
+    gh.add_issue(1, body(), labels=("kind:work", "area:platform"))
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    add_pr(gh, 30, "alice", [1])
+    gh.pr_files[30] = ["docs/03-engineering/testing-strategy.md"]
+    bot.gate_pr(30)
+    assert status(gh, "horizon/approval") == "success"
+
+
+def test_tier2_change_needs_maintainer_plan_approval(gh):
+    gh.add_issue(1, body(), labels=("kind:work", "area:platform"))
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    add_pr(gh, 31, "alice", [1])
+    gh.pr_files[31] = ["backend/pyproject.toml"]
+    bot.gate_pr(31)
+    assert status(gh, "horizon/approval") == "failure"
+    label_event(gh, 1, "bob")  # write role: not enough
+    bot.gate_pr(31)
+    assert status(gh, "horizon/approval") == "failure"
+    label_event(gh, 1, "mia")  # maintainer
+    bot.gate_pr(31)
+    assert status(gh, "horizon/approval") == "success"
+    assert status(gh, "horizon/dependencies") == "success"
+
+
+def test_tier3_area_needs_approval_even_for_docs(gh):
+    gh.add_issue(1, body(), labels=("kind:work", "area:security"))
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    add_pr(gh, 32, "alice", [1])
+    gh.pr_files[32] = ["docs/03-engineering/testing-strategy.md"]
+    bot.gate_pr(32)
+    assert status(gh, "horizon/approval") == "failure"
+
+
+def test_plan_label_event_rechecks_open_prs(gh):
+    gh.add_issue(1, body(), labels=("kind:work", "area:infra"))
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    add_pr(gh, 33, "alice", [1])
+    gh.pr_files[33] = ["infra/terraform/README.md"]
+    bot.gate_pr(33)
+    assert status(gh, "horizon/approval") == "failure"
+    label_event(gh, 1, "mia")
+    wb.handle_event(bot, "issues", {"action": "labeled", "label": {"name": "plan:approved"},
+                                    "issue": gh.issues[1], "sender": {"login": "mia"}})
+    assert status(gh, "horizon/approval") == "success"

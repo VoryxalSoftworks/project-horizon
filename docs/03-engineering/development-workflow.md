@@ -12,7 +12,7 @@
 
 - **Trunk-based.** `main` is always releasable. Short-lived branches (`feat/…`, `fix/…`, `chore/…`, `docs/…`), merged within a few days.
 - Large features ship **behind feature flags**, merged incrementally rather than on long-lived branches.
-- Branch protection on `main` (`.github/governance/rulesets/main.json`): required checks including `horizon/dependencies`, code-owner review, linear history (squash merge). Not enforceable on the current GitHub plan; see [work management §9](work-management.md#9-what-github-does-not-enforce-on-the-current-plan).
+- Branch protection on `main` (`.github/governance/rulesets/main.json`): required checks including `horizon/dependencies` and `horizon/approval`, code-owner review, linear history (squash merge). Not enforceable on the current GitHub plan; see [work management §9](work-management.md#9-what-github-does-not-enforce-on-the-current-plan).
 - Every change starts from a claimed work item ([work management](work-management.md)): one owner, a 48-hour update rule, and prerequisites checked at claim, start, merge and deployment.
 
 ## 2. Commits and pull requests
@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot`, `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` status from workbot. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot`, `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|
@@ -49,17 +49,27 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 
 ## 5. Local development
 
-```bash
-# one-time
-uv sync --all-groups               # backend deps
-pnpm install                       # web deps
-docker compose -f infra/docker/compose.yaml up -d   # postgres, clickhouse, redis, minio, temporal, keycloak
+### Today
 
-# daily
+```bash
+uv sync --project backend --all-groups                     # backend dependencies, from backend/uv.lock
+uv run --project backend tools/check.py [area]             # all checks, or one of: backend, workbot, infra, docs
+uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
+```
+
+`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the workbot tests, `terraform fmt` and the link check, and prints only what fails. A tool that isn't installed locally (terraform, lychee) is reported as skipped; CI always runs it.
+
+### After M0.1 Local foundation
+
+Planned in [#1](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/1), [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70) and [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73); these commands don't exist yet:
+
+```bash
+make setup           # backend and web dependencies
+make up              # postgres, clickhouse, valkey, minio, temporal, keycloak, mailpit (Docker Compose)
 make seed            # synthetic tenant with ~20k series
+make check           # wraps tools/check.py
 make api             # FastAPI with reload
 make worker          # Temporal worker
-pnpm --filter web dev
 ```
 
 The synthetic data generator produces realistic demand (seasonality, promotions, intermittent tails, stockouts) so the whole stack, including forecasting, can be exercised on a laptop.

@@ -18,8 +18,11 @@ Design notes (see docs/03-engineering/work-management.md):
   satisfied only when the prerequisite is closed as completed *and* carries the
   ``evidence:verified`` label, which only this bot adds after checking the
   evidence.
-* Pull requests get a commit status ``horizon/dependencies``. It is computed
-  from default-branch code (``pull_request_target``), never from PR code.
+* Pull requests get two commit statuses, computed from default-branch code
+  (``pull_request_target``), never from PR code: ``horizon/dependencies``
+  (linked, claimed work item with its prerequisites done) and
+  ``horizon/approval`` (the risk tier of the paths the PR changes, and the
+  maintainer's ``plan:approved`` when that tier needs it).
 
 Only the Python standard library is used, so the bot runs on any runner.
 """
@@ -56,15 +59,26 @@ class Config:
     approver_min_role: str = "maintain"
     status_context: str = "horizon/dependencies"
     agent_logins: tuple[str, ...] = ()  # GitHub App bot logins allowed to own work, e.g. "horizon-agent[bot]"
+    # Risk tiers (docs/03-engineering/ai-workflow.md §3). The [tiers] table of workbot.toml overrides these.
+    approval_context: str = "horizon/approval"
+    plan_label: str = "plan:approved"
+    tier3_paths: tuple[str, ...] = (
+        "infra/**", ".github/**", "tools/**", "AGENTS.md", "CLAUDE.md", "**/CLAUDE.md", ".claude/**",
+        "docs/00-product/**", "docs/01-architecture/**", "docs/02-adr/**", "backend/src/horizon/core/**",
+        ".gitleaks.toml", "SECURITY.md", "CONTRIBUTING.md", "LICENSE")
+    tier1_paths: tuple[str, ...] = (
+        "docs/03-engineering/**", "docs/04-operations/**", "docs/glossary.md", "README.md", "backend/tests/**")
+    tier3_areas: tuple[str, ...] = ("security", "infra")
+    # Files inside ONE module's internals (no api.py, http/, workflows/) count as Tier 1.
+    single_module_tier1: str = r"^backend/src/horizon/modules/(?P<module>[^/]+)/(domain|application|infrastructure|tests)/"
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "Config":
         if not path.exists():
             return cls()
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        known = {k: v for k, v in data.get("workbot", {}).items() if k in cls.__dataclass_fields__}
-        if "agent_logins" in known:
-            known["agent_logins"] = tuple(known["agent_logins"])
+        raw = {**data.get("workbot", {}), **data.get("tiers", {})}
+        known = {k: tuple(v) if isinstance(v, list) else v for k, v in raw.items() if k in cls.__dataclass_fields__}
         return cls(**known)
 
 
@@ -350,6 +364,43 @@ def is_work_item(issue: dict) -> bool:
 
 def role_at_least(role: str, minimum: str) -> bool:
     return ROLE_RANK.get(role, 0) >= ROLE_RANK.get(minimum, 99)
+
+
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    """Compile a path glob: ``**/`` any directories, ``**`` anything, ``*`` within one segment."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def change_tier(paths: Iterable[str], cfg: Config) -> tuple[int, list[str]]:
+    """Risk tier of a change set and the paths that set it: Tier 3 and Tier 1 patterns, everything else Tier 2."""
+    def matches(path: str, patterns: tuple[str, ...]) -> bool:
+        return any(glob_regex(p).match(path) for p in patterns)
+
+    tiers: dict[str, int] = {}
+    for path in paths:
+        if matches(path, cfg.tier3_paths):
+            tiers[path] = 3
+        elif matches(path, cfg.tier1_paths):
+            tiers[path] = 1
+        else:
+            tiers[path] = 2
+    internal = {p: m.group("module") for p in tiers if (m := re.match(cfg.single_module_tier1, p)) and tiers[p] == 2}
+    if len(set(internal.values())) == 1:
+        tiers.update({p: 1 for p in internal})
+    top = max(tiers.values(), default=1)
+    return top, sorted(p for p, t in tiers.items() if t == top)
 
 
 @dataclass
@@ -911,6 +962,42 @@ class Bot:
                 return role_at_least(self.gh.role(ev["actor"]["login"]), self.cfg.approver_min_role)
         return False
 
+    def plan_approved(self, number: int) -> tuple[bool, str]:
+        """The plan label is on the issue and was last applied by a maintainer."""
+        if self.cfg.plan_label not in labels_of(self.gh.issue(number)):
+            return False, f"needs `{self.cfg.plan_label}` from a maintainer"
+        events = list(self.gh.paginate(f"{self.gh.r}/issues/{number}/events"))
+        for ev in reversed(events):
+            if ev.get("event") == "labeled" and ev.get("label", {}).get("name") == self.cfg.plan_label:
+                who = ev["actor"]["login"]
+                if role_at_least(self.gh.role(who, self.cfg.agent_logins), self.cfg.approver_min_role):
+                    return True, f"plan approved by @{who}"
+                return False, f"`{self.cfg.plan_label}` was applied by @{who}, who is not a maintainer"
+        return False, f"`{self.cfg.plan_label}` has no recorded maintainer label event"
+
+    def evaluate_approval(self, pr: dict, linked: list[int]) -> tuple[bool, list[str]]:
+        files = list(self.gh.paginate(f"{self.gh.r}/pulls/{pr['number']}/files"))
+        paths = {f["filename"] for f in files} | {f["previous_filename"] for f in files if f.get("previous_filename")}
+        tier, why = change_tier(paths, self.cfg)
+        shown = ", ".join(why[:3]) + (" …" if len(why) > 3 else "")
+        if not linked:
+            if self.exemption_valid(pr):
+                return True, [f"Tier {tier} ({shown}); no work item, exempted by a maintainer."]
+            return False, [f"Tier {tier} ({shown}); no linked work item to carry the approval."]
+        ok, lines = True, []
+        for n in linked:
+            issue = self.gh.issue(n)
+            area = next((lb.split(":", 1)[1] for lb in labels_of(issue) if lb.startswith("area:")), "")
+            need = max(tier, 3 if area in self.cfg.tier3_areas else 1)
+            reason = f"area:{area}" if need > tier else shown
+            if need < 2:
+                lines.append(f"#{n}: Tier 1 ({reason}), no plan approval needed.")
+                continue
+            approved, note = self.plan_approved(n)
+            ok &= approved
+            lines.append(f"#{n}: Tier {need} ({reason}), {note}.")
+        return ok, lines
+
     def evaluate_pr(self, pr: dict) -> tuple[bool, list[str]]:
         author = pr["user"]["login"]
         linked = self.pr_linked_issues(pr["number"])
@@ -946,15 +1033,19 @@ class Bot:
         if pr["state"] != "open":
             return True
         ok, lines = self.evaluate_pr(pr)
-        description = ("Ready: " if ok else "Blocked: ") + "; ".join(lines)
-        self.say(f"PR #{pr_number}: {description}")
+        approved, approval_lines = self.evaluate_approval(pr, self.pr_linked_issues(pr_number))
+        for context, passed, text in ((self.cfg.status_context, ok, lines),
+                                      (self.cfg.approval_context, approved, approval_lines)):
+            description = ("Ready: " if passed else "Blocked: ") + "; ".join(text)
+            self.say(f"PR #{pr_number} {context}: {description}")
+            if not self.dry_run:
+                self.gh.post(f"{self.gh.r}/statuses/{pr['head']['sha']}", {
+                    "state": "success" if passed else "failure",
+                    "context": context,
+                    "description": description[:139],
+                    "target_url": pr["html_url"],
+                })
         if not self.dry_run:
-            self.gh.post(f"{self.gh.r}/statuses/{pr['head']['sha']}", {
-                "state": "success" if ok else "failure",
-                "context": self.cfg.status_context,
-                "description": description[:139],
-                "target_url": pr["html_url"],
-            })
             login = pr["user"]["login"]
             if pr["user"]["type"] == "Bot" or login.endswith("[bot]") or login in self.cfg.agent_logins:
                 self.gh.post(f"{self.gh.r}/issues/{pr_number}/labels", {"labels": [AGENT_LABEL]})
@@ -1123,6 +1214,10 @@ def _handle_non_comment(bot: Bot, name: str, event: dict, action: str | None, ac
                 bot.on_status_label(bot.gh.issue(issue["number"]), label, actor)
             elif label == WORK_LABEL:
                 bot.refresh(issue["number"])
+            elif label == bot.cfg.plan_label:
+                bot.refresh_prs_for_issue(issue["number"])
+        elif action == "unlabeled" and is_work_item(issue) and event["label"]["name"] == bot.cfg.plan_label:
+            bot.refresh_prs_for_issue(issue["number"])
         elif action == "assigned" and is_work_item(issue):
             bot.on_assigned(issue, event["assignee"]["login"], actor)
         elif action == "unassigned" and is_work_item(issue):

@@ -17,17 +17,14 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 
 ## Commands
 
-Run from `backend/`. Use the quiet flags, and on the first pass test only the paths you changed.
-
-| Do | Command |
+| Do | Command (from the repo root) |
 |---|---|
-| Install | `uv sync --all-groups` |
-| Lint and format | `uv run ruff check -q . && uv run ruff format -q .` |
-| Types | `uv run mypy src` |
-| Tests | `uv run pytest -q -x [path]` |
-| All checks | the `verifier` subagent, or every command above in order |
+| Install | `uv sync --project backend --all-groups` |
+| All checks, failures only | `uv run --project backend tools/check.py [backend\|workbot\|infra\|docs]` |
+| One test file first | `uv run --project backend pytest -q -x backend/tests/<file>` |
+| Run the API | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` |
 
-`make check` replaces this table once #1 lands. Infra: `terraform fmt -check -recursive` and `terraform validate`, never `apply`.
+Infra: validate only (`terraform fmt`, `terraform validate`), never `apply`.
 
 ## Context map: read sections, not whole files
 

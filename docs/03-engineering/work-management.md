@@ -113,7 +113,7 @@ Dependencies are enforced at four points:
 |---|---|
 | Claim | `/claim` refused while a prerequisite is not done |
 | In Progress | `/start` refused; a manually added `status:in-progress` label is reverted with a comment |
-| Merge | The `horizon/dependencies` commit status fails unless the PR closes a work item **claimed by the PR author** whose prerequisites are done. It is recomputed whenever a prerequisite changes. PRs with no work item need `governance:no-issue` applied by a maintainer |
+| Merge | The `horizon/dependencies` commit status fails unless the PR closes a work item **claimed by the PR author** whose prerequisites are done. It is recomputed whenever a prerequisite changes. PRs with no work item need `governance:no-issue` applied by a maintainer. A second status, `horizon/approval`, fails Tier 2–3 changes until a maintainer applies `plan:approved` to the work item ([AI contribution workflow §3](ai-workflow.md#3-risk-tiers)) |
 | Deployment | `deploy.yml` runs a gate before each environment: every issue labelled `gate:deploy-<env>` must be done, the commit must already be live on the previous environment, and production needs a `v*` tag pushed by a maintainer |
 
 ## 6. Delivery path
@@ -121,7 +121,7 @@ Dependencies are enforced at four points:
 ```mermaid
 flowchart LR
     A[/claim/] --> B[branch + PR<br/>Closes #n]
-    B --> C{PR checks<br/>ci + horizon/dependencies}
+    B --> C{PR checks<br/>ci + horizon/dependencies<br/>+ horizon/approval}
     C -->|green + review| D[squash merge to main]
     D --> E[build image once<br/>by digest]
     E --> F[gate → dev<br/>helm --atomic + smoke]
