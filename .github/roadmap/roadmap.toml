@@ -1,0 +1,375 @@
+# Roadmap as code: phases and milestones (docs/00-product/roadmap.md).
+# Work items live in backlog/phase-*.toml, read in file-name order.
+# Synced to GitHub by tools/governance/sync_roadmap.py:
+#   phase     -> a tracking issue (label kind:milestone) listing its milestones and their exit criteria
+#   milestone -> a GitHub milestone; every work item belongs to exactly one
+#
+# Milestones climb the environment ladder (docs/01-architecture/13-hosting-substrates-and-sandbox.md §2):
+# build and prove a capability locally, then on the zero-cost sandbox, then on AWS, then in production.
+# Exit criteria name the work item (by key) whose completion evidence proves them.
+# Due dates are indicative and assume the current founding team.
+
+# =========================================================================== phases
+
+[[phase]]
+key = "phase-0"
+title = "Phase 0 — Foundations"
+owner = "v-macrev"
+owner_team = "horizon-maintainers"
+goal = "The platform skeleton every module builds on, proven locally and then on the zero-cost sandbox."
+
+[[phase]]
+key = "phase-1"
+title = "Phase 1 — MVP “Trusted Forecast”"
+owner = "g-brrzzn"
+owner_team = "horizon-maintainers"
+goal = "A design partner replaces their spreadsheet forecast and inventory targets with Horizon, running in production on AWS."
+
+[[phase]]
+key = "phase-2"
+title = "Phase 2 — “Plan Together”"
+owner = "v-macrev"
+owner_team = "horizon-maintainers"
+goal = "Full S&OP in the product, with scenarios, replenishment and the web copilot."
+
+[[phase]]
+key = "phase-3"
+title = "Phase 3 — “Scale & Sense”"
+owner = "g-brrzzn"
+owner_team = "horizon-maintainers"
+goal = "Demand sensing, multi-echelon optimisation, copilot channels, enterprise deployments and certifications."
+
+# =========================================================================== Phase 0
+
+[[milestone]]
+key = "m0-local"
+phase = "phase-0"
+title = "M0.1 Local foundation"
+due = "2027-01-08"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "Any developer goes from clone to a running stack with synthetic data on their machine, and CI checks every change the same way."
+exit = [
+  "Clone to running stack with seeded synthetic data in ≤ 5 commands (p0-monorepo, p0-local-stack, p0-synthetic-data).",
+  "CI runs lint, types, unit and integration tests against the same services on every PR (p0-ci-integration).",
+  "Provider SDKs are confined to platform adapters, enforced in CI (p0-platform-contract).",
+]
+
+[[milestone]]
+key = "m0-core"
+phase = "phase-0"
+title = "M0.2 Core platform"
+due = "2027-01-29"
+owner = "g-brrzzn"
+owner_team = "software-engineering"
+goal = "Tenants, identity, access control and audit work end to end on the local stack."
+exit = [
+  "An admin creates a tenant and invites a user who logs in through Keycloak (p0-users-invites).",
+  "Every request runs with a verified tenant context; a query without one fails closed (p0-tenancy).",
+  "Every state change is audited and every endpoint declares a permission (p0-audit, p0-rbac).",
+  "The API contract is committed and diffed in CI (p0-openapi-contract).",
+]
+
+[[milestone]]
+key = "m0-data"
+phase = "phase-0"
+title = "M0.3 Data foundation"
+due = "2027-02-19"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "A tenant's file becomes validated, canonical data in the lake and ClickHouse, through Temporal workflows, locally."
+exit = [
+  "A CSV / XLSX upload is ingested idempotently and mapped to the canonical model (p0-upload).",
+  "Data quality report with blocking and warning rules (p0-dq).",
+  "Validated data is served from ClickHouse under tenant-scoped identities (p0-clickhouse).",
+  "Cross-tenant isolation suite passes for API, jobs, caches and exports (p0-cross-tenant).",
+]
+
+[[milestone]]
+key = "m0-app"
+phase = "phase-0"
+title = "M0.4 App shell and first screens"
+due = "2027-03-05"
+owner = "g-brrzzn"
+owner_team = "software-engineering"
+goal = "The Phase 0 path works through the web app, in PT-BR and EN, covered by an end-to-end test."
+exit = [
+  "Login, upload, column mapping, validation report and data views work in the UI (p0-data-ui).",
+  "Tenant and user administration screens (p0-admin-ui).",
+  "Playwright end-to-end test of the whole path runs in CI (p0-e2e).",
+]
+
+[[milestone]]
+key = "m0-sandbox"
+phase = "phase-0"
+title = "M0.5 Sandbox foundation"
+due = "2027-03-19"
+owner = "v-macrev"
+owner_team = "cloud-devops"
+goal = "The Phase 0 path runs on the always-on, zero-cost sandbox, deployed on every merge, with telemetry and backups. Phase 0 exit."
+exit = [
+  "Company registered, so the OCI tenancy can be created (p0-company-cnpj).",
+  "sandbox provisioned from Terraform at US$ 0 with smoke checks passing (p0-infra-sandbox).",
+  "The Phase 0 path passes end to end at the public sandbox URL after every deploy (p0-sandbox-e2e).",
+  "Phase 0 exit review: tenant to validated data, traced and audited, on sandbox (p0-exit).",
+]
+
+# =========================================================================== Phase 1
+
+[[milestone]]
+key = "m1-cloud"
+phase = "phase-1"
+title = "M1.0 Cloud foundation (AWS dev and staging)"
+due = "2027-04-02"
+owner = "v-macrev"
+owner_team = "cloud-devops"
+goal = "dev and staging run on AWS with managed data services, and merges flow sandbox → dev → staging by digest. Started when a graduation trigger fires."
+exit = [
+  "dev and staging provisioned from Terraform with smoke checks passing (p0-infra-dev, p0-infra-staging).",
+  "Managed data services in dev and staging (p1-aws-data-services).",
+  "Merges promote the same digest sandbox → dev → staging (p1-aws-delivery).",
+  "Design-partner data can enter staging only through the approved anonymisation pipeline (p1-anonymisation).",
+]
+
+[[milestone]]
+key = "m1-forecasting"
+phase = "phase-1"
+title = "M1.1 Forecasting engine v1"
+due = "2027-05-28"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "Probabilistic, backtested forecasts with per-series champion selection, run as an isolated, auditable workflow."
+exit = [
+  "Benchmark harness reports WAPE, bias and pinball loss on synthetic and public data (p1-benchmarks).",
+  "Champion selection and quantile forecasts beat seasonal naive on the benchmark (p1-champion).",
+  "Forecast runs execute as workflows, one tenant per isolated Ray cluster, with stored, pinned outputs (p1-forecast-run, p1-ray).",
+]
+
+[[milestone]]
+key = "m1-integrations"
+phase = "phase-1"
+title = "M1.2 Integrations v1"
+due = "2027-06-04"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "Customer data arrives automatically from their ERP through the Bridge Agent, and results leave through the API and exports."
+exit = [
+  "Bridge Agent delivers data through the ingestion gateway, outbound-only (p1-bridge).",
+  "TOTVS Protheus and SAP Business One connectors (p1-connectors, p1-connector-sapb1).",
+  "Public REST API v1 and exports (p1-public-api, p1-api-export).",
+]
+
+[[milestone]]
+key = "m1-planning"
+phase = "phase-1"
+title = "M1.3 Planning v1"
+due = "2027-06-11"
+owner = "g-brrzzn"
+owner_team = "software-engineering"
+goal = "Planners adjust, discuss and publish the demand plan in a fast hierarchical grid."
+exit = [
+  "Hierarchical grid with event-sourced adjustments, disaggregation, locks and comments (p1-grid, p1-adjustments, p1-disaggregation, p1-locks-comments).",
+  "Demand review, publish & freeze and FVA (p1-demand-review, p1-publish-fva).",
+]
+
+[[milestone]]
+key = "m1-inventory"
+phase = "phase-1"
+title = "M1.4 Inventory v1"
+due = "2027-06-25"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "Service-level-driven inventory targets from the probabilistic forecast."
+exit = [
+  "Safety stock and reorder point per item-location (p1-inventory).",
+  "ABC / XYZ segmentation and inventory health dashboard (p1-abc-xyz, p1-inventory-health).",
+]
+
+[[milestone]]
+key = "m1-customer-platform"
+phase = "phase-1"
+title = "M1.5 Customer platform"
+due = "2027-06-25"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "What a paying customer needs around the product: their own SSO, notifications, usage metering and an admin console."
+exit = [
+  "Customer SSO through OIDC and SAML (p1-platform).",
+  "Usage metering of active series per tenant (p1-metering).",
+  "Admin console and notifications (p1-admin-console, p1-notifications).",
+]
+
+[[milestone]]
+key = "m1-production"
+phase = "phase-1"
+title = "M1.6 Production foundation"
+due = "2027-07-09"
+owner = "v-macrev"
+owner_team = "cloud-devops"
+goal = "Production is provisioned, hardened, observable, recoverable and sized from evidence before the first customer data arrives."
+exit = [
+  "Production provisioned with the organisation security baseline (p0-infra-production, p1-aws-org-security).",
+  "Canary releases with automatic SLO analysis (p1-progressive-delivery).",
+  "Backups restored in a drill within the RTOs; on-call and runbooks live (p1-backups-dr, p1-slo-oncall).",
+  "Scale, mixed-load and penetration tests pass (p1-exit-scale, p1-exit-mixed-load, p1-exit-pentest).",
+]
+
+[[milestone]]
+key = "m1-launch"
+phase = "phase-1"
+title = "M1.7 Design-partner launch"
+due = "2027-08-02"
+owner = "g-brrzzn"
+owner_team = "horizon-maintainers"
+goal = "Three design partners run their forecast and inventory targets in Horizon. Phase 1 exit."
+exit = [
+  "3 design partners live, each with ≥ 2 published cycles (p1-exit-partners).",
+  "Backtested WAPE beats seasonal naive on ≥ 80 % of revenue-weighted series for every partner (p1-exit-accuracy).",
+]
+
+# =========================================================================== Phase 2
+
+[[milestone]]
+key = "m2-forecasting"
+phase = "phase-2"
+title = "M2.1 Forecasting v2"
+due = "2027-10-08"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "Coherent forecasts across hierarchies, driven by prices, promotions and weather, with explanations and new-product forecasts."
+exit = [
+  "Hierarchical reconciliation (p2-reconciliation-drivers).",
+  "Price, promotion and weather drivers (p2-drivers-promo-price, p2-drivers-weather).",
+  "New-product forecasting and model explanations (p2-npi, p2-explanations).",
+]
+
+[[milestone]]
+key = "m2-supply"
+phase = "phase-2"
+title = "M2.2 Supply v2"
+due = "2027-10-29"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "From inventory targets to purchase and distribution suggestions."
+exit = [
+  "Replenishment and purchase suggestions (p2-replenishment).",
+  "DRP across distribution centres and policy simulation (p2-drp, p2-policy-simulation).",
+]
+
+[[milestone]]
+key = "m2-sop"
+phase = "phase-2"
+title = "M2.3 S&OP and scenarios"
+due = "2027-11-26"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "The monthly S&OP cycle runs in the product, with scenarios and financial impact."
+exit = [
+  "S&OP cycle stages, tasks and deadlines (p2-sop-scenarios).",
+  "Scenarios, financial projection and gap-to-budget (p2-scenarios, p2-financial-projection, p2-gap-to-budget).",
+]
+
+[[milestone]]
+key = "m2-integrations"
+phase = "phase-2"
+title = "M2.4 Integrations v2"
+due = "2027-12-10"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "More ERPs, plus webhooks and SCIM provisioning."
+exit = [
+  "SAP S/4HANA and Brazilian ERP connectors (p2-integrations, p2-connectors-br).",
+  "Webhooks and SCIM (p2-webhooks, p2-scim).",
+]
+
+[[milestone]]
+key = "m2-copilot"
+phase = "phase-2"
+title = "M2.5 Copilot v1"
+due = "2027-12-17"
+owner = "g-brrzzn"
+owner_team = "software-engineering"
+goal = "A web copilot that answers questions on governed metrics, explains forecasts and drafts the cycle summary."
+exit = [
+  "Semantic layer shared by copilot and dashboards (p2-semantic-layer).",
+  "Question answering with guardrails and evaluations (p2-copilot, p2-copilot-guardrails).",
+  "Cycle summary and executive deck draft (p2-copilot-summaries).",
+]
+
+[[milestone]]
+key = "m2-gtm"
+phase = "phase-2"
+title = "M2.6 Go-to-market"
+due = "2028-02-07"
+owner = "v-macrev"
+owner_team = "horizon-maintainers"
+goal = "Prospects can try Horizon alone, customers are billed automatically, and Spanish-speaking markets are reachable. Phase 2 exit."
+exit = [
+  "Self-serve trial with sample data and billing integration (p2-self-serve, p2-billing).",
+  "15 paying customers; ≥ 50 % run S&OP in the product; GRR ≥ 90 % (p2-exit).",
+]
+
+# =========================================================================== Phase 3
+
+[[milestone]]
+key = "m3-sensing"
+phase = "phase-3"
+title = "M3.1 Demand sensing and capacity"
+due = "2028-05-05"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "Daily demand sensing from order-book and POS signals, and rough-cut capacity checks."
+exit = ["Demand sensing and rough-cut capacity planning live for at least one customer (p3-sensing-meio, p3-rccp)."]
+
+[[milestone]]
+key = "m3-meio"
+phase = "phase-3"
+title = "M3.2 Multi-echelon optimisation"
+due = "2028-06-30"
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "Inventory targets optimised across the whole network."
+exit = ["Multi-echelon optimisation live for at least one customer (p3-meio)."]
+
+[[milestone]]
+key = "m3-channels"
+phase = "phase-3"
+title = "M3.3 Copilot channels and Excel"
+due = "2028-07-28"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "Horizon where planners already work: Teams, WhatsApp, email and Excel."
+exit = ["Copilot in Teams, WhatsApp and email; scheduled routines; Excel add-in (p3-channels, p3-agent-routines, p3-excel-addin)."]
+
+[[milestone]]
+key = "m3-finance"
+phase = "phase-3"
+title = "M3.4 Finance and collaboration"
+due = "2028-09-08"
+owner = "v-macrev"
+owner_team = "software-engineering"
+goal = "Plans reconciled with the budget, and suppliers collaborating on them."
+exit = ["Budget reconciliation and supplier collaboration portal (p3-budget-reconciliation, p3-cpfr-portal)."]
+
+[[milestone]]
+key = "m3-enterprise"
+phase = "phase-3"
+title = "M3.5 Enterprise and scale"
+due = "2028-11-10"
+owner = "v-macrev"
+owner_team = "cloud-devops"
+goal = "Dedicated deployments and a second region, as cells behind a global control plane."
+exit = ["A dedicated (silo) deployment and the us-east-1 region serve production traffic (p3-silo-region, p3-second-region)."]
+
+[[milestone]]
+key = "m3-compliance"
+phase = "phase-3"
+title = "M3.6 Certifications"
+due = "2028-12-27"
+owner = "g-brrzzn"
+owner_team = "horizon-maintainers"
+goal = "SOC 2 Type II and ISO 27001. Phase 3 exit."
+exit = [
+  "SOC 2 Type II and ISO 27001 reports issued (p3-compliance, p3-iso27001).",
+  "Demand sensing and multi-echelon optimisation are live for at least one customer each (p3-exit).",
+]

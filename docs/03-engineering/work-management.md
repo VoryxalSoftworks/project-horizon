@@ -33,9 +33,19 @@ The org team `open-source` has no role in this private repository.
 
 ## 2. Milestones and work items
 
-The roadmap lives in [`.github/roadmap/backlog.toml`](../../.github/roadmap/backlog.toml) and is synced to GitHub with `tools/governance/sync_roadmap.py`.
+The roadmap lives in [`.github/roadmap/`](../../.github/roadmap/) and is synced to GitHub with `tools/governance/sync_roadmap.py`:
 
-- **Milestone** = a roadmap phase. Its description names the **owner** (accountable person) and the **exit criteria**. Each milestone also has a tracking issue (label `kind:milestone`, assigned to the owner) that links every exit criterion to the work item whose evidence proves it. A milestone is done when all of its exit-criterion items are closed with `evidence:verified`.
+| File | Holds |
+|---|---|
+| `roadmap.toml` | Phases and their milestones (owner, due date, goal, exit criteria) |
+| `backlog/phase-N.toml` | The work items of phase N, each assigned to one milestone |
+
+Work is organised as **phase → milestone → work item**:
+
+- **Phase** = a stage of the [roadmap](../00-product/roadmap.md#2-phases) (Foundations, Trusted Forecast, …). Each phase has one tracking issue (label `kind:milestone`, assigned to its owner) that lists its milestones and links every exit criterion to the work item whose evidence proves it.
+- **Milestone** = a GitHub milestone, a shippable step that climbs the environment ladder (for example *M0.1 Local foundation*, *M0.5 Sandbox foundation*). Its description names the **owner** (accountable person), the **due date** and the **exit criteria**. A milestone is done when all of its exit-criterion items are closed with `evidence:verified`.
+
+To re-plan, edit the files in a PR, then run `sync_roadmap.py --dry-run`, and after merge `sync_roadmap.py` (add `--rewrite all` to push changed scope to unclaimed issues). Keys are never reused; an item that is dropped is closed by hand as *not planned*.
 - **Work item** = an issue created from the *Work item* form (label `kind:work`). It has:
   - **Outcome**: what is true when it is done.
   - **Acceptance criteria**: checkable statements.

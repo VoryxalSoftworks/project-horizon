@@ -1,0 +1,626 @@
+# Phase 1 — MVP “Trusted Forecast”: work items. Milestones are defined in ../roadmap.toml.
+# Field reference: phase-0.toml.
+
+# =========================================================================== M1.0 Cloud foundation (AWS dev and staging)
+
+[[issue]]
+key = "p0-aws-bootstrap"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: AWS account bootstrap (state backend, GitHub OIDC, per-environment roles)"
+outcome = "GitHub Actions can obtain short-lived AWS credentials for exactly one environment at a time, and Terraform state is remote, encrypted and locked."
+acceptance = [
+  "`infra/terraform/bootstrap/aws` applied in the Horizon AWS account (sa-east-1)",
+  "Deploy and infra roles trust only `repo:VoryxalSoftworks/forecasting-saas-project:environment:<env>`",
+  "GitHub environment variables set as listed in infra/terraform/README.md",
+  "No long-lived AWS keys stored in GitHub",
+]
+prereqs = ["p0-company-cnpj"]
+evidence = "acceptance"
+evidence_details = "A maintainer checks the IAM trust policies and the environment variables, then comments /accept."
+
+[[issue]]
+key = "p0-infra-dev"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: provision the dev environment"
+outcome = "The dev VPC and EKS cluster exist, are managed by Terraform, and accept deployments from the dev GitHub environment."
+acceptance = ["`infra-dev` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present"]
+prereqs = ["p0-aws-bootstrap"]
+evidence = "workflow-run"
+evidence_details = "workflow: infra-dev.yml"
+gates = ["dev"]
+
+[[issue]]
+key = "p0-infra-staging"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: provision the staging environment"
+outcome = "The staging VPC and EKS cluster exist, are managed by Terraform, and accept deployments from the staging GitHub environment."
+acceptance = [
+  "`infra-staging` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present",
+  "Staging mirrors production topology at reduced size (docs/01-architecture/11-infrastructure.md §4)",
+]
+prereqs = ["p0-aws-bootstrap"]
+evidence = "workflow-run"
+evidence_details = "workflow: infra-staging.yml"
+gates = ["staging"]
+
+[[issue]]
+key = "p0-deploy-secrets"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: deployment secrets per AWS environment"
+outcome = "Each AWS cluster can pull images and each environment's secrets come from its own scope, never from repository-wide secrets."
+acceptance = [
+  "`GHCR_PULL_TOKEN` set as an environment secret on dev, staging and production (read:packages only)",
+  "Application secrets are delivered from AWS Secrets Manager via External Secrets, not from GitHub",
+  "No secret is stored at repository or organisation level for deployments",
+]
+prereqs = ["p0-aws-bootstrap"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the environment secret lists and the External Secrets configuration."
+gates = ["dev", "staging", "production"]
+
+[[issue]]
+key = "p1-aws-data-services"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: managed data services in dev and staging (Aurora, ElastiCache, S3, Temporal Cloud)"
+outcome = "dev and staging use the aws-managed implementations of the platform contract, provisioned from Terraform, with no application change."
+acceptance = [
+  "Aurora PostgreSQL 16 with IAM authentication per runtime role",
+  "ElastiCache (Valkey), S3 buckets with KMS, Temporal Cloud namespaces over PrivateLink",
+  "ClickHouse on the Altinity operator, 3 replicas + Keeper in staging",
+  "The same migrations and seed job run unchanged",
+]
+prereqs = ["p0-infra-dev", "p0-infra-staging", "p0-deploy-secrets", "p0-helm-platform"]
+
+[[issue]]
+key = "p1-aws-delivery"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: AWS delivery — promote the same digest sandbox → dev → staging"
+outcome = "Every merge flows through sandbox, dev and staging with the same image digest, each step gated and smoke-checked."
+acceptance = [
+  "`HORIZON_AWS_DELIVERY=enabled`; images mirrored to ECR by digest",
+  "dev runs the end-to-end suite after each deploy",
+  "A digest that failed on sandbox never reaches dev",
+]
+prereqs = ["p1-aws-data-services", "p0-sandbox-e2e"]
+
+[[issue]]
+key = "p1-anonymisation"
+milestone = "m1-cloud"
+area = "data"
+title = "data: approved anonymisation pipeline into staging"
+outcome = "Design-partner data reaches staging only after an approved, repeatable anonymisation, with the partner's written consent."
+acceptance = [
+  "Pipeline removes or hashes identifiers and perturbs sensitive values, preserving demand patterns",
+  "Consent recorded per partner before any run",
+  "Pipeline output reviewed by a second maintainer the first time",
+]
+prereqs = ["p1-aws-data-services", "p0-upload"]
+
+# =========================================================================== M1.1 Forecasting engine v1
+
+[[issue]]
+key = "p1-benchmarks"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: benchmark harness and datasets manifest"
+outcome = "Every model change is measured on the same synthetic and public datasets (for example M5), with WAPE, bias, MASE and pinball loss."
+acceptance = [
+  "`benchmarks/` with a datasets manifest (data in object storage, never in git)",
+  "One command runs a benchmark locally and in CI on a sample",
+  "Results stored and comparable across commits",
+]
+prereqs = ["p0-synthetic-data"]
+
+[[issue]]
+key = "p1-classification"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: demand classification and series cleansing"
+outcome = "Every series is classified (smooth, erratic, intermittent, lumpy) and cleansed of outliers and stockout periods before modelling."
+acceptance = [
+  "ADI / CV² classification stored per series and run",
+  "Outlier and stockout corrections are reversible and explained",
+]
+prereqs = ["p0-dq", "p0-clickhouse"]
+
+[[issue]]
+key = "p1-calendar"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: Brazilian holiday and event calendar features"
+outcome = "National, state and municipal holidays, plus tenant-defined events, are available as model features."
+acceptance = [
+  "National and state holidays generated for any year; municipal holidays per location",
+  "Tenants add their own events (campaigns, closures) through the API",
+  "Features shared by backtesting and production runs",
+]
+prereqs = ["p1-classification"]
+
+[[issue]]
+key = "p1-backtesting"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: rolling-origin backtesting framework"
+outcome = "Any model can be backtested with rolling origins, and its accuracy (WAPE, bias, MASE) is comparable across models and runs."
+acceptance = [
+  "Configurable horizons and origins",
+  "Metrics stored per series, model and origin",
+  "Seasonal naive baseline always computed",
+  "Runs on local Ray first; the same code runs on per-run Ray clusters",
+]
+prereqs = ["p1-classification", "p1-benchmarks"]
+
+[[issue]]
+key = "p1-models-statistical"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: statistical model zoo (naive family, ETS, ARIMA, Theta)"
+outcome = "Naive family, ETS, ARIMA and Theta models run in the backtesting framework at scale."
+acceptance = ["All models produce point and quantile forecasts", "Runtime per 10 k series documented"]
+prereqs = ["p1-backtesting"]
+
+[[issue]]
+key = "p1-models-intermittent"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: intermittent demand models (Croston, SBA, TSB, ADIDA)"
+outcome = "Intermittent and lumpy series get models designed for them, chosen through the same backtests."
+acceptance = ["Point and quantile forecasts", "Beat seasonal naive on the benchmark's intermittent subset"]
+prereqs = ["p1-backtesting"]
+
+[[issue]]
+key = "p1-models-ml"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: global LightGBM model"
+outcome = "A global LightGBM model trained across series competes with the statistical zoo."
+acceptance = ["Feature pipeline shared with backtesting", "Quantile outputs calibrated on holdout"]
+prereqs = ["p1-backtesting", "p1-calendar"]
+
+[[issue]]
+key = "p1-models-foundation"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: zero-shot foundation model (Chronos class)"
+outcome = "A pretrained time-series foundation model provides zero-shot forecasts, especially for short histories."
+acceptance = [
+  "Model weights served from object storage, version pinned",
+  "Runs within the per-run compute budget; GPU optional",
+  "Quantile outputs comparable with the other models",
+]
+prereqs = ["p1-backtesting"]
+
+[[issue]]
+key = "p1-champion"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: per-series champion selection and quantile forecasts"
+outcome = "Each series gets the model with the best backtested accuracy, and the published forecast carries quantiles."
+acceptance = ["Selection rule documented and reproducible", "Forecast table partitioned per run with run-level retention"]
+prereqs = ["p1-models-statistical", "p1-models-intermittent", "p1-models-ml", "p1-models-foundation"]
+
+[[issue]]
+key = "p1-forecast-run"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: forecast run workflow and result storage"
+outcome = "A forecast run is a Temporal workflow that prepares data, backtests, selects champions and publishes results to the lake and ClickHouse, with full lineage."
+acceptance = [
+  "Runs are scheduled or on demand, cancellable and resumable",
+  "Inputs, code version and parameters pinned per run",
+  "Results queryable per run; retention per run",
+]
+prereqs = ["p1-champion", "p0-temporal", "p0-lake"]
+
+[[issue]]
+key = "p1-ray"
+milestone = "m1-forecasting"
+area = "infra"
+title = "infra: isolated per-run Ray clusters on KubeRay"
+outcome = "Each forecast run gets its own ephemeral Ray cluster for one tenant, created and torn down by the workflow (ADR-0015)."
+acceptance = [
+  "RayJob per run with the tenant's service account and lake prefix only",
+  "Cluster is deleted on success, failure and cancellation",
+  "One run at a time on sandbox; Karpenter spot pool on AWS",
+]
+prereqs = ["p1-forecast-run", "p0-sandbox-data-services"]
+
+[[issue]]
+key = "p1-forecast-ui"
+milestone = "m1-forecasting"
+area = "frontend"
+title = "frontend: forecast explorer"
+outcome = "Planners see each series' history, forecast quantiles, chosen model and backtest accuracy, and compare runs."
+acceptance = [
+  "Series chart with quantile bands and history",
+  "Accuracy and model choice per series and per hierarchy level",
+  "Run comparison view",
+]
+prereqs = ["p1-forecast-run", "p0-data-ui"]
+
+# =========================================================================== M1.2 Integrations v1
+
+[[issue]]
+key = "p1-ingest-gateway"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: ingestion gateway service"
+outcome = "Bridge Agents deliver data to a separate gateway that authenticates them with mTLS and hands batches to the ingestion workflow (ADR-0014)."
+acceptance = [
+  "Separate image and runtime role; imports only `horizon.core` and ingestion contracts",
+  "Agent certificates mint the tenant context",
+  "Backpressure and per-tenant quotas",
+]
+prereqs = ["p0-upload", "p0-tenant-grants"]
+
+[[issue]]
+key = "p1-bridge"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: Bridge Agent (Go), enrolment and updates"
+outcome = "Customers run the Go Bridge Agent on-premises; it connects outbound-only, enrols with a one-time code and rotates its certificate (ADR-0012)."
+acceptance = [
+  "Outbound-only connection to the ingestion gateway",
+  "Enrolment and certificate rotation",
+  "Signed releases for Windows and Linux; self-update",
+]
+prereqs = ["p1-ingest-gateway"]
+
+[[issue]]
+key = "p1-sql-connector"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: generic SQL connector"
+outcome = "Any ERP or warehouse reachable by SQL can feed Horizon through the agent with a declarative mapping."
+acceptance = ["Incremental extraction by watermark", "Mappings versioned per tenant", "Tested on PostgreSQL, SQL Server and Oracle"]
+prereqs = ["p1-bridge"]
+
+[[issue]]
+key = "p1-connectors"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: TOTVS Protheus connector"
+outcome = "Protheus data arrives in the canonical model through the Bridge Agent without manual mapping."
+acceptance = ["Incremental extraction", "Validated with one design partner"]
+prereqs = ["p1-sql-connector"]
+
+[[issue]]
+key = "p1-connector-sapb1"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: SAP Business One connector"
+outcome = "SAP Business One data arrives in the canonical model through the Bridge Agent without manual mapping."
+acceptance = ["Incremental extraction", "Validated with one design partner"]
+prereqs = ["p1-sql-connector"]
+
+[[issue]]
+key = "p1-public-api"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: public REST API v1 and API keys"
+outcome = "Customers read forecasts and plans through a versioned, documented REST API with scoped API keys."
+acceptance = ["OpenAPI published with a developer portal page", "API keys scoped to permissions and expiring", "Rate limits per tenant"]
+prereqs = ["p0-openapi-contract", "p0-rbac", "p1-forecast-run"]
+
+[[issue]]
+key = "p1-api-export"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: exports (CSV, XLSX, Parquet)"
+outcome = "Users export forecasts and plans as files that are tenant-scoped, audited and expire."
+acceptance = ["Exports produced by a workflow, delivered by pre-signed URL", "Exports are tenant-scoped and expire", "Each export is audited"]
+prereqs = ["p1-forecast-run", "p0-audit"]
+
+# =========================================================================== M1.3 Planning v1
+
+[[issue]]
+key = "p1-plan-versions"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: plan versions"
+outcome = "Plans are versioned objects with a lifecycle (draft, in review, published, frozen) per tenant."
+acceptance = ["Version lifecycle enforced by the API", "Versions are audited"]
+prereqs = ["p0-clickhouse", "p0-audit", "p0-master-data"]
+
+[[issue]]
+key = "p1-grid"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: hierarchical planning grid"
+outcome = "Planners browse forecasts and plans across product, location, customer and channel hierarchies in a fast grid."
+acceptance = ["Up to 4 hierarchies × 8 levels", "Grid p95 < 300 ms on a 200 k-series tenant without load"]
+prereqs = ["p1-plan-versions", "p0-design-system"]
+
+[[issue]]
+key = "p1-adjustments"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: event-sourced adjustments"
+outcome = "Every change to a plan is an append-only event, and replaying the events reproduces the plan (ADR-0009)."
+acceptance = ["Replaying events reproduces the plan", "Adjustments at any hierarchy level", "Undo by compensating event"]
+prereqs = ["p1-grid"]
+
+[[issue]]
+key = "p1-disaggregation"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: disaggregation rules"
+outcome = "An adjustment at an aggregate level is spread to the leaves by proportional, equal or reference rules."
+acceptance = ["Proportional with fallback when the base is zero", "Rules chosen per adjustment", "Totals preserved to the unit"]
+prereqs = ["p1-adjustments"]
+
+[[issue]]
+key = "p1-locks-comments"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: locks and comments"
+outcome = "Planners lock cells that disaggregation must not touch and attach comments to any cell or adjustment."
+acceptance = ["Locked cells are never overwritten by disaggregation", "Comments with mentions and notifications"]
+prereqs = ["p1-disaggregation"]
+
+[[issue]]
+key = "p1-collaboration"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: real-time collaboration in the grid"
+outcome = "Planners working on the same version see each other's changes and presence live."
+acceptance = ["Updates pushed over WebSocket, tenant-scoped", "Conflicting edits resolved by event order", "Presence indicators"]
+prereqs = ["p1-adjustments"]
+
+[[issue]]
+key = "p1-demand-review"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: demand review stage"
+outcome = "A demand review stage with owners, deadlines and sign-off moves a version from draft to review."
+acceptance = ["Stage owners and deadlines", "Sign-off recorded and audited"]
+prereqs = ["p1-locks-comments"]
+
+[[issue]]
+key = "p1-publish-fva"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: publish & freeze, forecast value added"
+outcome = "A reviewed version is published and frozen, and FVA shows whether each adjustment improved accuracy."
+acceptance = ["Publish freezes the version", "FVA per adjuster and level"]
+prereqs = ["p1-demand-review", "p1-champion"]
+
+# =========================================================================== M1.4 Inventory v1
+
+[[issue]]
+key = "p1-abc-xyz"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: ABC / XYZ segmentation"
+outcome = "Every item-location is segmented by value share and forecastability, and the segments drive default service levels."
+acceptance = ["Thresholds configurable per tenant", "Segments recomputed per run and kept per run"]
+prereqs = ["p1-champion"]
+
+[[issue]]
+key = "p1-inventory"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: safety stock and reorder point"
+outcome = "Service-level-driven safety stock and reorder points are computed from forecast quantiles and lead-time variability."
+acceptance = ["Policies per item-location", "Service level by segment, overridable", "Results explainable per item"]
+prereqs = ["p1-abc-xyz"]
+
+[[issue]]
+key = "p1-inventory-health"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: inventory health dashboard"
+outcome = "Planners see excess, stockout risk and coverage by segment and location."
+acceptance = ["Dashboard flags excess and stockout risk", "Drill-down to item-location"]
+prereqs = ["p1-inventory", "p1-forecast-ui"]
+
+# =========================================================================== M1.5 Customer platform
+
+[[issue]]
+key = "p1-platform"
+milestone = "m1-customer-platform"
+area = "security"
+title = "security: customer SSO through OIDC and SAML"
+outcome = "Customers sign in with their own identity provider, mapped to Horizon roles."
+acceptance = ["SAML and OIDC federation per tenant", "Group-to-role mapping", "Tested with Entra ID and Google Workspace"]
+prereqs = ["p0-keycloak", "p0-rbac"]
+
+[[issue]]
+key = "p1-metering"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: usage metering (active series)"
+outcome = "Active series and other billable usage are metered per tenant and reconcile with plan limits."
+acceptance = ["Active series computed per the pricing definition", "Daily usage records, immutable", "Limits warn before they block"]
+prereqs = ["p1-forecast-run"]
+
+[[issue]]
+key = "p1-admin-console"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: internal admin console"
+outcome = "The Horizon team manages tenants, plans, limits, feature flags and support access in one audited place."
+acceptance = ["Support access is time-boxed, approved and audited", "Tenant plan and limits editable", "Feature flags per tenant"]
+prereqs = ["p0-admin-ui", "p0-feature-flags", "p1-metering"]
+
+[[issue]]
+key = "p1-notifications"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: notifications (email and in-app)"
+outcome = "Users are told about finished runs, mentions, deadlines and failures by email and in the app, with preferences."
+acceptance = ["Templates in PT-BR and EN", "Per-user preferences", "Delivery is retried and logged"]
+prereqs = ["p0-users-invites"]
+
+# =========================================================================== M1.6 Production foundation
+
+[[issue]]
+key = "p1-aws-org-security"
+milestone = "m1-production"
+area = "security"
+title = "security: AWS organisation and security baseline"
+outcome = "Accounts follow docs/01-architecture/11-infrastructure.md §2, with guardrails and detection on from day one."
+acceptance = [
+  "Organisation with management, security, log-archive, shared-services and workload accounts",
+  "SCPs for regions and protected services; IAM Identity Center with MFA",
+  "CloudTrail organisation trail, GuardDuty, Security Hub and Config enabled",
+]
+prereqs = ["p0-aws-bootstrap"]
+
+[[issue]]
+key = "p0-infra-production"
+milestone = "m1-production"
+area = "infra"
+title = "infra: provision the production environment"
+outcome = "The production VPC and EKS cluster exist, are managed by Terraform, and accept deployments only from release tags approved by maintainers."
+acceptance = [
+  "`infra-production` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace present",
+  "NAT gateway per AZ; cluster API restricted to approved CIDRs",
+]
+prereqs = ["p0-infra-staging", "p1-aws-org-security"]
+evidence = "workflow-run"
+evidence_details = "workflow: infra-production.yml"
+gates = ["production"]
+
+[[issue]]
+key = "p1-edge-security"
+milestone = "m1-production"
+area = "security"
+title = "security: CloudFront, WAF and edge protections"
+outcome = "Production traffic enters through CloudFront and WAF with managed rules, rate limits and TLS policy."
+acceptance = ["WAF managed rule sets and per-IP rate limits", "TLS 1.2+ only; HSTS", "Origin reachable only from CloudFront"]
+prereqs = ["p0-infra-production"]
+
+[[issue]]
+key = "p1-progressive-delivery"
+milestone = "m1-production"
+area = "infra"
+title = "infra: GitOps and canary releases with automatic analysis"
+outcome = "Production releases roll out as canaries (10 % → 50 % → 100 %) that abort automatically on SLO regressions."
+acceptance = ["Argo CD manages in-cluster state", "Argo Rollouts canary with analysis on error rate and latency", "A forced bad release rolls back without a human"]
+prereqs = ["p0-infra-production", "p0-observability"]
+
+[[issue]]
+key = "p1-backups-dr"
+milestone = "m1-production"
+area = "operations"
+title = "operations: backups and disaster recovery drill"
+outcome = "Every store is backed up per docs/01-architecture/12-observability-and-reliability.md §4, and a drill proves the RTOs."
+acceptance = ["Aurora PITR and cross-region snapshot copies", "ClickHouse backups and rebuild from the lake", "Drill timings recorded against the RTOs"]
+prereqs = ["p0-infra-production", "p1-aws-data-services"]
+
+[[issue]]
+key = "p1-slo-oncall"
+milestone = "m1-production"
+area = "operations"
+title = "operations: SLOs, burn-rate alerts, on-call and runbooks"
+outcome = "Production SLOs are measured, burning budget pages the on-call engineer, and every alert has a runbook."
+acceptance = ["SLOs per docs/01-architecture/12-observability-and-reliability.md §1", "Multi-window burn-rate alerts", "On-call rotation and incident process from docs/04-operations/incident-response.md"]
+prereqs = ["p0-observability", "p0-infra-production"]
+
+[[issue]]
+key = "p1-lgpd"
+milestone = "m1-production"
+area = "security"
+title = "security: LGPD readiness (retention, deletion, DPA, data subject requests)"
+outcome = "Horizon can sign a DPA: retention and deletion work across every store, and data subject requests have a process."
+acceptance = ["Tenant offboarding deletes data across PostgreSQL, lake and ClickHouse, with a certificate", "Retention per data class enforced", "DPA and sub-processor list published"]
+prereqs = ["p0-cross-tenant", "p1-api-export"]
+
+[[issue]]
+key = "p1-sandbox-oidc"
+milestone = "m1-production"
+area = "security"
+title = "security: replace sandbox CI API keys with GitHub OIDC token exchange"
+outcome = "sandbox and infra-sandbox workflows obtain short-lived OCI sessions from GitHub's OIDC tokens; no OCI private key is stored in GitHub (closes the ADR-0017 debt)."
+acceptance = [
+  "OCI identity domain trusts GitHub's OIDC issuer for exactly `repo:VoryxalSoftworks/forecasting-saas-project:environment:sandbox` and `:environment:infra-sandbox`",
+  "`.github/actions/oci-login` exchanges the token for a session; `OCI_API_PRIVATE_KEY` secrets and API keys deleted",
+  "A run from a non-`main` ref cannot obtain a session",
+]
+prereqs = ["p0-infra-sandbox"]
+
+[[issue]]
+key = "p1-exit-scale"
+milestone = "m1-production"
+area = "forecasting"
+title = "exit: weekly run for 100 k series completes in < 60 min at p95"
+outcome = "The benchmark run in staging meets the time budget."
+acceptance = ["Benchmark workflow and results linked here"]
+prereqs = ["p1-ray", "p1-aws-data-services"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the benchmark run and comments /accept."
+
+[[issue]]
+key = "p1-exit-mixed-load"
+milestone = "m1-production"
+area = "infra"
+title = "exit: mixed-load benchmark — grid p95 < 300 ms while forecasts, ingest and exports run"
+outcome = "The mixed-load benchmark passes and the first production cell is sized from it."
+acceptance = ["Benchmark per docs/01-architecture/02-data-platform.md §4.5", "Cell sizing recorded in an ADR or the infrastructure doc"]
+prereqs = ["p1-grid", "p1-exit-scale", "p1-api-export"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the benchmark report and the sizing decision, then comments /accept."
+gates = ["production"]
+
+[[issue]]
+key = "p1-exit-pentest"
+milestone = "m1-production"
+area = "security"
+title = "exit: external penetration test with no open P1 finding"
+outcome = "An external firm has tested the production-like environment and every P1 finding is fixed and retested."
+acceptance = ["Report stored privately", "Each P1 finding linked to a closed fix"]
+prereqs = ["p1-platform", "p1-public-api", "p1-edge-security", "p0-cross-tenant"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the retest letter and comments /accept."
+gates = ["production"]
+
+# =========================================================================== M1.7 Design-partner launch
+
+[[issue]]
+key = "p1-onboarding-playbook"
+milestone = "m1-launch"
+area = "operations"
+title = "operations: customer onboarding playbook"
+outcome = "Onboarding a customer follows a repeatable playbook from contract to first published cycle (docs/04-operations/customer-onboarding.md)."
+acceptance = ["Checklist per onboarding stage with owners", "Data mapping workshop template", "Success criteria agreed per customer"]
+prereqs = ["p0-design-partners"]
+
+[[issue]]
+key = "p1-baseline-studies"
+milestone = "m1-launch"
+area = "forecasting"
+title = "forecasting: baseline study per design partner"
+outcome = "Each partner gets, in week 2, their historical forecast compared with Horizon's backtest; it becomes their case study."
+acceptance = ["Report per partner from the benchmark harness", "Reviewed with the partner"]
+prereqs = ["p1-champion", "p1-anonymisation", "p1-onboarding-playbook"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews each baseline report (kept privately) and comments /accept."
+
+[[issue]]
+key = "p1-exit-accuracy"
+milestone = "m1-launch"
+area = "forecasting"
+title = "exit: backtested WAPE beats seasonal naive on ≥ 80 % of revenue-weighted series"
+outcome = "For every design partner, the published accuracy report shows the criterion met."
+acceptance = ["Report per partner, linked here"]
+prereqs = ["p1-baseline-studies"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the per-partner accuracy report and comments /accept."
+
+[[issue]]
+key = "p1-exit-partners"
+milestone = "m1-launch"
+area = "product"
+title = "exit: 3 design partners live with ≥ 2 published cycles each"
+outcome = "Three design partners plan in Horizon and have published at least two cycles each."
+acceptance = ["Cycle publish events per partner linked here"]
+prereqs = ["p1-connectors", "p1-connector-sapb1", "p1-publish-fva", "p1-inventory-health", "p1-platform", "p1-exit-pentest", "p1-exit-mixed-load", "p1-lgpd", "p1-slo-oncall", "p1-backups-dr", "p1-progressive-delivery"]
+evidence = "acceptance"
+evidence_details = "The milestone owner links the publish evidence; a maintainer comments /accept."

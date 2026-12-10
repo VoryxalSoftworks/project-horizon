@@ -1,0 +1,232 @@
+# Phase 2 — “Plan Together”: work items. Milestones are defined in ../roadmap.toml.
+# Field reference: phase-0.toml.
+
+# =========================================================================== M2.1 Forecasting v2
+
+[[issue]]
+key = "p2-reconciliation-drivers"
+milestone = "m2-forecasting"
+area = "forecasting"
+title = "forecasting: hierarchical reconciliation (MinT-shrink, bottom-up, top-down)"
+outcome = "Forecasts are coherent across every hierarchy, with the reconciliation method chosen by backtest."
+acceptance = ["MinT-shrink, bottom-up and top-down available", "Coherence checked on every run", "Accuracy impact reported per level"]
+prereqs = ["p1-exit-accuracy"]
+
+[[issue]]
+key = "p2-drivers-promo-price"
+milestone = "m2-forecasting"
+area = "forecasting"
+title = "forecasting: price and promotion drivers"
+outcome = "Planned prices and promotions enter the models as drivers, and their effect is visible per series."
+acceptance = ["Promotion calendar and price plan through API and upload", "Driver effects visible per series", "Uplift backtested on past promotions"]
+prereqs = ["p2-reconciliation-drivers"]
+
+[[issue]]
+key = "p2-drivers-weather"
+milestone = "m2-forecasting"
+area = "forecasting"
+title = "forecasting: weather drivers"
+outcome = "Weather history and forecasts per location improve accuracy for weather-sensitive categories."
+acceptance = ["Weather provider adapter behind the platform contract", "Used only where backtests show gain"]
+prereqs = ["p2-reconciliation-drivers"]
+
+[[issue]]
+key = "p2-npi"
+milestone = "m2-forecasting"
+area = "forecasting"
+title = "forecasting: new-product forecasting by similarity"
+outcome = "New products get a forecast from similar products found through attribute embeddings."
+acceptance = ["Planner can review and override the analogues"]
+prereqs = ["p2-reconciliation-drivers"]
+
+[[issue]]
+key = "p2-explanations"
+milestone = "m2-forecasting"
+area = "forecasting"
+title = "forecasting: model explanations"
+outcome = "Every forecast explains its main drivers (trend, seasonality, events, promotions) in planner language."
+acceptance = ["Decomposition or attributions per series and period", "Shown in the forecast explorer", "Available to the copilot"]
+prereqs = ["p2-drivers-promo-price"]
+
+# =========================================================================== M2.2 Supply v2
+
+[[issue]]
+key = "p2-replenishment"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: replenishment and purchase suggestions"
+outcome = "Purchase suggestions respect MOQ, lot multiples and lead-time variability, and planners approve them."
+acceptance = ["Suggestions exportable to the ERP", "Approval workflow with audit"]
+prereqs = ["p1-inventory"]
+
+[[issue]]
+key = "p2-drp"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: distribution requirements planning across DCs"
+outcome = "Transfers between distribution centres and stores are planned from targets, stock and lead times."
+acceptance = ["Multi-level network definition", "Transfer suggestions with capacity limits"]
+prereqs = ["p2-replenishment"]
+
+[[issue]]
+key = "p2-policy-simulation"
+milestone = "m2-supply"
+area = "inventory"
+title = "inventory: inventory policy simulation"
+outcome = "Planners compare policies by simulated service level and inventory value before applying them."
+acceptance = ["Simulation over historical demand", "Side-by-side comparison of policies"]
+prereqs = ["p2-replenishment"]
+
+# =========================================================================== M2.3 S&OP and scenarios
+
+[[issue]]
+key = "p2-sop-scenarios"
+milestone = "m2-sop"
+area = "planning"
+title = "planning: S&OP cycle stages, tasks and deadlines"
+outcome = "Tenants run the five-stage S&OP cycle (demand, supply, pre-S&OP, executive, publish) with owners, deadlines and tasks."
+acceptance = ["Stage gates and task assignment", "Deadline reminders through notifications"]
+prereqs = ["p1-publish-fva", "p1-notifications"]
+
+[[issue]]
+key = "p2-scenarios"
+milestone = "m2-sop"
+area = "planning"
+title = "planning: scenarios"
+outcome = "Planners fork a plan version into scenarios with different assumptions and compare them."
+acceptance = ["Scenario diff view", "Promote a scenario to the plan of record"]
+prereqs = ["p2-sop-scenarios"]
+
+[[issue]]
+key = "p2-financial-projection"
+milestone = "m2-sop"
+area = "planning"
+title = "planning: financial projection"
+outcome = "Every plan and scenario shows revenue, margin and inventory value."
+acceptance = ["Prices and costs by period", "Projection per scenario"]
+prereqs = ["p2-scenarios"]
+
+[[issue]]
+key = "p2-gap-to-budget"
+milestone = "m2-sop"
+area = "planning"
+title = "planning: gap-to-budget"
+outcome = "Plans are compared with the budget, and gaps are visible by hierarchy and period."
+acceptance = ["Budget import", "Gap views by level and period"]
+prereqs = ["p2-financial-projection"]
+
+# =========================================================================== M2.4 Integrations v2
+
+[[issue]]
+key = "p2-integrations"
+milestone = "m2-integrations"
+area = "integrations"
+title = "integrations: SAP S/4HANA connector"
+outcome = "S/4HANA data arrives in the canonical model through the Bridge Agent without manual mapping."
+acceptance = ["Incremental extraction", "Validated with one customer"]
+prereqs = ["p1-connectors"]
+
+[[issue]]
+key = "p2-connectors-br"
+milestone = "m2-integrations"
+area = "integrations"
+title = "integrations: Sankhya, Omie and TOTVS RM / Datasul connectors"
+outcome = "The main Brazilian mid-market ERPs connect through the Bridge Agent."
+acceptance = ["Each connector validated with one customer"]
+prereqs = ["p1-connectors"]
+
+[[issue]]
+key = "p2-webhooks"
+milestone = "m2-integrations"
+area = "integrations"
+title = "integrations: webhooks"
+outcome = "Customers subscribe to events (run finished, plan published) and receive signed, retried webhooks."
+acceptance = ["HMAC signatures and replay protection", "Retries with backoff and a delivery log"]
+prereqs = ["p1-public-api"]
+
+[[issue]]
+key = "p2-scim"
+milestone = "m2-integrations"
+area = "security"
+title = "security: SCIM user provisioning"
+outcome = "Customers provision and deprovision users and groups from their identity provider."
+acceptance = ["SCIM 2.0 users and groups", "Tested with Entra ID and Okta"]
+prereqs = ["p1-platform"]
+
+# =========================================================================== M2.5 Copilot v1
+
+[[issue]]
+key = "p2-semantic-layer"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: semantic layer (governed metrics and dimensions)"
+outcome = "Metrics and dimensions are defined once and used by dashboards and the copilot, never raw SQL (ADR-0013)."
+acceptance = ["Definitions in `packages/semantic-model`, versioned", "Query API enforces tenant scope and permissions"]
+prereqs = ["p0-clickhouse", "p1-publish-fva"]
+
+[[issue]]
+key = "p2-copilot"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: web copilot question answering"
+outcome = "Users ask questions in PT-BR or EN and get answers computed through the semantic layer, with citations."
+acceptance = ["Answers cite the data they used", "Tenant isolation covered by the cross-tenant suite"]
+prereqs = ["p2-semantic-layer", "p1-exit-partners"]
+
+[[issue]]
+key = "p2-copilot-guardrails"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: guardrails, evaluations and quotas"
+outcome = "Copilot quality is measured by an evaluation suite, unsafe actions are blocked, and LLM spend is capped per tenant."
+acceptance = ["Evaluation suite run in CI on prompt or model changes", "Per-tenant token quotas", "Prompt-injection tests"]
+prereqs = ["p2-copilot"]
+
+[[issue]]
+key = "p2-copilot-summaries"
+milestone = "m2-copilot"
+area = "copilot"
+title = "copilot: forecast explanations, cycle summary and executive deck draft"
+outcome = "The copilot explains forecasts and drafts the cycle summary and an executive deck from the published plan."
+acceptance = ["Uses model explanations", "Draft deck exported for editing"]
+prereqs = ["p2-copilot", "p2-explanations", "p2-sop-scenarios"]
+
+# =========================================================================== M2.6 Go-to-market
+
+[[issue]]
+key = "p2-self-serve"
+milestone = "m2-gtm"
+area = "product"
+title = "product: self-serve trial with sample data"
+outcome = "A prospect starts a trial alone and explores Horizon on a realistic sample dataset."
+acceptance = ["Trial tenant provisioning is automatic", "Sample data from the synthetic generator", "Trial expiry and conversion path"]
+prereqs = ["p1-admin-console", "p0-synthetic-data"]
+
+[[issue]]
+key = "p2-billing"
+milestone = "m2-gtm"
+area = "platform"
+title = "platform: billing integration"
+outcome = "Customers are invoiced from metered usage and their plan, with Brazilian invoicing requirements met."
+acceptance = ["Billing reflects metered usage", "NFS-e issued per invoice", "Dunning and plan changes"]
+prereqs = ["p1-metering"]
+
+[[issue]]
+key = "p2-es419"
+milestone = "m2-gtm"
+area = "frontend"
+title = "frontend: Spanish (ES-419) UI"
+outcome = "The whole product is available in Latin American Spanish."
+acceptance = ["Complete es-419 catalogue", "Locale formatting for target countries"]
+prereqs = ["p0-i18n"]
+
+[[issue]]
+key = "p2-exit"
+milestone = "m2-gtm"
+area = "product"
+title = "exit: 15 paying customers, ≥ 50 % running S&OP in Horizon, GRR ≥ 90 %"
+outcome = "The Phase 2 commercial exit criteria are met and reported."
+acceptance = ["Customer and S&OP usage report linked", "GRR calculation linked"]
+prereqs = ["p2-gap-to-budget", "p2-drp", "p2-copilot-summaries", "p2-integrations", "p2-self-serve", "p2-billing"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the commercial report and comments /accept."

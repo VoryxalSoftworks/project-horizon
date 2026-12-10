@@ -1,0 +1,633 @@
+# Phase 0 — Foundations: work items. Milestones are defined in ../roadmap.toml.
+#
+# Fields: key (stable, never reused), milestone, area, title, outcome, acceptance,
+# prereqs (keys defined earlier, in this file or an earlier phase-*.toml),
+# evidence: merged-pr (default) | workflow-run (evidence_details "workflow: <file>") | acceptance,
+# gates: environments this item must be done before (labels gate:deploy-<env>).
+
+# =========================================================================== M0.1 Local foundation
+
+[[issue]]
+key = "p0-monorepo"
+milestone = "m0-local"
+area = "platform"
+title = "platform: repository layout, root workspace and task runner"
+outcome = "The repository has the documented layout, one task runner drives every common action from the root, and the README gets a new developer running in at most five commands."
+acceptance = [
+  "Layout matches docs/03-engineering/repository-structure.md for backend, frontend, infra and tools",
+  "Root `uv` workspace and `pnpm` workspace; `make help` lists setup, up, down, seed, test, lint, fmt",
+  "Pre-commit hooks (ruff, format, gitleaks, end-of-file) documented and optional",
+  "README local setup is ≤ 5 commands and works on Windows, macOS and Linux",
+]
+
+[[issue]]
+key = "p0-local-stack"
+milestone = "m0-local"
+area = "infra"
+title = "infra: local stack with Docker Compose (PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit)"
+outcome = "`make up` starts every backing service the platform contract names, healthy and with the same versions as sandbox, so local behaviour matches deployed behaviour."
+acceptance = [
+  "`infra/docker/compose.yaml` with PostgreSQL 16, ClickHouse, Valkey, MinIO, Temporal dev server, Keycloak and Mailpit, each with a health check",
+  "Image versions pinned and kept equal to the sandbox data services",
+  "`make up`, `make down` and `make reset` (wipes volumes) work",
+  "Total memory use documented; runs on a 16 GB laptop",
+]
+prereqs = ["p0-monorepo"]
+
+[[issue]]
+key = "p0-backend-skeleton"
+milestone = "m0-local"
+area = "platform"
+title = "platform: backend skeleton (settings, logging, errors, module template, boundaries)"
+outcome = "Every new module starts from the same shape, configuration and error handling, and module boundaries are enforced in CI."
+acceptance = [
+  "Typed settings from `HORIZON_*` environment variables, validated at startup",
+  "Structured JSON logs with request and trace ids",
+  "Readiness checks the real dependencies (database, cache, object storage)",
+  "Module template from docs/03-engineering/repository-structure.md §2, with an import-linter contract for module boundaries",
+]
+prereqs = ["p0-monorepo"]
+
+[[issue]]
+key = "p0-platform-contract"
+milestone = "m0-local"
+area = "platform"
+title = "platform: platform-contract adapters and the provider import rule"
+outcome = "Application code depends only on the platform contract; provider SDKs are confined to adapters, so any substrate can host Horizon without code changes (ADR-0017)."
+acceptance = [
+  "`horizon.core.platform` holds the adapters (object storage, key service, secrets) selected by configuration",
+  "An import-linter contract in CI fails when `boto3` or `oci` is imported outside `horizon.core.platform`",
+  "Workload caps (`HORIZON_LIMITS_*`: series per run, run concurrency, tenants, upload size) are configuration with per-environment values",
+]
+prereqs = ["p0-backend-skeleton"]
+
+[[issue]]
+key = "p0-migrations"
+milestone = "m0-local"
+area = "data"
+title = "data: database migrations framework"
+outcome = "Schema changes are versioned migrations that run the same way locally, in CI and as the pre-deploy job, and are checked for reversibility."
+acceptance = [
+  "Alembic configured under `backend/migrations`; `make migrate` applies them to the local stack",
+  "CI applies all migrations to an empty database, downgrades one step and upgrades again",
+  "Expand / contract rule for backward-compatible migrations documented",
+]
+prereqs = ["p0-local-stack", "p0-backend-skeleton"]
+
+[[issue]]
+key = "p0-synthetic-data"
+milestone = "m0-local"
+area = "forecasting"
+title = "forecasting: synthetic demand generator and `make seed`"
+outcome = "A deterministic generator produces realistic multi-hierarchy demand (seasonality, trends, promotions, intermittent tails, stockouts) for any environment, so nothing ever needs real data to be exercised."
+acceptance = [
+  "Seeded and deterministic; ~20 k series by default, configurable to 200 k",
+  "Product, location, customer and channel hierarchies with up to 8 levels",
+  "Output in the canonical upload format (CSV and Parquet)",
+  "`make seed` loads a demo tenant into the local stack once ingestion exists; until then it writes files",
+]
+prereqs = ["p0-monorepo"]
+
+[[issue]]
+key = "p0-otel-local"
+milestone = "m0-local"
+area = "operations"
+title = "operations: OpenTelemetry instrumentation with a local telemetry backend"
+outcome = "Traces, metrics and logs from the backend are visible locally with tenant context, using the same OTLP contract as every environment."
+acceptance = [
+  "OpenTelemetry SDK in the backend: FastAPI, database and HTTP client instrumentation",
+  "Local Grafana LGTM container in the Compose stack, reachable at a documented URL",
+  "Every span carries `tenant.id` when a tenant context exists",
+]
+prereqs = ["p0-local-stack", "p0-backend-skeleton"]
+
+[[issue]]
+key = "p0-web-scaffold"
+milestone = "m0-local"
+area = "frontend"
+title = "frontend: web app scaffold and toolchain"
+outcome = "The web app builds, lints and tests from the pnpm workspace, and CI checks it on every PR."
+acceptance = [
+  "TypeScript + React + Vite app under `frontend/web` (docs/01-architecture/10-frontend.md)",
+  "ESLint, Prettier, type-check and unit tests (Vitest) in CI",
+  "Dev server proxies the local API",
+]
+prereqs = ["p0-monorepo"]
+
+[[issue]]
+key = "p0-ci-integration"
+milestone = "m0-local"
+area = "platform"
+title = "platform: integration tests in CI against real services"
+outcome = "Every PR runs integration tests against the same PostgreSQL, ClickHouse, Valkey and MinIO versions as the local stack, so mocks never hide integration bugs."
+acceptance = [
+  "CI job with service containers matching `compose.yaml`",
+  "`pytest -m integration` locally runs the same tests against `make up`",
+  "Coverage reported on the PR",
+]
+prereqs = ["p0-local-stack", "p0-migrations"]
+
+# =========================================================================== M0.2 Core platform
+
+[[issue]]
+key = "p0-aurora"
+milestone = "m0-core"
+area = "data"
+title = "data: PostgreSQL migration and runtime roles with forced RLS"
+outcome = "Migrations run as an owner role and every runtime runs as its own non-owner role subject to forced row-level security, locally first and identically on every substrate (ADR-0016)."
+acceptance = [
+  "Runtime roles are `NOBYPASSRLS`, not table owners, with only the privileges their modules need",
+  "Migrations run with the migration role only (locally `make migrate`; deployed as a Kubernetes Job)",
+  "RLS enabled and forced on every tenant table; a test fails if a new tenant table lacks it",
+  "Credentials come from configuration locally and from External Secrets when deployed",
+]
+prereqs = ["p0-migrations"]
+
+[[issue]]
+key = "p0-tenancy"
+milestone = "m0-core"
+area = "platform"
+title = "platform: tenant model, tenant context propagation and RLS enforcement"
+outcome = "Every request, job and query runs with an explicit tenant context, and the database rejects access outside it."
+acceptance = [
+  "Tenant context set per transaction (`SET LOCAL`) by the unit of work",
+  "A query without tenant context fails closed",
+  "Tenant can be created through the admin API",
+]
+prereqs = ["p0-backend-skeleton", "p0-aurora"]
+
+[[issue]]
+key = "p0-audit"
+milestone = "m0-core"
+area = "security"
+title = "security: append-only audit log"
+outcome = "Every state-changing action is recorded with actor, tenant, target and trace id, and the log cannot be altered by the application."
+acceptance = [
+  "Audit writes happen in the same transaction as the change",
+  "Runtime role has INSERT only on the audit table",
+  "Audit entries are queryable per tenant in the admin API",
+]
+prereqs = ["p0-tenancy"]
+
+[[issue]]
+key = "p0-keycloak"
+milestone = "m0-core"
+area = "security"
+title = "security: Keycloak identity and OIDC login"
+outcome = "Users sign in through Keycloak with OIDC, and tokens carry the tenant and roles the API trusts."
+acceptance = [
+  "Local realm imported from code (`infra/keycloak/`), identical on every environment",
+  "API validates tokens (issuer, audience, expiry) and derives tenant context from them",
+  "MFA available for tenant admins",
+]
+prereqs = ["p0-local-stack", "p0-tenancy"]
+
+[[issue]]
+key = "p0-rbac"
+milestone = "m0-core"
+area = "security"
+title = "security: role-based access control"
+outcome = "Every endpoint and job declares the permission it needs, and users only get what their role grants."
+acceptance = [
+  "Permission matrix from docs/01-architecture/08-multi-tenancy-and-security.md implemented",
+  "Endpoints without a declared permission fail a test",
+  "Role changes are audited",
+]
+prereqs = ["p0-keycloak", "p0-audit"]
+
+[[issue]]
+key = "p0-users-invites"
+milestone = "m0-core"
+area = "platform"
+title = "platform: user invitations and tenant membership"
+outcome = "A tenant admin invites users by email, assigns their roles and removes them, and every change is audited."
+acceptance = [
+  "Invite, accept, change role and remove, through the API",
+  "Emails sent over SMTP (Mailpit locally) from PT-BR and EN templates",
+  "A removed user's sessions stop working within the token lifetime",
+]
+prereqs = ["p0-rbac"]
+
+[[issue]]
+key = "p0-api-conventions"
+milestone = "m0-core"
+area = "platform"
+title = "platform: API conventions (errors, pagination, idempotency, per-tenant rate limits)"
+outcome = "Every endpoint behaves the same way for errors, lists, retries and limits, as docs/01-architecture/09-api-design.md describes."
+acceptance = [
+  "Errors as `application/problem+json` with stable codes",
+  "Cursor pagination helper used by every list endpoint",
+  "`Idempotency-Key` honoured on POST endpoints that create resources",
+  "Per-tenant and per-user rate limits in Valkey, with `429` and `Retry-After`",
+]
+prereqs = ["p0-tenancy"]
+
+[[issue]]
+key = "p0-openapi-contract"
+milestone = "m0-core"
+area = "platform"
+title = "platform: committed OpenAPI contract and generated TypeScript client"
+outcome = "The API contract is a reviewed file, breaking changes are caught in CI, and the web app uses a generated, typed client."
+acceptance = [
+  "`api/openapi.yaml` generated from the app and committed",
+  "CI fails when the generated contract differs from the committed one, and flags breaking changes",
+  "`packages/api-client-ts` generated from it and used by the web app",
+]
+prereqs = ["p0-api-conventions", "p0-web-scaffold"]
+
+[[issue]]
+key = "p0-feature-flags"
+milestone = "m0-core"
+area = "platform"
+title = "platform: feature flags per tenant"
+outcome = "Large features ship dark and are enabled per tenant or per environment without a deploy."
+acceptance = [
+  "Flags defined in code with an owner and an expiry date",
+  "Evaluated per tenant in API, workers and web app",
+  "Flag changes are audited; expired flags fail a CI check",
+]
+prereqs = ["p0-tenancy", "p0-audit"]
+
+# =========================================================================== M0.3 Data foundation
+
+[[issue]]
+key = "p0-canonical-model"
+milestone = "m0-data"
+area = "data"
+title = "data: canonical data model v1"
+outcome = "Products, locations, customers, hierarchies and sales history have one canonical schema that every connector maps into."
+acceptance = [
+  "Schema and contracts documented and versioned",
+  "Migrations applied locally and in CI",
+  "The synthetic dataset maps into the model without loss",
+]
+prereqs = ["p0-aurora", "p0-synthetic-data"]
+
+[[issue]]
+key = "p0-master-data"
+milestone = "m0-data"
+area = "data"
+title = "data: master data and hierarchies API"
+outcome = "Tenants manage products, locations, customers, channels and up to 4 hierarchies of up to 8 levels, which forecasts and plans aggregate along."
+acceptance = [
+  "CRUD and bulk import for master data, with effective dating",
+  "Hierarchy definitions validated (no cycles, complete paths)",
+  "Changes are audited and versioned",
+]
+prereqs = ["p0-canonical-model", "p0-rbac"]
+
+[[issue]]
+key = "p0-lake"
+milestone = "m0-data"
+area = "data"
+title = "data: Parquet lake on S3-API object storage with tenant-prefixed layout"
+outcome = "Raw and curated data land as Parquet under a per-tenant prefix on any S3-API store, and the lake is the source of truth."
+acceptance = [
+  "Layout and naming from docs/01-architecture/02-data-platform.md, MinIO locally",
+  "Each runtime can reach only the prefixes it needs (scoped credentials locally and on sandbox; IAM on AWS)",
+  "Encryption and no public access on every deployed store; lifecycle rules match the retention policy",
+]
+prereqs = ["p0-local-stack", "p0-platform-contract"]
+
+[[issue]]
+key = "p0-temporal"
+milestone = "m0-data"
+area = "platform"
+title = "platform: Temporal workflows and the worker role"
+outcome = "Long-running work runs as Temporal workflows executed by the `worker` runtime role, with one namespace per environment."
+acceptance = [
+  "Worker entrypoint with graceful shutdown; workflow and activity conventions documented",
+  "Temporal dev server locally; self-hosted on sandbox; Temporal Cloud with mTLS on AWS (configuration only)",
+  "A sample workflow carries tenant context end to end",
+]
+prereqs = ["p0-local-stack", "p0-backend-skeleton"]
+
+[[issue]]
+key = "p0-tenant-grants"
+milestone = "m0-data"
+area = "security"
+title = "security: signed tenant grants for workers"
+outcome = "Workers mint tenant context only from a grant signed by the key service and bound to the workflow id, never from a raw tenant id (ADR-0016)."
+acceptance = [
+  "Grant issued when a workflow starts, verified by every activity",
+  "A tampered or replayed grant fails closed",
+  "Signing goes through the `KeyService` port (local key locally; Vault / KMS when deployed)",
+]
+prereqs = ["p0-temporal", "p0-tenancy", "p0-platform-contract"]
+
+[[issue]]
+key = "p0-upload"
+milestone = "m0-data"
+area = "integrations"
+title = "integrations: file upload (CSV / XLSX) ingestion workflow"
+outcome = "A user can upload a CSV or XLSX file that is stored in the lake, mapped to the canonical model and loaded by a Temporal workflow."
+acceptance = [
+  "Uploads go to object storage by pre-signed URL, never through the API process",
+  "Column mapping is saved per tenant and reused",
+  "Ingestion is idempotent per upload",
+]
+prereqs = ["p0-canonical-model", "p0-lake", "p0-tenant-grants"]
+
+[[issue]]
+key = "p0-dq"
+milestone = "m0-data"
+area = "data"
+title = "data: data quality checks and validation report"
+outcome = "Every ingested dataset is checked against documented rules and produces a validation report the user can act on."
+acceptance = [
+  "Rules from docs/01-architecture/02-data-platform.md implemented (completeness, duplicates, negative sales, gaps)",
+  "Blocking vs warning severity",
+  "Report available through the API",
+]
+prereqs = ["p0-upload"]
+
+[[issue]]
+key = "p0-clickhouse"
+milestone = "m0-data"
+area = "data"
+title = "data: ClickHouse serving store with tenant-scoped identity"
+outcome = "Validated data is served from ClickHouse, and every query runs under an identity that can only read its tenant's rows."
+acceptance = [
+  "Row policies per tenant; the application cannot query without tenant settings",
+  "Interactive and batch workloads use separate settings profiles with per-tenant caps (ADR-0016)",
+  "Load from the lake is idempotent",
+  "Schema managed by versioned migrations, applied locally and in CI",
+]
+prereqs = ["p0-local-stack", "p0-canonical-model"]
+
+[[issue]]
+key = "p0-cache"
+milestone = "m0-data"
+area = "platform"
+title = "platform: tenant-scoped cache"
+outcome = "Hot reads are cached in Valkey under keys that cannot collide across tenants, with explicit invalidation."
+acceptance = [
+  "Cache helper requires a tenant context and namespaces every key with it",
+  "Invalidation on writes for the cached resources",
+  "Cache can be disabled per environment without behaviour changes",
+]
+prereqs = ["p0-tenancy", "p0-local-stack"]
+
+[[issue]]
+key = "p0-cross-tenant"
+milestone = "m0-data"
+area = "security"
+title = "security: cross-tenant isolation test suite (API, jobs, caches, exports)"
+outcome = "An automated suite proves that no API call, background job, cache entry or export can read or write another tenant's data."
+acceptance = [
+  "Suite runs in CI against real PostgreSQL and ClickHouse",
+  "Covers API, Temporal activities, Valkey keys and export files",
+  "A deliberately broken policy makes the suite fail",
+]
+prereqs = ["p0-clickhouse", "p0-upload", "p0-cache"]
+
+# =========================================================================== M0.4 App shell and first screens
+
+[[issue]]
+key = "p0-design-system"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: design system and app shell"
+outcome = "The web app has a shell, navigation and a component library that new screens reuse."
+acceptance = [
+  "Components documented in Storybook",
+  "Light and dark themes from design tokens",
+  "Accessibility checks in CI",
+]
+prereqs = ["p0-web-scaffold"]
+
+[[issue]]
+key = "p0-i18n"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: internationalisation (PT-BR and EN)"
+outcome = "Every string, number, date and currency in the UI is localised, PT-BR first, with EN complete."
+acceptance = [
+  "Message catalogues for pt-BR and en; CI fails on missing keys",
+  "Locale-aware formatting for numbers, dates and BRL",
+  "User locale preference stored and applied",
+]
+prereqs = ["p0-web-scaffold"]
+
+[[issue]]
+key = "p0-web-auth"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: sign-in, session and tenant switching"
+outcome = "Users sign in through Keycloak from the web app, stay signed in safely, and switch between tenants they belong to."
+acceptance = [
+  "OIDC authorisation code with PKCE; tokens never stored in localStorage",
+  "Route guards driven by permissions from the API",
+  "Tenant switcher for users in more than one tenant",
+]
+prereqs = ["p0-design-system", "p0-keycloak", "p0-openapi-contract"]
+
+[[issue]]
+key = "p0-data-ui"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: upload and validated-data screens"
+outcome = "A user can upload a dataset, map its columns, follow its ingestion and browse the validated data and its quality report in the UI."
+acceptance = [
+  "Upload progress, column mapping and DQ report visible",
+  "Data browser paginates from ClickHouse",
+  "Permissions enforced in UI and API",
+]
+prereqs = ["p0-web-auth", "p0-i18n", "p0-dq", "p0-clickhouse"]
+
+[[issue]]
+key = "p0-admin-ui"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: tenant and user administration screens"
+outcome = "Platform admins create tenants, and tenant admins invite users, assign roles and read the audit log, from the UI."
+acceptance = [
+  "Tenant creation (platform admin only)",
+  "User invitations and role changes",
+  "Audit log viewer with filters",
+]
+prereqs = ["p0-web-auth", "p0-i18n", "p0-users-invites"]
+
+[[issue]]
+key = "p0-e2e"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: end-to-end test of the Phase 0 path"
+outcome = "A Playwright test signs in, creates a tenant, uploads the synthetic dataset and checks the validated data, on every PR and against any environment URL."
+acceptance = [
+  "Runs in CI against the Compose stack",
+  "Parameterised by base URL, so the same test runs against sandbox",
+  "Traces and screenshots kept as CI artefacts on failure",
+]
+prereqs = ["p0-data-ui", "p0-admin-ui"]
+
+# =========================================================================== M0.5 Sandbox foundation
+
+[[issue]]
+key = "p0-company-cnpj"
+milestone = "m0-sandbox"
+area = "product"
+title = "product: register the company (CNPJ)"
+outcome = "Voryxal has a CNPJ, so cloud accounts, domains, contracts and invoices can be in the company's name."
+acceptance = [
+  "CNPJ issued, with a CNAE that covers software development and SaaS",
+  "Company bank account and card available for cloud billing",
+  "Who may sign up for services on the company's behalf is recorded",
+]
+evidence = "acceptance"
+evidence_details = "A maintainer checks the CNPJ registration (no document is attached to the issue), then comments /accept."
+
+[[issue]]
+key = "p0-design-partners"
+milestone = "m0-sandbox"
+area = "product"
+title = "product: recruit 3 to 5 design partners"
+outcome = "Three to five ICP companies, on at least two ERPs (one TOTVS Protheus), have agreed to the design-partner programme before Phase 1 starts."
+acceptance = [
+  "Signed letters of intent with feedback cadence, data-sharing consent and pricing",
+  "At least one TOTVS Protheus and one other ERP",
+  "Named data contact at each partner",
+]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the signed letters (kept outside GitHub), then comments /accept."
+
+[[issue]]
+key = "p0-oci-bootstrap"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: OCI tenancy bootstrap for the zero-cost sandbox"
+outcome = "The sandbox compartment can only hold Always Free capacity, any spend alerts, Terraform state is remote and versioned, and each GitHub environment has its own scoped OCI identity."
+acceptance = [
+  "Tenancy home region is `sa-saopaulo-1` and the tenancy is on Pay As You Go",
+  "`infra/terraform/bootstrap/oci` applied: quota policy, US$ 1 budget with alerts, state bucket, CI users and policies",
+  "GitHub environment variables and the `OCI_API_PRIVATE_KEY` secrets set as listed in infra/terraform/README.md",
+  "Private keys exist only in GitHub environment secrets (and, optionally, the admin's password manager)",
+]
+prereqs = ["p0-company-cnpj"]
+evidence = "acceptance"
+evidence_details = "A maintainer checks the quota policy, budget alert, IAM policies and the GitHub environment configuration, then comments /accept."
+
+[[issue]]
+key = "p0-infra-sandbox"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: provision the sandbox environment (OKE Basic on OCI Always Free)"
+outcome = "The sandbox VCN, OKE Basic cluster and A1 node pool exist, are managed by Terraform, stay inside the Always Free allowance, and accept deployments from the sandbox GitHub environment."
+acceptance = [
+  "`infra-sandbox` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace + deploy role binding",
+  "Node pool is 2 × A1.Flex (2 OCPU, 12 GB); block storage totals ≤ 200 GB",
+  "The OCI invoice for the month of provisioning is US$ 0.00",
+]
+prereqs = ["p0-oci-bootstrap"]
+evidence = "workflow-run"
+evidence_details = "workflow: infra-sandbox.yml"
+gates = ["sandbox"]
+
+[[issue]]
+key = "p0-sandbox-secrets"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: sandbox deployment and application secrets"
+outcome = "The sandbox can pull images and its application secrets come from OCI Vault through External Secrets, never from repository-wide secrets."
+acceptance = [
+  "`GHCR_PULL_TOKEN` set as an environment secret on `sandbox` (read:packages only)",
+  "External Secrets Operator installed with an OCI Vault `SecretStore` (node instance principal, read-only, compartment-scoped)",
+  "No secret is stored at repository or organisation level for deployments",
+]
+prereqs = ["p0-infra-sandbox"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the sandbox environment secrets and the External Secrets configuration."
+gates = ["sandbox"]
+
+[[issue]]
+key = "p0-sandbox-edge"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: sandbox HTTPS entry point (Network Load Balancer, Envoy Gateway, cert-manager)"
+outcome = "The sandbox serves the product at https://sandbox.voryxal.net through the Gateway API, with automatically renewed certificates."
+acceptance = [
+  "Envoy Gateway behind an OCI Network Load Balancer (Always Free); port 80 only redirects to HTTPS",
+  "cert-manager issues and renews the certificate (Let's Encrypt)",
+  "Smoke checks also run against the public URL",
+]
+prereqs = ["p0-infra-sandbox"]
+
+[[issue]]
+key = "p0-helm-platform"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: Helm charts for every runtime role, with the migration job"
+outcome = "api, worker and web deploy from charts with per-environment values, and migrations run as a pre-deploy job, on any substrate."
+acceptance = [
+  "Charts for `api`, `worker` and `web`; values for every environment within the sandbox capacity budget",
+  "Migrations run as a Helm pre-upgrade Job with the migration role",
+  "`deploy.yml` deploys all roles atomically and smoke-checks each",
+]
+prereqs = ["p0-aurora", "p0-temporal", "p0-web-scaffold"]
+
+[[issue]]
+key = "p0-sandbox-data-services"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: sandbox data services (CloudNativePG, ClickHouse, Valkey, Temporal, Keycloak, Mailpit)"
+outcome = "Every service the platform contract names runs in the sandbox cluster through operators, within the capacity and storage budgets, with backups to object storage."
+acceptance = [
+  "Installed from code with the versions of the local stack",
+  "Resource requests within docs/01-architecture/13-hosting-substrates-and-sandbox.md §5",
+  "Daily PostgreSQL and ClickHouse backups to Object Storage, 14-day retention",
+]
+prereqs = ["p0-sandbox-secrets"]
+
+[[issue]]
+key = "p0-observability"
+milestone = "m0-sandbox"
+area = "operations"
+title = "operations: OpenTelemetry pipeline, dashboards and alert routing baseline"
+outcome = "Traces, metrics and logs from every runtime role reach the observability backend with tenant context, and the team is alerted."
+acceptance = [
+  "OTel collector deployed in sandbox, exporting to Grafana Cloud (and in dev and staging once provisioned)",
+  "Golden-signal dashboard per runtime role",
+  "A synthetic alert reaches the on-call rotation (sandbox alerts go to the cloud-devops channel, never paging)",
+]
+prereqs = ["p0-otel-local", "p0-infra-sandbox"]
+
+[[issue]]
+key = "p0-sandbox-seed"
+milestone = "m0-sandbox"
+area = "platform"
+title = "platform: demo tenants seeded on sandbox"
+outcome = "Every sandbox deploy guarantees demo tenants with synthetic data, so demos and tests never depend on manual setup."
+acceptance = [
+  "Idempotent seed job run after each deploy",
+  "Two demo tenants with different hierarchies and sizes",
+  "Never loads anything but generated or public data",
+]
+prereqs = ["p0-sandbox-data-services", "p0-helm-platform", "p0-upload"]
+
+[[issue]]
+key = "p0-sandbox-e2e"
+milestone = "m0-sandbox"
+area = "platform"
+title = "platform: end-to-end checks against sandbox after every deploy"
+outcome = "After each deploy to sandbox, the Phase 0 end-to-end test runs against the public URL, and a monthly restore drill proves the backups."
+acceptance = [
+  "The `p0-e2e` suite runs against https://sandbox.voryxal.net in `deploy.yml` after the smoke checks",
+  "A failure marks the deployment failed",
+  "Restore drill: PostgreSQL and ClickHouse restored from backup into a scratch namespace, timings recorded",
+]
+prereqs = ["p0-e2e", "p0-sandbox-edge", "p0-sandbox-seed"]
+
+[[issue]]
+key = "p0-exit"
+milestone = "m0-sandbox"
+area = "product"
+title = "product: Phase 0 exit check — tenant to validated data, traced and audited, on sandbox"
+outcome = "The Phase 0 exit criteria are demonstrated on the sandbox and recorded."
+acceptance = [
+  "On sandbox, an internal user creates a tenant, uploads the synthetic dataset and sees validated data",
+  "The trace of that path is complete across api, worker and ClickHouse",
+  "Every step appears in the audit log",
+]
+prereqs = ["p0-sandbox-e2e", "p0-observability", "p0-cross-tenant"]
+evidence = "acceptance"
+evidence_details = "The milestone owner runs the scenario on sandbox, links the trace and audit export, then a maintainer comments /accept."

@@ -1,0 +1,146 @@
+# Phase 3 — “Scale & Sense”: work items. Milestones are defined in ../roadmap.toml.
+# Field reference: phase-0.toml.
+
+# =========================================================================== M3.1 Demand sensing and capacity
+
+[[issue]]
+key = "p3-sensing-meio"
+milestone = "m3-sensing"
+area = "forecasting"
+title = "forecasting: demand sensing (daily, order-book and POS signals)"
+outcome = "Short-term daily forecasts use order-book and POS signals and correct the weekly plan."
+acceptance = ["Daily buckets supported end to end", "Sensing accuracy beats the weekly forecast on the short horizon"]
+prereqs = ["p2-reconciliation-drivers"]
+
+[[issue]]
+key = "p3-rccp"
+milestone = "m3-sensing"
+area = "planning"
+title = "planning: rough-cut capacity planning"
+outcome = "Plans are checked against resource and line capacity, and overloads are flagged."
+acceptance = ["Resources and routings at line level", "Overload view by period"]
+prereqs = ["p2-scenarios"]
+
+# =========================================================================== M3.2 Multi-echelon optimisation
+
+[[issue]]
+key = "p3-meio"
+milestone = "m3-meio"
+area = "inventory"
+title = "inventory: multi-echelon inventory optimisation"
+outcome = "Inventory targets are optimised across the whole network rather than per location."
+acceptance = ["MEIO validated against the single-echelon baseline", "Runs as an isolated compute job per tenant"]
+prereqs = ["p2-drp", "p2-policy-simulation"]
+
+# =========================================================================== M3.3 Copilot channels and Excel
+
+[[issue]]
+key = "p3-channels"
+milestone = "m3-channels"
+area = "copilot"
+title = "copilot: Teams, WhatsApp Business and email channels"
+outcome = "Planners use the copilot from Teams, WhatsApp and email."
+acceptance = ["Each channel respects RBAC and tenant isolation", "Account linking per user"]
+prereqs = ["p2-copilot-guardrails"]
+
+[[issue]]
+key = "p3-agent-routines"
+milestone = "m3-channels"
+area = "copilot"
+title = "copilot: scheduled agent routines"
+outcome = "Users schedule routines (weekly exceptions digest, stockout alerts) that the copilot runs and delivers."
+acceptance = ["Routines scheduled per user", "Every run is logged and auditable"]
+prereqs = ["p3-channels"]
+
+[[issue]]
+key = "p3-excel-addin"
+milestone = "m3-channels"
+area = "planning"
+title = "planning: Excel add-in"
+outcome = "Planners read and write plan versions from Excel, under the same permissions and audit."
+acceptance = ["Excel add-in writes to plan versions", "Conflicts handled like grid edits"]
+prereqs = ["p1-adjustments", "p1-public-api"]
+
+# =========================================================================== M3.4 Finance and collaboration
+
+[[issue]]
+key = "p3-budget-reconciliation"
+milestone = "m3-finance"
+area = "planning"
+title = "planning: budget reconciliation for finance"
+outcome = "Finance reconciles the operational plan with the budget and records agreed changes."
+acceptance = ["Reconciliation workflow with sign-off", "Variance bridge by driver"]
+prereqs = ["p2-gap-to-budget"]
+
+[[issue]]
+key = "p3-cpfr-portal"
+milestone = "m3-finance"
+area = "planning"
+title = "planning: supplier collaboration portal (CPFR)"
+outcome = "Suppliers see the forecasts shared with them and commit or flag capacity."
+acceptance = ["External users limited to shared data", "Commit and exception workflow"]
+prereqs = ["p2-replenishment", "p2-scim"]
+
+# =========================================================================== M3.5 Enterprise and scale
+
+[[issue]]
+key = "p3-global-control-plane"
+milestone = "m3-enterprise"
+area = "platform"
+title = "platform: global control plane (tenant directory and routing)"
+outcome = "A thin global service maps each tenant to its cell, and the web app finds the right cell at login."
+acceptance = ["Tenant directory and routing", "Billing aggregation across cells"]
+prereqs = ["p1-exit-mixed-load"]
+
+[[issue]]
+key = "p3-silo-region"
+milestone = "m3-enterprise"
+area = "infra"
+title = "infra: dedicated (silo) deployments"
+outcome = "Enterprise customers can run in a dedicated cell provisioned from the same code."
+acceptance = ["Cell provisioning fully from Terraform", "Data residency enforced per tenant"]
+prereqs = ["p3-global-control-plane"]
+
+[[issue]]
+key = "p3-second-region"
+milestone = "m3-enterprise"
+area = "infra"
+title = "infra: us-east-1 serving region"
+outcome = "A second region serves customers outside Brazil as an independent cell."
+acceptance = ["Cell in us-east-1 from Terraform", "Tenants pinned to a region"]
+prereqs = ["p3-global-control-plane"]
+
+# =========================================================================== M3.6 Certifications
+
+[[issue]]
+key = "p3-compliance"
+milestone = "m3-compliance"
+area = "security"
+title = "security: SOC 2 Type II"
+outcome = "Horizon holds a SOC 2 Type II report."
+acceptance = ["Report issued by the auditor"]
+prereqs = ["p1-exit-pentest", "p1-lgpd"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the auditor report and comments /accept."
+
+[[issue]]
+key = "p3-iso27001"
+milestone = "m3-compliance"
+area = "security"
+title = "security: ISO 27001"
+outcome = "Horizon is ISO 27001 certified."
+acceptance = ["Certificate issued by the certification body"]
+prereqs = ["p1-exit-pentest", "p1-lgpd"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the certificate and comments /accept."
+
+[[issue]]
+key = "p3-exit"
+milestone = "m3-compliance"
+area = "product"
+title = "exit: Phase 3 capabilities live for customers"
+outcome = "Demand sensing and MEIO are live for at least one customer each, and the silo / second region serve production traffic."
+acceptance = ["Customer usage evidence linked"]
+prereqs = ["p3-sensing-meio", "p3-meio", "p3-agent-routines", "p3-excel-addin", "p3-silo-region", "p3-second-region", "p3-compliance", "p3-iso27001"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the evidence and comments /accept."

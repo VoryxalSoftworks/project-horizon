@@ -174,7 +174,7 @@ Not free: a DNS name. `sandbox` is served at a subdomain of the company domain (
 | Trigger | Why |
 |---|---|
 | A design partner shares data, even anonymised | That data class is allowed only in `staging` (§2) |
-| Phase 0 exit review is due | The Phase 0 milestone requires the exit path to be demonstrated *in staging* ([roadmap, Phase 0](../00-product/roadmap.md#phase-0-foundations-months-0-to-2)) |
+| Design-partner data is needed (milestone M1.0) | Real customer data is only allowed in `staging` and `production`, after the approved anonymisation pipeline ([roadmap §2](../00-product/roadmap.md#2-phases)) |
 | Requests above the §5.1 budget for two consecutive weeks, or repeated OOM kills | The budget is the scale limit; beyond it the environment stops being free |
 | A load, pen or mixed-load test is needed | Needs production-shaped topology ([data platform §4.5](02-data-platform.md#45-workload-isolation)) |
 | A commitment that implies an SLO (pilot, trial with a deadline) | `sandbox` has none |

@@ -94,7 +94,7 @@ reviewers_team = "horizon-maintainers"
 # ---------------------------------------------------------------------------
 [labels]
 "kind:work" = ["1d76db", "Claimable unit of work (issue form: Work item)"]
-"kind:milestone" = ["0e8a16", "Milestone tracking issue: owner and exit criteria"]
+"kind:milestone" = ["0e8a16", "Phase tracking issue: milestones, owners and exit criteria"]
 "status:blocked" = ["b60205", "Prerequisites not done (managed by workbot)"]
 "status:ready" = ["0e8a16", "Prerequisites done; nobody owns it yet — /claim it"]
 "status:claimed" = ["fbca04", "Owned; 48 h rolling deadline (managed by workbot)"]

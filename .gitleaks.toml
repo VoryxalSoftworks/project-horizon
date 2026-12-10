@@ -3,8 +3,8 @@
 useDefault = true
 
 [[allowlists]]
-description = "Roadmap backlog item keys are identifiers, not secrets"
+description = "Roadmap phase, milestone and item keys are identifiers, not secrets"
 condition = "AND"
-paths = ['''^\.github/roadmap/backlog\.toml$''']
-# Matched against the detected value: only short kebab-case item keys such as p0-observability.
-regexes = ['''^(p\d|phase)-[a-z0-9-]{2,40}$''']
+paths = ['''^\.github/roadmap/''']
+# Matched against the detected value: only short kebab-case keys such as p0-observability or m0-local.
+regexes = ['''^(p\d|m\d|phase)-[a-z0-9-]{2,40}$''']
