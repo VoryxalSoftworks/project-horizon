@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart on Linux, Windows and macOS when the files it depends on change. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|

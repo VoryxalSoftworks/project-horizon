@@ -2,7 +2,8 @@ name: quickstart
 
 # Runs the README quickstart verbatim on Linux, Windows and macOS. tools/tests/test_repo.py keeps
 # these commands equal to the README. It runs only when the quickstart can change, because macOS and
-# Windows runners cost more than Linux; the ci workflow checks the backend on every PR.
+# Windows runners cost more than Linux; the ci workflow checks the backend on every PR. PRs run Linux
+# and Windows; macOS runs only after a merge to main, so PRs never wait on scarce macOS runners.
 
 on:
   pull_request:
@@ -43,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:

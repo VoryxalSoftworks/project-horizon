@@ -12,7 +12,7 @@
 |---|---|
 | Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
 
-You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three, and in PowerShell on Windows.
+You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
 ```bash
 git clone https://github.com/VoryxalSoftworks/forecasting-saas-project.git
