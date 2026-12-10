@@ -6,5 +6,5 @@ useDefault = true
 description = "Roadmap backlog item keys are identifiers, not secrets"
 condition = "AND"
 paths = ['''^\.github/roadmap/backlog\.toml$''']
-regexTarget = "line"
-regexes = ['''^key = "(p\d|phase)-[a-z0-9-]+"$''']
+# Matched against the detected value: only short kebab-case item keys such as p0-observability.
+regexes = ['''^(p\d|phase)-[a-z0-9-]{2,40}$''']

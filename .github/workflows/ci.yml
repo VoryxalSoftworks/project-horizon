@@ -86,7 +86,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: gitleaks
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --no-banner --redact --verbose --config /repo/.gitleaks.toml
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --no-banner --redact --verbose --config /repo/.gitleaks.toml
 
   preview:
     # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the image,
