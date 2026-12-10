@@ -1,0 +1,120 @@
+import json
+import logging
+import re
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from horizon.core.settings import load_settings
+from horizon.entrypoints.api import create_app
+
+HEX32 = re.compile(r"^[0-9a-f]{32}$")
+TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    app = create_app(load_settings(), readiness_checks={})
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("internal detail that must not leak")
+
+    @app.get("/work")
+    async def work() -> dict[str, str]:
+        logging.getLogger("horizon.modules.example").info("work done", extra={"series_count": 3})
+        return {"status": "done"}
+
+    return app
+
+
+def log_lines(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
+    """Every line the process wrote must be one JSON object."""
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+
+
+def request_line(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    return next(line for line in lines if line["message"] == "request")
+
+
+def test_request_log_is_json_with_request_and_trace_ids(app: FastAPI, capsys: pytest.CaptureFixture[str]) -> None:
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+
+    line = request_line(log_lines(capsys))
+    assert HEX32.match(response.headers["x-request-id"])
+    assert line["request_id"] == response.headers["x-request-id"]
+    assert HEX32.match(line["trace_id"])
+    assert line["level"] == "info"
+    assert line["logger"] == "horizon.http"
+    assert (line["method"], line["path"], line["status"]) == ("GET", "/healthz", 200)
+    assert line["duration_ms"] >= 0
+    assert line["timestamp"].endswith("Z")
+
+
+def test_inbound_traceparent_and_request_id_are_used(app: FastAPI, capsys: pytest.CaptureFixture[str]) -> None:
+    with TestClient(app) as client:
+        response = client.get("/healthz", headers={"traceparent": TRACEPARENT, "x-request-id": "req-123.a_b"})
+
+    line = request_line(log_lines(capsys))
+    assert response.headers["x-request-id"] == "req-123.a_b"
+    assert line["request_id"] == "req-123.a_b"
+    assert line["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+@pytest.mark.parametrize(
+    ("request_id", "traceparent"),
+    [
+        ("has spaces; and <tags>", "00-00000000000000000000000000000000-00f067aa0ba902b7-01"),
+        ("x" * 129, "not-a-traceparent"),
+    ],
+)
+def test_invalid_request_id_and_traceparent_are_replaced(
+    app: FastAPI, capsys: pytest.CaptureFixture[str], request_id: str, traceparent: str
+) -> None:
+    with TestClient(app) as client:
+        response = client.get("/healthz", headers={"x-request-id": request_id, "traceparent": traceparent})
+
+    line = request_line(log_lines(capsys))
+    assert HEX32.match(response.headers["x-request-id"])
+    assert HEX32.match(line["trace_id"])
+    assert line["trace_id"] != "0" * 32
+
+
+def test_application_log_lines_carry_the_request_ids(app: FastAPI, capsys: pytest.CaptureFixture[str]) -> None:
+    with TestClient(app) as client:
+        response = client.get("/work", headers={"traceparent": TRACEPARENT})
+
+    lines = log_lines(capsys)
+    line = next(line for line in lines if line["message"] == "work done")
+    assert line["request_id"] == response.headers["x-request-id"]
+    assert line["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert line["series_count"] == 3
+
+
+def test_unhandled_error_is_logged_with_ids_and_returns_generic_500(
+    app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with TestClient(app) as client:
+        response = client.get("/boom")
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal Server Error", "request_id": response.headers["x-request-id"]}
+    assert "internal detail" not in response.text
+    lines = log_lines(capsys)
+    error = next(line for line in lines if line["level"] == "error")
+    assert error["request_id"] == response.headers["x-request-id"]
+    assert "RuntimeError" in error["exception"]
+    assert request_line(lines)["status"] == 500
+
+
+def test_log_lines_outside_a_request_have_no_ids(capsys: pytest.CaptureFixture[str]) -> None:
+    create_app(load_settings(), readiness_checks={})
+    logging.getLogger("horizon.test").warning("startup note")
+
+    line = next(line for line in log_lines(capsys) if line["message"] == "startup note")
+    assert line["request_id"] is None
+    assert line["trace_id"] is None
+    assert line["environment"] == "local"

@@ -1,0 +1,169 @@
+"""Structured JSON logs that carry the request and trace ids.
+
+`configure_logging()` sends every logger, uvicorn's included, through one handler that writes one JSON
+object per line to stdout. `RequestContextMiddleware` binds a request id and a trace id to the context of
+each HTTP request, so every line logged while serving it carries both, and writes one `request` line when
+the request ends.
+
+Ids: a valid inbound `X-Request-ID` is kept (it is echoed in the response); otherwise one is generated. The
+trace id comes from a valid W3C `traceparent` header, otherwise it is generated. OpenTelemetry will replace
+the generated trace id with the active span's id when it is added.
+
+Never log business values (quantities, prices, names) or personal data: pass ids and counts in `extra`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import sys
+import time
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import Any, TextIO
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
+
+REQUEST_ID_HEADER = "x-request-id"
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_TRACEPARENT = re.compile(r"^[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+_UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+# Attributes every LogRecord has; anything else on a record came from `extra=` and is logged as a field.
+_RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
+
+http_logger = logging.getLogger("horizon.http")
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per record: timestamp, level, logger, message, ids, environment, extras."""
+
+    def __init__(self, environment: str) -> None:
+        super().__init__()
+        self._environment = environment
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds")[:-6] + "Z",
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "message": record.getMessage(),
+            "request_id": getattr(record, "request_id", None),
+            "trace_id": getattr(record, "trace_id", None),
+            "environment": self._environment,
+        }
+        payload.update({k: v for k, v in vars(record).items() if k not in _RECORD_ATTRIBUTES and k not in payload})
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, default=str, ensure_ascii=False)
+
+
+class _StdoutHandler(logging.StreamHandler[TextIO]):
+    """Writes to whatever `sys.stdout` is at emit time, so redirected or captured output still gets logs."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stdout
+        super().emit(record)
+
+
+class _ContextFilter(logging.Filter):
+    """Copies the ids from the request context onto the record when it is created."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_var.get()
+        record.trace_id = trace_id_var.get()
+        return True
+
+
+def configure_logging(*, level: str, environment: str) -> None:
+    """Route all logging through one JSON handler on stdout. Safe to call more than once."""
+    handler = _StdoutHandler()
+    handler.setFormatter(JsonFormatter(environment))
+    handler.addFilter(_ContextFilter())
+    root = logging.getLogger()
+    for old in root.handlers[:]:
+        root.removeHandler(old)
+    root.addHandler(handler)
+    root.setLevel(level)
+    for name in _UVICORN_LOGGERS:
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
+    # RequestContextMiddleware writes the access line, with ids; uvicorn's own would duplicate it.
+    logging.getLogger("uvicorn.access").disabled = True
+
+
+def _request_id(headers: Headers) -> str:
+    inbound = headers.get(REQUEST_ID_HEADER, "")
+    return inbound if _REQUEST_ID.match(inbound) else secrets.token_hex(16)
+
+
+def _trace_id(headers: Headers) -> str:
+    match = _TRACEPARENT.match(headers.get("traceparent", ""))
+    if match and match["trace_id"] != "0" * 32:
+        return match["trace_id"]
+    return secrets.token_hex(16)
+
+
+class RequestContextMiddleware:
+    """Binds request and trace ids, logs each request, and turns an unhandled error into a generic 500."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        request_id = _request_id(headers)
+        request_token = request_id_var.set(request_id)
+        trace_token = trace_id_var.set(_trace_id(headers))
+        started = time.perf_counter()
+        status = 500
+        response_started = False
+
+        async def send_with_id(message: Message) -> None:
+            nonlocal status, response_started
+            if message["type"] == "http.response.start":
+                status, response_started = message["status"], True
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        except Exception:
+            http_logger.exception("unhandled error")
+            if not response_started:
+                await _send_internal_error(send_with_id, request_id)
+        finally:
+            route = scope.get("route")
+            http_logger.info(
+                "request",
+                extra={
+                    "method": scope["method"],
+                    "path": getattr(route, "path", scope["path"]),
+                    "status": status,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                },
+            )
+            request_id_var.reset(request_token)
+            trace_id_var.reset(trace_token)
+
+
+async def _send_internal_error(send: Send, request_id: str) -> None:
+    body = json.dumps({"detail": "Internal Server Error", "request_id": request_id}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 500,
+            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
