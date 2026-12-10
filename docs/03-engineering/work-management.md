@@ -138,7 +138,14 @@ Agents follow the same flow as people, with a narrower identity and a fuller aud
 
 ## 8. Verification
 
-`tools/workbot/test_workbot.py` covers parsing, concurrent claims, refusals, the 48-hour clock, dependency gates and deployment gates against a fake GitHub. The live verification runs are listed in the governance pull request and re-runnable through `workbot-sweep` (`simulate_now` + `issue`, maintainers only).
+`tools/workbot/test_workbot.py` covers parsing, concurrent claims, refusals, the 48-hour clock, dependency gates, deployment gates and event dispatch against a fake GitHub. The clock can be simulated on one issue through `workbot-sweep` (`simulate_now` + `issue`, maintainers only).
+
+Live verification on 2026-12-10, on sandbox issues labelled [`verification`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=label%3Averification):
+
+| Scenario | Expected | Observed |
+|---|---|---|
+| Two `/claim`s posted at the same second on #62 | One owner, one lock | (pending) |
+
 
 ## 9. What GitHub does not enforce on the current plan
 
