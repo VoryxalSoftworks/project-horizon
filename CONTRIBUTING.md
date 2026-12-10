@@ -46,7 +46,7 @@ Merges to `main` deploy to `sandbox` (zero-cost, OCI). Once AWS delivery is enab
 
 ## 6. AI agents
 
-Agents use their own identity (GitHub App or `horizon-agents`), the same commands and the same update format, and never merge, tag or approve. See [work management §7](docs/03-engineering/work-management.md#7-ai-agents).
+Most work is done by AI agents through the same commands and gates. Operators run Claude Code with `/work <issue>`; risk tiers decide when a human approves the plan or reviews the diff; agents never merge, tag, approve or apply infrastructure. See the [AI contribution workflow](docs/03-engineering/ai-workflow.md) and [AGENTS.md](AGENTS.md).
 
 ## Documentation style
 

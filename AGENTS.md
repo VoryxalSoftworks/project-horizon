@@ -1,0 +1,59 @@
+# AGENTS.md
+
+Horizon: B2B demand forecasting and S&OP SaaS, Brazil first. FastAPI modular monolith · PostgreSQL 16 with forced RLS · ClickHouse · Parquet lake (S3 API) · Temporal · Ray · Keycloak · React + TypeScript.
+How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineering/ai-workflow.md). The roadmap is the spec: `.github/roadmap/`.
+
+## Rules
+
+1. Work only on an issue you own (`/claim`). One issue → one branch → one PR with `Closes #n`. Its **Outcome** and **Acceptance criteria** are the spec: meet every criterion, add nothing else. Out-of-scope findings become new issues.
+2. Check the tier (ai-workflow §3). Tier 2 and 3 need the `plan:approved` label before any code.
+3. Tenant safety: everything runs in a tenant context. Never bypass RLS. A new tenant table gets forced RLS and a cross-tenant test.
+4. Only synthetic or public data. Never read or print `.env*`, `*.pem`, `*.key`, `*.tfvars` or tokens.
+5. Provider SDKs (`boto3`, `oci`, …) are imported only in `horizon.core.platform` (ADR-0017).
+6. Humans only: merge, tag, approve, `terraform apply`, `infra-*` and deploy workflows, secrets, cloud accounts, GitHub settings, `/accept`.
+7. A change that contradicts an ADR or an architecture doc: stop and ask (rule 9). Propose an ADR; don't decide alone.
+8. Commits follow Conventional Commits and are authored by the operator. Add no AI co-author trailer and no "generated with" line.
+9. Stop and ask when acceptance is ambiguous, a prerequisite is wrong, or the same failure survives 2 fixes. Label the issue `needs:human` and post the question with your diagnosis.
+
+## Commands
+
+Run from `backend/`. Use the quiet flags, and on the first pass test only the paths you changed.
+
+| Do | Command |
+|---|---|
+| Install | `uv sync --all-groups` |
+| Lint and format | `uv run ruff check -q . && uv run ruff format -q .` |
+| Types | `uv run mypy src` |
+| Tests | `uv run pytest -q -x [path]` |
+| All checks | the `verifier` subagent, or every command above in order |
+
+`make check` replaces this table once #1 lands. Infra: `terraform fmt -check -recursive` and `terraform validate`, never `apply`.
+
+## Context map: read sections, not whole files
+
+Start with the issue: `gh issue view N --json title,body,labels,milestone`. Then read only the rows for its `area:` label.
+
+| Area | Read |
+|---|---|
+| any backend code | coding-standards §1–2 · repository-structure §2 · testing-strategy §1–2 |
+| platform, security | 08-multi-tenancy-and-security §1–4, §10 · 09-api-design §3 · ADR-0016 |
+| data | 01-domain-model §2–6 · 02-data-platform (the section the issue names) |
+| integrations | 03-integrations §1–3 · ADR-0012 / 0014 |
+| forecasting | 04-forecasting-engine (the section the issue names) · testing-strategy §5 · ADR-0008 |
+| planning | 05-planning-engine §1–5 · testing-strategy §3 · ADR-0009 |
+| inventory | 06-inventory-optimization §2–5 |
+| copilot | 07-ai-copilot §2–3 · ADR-0013 |
+| frontend | 10-frontend · coding-standards §3 |
+| infra | 13-hosting-substrates-and-sandbox §2–5 · 11-infrastructure §4–5 · infra/terraform/README.md |
+| operations | 12-observability-and-reliability §1–3 |
+| docs | coding-standards §6 · CONTRIBUTING "Documentation style" |
+
+Architecture docs are in `docs/01-architecture/` and engineering docs in `docs/03-engineering/`. Read the [glossary](docs/glossary.md) only for an unknown term.
+
+## Token discipline
+
+- Search before reading: Grep or Glob first, then Read with `offset`/`limit`. Never read a whole doc for one section.
+- Don't re-read a file you just edited. Don't echo file contents or long logs back.
+- Send wide searches to the Explore subagent and check runs to `verifier`. Only their conclusions enter your context.
+- Plan once, in the issue. A new session resumes from the latest `/update`, not from history.
+- Keep replies short: what changed, what's next, what's blocked.

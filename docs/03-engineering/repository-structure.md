@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Related** | [ADR-0002](../02-adr/0002-modular-monolith.md) · [Coding standards](coding-standards.md) |
 
 Horizon is a **monorepo**. Everything that ships together lives together: backend, frontend, Bridge Agent, infrastructure, docs. This document is the target layout. Directories are created as the code arrives.
@@ -61,6 +61,8 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
 ├── docs/                         # this documentation
+├── .claude/                      # Claude Code: project settings, skills (/work, /handoff), subagents
+├── AGENTS.md, CLAUDE.md          # agent instructions (area CLAUDE.md files in backend/, infra/, docs/, tools/)
 └── .github/                      # workflows, templates, CODEOWNERS, governance/, roadmap/, workbot.toml
 ```
 

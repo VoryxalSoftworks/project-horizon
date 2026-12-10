@@ -139,7 +139,9 @@ flowchart LR
 
 ## 7. AI agents
 
-Agents follow the same flow as people, with a narrower identity and a fuller audit trail.
+Agents follow the same flow as people, with a narrower identity and a fuller audit trail. The day-to-day loop, risk tiers and token rules are in the [AI contribution workflow](ai-workflow.md).
+
+- **Operator mode.** A maintainer runs Claude Code on their machine. The agent acts through that maintainer's identity, and the maintainer owns the claim and is accountable for the PR. The rules below on identity apply to autonomous agents.
 
 - **Identity.** Each agent runs as a GitHub App (preferred; short-lived installation tokens, permissions: contents write, issues write, pull requests write, no administration, no environments) or as a machine user in `horizon-agents`. App logins are listed in `agent_logins` in `.github/workbot.toml`. Never use a person's token.
 - **Structured work.** Agents pick only `status:ready` items, claim with `/claim`, post `/update` in the format of §4 at least every 48 hours, and open PRs that say `Closes #n`. PRs from agents are labelled `agent-authored`.

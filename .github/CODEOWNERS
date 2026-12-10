@@ -37,3 +37,9 @@
 /CONTRIBUTING.md                    @VoryxalSoftworks/horizon-maintainers
 /SECURITY.md                        @VoryxalSoftworks/horizon-maintainers
 /.gitleaks.toml                     @VoryxalSoftworks/horizon-maintainers
+
+# AI agent instructions: they steer every automated contribution
+/AGENTS.md                          @VoryxalSoftworks/horizon-maintainers
+/CLAUDE.md                          @VoryxalSoftworks/horizon-maintainers
+**/CLAUDE.md                        @VoryxalSoftworks/horizon-maintainers
+/.claude/                           @VoryxalSoftworks/horizon-maintainers

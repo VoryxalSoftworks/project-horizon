@@ -1,0 +1,80 @@
+# Optional autonomous AI help on pull requests (docs/03-engineering/ai-workflow.md §8).
+# Inert until a maintainer adds the ANTHROPIC_API_KEY repository secret.
+#   - label `ai:review` on a PR       -> review against the linked work item, read-only
+#   - `@claude <request>` in a PR comment by an owner, member or collaborator -> answer or push a fix
+# The agent never merges, tags, approves, runs infra or deploy workflows.
+name: ai-review
+
+on:
+  pull_request:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+concurrency:
+  group: ai-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.event_name == 'pull_request' && github.event.label.name == 'ai:review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Skip without an API key
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY is not set; AI review skipped."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          fetch-depth: 0
+      - uses: anthropics/claude-code-action@v1
+        if: env.HAS_KEY == 'true'
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_args: "--model claude-sonnet-5-5 --max-turns 15"
+          prompt: |
+            Review PR #${{ github.event.pull_request.number }} using the checklist in .claude/agents/reviewer.md.
+            The spec is the work item named in the PR's "Closes #N"; read it with `gh issue view N --json title,body`.
+            Post one PR comment: at most 15 findings, `must-fix|should-fix <file>:<line> — <problem> — <fix>`, or `CLEAN`.
+            Do not edit files, push, approve or merge.
+
+  mention:
+    if: >-
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request ||
+       github.event_name == 'pull_request_review_comment') &&
+      contains(github.event.comment.body, '@claude') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Skip without an API key
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY is not set; @claude ignored."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          fetch-depth: 0
+      - uses: anthropics/claude-code-action@v1
+        if: env.HAS_KEY == 'true'
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_args: "--model claude-sonnet-5-5 --max-turns 30"

@@ -1,0 +1,160 @@
+# AI Contribution Workflow
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-10 |
+| **Related** | [Work management](work-management.md) · [Development workflow](development-workflow.md) · [AGENTS.md](../../AGENTS.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
+
+Horizon is built mostly by AI agents. **Agents do the work and humans make the decisions**: priorities, plan approvals for risky changes, merges, money, secrets, accounts and acceptance. This page defines who does what, the loop every work item follows, and how token use stays low.
+
+---
+
+## 1. Principles
+
+1. **The issue is the spec.** Every work item has an Outcome, Acceptance criteria, Prerequisites and Completion evidence ([work management §2](work-management.md#2-milestones-and-work-items)). Agents implement exactly that. They never invent scope.
+2. **The same rails for agents and people.** Agents claim, update and close through workbot. Their PRs pass the same checks and the same dependency and deployment gates.
+3. **Risk decides how much a human is involved** (§3), not who wrote the code.
+4. **Small context is a design goal.** One issue per session, short memory files, docs read by section, noisy work done in subagents (§6).
+5. **Evidence over claims.** An item is done when workbot verifies its evidence, not when an agent says so.
+
+## 2. Roles
+
+| Role | Who | Does | Never |
+|---|---|---|---|
+| **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), applies `plan:approved`, answers `needs:human`, merges, comments `/accept` | Skips CI or the gates |
+| **Implementer** | The main Claude Code session | Claims, plans, writes tests and code, opens the PR, posts `/update` | Merges, deploys, applies infra, touches secrets |
+| **Verifier** | `verifier` subagent (Haiku) | Runs every check and returns only the failures | Edits files |
+| **Reviewer** | `reviewer` subagent (Sonnet); optionally the `ai-review` workflow on the PR | Checks the diff against the acceptance criteria and the review checklist | Approves PRs |
+| **Explorer** | Built-in Explore subagent | Wide code and doc searches; returns conclusions | Edits files |
+
+In operator mode, the agent acts through the operator's own Git and `gh` identity. The operator owns the claim and is accountable for the PR, and commits are authored by the operator. Autonomous mode (§8) runs as a separate bot identity.
+
+## 3. Risk tiers
+
+The highest tier among the issue's area and the paths the change touches wins.
+
+| Tier | Typical scope | Before code | Before merge |
+|---|---|---|---|
+| **1 · Routine** | Docs (`docs/03-*`, `docs/04-*`), tests, a bug fix with a failing test, refactors inside one module, UI components | Plan posted (no approval) | Green CI and `reviewer` clean; the operator skims and merges |
+| **2 · Feature** | New endpoint, module, migration, workflow, UI flow, or a new dependency | Operator applies `plan:approved` | Green CI; the operator reviews the PR's acceptance mapping and tests |
+| **3 · Critical** | `area:security` or `area:infra`; tenancy, RLS, auth, RBAC, audit, crypto; `infra/`, `.github/`, `tools/`, `AGENTS.md`, `.claude/`; ADRs and `docs/00-*` / `docs/01-*`; destructive migrations; anything touching cost, secrets or production | `plan:approved`, and Opus writes the plan | The operator reviews the whole diff; infra changes are applied by a human |
+
+## 4. The loop
+
+```mermaid
+flowchart LR
+    A[/work N/] --> B[Read issue +<br/>context map rows]
+    B --> C[/claim + /start/]
+    C --> D[Plan in /update]
+    D -->|Tier 2-3| E{plan:approved?}
+    E -->|no| W[Wait: needs:human]
+    E -->|yes| F
+    D -->|Tier 1| F[Test first,<br/>then code]
+    F --> G[verifier]
+    G -->|failures| F
+    G -->|green| H[reviewer]
+    H -->|findings| F
+    H -->|clean| I[Commit, push,<br/>PR Closes #N]
+    I --> J[/update with links/]
+    J --> K[Operator merges]
+    K --> L[workbot verifies<br/>evidence]
+```
+
+| Step | What happens | Output |
+|---|---|---|
+| 1. Pick | `/work` with no number lists `status:ready` items in the earliest open milestone. The operator picks one, or passes the number. | Issue number |
+| 2. Load | `gh issue view N` (title, body, labels, milestone), the latest `/update` if resuming, then only the [context map](../../AGENTS.md#context-map-read-sections-not-whole-files) rows for the issue's area | Minimal context |
+| 3. Claim | `/claim` then `/start` as issue comments. Workbot refuses if prerequisites are open. | Claim card |
+| 4. Plan | One `/update` comment with the plan (template below). It also resets the 48-hour clock. | Plan of record |
+| 5. Gate | Tier 2–3: stop until the `plan:approved` label is on the issue | — |
+| 6. Build | Branch `feat/<n>-<slug>`. For each acceptance criterion, a failing test, then the code. Small commits. | Commits |
+| 7. Verify | The `verifier` subagent runs all checks. Fix and repeat; after the same failure survives 2 fixes, escalate (§7). | Green |
+| 8. Review | The `reviewer` subagent reads `git diff main...` against the issue. Fix the findings. | Clean review |
+| 9. PR | Push, then open the PR from the template: `Closes #N`, an acceptance → test mapping, and how it was tested | PR |
+| 10. Report | `/update` with the PR link. The issue moves to `status:in-review` automatically. | — |
+| 11. Merge | The operator merges a green PR (squash). Workbot checks the evidence and unblocks dependents. | `evidence:verified` |
+
+### Plan template (posted as one comment)
+
+```
+/update
+Changed: Plan posted. Tier <1|2|3>.
+Next: <first test to write>
+Blockers: None | Waiting for plan:approved
+Links: <branch or issue URL>
+
+### Plan
+Approach: <2–5 lines>
+Acceptance → tests:
+- <criterion 1> → <test file::test name>
+Files: <paths to create or change>
+Decisions: <anything a reviewer should know; "none">
+Out of scope: <what this PR will not do>
+```
+
+### Handoff
+
+A session ends with `/handoff`, never mid-thought. It pushes the work in progress and posts a `/update` with **Changed / Next / Blockers / Links** plus a `State:` line naming the branch, the last green commit and the failing test, if any. The next session (any agent, any person) resumes from that comment alone.
+
+## 5. The human 1 %
+
+| Touchpoint | When | Typical time |
+|---|---|---|
+| Choose the milestone and its order | Start of each milestone | 10 min |
+| `plan:approved` | Tier 2–3 items | 2–5 min each |
+| Answer a `needs:human` question | When an agent stops | 2–10 min |
+| Review and merge | Every PR (Tier 3: full diff) | 2–30 min |
+| `/accept` | Items with `acceptance` evidence | 5 min |
+| Secrets, accounts, `terraform apply`, releases | Infra and release items | as needed |
+
+Find everything waiting on a human: issues labelled [`needs:human`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Aneeds%3Ahuman) or `status:in-review`.
+
+## 6. Token budget
+
+Context is re-sent on every turn, so every line loaded at the start of a session is paid for many times. The rules:
+
+| Rule | How |
+|---|---|
+| Small always-loaded memory | `AGENTS.md` ≤ 80 lines. Area files (`backend/CLAUDE.md`, `infra/CLAUDE.md`, `docs/CLAUDE.md`, `tools/CLAUDE.md`) load only when work touches that folder. Stable text also keeps the prompt cache warm. |
+| One issue per session | `/clear` between issues. A resumed issue loads its latest `/update`, not the old transcript. |
+| Read by section | The context map names sections. Grep or Glob first, then Read with `offset`/`limit`. Docs total about 3 000 lines; a typical item needs fewer than 300. |
+| Quiet commands | `pytest -q -x`, `ruff -q`, test the changed paths first. Full runs go to `verifier`, which returns only the failures. |
+| Delegate noise | Wide searches go to Explore and check runs to `verifier`. Their raw output never enters the main context. |
+| Right model per job | Haiku for verification, Sonnet for review and most implementation, Opus for Tier 3 plans and hard debugging. |
+| No echo | Don't re-read edited files, paste logs or restate the plan. Replies are results only. |
+| Compact deliberately | `/compact` at about 60 % of context during a long build, after a green commit. |
+| Bounded retries | 2 failed fixes for the same error → escalate (§7) instead of looping. |
+
+## 7. Stop and escalate
+
+The agent stops, labels the issue `needs:human`, and posts one comment with the question, what it tried, and its recommendation, when:
+
+- an acceptance criterion is ambiguous or conflicts with a doc or ADR;
+- a prerequisite is missing or wrong, or the work needs a new work item;
+- the same check fails after 2 fixes;
+- the work needs a secret, an account, money, a cloud change or a human-only action (AGENTS.md rule 6);
+- the change would exceed the tier of its plan.
+
+The operator answers and removes the label. The agent continues from that answer.
+
+## 8. Autonomous mode (optional)
+
+[`.github/workflows/ai-review.yml`](../../.github/workflows/ai-review.yml) runs Claude in GitHub Actions under the workflow's bot identity. It does nothing until a maintainer adds the `ANTHROPIC_API_KEY` repository secret.
+
+| Trigger | Does | Limits |
+|---|---|---|
+| Label `ai:review` on a PR | Reviews the diff against the linked issue and posts findings | Read-only; one sticky comment; ≤ 15 turns |
+| A comment containing `@claude` by an owner, member or collaborator | Answers, or pushes a fix to that PR's branch | Never merges, tags, approves or touches infra; ≤ 30 turns |
+
+Claiming issues autonomously needs a GitHub App identity listed in `agent_logins` ([work management §7](work-management.md#7-ai-agents)). Until then, issues are claimed in operator mode.
+
+## 9. Measuring
+
+Per milestone, from GitHub data: items verified, median time from claim to `evidence:verified`, human touchpoints per item (`needs:human` + Tier 2–3 approvals), PRs needing more than one review round, and first-push CI pass rate. The final `/update` of an item may add `Cost: <tokens or US$>` from the session's `/cost`. If cost or touchpoints rise, tighten the issue's acceptance criteria or split it, not the rules.
+
+## 10. Operator setup
+
+1. Install Claude Code and the GitHub CLI; run `gh auth login` with `repo` scope. Set up the local toolchain from the [README](../../README.md).
+2. Open the repository root. The project settings in `.claude/settings.json` load automatically: safe commands are allowed, secret files are denied, no AI attribution in commits.
+3. Run `/work`.

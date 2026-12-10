@@ -1,0 +1,23 @@
+---
+name: work
+description: Take a Horizon work item from claim to pull request, following docs/03-engineering/ai-workflow.md §4.
+argument-hint: "[issue number]"
+disable-model-invocation: true
+---
+
+Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/claim' | gh issue comment N --body-file -`) so Git Bash doesn't rewrite the leading slash.
+
+1. **Pick.** If no number was given, list candidates and ask the operator to choose:
+   `gh issue list -l status:ready -l kind:work --json number,title,milestone --jq 'sort_by(.milestone.title, .number) | .[:5][] | "#\(.number) [\(.milestone.title)] \(.title)"'`
+2. **Load.** `gh issue view N --json title,body,labels,milestone,assignees`. If the issue is already yours, also read only the latest `/update`:
+   `gh issue view N --json comments --jq '[.comments[] | select(.body | startswith("/update"))] | last | .body'`
+   Then read only the AGENTS.md context-map rows for its `area:` label.
+3. **Claim.** If it isn't yours: comment `/claim`, then `/start`. Wait for workbot with `gh run watch $(gh run list -w workbot.yml -L1 --json databaseId --jq '.[0].databaseId')`. Confirm you are the assignee. If refused, report why and stop.
+4. **Tier.** Take the highest of: the issue's area (`security` or `infra` → 3) and the paths you will touch (ai-workflow §3).
+5. **Plan.** Post one comment using the plan template in ai-workflow §4. Map every acceptance criterion to a test.
+6. **Gate.** For Tier 2–3, stop unless `plan:approved` is on the issue. Tell the operator: "Plan posted on #N; apply `plan:approved` to continue."
+7. **Build.** `git switch -c feat/N-<slug> main`. For each criterion, write the failing test, then the code. Commit in small Conventional Commits with no AI trailers. Update docs in the same branch.
+8. **Verify.** Delegate to the `verifier` subagent. Fix what it reports. If the same failure survives 2 fixes, label `needs:human`, post the diagnosis and stop.
+9. **Review.** Delegate to the `reviewer` subagent with the issue number. Fix every finding marked must-fix.
+10. **PR.** `git push -u origin HEAD`, then open the PR from `.github/PULL_REQUEST_TEMPLATE.md` with `gh pr create --title "<type>(<scope>): <summary>" --body-file <file>`. Include `Closes #N` and the acceptance → test mapping.
+11. **Report.** Post a `/update` with the PR link. Tell the operator in 3 lines or fewer: the PR URL, the tier, and anything needing their eyes.

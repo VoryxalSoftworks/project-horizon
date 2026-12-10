@@ -4,11 +4,18 @@ Closes #
 
 ## What and why
 
+## Acceptance → evidence
+
+<!-- One line per acceptance criterion of the work item: the test or check that proves it. -->
+- 
+
 ## How it was tested
 
 <!-- Tests added or updated; manual checks; screenshots for UI changes. -->
 
 ## Checklist
+
+- [ ] Tier (ai-workflow §3): 1 / 2 / 3. Tier 2–3 issue has `plan:approved`
 
 - [ ] Tenant context and permissions are respected (no query without `tenant_id`)
 - [ ] Migrations are backward-compatible (expand / contract)

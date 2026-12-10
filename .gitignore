@@ -42,3 +42,6 @@ data/
 *.parquet
 *.csv
 !**/fixtures/**/*.csv
+
+# Claude Code personal settings
+.claude/settings.local.json

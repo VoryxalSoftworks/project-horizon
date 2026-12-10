@@ -15,7 +15,8 @@ title = "platform: repository layout, root workspace and task runner"
 outcome = "The repository has the documented layout, one task runner drives every common action from the root, and the README gets a new developer running in at most five commands."
 acceptance = [
   "Layout matches docs/03-engineering/repository-structure.md for backend, frontend, infra and tools",
-  "Root `uv` workspace and `pnpm` workspace; `make help` lists setup, up, down, seed, test, lint, fmt",
+  "Root `uv` workspace and `pnpm` workspace; `make help` lists setup, up, down, seed, test, lint, fmt, check",
+  "`make check` runs every check with quiet output and prints only failures (used by agents, ai-workflow §6)",
   "Pre-commit hooks (ruff, format, gitleaks, end-of-file) documented and optional",
   "README local setup is ≤ 5 commands and works on Windows, macOS and Linux",
 ]

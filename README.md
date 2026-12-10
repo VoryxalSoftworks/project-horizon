@@ -72,6 +72,7 @@ The [ADR index](docs/02-adr/README.md) lists every significant decision, the alt
 | [Repository structure](docs/03-engineering/repository-structure.md) | Monorepo layout, module boundaries |
 | [Development workflow](docs/03-engineering/development-workflow.md) | Branching, reviews, CI/CD, releases |
 | [Work management](docs/03-engineering/work-management.md) | Milestones, claims, 48-hour rule, dependencies, evidence, agents |
+| [AI contribution workflow](docs/03-engineering/ai-workflow.md) | How agents build Horizon: roles, risk tiers, the loop, token budget |
 | [Testing strategy](docs/03-engineering/testing-strategy.md) | Test pyramid, ML evaluation gates, load tests |
 | [Coding standards](docs/03-engineering/coding-standards.md) | Python, TypeScript, SQL and Go conventions |
 
