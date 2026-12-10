@@ -8,7 +8,9 @@ WEB_PACKAGES := $(wildcard apps/*/package.json packages/*/package.json)
 PROFILE ?= default
 SEED ?= 42
 
-.PHONY: help setup up down seed test lint fmt check api
+COMPOSE := docker compose -f infra/docker/compose.yaml
+
+.PHONY: help setup up down reset seed test lint fmt check api
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -19,11 +21,14 @@ ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
 
-up: ## Start the local stack in Docker Compose
-	@$(error make up arrives with issue 70, the local stack in Docker Compose)
+up: ## Start the local stack in Docker Compose and wait until every service is healthy
+	$(COMPOSE) up -d --wait
 
-down: ## Stop the local stack
-	@$(error make down arrives with issue 70, the local stack in Docker Compose)
+down: ## Stop the local stack and keep its data
+	$(COMPOSE) down
+
+reset: ## Stop the local stack and wipe its volumes
+	$(COMPOSE) down -v --remove-orphans
 
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite

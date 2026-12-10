@@ -1,0 +1,162 @@
+# Horizon local stack: every backing service of the platform contract
+# (docs/01-architecture/13-hosting-substrates-and-sandbox.md §3), for development only.
+#
+#   make up      start and wait until every service is healthy
+#   make down    stop, keep the data
+#   make reset   stop and wipe the volumes
+#
+# Versions: this file is the source of truth. The sandbox data services and the CI service containers
+# use the same versions; tools/tests/test_local_stack.py fails on any drift. Every image is pinned by
+# its multi-arch digest (linux/amd64 and linux/arm64). To bump one, change the tag and the digest
+# together: `docker buildx imagetools inspect <image>:<tag>` prints the digest.
+#
+# Credentials are local-only defaults for synthetic data, overridable from the environment. Ports bind
+# to 127.0.0.1, so nothing is reachable from the network. Memory limits keep the whole stack at about
+# 5 GiB (see "Local stack" in docs/03-engineering/development-workflow.md).
+
+name: horizon
+
+services:
+  postgres:
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: ${HORIZON_PG_USER:-horizon}
+      POSTGRES_PASSWORD: ${HORIZON_PG_PASSWORD:-horizon}
+      POSTGRES_DB: horizon
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro # databases keycloak (and, in sandbox, temporal)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d horizon"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.61.11@sha256:3ae7c5fd68795510bed0e6dc38d6aeb7d54e60cea1732b16fc3ad787ab5036d6
+    environment:
+      CLICKHOUSE_USER: ${HORIZON_CH_USER:-horizon}
+      CLICKHOUSE_PASSWORD: ${HORIZON_CH_PASSWORD:-horizon}
+      CLICKHOUSE_DB: horizon
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:8123:8123" # HTTP
+      - "127.0.0.1:9000:9000" # native protocol
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 2g
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    # Cache only, no persistence, as in sandbox.
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+
+  minio:
+    # Upstream MinIO no longer publishes images; Chainguard builds MinIO from source. Its free tier has
+    # only floating tags, so the digest is the pin and the label records the MinIO release behind it.
+    # The -dev variant carries the wget the health check needs. Buckets are created by their users.
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:dba3b212024a2fdfe9e38a55f0e929eee68c2740f338643ab2f7b3bbaffa8b02
+    labels:
+      horizon.version: RELEASE.2026-12-07T00-10-36Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${HORIZON_S3_ACCESS_KEY:-horizon}
+      MINIO_ROOT_PASSWORD: ${HORIZON_S3_SECRET_KEY:-horizon-local}
+    ports:
+      - "127.0.0.1:9900:9000" # S3 API
+      - "127.0.0.1:9901:9001" # console
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  temporal:
+    # Temporal dev server (CLI). Sandbox runs the server chart instead; the label records the server
+    # version this CLI embeds, which is what the sandbox `temporalio/server` tag must equal.
+    image: temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
+    labels:
+      horizon.temporal-server: "1.32.3"
+    command:
+      - server
+      - start-dev
+      - --ip=0.0.0.0
+      - --ui-ip=0.0.0.0
+      - --db-filename=/home/temporal/temporal.db
+    ports:
+      - "127.0.0.1:7233:7233" # gRPC
+      - "127.0.0.1:8233:8233" # web UI
+    volumes:
+      - temporal-data:/home/temporal
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    command: ["start-dev"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${HORIZON_PG_USER:-horizon}
+      KC_DB_PASSWORD: ${HORIZON_PG_PASSWORD:-horizon}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${HORIZON_KC_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${HORIZON_KC_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      # The image has no curl or wget; bash's /dev/tcp asks the management port for readiness.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1g
+
+  mailpit:
+    # SMTP sink: mail is caught here, nothing leaves the machine.
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - "127.0.0.1:1025:1025" # SMTP
+      - "127.0.0.1:8025:8025" # web UI
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+
+volumes:
+  postgres-data:
+  clickhouse-data:
+  minio-data:
+  temporal-data:

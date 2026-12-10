@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check  # noqa: E402
 
-MAKE_TARGETS = ["setup", "up", "down", "seed", "test", "lint", "fmt", "check"]
+MAKE_TARGETS = ["setup", "up", "down", "reset", "seed", "test", "lint", "fmt", "check"]
 LAYOUT_ROOTS = ("backend", "apps", "infra", "tools")  # apps/ holds the frontend (apps/web)
 
 
@@ -109,13 +109,6 @@ def test_make_check_wraps_check_py() -> None:
     assert "tools/check.py" in recipe("check")
 
 
-def test_unbuilt_targets_fail_loudly() -> None:
-    # up and down arrive with #70; until then they stop with an error instead of faking success.
-    for target, issue in (("up", "70"), ("down", "70")):
-        body = recipe(target)
-        assert "$(error" in body and issue in body, target
-
-
 def test_make_seed_runs_the_synthetic_generator() -> None:
     # #73: until ingestion exists, seed writes files to the git-ignored data/ directory.
     body = recipe("seed")
@@ -128,9 +121,8 @@ def test_make_targets_behave() -> None:
     # Runs in the quickstart workflow on Linux, macOS and Windows, where make is installed.
     dry = subprocess.run(["make", "-n", "check"], cwd=ROOT, capture_output=True, text=True)
     assert dry.returncode == 0 and "tools/check.py" in dry.stdout, dry.stderr
-    for target, issue in (("up", "70"), ("down", "70")):
-        proc = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
-        assert proc.returncode != 0 and f"issue {issue}" in proc.stderr, (target, proc.stderr)
+    seed = subprocess.run(["make", "-n", "seed", "PROFILE=tiny"], cwd=ROOT, capture_output=True, text=True)
+    assert seed.returncode == 0 and "horizon.synthetic --profile tiny" in seed.stdout, seed.stderr
 
 
 def test_check_py_web_area_runs_pnpm_recursive() -> None:

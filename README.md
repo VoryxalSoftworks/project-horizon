@@ -10,7 +10,7 @@
 
 | Runs today | Arrives with M0.1 Local foundation |
 |---|---|
-| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI, the contribution tooling (workbot, roadmap sync) and the synthetic demand generator (`make seed`) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
+| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, the local stack in Docker Compose (`make up`), the synthetic demand generator (`make seed`), CI and the contribution tooling (workbot, roadmap sync) | The web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
 
 You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
@@ -28,22 +28,15 @@ With GNU make installed, `make help` lists the shortcuts for the same actions (`
 
 ### Run it with synthetic data
 
-Horizon never needs real data. The synthetic demand generator writes a deterministic dataset (about 20 000 series by default) to `data/synthetic/`, which git ignores:
+Horizon never needs real data. This is the whole loop:
 
 ```bash
-make seed                  # or: uv run --project backend python -m horizon.synthetic --out data/synthetic
-make seed PROFILE=tiny     # 200 series, 2 years: seconds
-```
-
-Once the local stack ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)) and ingestion land, `make seed` loads the same data into a demo tenant and this is the whole loop:
-
-```bash
-make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit
-make seed
+make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit (Docker Compose)
+make seed    # synthetic demand data, about 20 000 series (PROFILE=tiny for 200 series in seconds)
 make api
 ```
 
-Until then, `make up` and `make down` stop with an error naming the issue that delivers them.
+`make up` needs Docker; `make down` stops the stack and `make reset` wipes its data. Ports, credentials and memory use (about 1 GiB idle, at most 4.9 GiB) are in [Development workflow §5](docs/03-engineering/development-workflow.md#local-stack). `make seed` writes a deterministic dataset to the git-ignored `data/synthetic/` (without make: `uv run --project backend python -m horizon.synthetic --out data/synthetic`); once ingestion lands, it also loads that data into a demo tenant.
 
 ### First workflow to try
 
