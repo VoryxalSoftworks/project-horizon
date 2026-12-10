@@ -4,7 +4,12 @@ version = "0.1.0"
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
 dependencies = [
+    "asyncpg>=0.30",
+    "boto3>=1.35",
     "fastapi>=0.115",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "sqlalchemy[asyncio]>=2.0.36",
     "uvicorn[standard]>=0.32",
 ]
 
@@ -16,6 +21,8 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pyarrow-stubs>=20.0.0.20260819",
+    "import-linter>=2.1",
+    "boto3-stubs[s3]>=1.35",
     {include-group = "synthetic"},
 ]
 synthetic = [
@@ -41,6 +48,10 @@ ignore = ["S101"]
 [tool.mypy]
 strict = true
 mypy_path = "src"
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Integration tests need the local stack (`make up`); run them with `pytest -m integration`.
+addopts = "-m 'not integration'"
+markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
