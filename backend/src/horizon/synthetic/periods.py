@@ -59,10 +59,10 @@ def national_holidays(year: int) -> frozenset[date]:
 
 
 def black_friday(year: int) -> date:
-    """Fourth Friday of November."""
+    """The day after the fourth Thursday of November (US Thanksgiving), as retail in Brazil follows it."""
     first = date(year, 11, 1)
-    first_friday = first + timedelta(days=(4 - first.weekday()) % 7)
-    return first_friday + timedelta(weeks=3)
+    first_thursday = first + timedelta(days=(3 - first.weekday()) % 7)
+    return first_thursday + timedelta(weeks=3, days=1)
 
 
 def period_starts(bucket: Bucket, years: int) -> tuple[date, ...]:

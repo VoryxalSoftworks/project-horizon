@@ -83,6 +83,18 @@ Measured on a laptop (Windows, Python 3.14). Memory stays around 60 MB at any si
 | `truth/truth.parquet` | Every series-period with its true demand, state (`inactive`, `observed`, `recorded_zero`, `missing`, `censored`), demand class, promotion and holiday flags: the answer key for data quality and forecasting tests |
 | `manifest.json` | Profile, seed, grain, row counts and a SHA-256 per file. Written last: a directory without it is incomplete |
 
+The ERP extract maps to the canonical files as follows. The upload workflow ([#16](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/16)) can test its mapping against it:
+
+| ERP file · column | Canonical file · column | Note |
+|---|---|---|
+| `SB1` · `B1_COD`, `B1_DESC`, `B1_UM`, `B1_PRV1` | `items` · `item_code`, `description`, `uom`, `unit_price` | |
+| `SB1` · `B1_GRUPO` | `items` · `product_line_code` | Only the lowest product level; the upper levels are not in the ERP |
+| `SM0` · `M0_CODFIL`, `M0_FILIAL` | `locations` · `location_code`, `name` | `M0_CIDENT`, `M0_ESTENT`: city and state names |
+| `SA1` · `A1_COD`, `A1_NOME` | `customers` · `customer_code`, `name` | `A1_LOJA` is always `01`; `A1_SATIV1` is the segment |
+| `SD2` · `D2_FILIAL`, `D2_COD`, `D2_CLIENTE`, `D2_XCANAL` | `demand_history` · `location_code`, `item_code`, `customer_code`, `channel_code` | `D2_XCANAL` is a custom field: Protheus has no standard channel column |
+| `SD2` · `D2_EMISSAO` | `demand_history` · `period_start` | `YYYYMMDD` text, the start of the period |
+| `SD2` · `D2_QUANT`, `D2_TOTAL` | `demand_history` · `quantity`, `value` | A period with no `SD2` row is `missing`, not zero |
+
 The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes); only the generator's own files are replaced.
 
 ### After the local stack
