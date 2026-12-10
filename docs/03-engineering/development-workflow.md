@@ -125,3 +125,22 @@ The ERP extract maps to the canonical files as follows. The upload workflow ([#1
 | `SD2` · `D2_QUANT`, `D2_TOTAL` | `demand_history` · `quantity`, `value` | A period with no `SD2` row is `missing`, not zero |
 
 The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes), and even then only if the generator created it (it holds a `.horizon-synthetic` marker); only the generator's own files are replaced, and sub-directories that are symbolic links are refused.
+
+### Benchmarks
+
+Every model change is measured on the same datasets with the same metrics ([testing strategy §5](testing-strategy.md#5-ml-evaluation-gates)). `make bench` (or `uv run --project backend python -m horizon.benchmarks run synthetic-default`) scores every registered model on one dataset of the manifest and writes the result. The harness (`backend/src/horizon/benchmarks/`) is a development tool like the generator; the metrics and models it scores live in `horizon.ml`. Their libraries (`numpy`, `polars`) are in the backend's `ml` dependency group, part of `dev`, so the API image does not ship them:
+
+```bash
+make bench                          # synthetic-default: 20 000 series, about 10 s and 400 MB the first time
+make bench DATASET=synthetic-tiny   # the CI sample: 200 series, about 1 s
+uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
+```
+
+| Piece | Where |
+|---|---|
+| Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of the demand file per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage ([#159](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/159)) |
+| Metrics | `horizon.ml.metrics`: value-weighted WAPE, bias, MASE, pinball loss, 80 % interval coverage, plus absolute error and the share of periods forecast above zero for scopes without demand ([forecasting engine §6](../01-architecture/04-forecasting-engine.md#6-backtesting)) |
+| Models | `horizon.benchmarks.runner.MODELS`. Today only seasonal naive (`horizon.ml.baselines`), the floor every model must beat; challengers are added next to it |
+| Results | `data/benchmarks/results/<dataset>/<commit>.json` (`-dirty` with uncommitted changes), git-ignored: metrics per model, run time, commit, `uv.lock` hash, dataset and manifest-entry hashes, seed and host |
+
+`compare` prints every metric of two results of the same dataset and split with its relative change, and marks WAPE or pinball loss worse by more than 1 % and coverage outside 75–85 %, the thresholds of the release gate. It reports and does not block. The CI sample runs on every pull request as a backend test, twice, to check that the same input gives identical metrics. If the generator's output changes, the pinned SHA-256 no longer matches and the run stops: update the manifest in the same pull request, with the reason. The panel is the demand as uploaded (recorded quantities, missing periods as zero), with no cleansing ([#24](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/24)) and one holdout window, not rolling origins ([#25](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/25)).
