@@ -1,0 +1,61 @@
+# Customer Onboarding
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [Vision §7](../00-product/vision.md#7-success-metrics-for-the-company) · [Integrations](../01-architecture/03-integrations.md) |
+
+**Goal:** first backtested forecast on the customer's data in **≤ 14 days**; first S&OP cycle in the product in **≤ 60 days**.
+
+---
+
+## 1. Timeline
+
+Illustrative calendar: contract signed on 1 March.
+
+```mermaid
+gantt
+    dateFormat  YYYY-MM-DD
+    axisFormat  %d %b
+    title Standard onboarding (contract signed on day 1)
+    section Setup
+    Kick-off, tenant, SSO            :a1, 2027-03-01, 2d
+    Bridge Agent / connector install :a2, 2027-03-02, 4d
+    section Data
+    Extraction & mapping review      :b1, 2027-03-04, 4d
+    DQ fixes, history validated      :b2, 2027-03-07, 4d
+    section Forecast
+    First run + baseline study       :c1, 2027-03-11, 4d
+    section Process
+    Hierarchies, roles, policies     :d1, 2027-03-15, 10d
+    Planner training                 :d2, 2027-03-20, 10d
+    First demand review (pilot)      :d3, 2027-03-30, 10d
+    First full cycle in Horizon      :d4, 2027-04-14, 15d
+```
+
+## 2. Steps and exit checks
+
+| Step | Owner | Exit check |
+|---|---|---|
+| Kick-off | CSM + customer S&OP lead | Goals, KPIs, scope (forecast level, buckets, horizon) agreed and recorded |
+| Tenant & SSO | Customer IT + solutions engineer | Admins can log in through SSO; roles assigned |
+| Connect data | Customer IT + solutions engineer | Agent heartbeat green or connector check passes; first raw batch received |
+| Mapping & validation | Solutions engineer + customer analyst | Monthly totals match the customer's own reports within 1 %; DQ readiness score ≥ 80 |
+| First forecast + **baseline study** | ML / solutions | Backtest report delivered: Horizon versus seasonal naive versus the customer's current method (if they have history of past forecasts) |
+| Configure planning | Customer planning admin | Hierarchies, measures, S&OP template, inventory segments configured |
+| Training | CSM | Planners complete 3 short sessions (grid & adjustments, accuracy & FVA, inventory) |
+| First cycle | Customer S&OP lead | A plan version is published with snapshots frozen |
+
+## 3. The baseline study
+
+The baseline study is the most important sales and success artefact. It answers "how much better is this than what we do today?" with the customer's own data:
+
+- Backtest windows on the last 12 months.
+- Metrics at the customer's decision lag: WAPE, bias, by ABC class and by category.
+- Comparison against seasonal naive and, when available, the customer's historical forecasts.
+- An inventory view: the safety stock implied by the current policy versus Horizon's service-level-driven policy, and the investment difference at equal service.
+
+## 4. Health after go-live
+
+Customer success tracks per tenant: weekly active planners, cycles published on time, share of series touched, FVA trend, accuracy trend, DQ failures, open support tickets. A tenant with a declining health score triggers a CSM review.

@@ -1,0 +1,92 @@
+# 10 · Frontend
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
+
+---
+
+## 1. Stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Framework | **React 19 + TypeScript (strict)** | Largest hiring pool; mature ecosystem for data-heavy apps |
+| Build | **Vite** | Fast dev server and builds; the app is a SPA behind login, so SSR adds little |
+| Routing | TanStack Router | Type-safe routes and search params (grid state lives in the URL) |
+| Server state | **TanStack Query** | Caching, background refetch, optimistic updates |
+| Client state | Zustand (small, local stores) | Only for UI state that is not server state |
+| Planning grid | **AG Grid Enterprise** (server-side row model) | Tree data, row grouping, pivoting, range selection, clipboard, virtualisation at hundreds of thousands of rows. Commercial licence budgeted. |
+| Charts | Apache ECharts | Fan charts, large time series, good performance |
+| Components | Radix UI primitives + our design system (Tailwind CSS tokens) | Accessible primitives, our own look |
+| Forms | React Hook Form + Zod | Schema shared with generated API types |
+| i18n | FormatJS (ICU messages) | Plurals, numbers and dates by locale |
+| API client | Generated from OpenAPI | Types stay in sync with the backend |
+| Testing | Vitest, Testing Library, Playwright | See [testing strategy](../03-engineering/testing-strategy.md) |
+
+## 2. Application structure
+
+```
+apps/web/src/
+├── app/              # shell, routing, providers, auth
+├── design-system/    # tokens, components, icons
+├── features/
+│   ├── planning/     # grid, adjustments, comments, locks
+│   ├── forecasting/  # runs, accuracy, explanations
+│   ├── inventory/    # policies, recommendations, frontier
+│   ├── sop/          # cycles, stages, decisions
+│   ├── data/         # connectors, imports, DQ reports, mapping wizard
+│   ├── copilot/      # side panel
+│   └── admin/        # users, roles, SSO, usage, billing
+├── lib/              # api client, ws client, formatting, telemetry
+└── i18n/             # pt-BR, en, es-419 message catalogues
+```
+
+Features import shared code from `design-system` and `lib`, never from each other (ESLint boundaries rule).
+
+## 3. The planning grid
+
+The grid is the most important screen. Requirements and design:
+
+| Requirement | Design |
+|---|---|
+| Hundreds of thousands of rows | AG Grid **server-side row model**: the browser holds only visible blocks; expanding a hierarchy node fetches its children through `grid:query` |
+| Any hierarchy level as rows; week / month / quarter as columns | Grid state (row dimensions, levels, filters, measures, periods) is a typed object serialised in the URL; the backend compiles it to a ClickHouse query |
+| Edit an aggregate and see it spread | Edits produce `set_total` adjustments; the grid applies an **optimistic** value to the edited cell, marks dependent cells as pending, and reconciles when the `plan_version.updated` event with the expected `seq` arrives |
+| Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |
+| Context everywhere | Cell side panel: history (adjustment timeline), comments, explanation, accuracy for that scope, fan chart |
+| Locks and permissions visible | Locked cells hatched; read-only cells greyed; tooltip explains why (role, scope, stage) |
+| Exceptions first | Default view filtered to exceptions ranked by impact; "show all" is one click away |
+
+### 3.1 Performance budgets
+
+| Interaction | Budget (p95) |
+|---|---|
+| Initial page load (cached assets) | < 1.5 s to interactive |
+| Expand a node / scroll a block (≤ 200 rows × 52 columns) | < 300 ms |
+| Optimistic cell edit | < 50 ms (local) |
+| Adjustment reflected in all visible cells | < 1 s for small scopes, < 3 s up to 50 k leaves |
+
+## 4. Real-time collaboration
+
+- One WebSocket per tab, multiplexing topics (`plan_version:{id}`, `job:{id}`, `notifications`).
+- Presence (who is viewing which plan and scope) through Redis keys with TTL, broadcast over the socket.
+- On reconnect, the client sends the last `seq` it has seen per plan version; the server replies with "up to date" or "refetch needed".
+
+## 5. Internationalisation and localisation
+
+- Languages: **pt-BR (default)**, en, es-419. Every string goes through the message catalogue; CI fails on missing keys.
+- Number and date formats from the user's locale (`1.234,56` in pt-BR); currency from the tenant / measure.
+- Domain terms are translated consistently using the [glossary](../glossary.md) (for example "consensus forecast" → "previsão de consenso").
+- Tenant fiscal calendars (4-4-5, fiscal year start) drive period labels.
+
+## 6. Accessibility
+
+WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation and screen-reader announcements for cell values and edit results. Colour is never the only carrier of meaning (patterns for locks, icons for exceptions). Colour palettes for charts are checked for colour-vision deficiency.
+
+## 7. Delivery
+
+- Built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache.
+- Feature flags fetched at boot; UI hides features the tenant is not entitled to (the API still enforces).
+- Front-end errors and Web Vitals sent to Sentry and our telemetry pipeline (no plan values in error payloads).

@@ -1,0 +1,21 @@
+# Architecture Decision Records
+
+We record every significant architecture decision as an ADR: a short document with the context, the decision, the alternatives and the consequences. ADRs are **immutable once accepted**. To change a decision, write a new ADR that supersedes the old one, and update the old one's status.
+
+Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull requests; an ADR is accepted when the pull request is merged with approval from the tech lead and at least one other engineer.
+
+| # | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted | 2026-12-09 |
+| [0002](0002-modular-monolith.md) | Modular monolith with multiple runtime roles | Accepted | 2026-12-09 |
+| [0003](0003-python-backend-typescript-frontend.md) | Python backend, TypeScript frontend | Accepted | 2026-12-09 |
+| [0004](0004-postgresql-system-of-record.md) | PostgreSQL as system of record, with row-level security | Accepted | 2026-12-09 |
+| [0005](0005-clickhouse-and-parquet-lake.md) | Parquet lake on S3 for facts, ClickHouse as serving store | Accepted | 2026-12-09 |
+| [0006](0006-temporal-workflows.md) | Temporal for workflow orchestration | Accepted | 2026-12-09 |
+| [0007](0007-ray-for-distributed-ml.md) | Ray on Kubernetes for distributed ML compute | Accepted | 2026-12-09 |
+| [0008](0008-forecasting-model-strategy.md) | Backtest-driven model zoo; probabilistic by default | Accepted | 2026-12-09 |
+| [0009](0009-event-sourced-adjustments.md) | Event-sourced plan adjustments | Accepted | 2026-12-09 |
+| [0010](0010-aws-sa-east-1-primary-region.md) | AWS with sa-east-1 as primary region | Accepted | 2026-12-09 |
+| [0011](0011-keycloak-identity.md) | Keycloak for identity and SSO | Accepted | 2026-12-09 |
+| [0012](0012-bridge-agent-in-go.md) | Bridge Agent in Go, outbound-only | Accepted | 2026-12-09 |
+| [0013](0013-copilot-semantic-layer.md) | Copilot queries through a semantic layer, never raw SQL | Accepted | 2026-12-09 |

@@ -1,0 +1,84 @@
+# 12 · Observability & Reliability
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
+
+---
+
+## 1. Service level objectives
+
+SLOs are measured monthly per cell. Error budgets drive release decisions: when a budget is exhausted, feature rollouts for that area pause until reliability work restores it.
+
+| SLO | Indicator (SLI) | Target |
+|---|---|---|
+| **API availability** | Share of non-5xx responses for authenticated requests (excluding 429) | 99.9 % |
+| **Grid read latency** | p95 of `grid:query` server time | < 300 ms |
+| **Adjustment propagation** | p95 time from accepted to applied, scopes ≤ 50 k leaves | < 3 s |
+| **Forecast run timeliness** | Share of scheduled runs finished before the tenant's "ready by" time (default Monday 08:00 local) | 99 % |
+| **Ingestion freshness** | Share of scheduled syncs committed within 2 h of schedule (when the source is reachable) | 99 % |
+| **Webhook delivery** | Share delivered within 5 min (endpoint healthy) | 99.5 % |
+| **Copilot availability** | Share of conversations answered without system error | 99 % |
+
+The weekly forecast run is a **business-critical batch**: Monday-morning demand reviews depend on it. It has its own on-call alert path and a fallback (§5).
+
+## 2. Telemetry
+
+```mermaid
+flowchart LR
+    APP["api / worker / copilot / Ray<br/>(OpenTelemetry SDK)"] --> COL["OTel Collector<br/>(DaemonSet + gateway)<br/>redaction, sampling"]
+    BA["Bridge Agents<br/>(heartbeats, metrics)"] --> API2["api"] --> COL
+    COL --> M["Metrics<br/>Prometheus / Mimir"]
+    COL --> L["Logs<br/>Loki"]
+    COL --> T["Traces<br/>Tempo"]
+    M & L & T --> G["Grafana<br/>dashboards, alerts"]
+    APP --> S["Sentry<br/>errors, releases"]
+    G --> PD["On-call paging"]
+```
+
+- **OpenTelemetry** in every process: traces for requests and workflow activities (Temporal interceptors propagate context, so a forecast run is one trace tree across api → Temporal → Ray tasks), metrics (RED for services, USE for infrastructure, business metrics), structured JSON logs with `trace_id`, `tenant_id`, `user_id` (pseudonymous), `correlation_id`.
+- **Redaction** in the collector: known sensitive attributes dropped; no business values (quantities, prices, item descriptions) in logs or traces by policy, checked by a log-lint test.
+- Grafana stack: hosted (Grafana Cloud) or self-hosted in-cluster. The choice is a cost and data-residency trade-off, recorded when Phase 0 starts. Logs containing tenant identifiers must stay in-region if self-hosted is chosen.
+- **Business telemetry dashboards**: runs per day, series processed, run duration percentiles, DQ failure rates, adjustment volume, active users per tenant. Customer success uses the same signals for health scores.
+
+## 3. Alerting principles
+
+- Alert on **SLO burn rates** (multi-window, multi-burn-rate), not on raw CPU.
+- Every alert has a **runbook link** and an owner. Alerts with no action are deleted.
+- Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
+
+## 4. Backups and disaster recovery
+
+| Store | Mechanism | RPO | RTO |
+|---|---|---|---|
+| Aurora PostgreSQL | Continuous backup, PITR 35 days; daily snapshot copied to the DR region (encrypted) | ≤ 5 min (in region) / ≤ 24 h (cross-region) | ≤ 1 h (in region) / ≤ 8 h (region loss) |
+| S3 lake | Versioning; Object Lock on raw zone; cross-region replication of raw + curated + pinned outputs | ≤ 15 min (replication) | ≤ 8 h (region loss) |
+| ClickHouse | Daily backups to S3 (clickhouse-backup); can be **rebuilt** from lake + PostgreSQL | 24 h from backup; 0 by rebuild | ≤ 4 h from backup; ≤ 12 h full rebuild of a large cell |
+| Redis | None (cache only) | — | Minutes (warm-up) |
+| Temporal | Managed by Temporal Cloud | — | In-flight workflows re-driven from PostgreSQL state if the namespace is lost |
+| Keycloak | Stored in Aurora | As Aurora | As Aurora |
+| Secrets, KMS | Multi-region replica keys for DR region | — | — |
+
+- **Restore drills** quarterly: restore Aurora to a point in time in staging, rebuild ClickHouse from the lake for one large tenant, and record timings against the RTOs.
+- A **full region-loss game day** yearly from Phase 2.
+
+## 5. Resilience patterns
+
+| Failure | Behaviour |
+|---|---|
+| Customer ERP unreachable | Sync retries with backoff; tenant alerted after 2 failures; forecast runs on the last committed snapshot and is labelled "data as of …" |
+| Forecast run fails or is late | Temporal retries failed partitions; if the run still misses its "ready by" time, the plan version uses the **previous run rolled forward** (marked clearly) so the cycle is not blocked |
+| Spot capacity unavailable | Karpenter falls back to on-demand for the ML pool, with a cost alert |
+| ClickHouse replica down | Reads served by other replicas; writes continue (quorum of 2 of 3) |
+| ClickHouse cluster unavailable | Grid becomes read-only from a degraded path (cached roll-ups); adjustments are accepted into PostgreSQL and applied when ClickHouse returns (the event log is the source of truth) |
+| LLM provider outage | Copilot shows a degraded-mode notice; no other feature depends on the LLM |
+| Temporal Cloud outage | New jobs queue in an outbox and start when the service returns; interactive small adjustments still work (inline path) |
+| Bad deploy | Canary analysis rolls back automatically; feature flags as kill switches |
+
+## 6. Capacity management
+
+- Load tests (k6 for API / grid, Locust for mixed workloads, synthetic tenants of 20 k, 300 k and 2 M series) run before every release in staging and weekly on `main`.
+- Capacity review monthly: ClickHouse disk / CPU, Aurora CPU / connections, Ray spot usage, Temporal actions.
+- Per-tenant guardrails (concurrency, quotas) stop a single tenant from exhausting shared capacity ([security §9](08-multi-tenancy-and-security.md#9-usage-metering-and-limits)).

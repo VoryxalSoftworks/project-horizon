@@ -1,0 +1,130 @@
+# Horizon — Demand Forecasting & Planning Platform
+
+> **Horizon** is the working codename for Voryxal Softworks' B2B SaaS for demand forecasting, inventory optimization and S&OP. The name is a placeholder; it lives in this README, [`docs/glossary.md`](docs/glossary.md) and the UI copy, so changing it later is cheap.
+
+Horizon helps manufacturers and distributors answer three questions every week, with less spreadsheet work and better numbers than they have today:
+
+1. **What will we sell?** Probabilistic demand forecasts per item, location, customer and channel, built and checked automatically.
+2. **What should we stock and buy?** Safety stock, reorder points and purchase suggestions taken from the forecast's uncertainty, not from rules of thumb.
+3. **What do we agree to do?** A structured S&OP cycle where sales, marketing, supply and finance adjust one shared plan. Every adjustment is measured for whether it helped.
+
+The first market is **Brazil and Latin America**. The product ships in Portuguese first, with native connectors for the ERPs that market uses (TOTVS, SAP, Sankhya, Omie and others). The design is built to compete with **[Plannera](https://plannera.com/)**, the leading Brazilian S&OP vendor, by being faster to adopt, priced openly, more rigorous in its forecasting, and self-serve where Plannera depends on consultants.
+
+---
+
+## Status
+
+| Item | State |
+|---|---|
+| Phase | **Architecture & design** (no production code yet) |
+| Docs version | v1.0, 2026-12-09 |
+| Owners | Voryxal Softworks engineering |
+
+This repository holds the **architecture, product definition and engineering standards**. Application code will be added under the monorepo layout in [`docs/03-engineering/repository-structure.md`](docs/03-engineering/repository-structure.md).
+
+---
+
+## Read this first
+
+If you have 15 minutes, read these four documents in this order:
+
+1. [Product vision & positioning](docs/00-product/vision.md): who we serve and why we win.
+2. [Competitive analysis: Plannera](docs/00-product/competitive-analysis.md): what we compete against, feature by feature.
+3. [Architecture overview](docs/01-architecture/00-overview.md): the whole system on one page.
+4. [Forecasting engine](docs/01-architecture/04-forecasting-engine.md): the core of the product.
+
+---
+
+## Documentation map
+
+### 00 · Product
+| Document | What it answers |
+|---|---|
+| [Vision & positioning](docs/00-product/vision.md) | Problem, customers, personas, value proposition, principles |
+| [Competitive analysis](docs/00-product/competitive-analysis.md) | Plannera in depth; global incumbents; where we win |
+| [Scope & roadmap](docs/00-product/roadmap.md) | Modules, phases, MVP definition, exit criteria |
+| [Pricing & packaging](docs/00-product/pricing-and-packaging.md) | Tiers, value metric, metering requirements |
+
+### 01 · Architecture
+| Document | What it answers |
+|---|---|
+| [00 Overview](docs/01-architecture/00-overview.md) | System context, containers, principles, request and job flows |
+| [01 Domain model](docs/01-architecture/01-domain-model.md) | Bounded contexts, canonical data model, entity relationships |
+| [02 Data platform](docs/01-architecture/02-data-platform.md) | Ingestion, lake, serving store, schemas, data quality |
+| [03 Integrations](docs/01-architecture/03-integrations.md) | ERP connectors, Bridge Agent, file upload, public API |
+| [04 Forecasting engine](docs/01-architecture/04-forecasting-engine.md) | ML pipeline, model zoo, backtesting, selection, reconciliation |
+| [05 Planning engine](docs/01-architecture/05-planning-engine.md) | Plan versions, hierarchical grid, adjustments, FVA, S&OP cycle |
+| [06 Inventory optimization](docs/01-architecture/06-inventory-optimization.md) | Safety stock, reorder policies, replenishment, DRP |
+| [07 AI copilot](docs/01-architecture/07-ai-copilot.md) | LLM agent, semantic layer, tools, guardrails, channels |
+| [08 Multi-tenancy & security](docs/01-architecture/08-multi-tenancy-and-security.md) | Isolation, identity, RBAC, encryption, LGPD |
+| [09 API design](docs/01-architecture/09-api-design.md) | REST conventions, async jobs, webhooks, versioning |
+| [10 Frontend](docs/01-architecture/10-frontend.md) | Web app, planning grid, real-time collaboration, i18n |
+| [11 Infrastructure](docs/01-architecture/11-infrastructure.md) | AWS layout, Kubernetes, environments, cost model |
+| [12 Observability & reliability](docs/01-architecture/12-observability-and-reliability.md) | SLOs, telemetry, backups, disaster recovery |
+
+### 02 · Architecture Decision Records
+The [ADR index](docs/02-adr/README.md) lists every significant decision, the alternatives considered and the reasons for the choice.
+
+### 03 · Engineering
+| Document | What it answers |
+|---|---|
+| [Repository structure](docs/03-engineering/repository-structure.md) | Monorepo layout, module boundaries |
+| [Development workflow](docs/03-engineering/development-workflow.md) | Branching, reviews, CI/CD, releases |
+| [Testing strategy](docs/03-engineering/testing-strategy.md) | Test pyramid, ML evaluation gates, load tests |
+| [Coding standards](docs/03-engineering/coding-standards.md) | Python, TypeScript, SQL and Go conventions |
+
+### 04 · Operations
+| Document | What it answers |
+|---|---|
+| [Incident response](docs/04-operations/incident-response.md) | Severity levels, on-call, communication |
+| [Customer onboarding](docs/04-operations/customer-onboarding.md) | From signed contract to first published forecast |
+
+### Reference
+- [Glossary](docs/glossary.md): S&OP, forecasting and platform vocabulary (EN / PT-BR).
+- [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+
+---
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+    subgraph Customer["Customer environment"]
+        ERP["ERP / WMS / CRM<br/>TOTVS · SAP · Sankhya · Omie"]
+        BA["Bridge Agent<br/>(outbound-only)"]
+        ERP --- BA
+    end
+
+    subgraph Horizon["Horizon (AWS sa-east-1)"]
+        WEB["Web app<br/>React + TS"]
+        API["Core API<br/>FastAPI modular monolith"]
+        WF["Temporal<br/>workflows"]
+        WK["Workers<br/>ingest · planning · inventory"]
+        ML["ML compute<br/>Ray on Kubernetes"]
+        CP["AI copilot<br/>Claude + semantic layer"]
+        PG[("PostgreSQL<br/>system of record")]
+        CH[("ClickHouse<br/>analytical serving")]
+        S3[("S3 lake<br/>Parquet · artifacts")]
+    end
+
+    BA -- "HTTPS / mTLS" --> API
+    WEB --> API
+    API --> PG
+    API --> CH
+    API --> WF
+    WF --> WK
+    WF --> ML
+    WK --> S3
+    ML --> S3
+    WK --> CH
+    ML --> CH
+    CP --> API
+```
+
+**Main choices:** one Python modular monolith with several deployable roles; PostgreSQL as the system of record; a Parquet lake on S3 as the source of truth for facts, with ClickHouse as a serving store that can be rebuilt from it; Temporal for every long-running process; Ray for ML work spread across many machines; probabilistic forecasts chosen per series by backtesting; planner adjustments stored as an event-sourced log, which makes Forecast Value Added (FVA) measurement come almost for free. [The overview](docs/01-architecture/00-overview.md) explains each choice.
+
+---
+
+## License
+
+Proprietary and confidential. © 2026 Voryxal Softworks. All rights reserved. See [LICENSE](LICENSE).

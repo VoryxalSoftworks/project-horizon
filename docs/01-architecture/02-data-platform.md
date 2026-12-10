@@ -1,0 +1,240 @@
+# 02 · Data Platform
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
+
+---
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+    SRC["Sources<br/>Bridge Agent · connectors ·<br/>file upload · API"] --> RAW
+    subgraph Lake["S3 lake (source of truth for facts)"]
+        RAW["raw/<br/>as received, immutable"]
+        CUR["curated/<br/>canonical, validated,<br/>snapshotted"]
+        FEAT["features/<br/>ML-ready panels"]
+        OUT["outputs/<br/>forecast runs, backtests,<br/>model artifacts"]
+    end
+    RAW -->|"conform + validate"| CUR
+    CUR -->|"feature build"| FEAT
+    FEAT -->|"train / forecast (Ray)"| OUT
+    CUR -->|"load"| CHF[("ClickHouse<br/>facts")]
+    OUT -->|"load"| CHO[("ClickHouse<br/>forecasts")]
+    PG[("PostgreSQL<br/>adjustments, metadata")] -->|"propagate"| CHP[("ClickHouse<br/>plan cells")]
+```
+
+Three layers, each with one job:
+
+| Layer | Technology | Job | Rebuildable from |
+|---|---|---|---|
+| **Lake** | S3 + Parquet (Zstd), Polars / DuckDB / PyArrow to read and write | Durable, immutable, cheap storage of every fact and ML output; the input to ML | — (source of truth) |
+| **System of record for state** | Aurora PostgreSQL 16 | Metadata, configs, master data, adjustment log, workflow state | — (source of truth) |
+| **Serving** | ClickHouse | Fast aggregation for the grid, dashboards, copilot queries, accuracy reports | Lake + PostgreSQL |
+
+## 2. Ingestion pipeline
+
+Every ingestion, whatever its source, is a **batch** handled by the `IngestBatchWorkflow`:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Received: file / agent push / connector pull
+    Received --> Staged: write raw/ (immutable)
+    Staged --> Conformed: map to canonical schema
+    Conformed --> Validated: data quality rules
+    Validated --> Quarantined: blocking errors
+    Validated --> Committed: pass or warnings only
+    Quarantined --> Conformed: user fixes mapping / re-uploads
+    Committed --> Loaded: curated snapshot + ClickHouse load
+    Loaded --> [*]
+```
+
+1. **Receive.** The payload lands in `raw/` with a `batch_id`, source, entity type, checksum and row count. Raw objects are protected with S3 Object Lock (governance mode, 90 days), so even an operator mistake cannot delete them.
+2. **Conform.** A per-connector mapping (declarative YAML, versioned) maps source columns to the canonical model, converts units and normalises codes. Mappings are tenant-editable in the UI with a live preview.
+3. **Validate.** Data quality rules run with Polars (fast, in-process). Results are stored as a **DQ report** in PostgreSQL and shown to the user.
+4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Merges are upserts by business key with `valid_from` / `ingested_at`, so the curated layer keeps history (SCD2 for master data, last-write-wins by `ingested_at` for facts).
+5. **Load.** The changed partitions are loaded into ClickHouse.
+
+### 2.1 Load modes
+
+| Mode | When | Behaviour |
+|---|---|---|
+| `full` | Initial load, master data | Replace the entity for the tenant; records missing from the batch are marked inactive |
+| `incremental` | Daily / weekly facts | Upsert by business key over a declared date window; the window is fully replaced, so late corrections and deletions in the ERP are captured |
+| `append` | Event-like data (POS) | Insert only |
+
+The **window replace** strategy (for example "re-send the last 8 weeks every day") is the default for ERP facts. ERPs often change past invoices (returns, cancellations), and change-data-capture from on-premise ERPs is unreliable.
+
+### 2.2 Data quality rules
+
+| Rule | Severity | Example |
+|---|---|---|
+| Schema / type conformance | Blocking | Quantity is not numeric |
+| Referential integrity | Warning (auto-creates a placeholder) or blocking (configurable) | Sales row references an unknown item |
+| Duplicate business keys | Blocking | Same invoice line twice |
+| Volume anomaly | Warning | Row count of the batch is 60 % below the trailing median |
+| Distribution shift | Warning | Total quantity of the week is outside 5 σ of the trailing 12 weeks |
+| Freshness | Warning → alert | No new demand data for 2 cycles |
+| Negative quantities | Info (treated as returns) | Credit notes |
+| Future-dated history | Blocking | Invoice dated next month |
+
+The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
+
+## 3. Lake layout
+
+```
+s3://horizon-lake-{env}-{region}/
+  tenant={tenant_id}/
+    raw/{entity}/ingest_date=YYYY-MM-DD/batch={batch_id}/part-*.parquet
+    curated/{entity}/snapshot={snapshot_id}/part-*.parquet     # or partitioned by period for large facts
+    features/{config_id}/snapshot={snapshot_id}/panel.parquet
+    outputs/forecast_runs/run={run_id}/
+        forecasts.parquet          # series_id, period, quantiles…
+        backtest.parquet           # series_id, cutoff, model, horizon, actual, prediction
+        selection.parquet          # series_id, demand_class, champion, scores
+        models/                    # serialised global models (LightGBM, NN)
+        manifest.json              # code version, config hash, snapshot, timings
+    exports/{export_id}/...
+```
+
+- **One prefix per tenant**, encrypted with a **tenant-specific KMS key** ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)). IAM policies for ML jobs are scoped to one tenant prefix per job.
+- Curated snapshots are **logical**: a snapshot manifest in PostgreSQL lists the Parquet files that make it up, so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
+- We start with plain Parquet + manifests in PostgreSQL. **Apache Iceberg** is the planned upgrade when we need schema evolution across many tables, time travel by SQL, or external engines (customer data sharing). See [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
+
+## 4. Serving store: ClickHouse
+
+### 4.1 Deployment
+
+- Phase 0 to 2: a 3-node cluster (1 shard × 3 replicas, ClickHouse Keeper), run on EKS with the Altinity operator, on memory-optimised instances with gp3 volumes, in sa-east-1. A managed ClickHouse service is acceptable if it is available in-region at a comparable price; the decision is recorded in [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
+- Sharding by `tenant_id` is introduced when the cluster exceeds ~5 TB compressed or a single tenant's grid queries need more than one node's cores.
+
+### 4.2 Core tables (simplified)
+
+```sql
+-- Series dimension: one row per series, with hierarchy ancestry for fast scope filters.
+CREATE TABLE series_dim
+(
+    tenant_id        UUID,
+    series_id        UInt64,
+    item_id          UInt64,
+    location_id      UInt64,
+    customer_id      UInt64,
+    channel_id       UInt64,
+    hierarchy_version UInt32,
+    product_path     Array(UInt64),   -- ancestors from leaf to root
+    location_path    Array(UInt64),
+    customer_path    Array(UInt64),
+    channel_path     Array(UInt64),
+    abc_class        LowCardinality(String),
+    xyz_class        LowCardinality(String),
+    demand_class     LowCardinality(String),
+    updated_at       DateTime64(3)
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY (tenant_id, hierarchy_version, series_id);
+
+-- Demand history at bucket grain (already aggregated to the tenant's buckets).
+CREATE TABLE demand_history
+(
+    tenant_id     UUID,
+    series_id     UInt64,
+    period_start  Date,
+    bucket        LowCardinality(String),   -- 'W' | 'M' | 'D'
+    qty           Float64,
+    qty_cleansed  Float64,                  -- after outlier / stockout correction
+    value         Float64,
+    snapshot_id   UInt64
+)
+ENGINE = ReplacingMergeTree(snapshot_id)
+PARTITION BY (toYYYYMM(period_start))
+ORDER BY (tenant_id, bucket, series_id, period_start);
+
+-- Statistical forecasts: one row per run × series × period, quantiles as a fixed-order array.
+CREATE TABLE forecast
+(
+    tenant_id     UUID,
+    run_id        UInt64,
+    series_id     UInt64,
+    period_start  Date,
+    p50           Float64,
+    quantiles     Array(Float64),           -- matches run.quantile_levels
+    model         LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY (run_id % 64)
+ORDER BY (tenant_id, run_id, series_id, period_start);
+-- Retention is not a ClickHouse TTL: a lifecycle job drops partitions of runs
+-- that are past retention and not pinned by a published plan (see §6).
+
+-- Materialised plan cells: the current value of each leaf cell for each plan version.
+CREATE TABLE plan_cell
+(
+    tenant_id       UUID,
+    plan_version_id UInt64,
+    series_id       UInt64,
+    period_start    Date,
+    measure         LowCardinality(String),  -- 'consensus' | 'sales_input' | 'marketing_input' | ...
+    value           Float64,
+    adjustment_seq  UInt64                   -- last adjustment that wrote this cell
+)
+ENGINE = ReplacingMergeTree(adjustment_seq)
+ORDER BY (tenant_id, plan_version_id, measure, series_id, period_start);
+```
+
+Notes:
+- The `ORDER BY` key always starts with `tenant_id`. With row policies on top ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)), queries prune to one tenant's data immediately.
+- `ReplacingMergeTree` gives cheap upserts. Grid queries read with `FINAL` on the plan-version partition or with `argMax(value, adjustment_seq)`. We benchmark both per query shape and pick per query.
+- Roll-ups for the most common grid views (for example category × month) are kept as **projections** or `AggregatingMergeTree` materialised views per plan version, refreshed by the propagation workflow.
+
+### 4.3 Grid query pattern
+
+All grid queries are generated by the `planning` module's **query compiler** from a typed request (dimensions, levels, filters, measures, periods). No SQL is ever built from user strings. Example of what it emits for "category × month for Region SE, consensus vs. statistical":
+
+```sql
+SELECT
+    arrayElement(d.product_path, 3)       AS category_id,
+    toStartOfMonth(c.period_start)        AS month,
+    sum(c.value)                          AS consensus,
+    sum(f.p50)                            AS statistical
+FROM plan_cell AS c FINAL
+INNER JOIN series_dim AS d USING (tenant_id, series_id)
+LEFT JOIN forecast AS f
+    ON f.tenant_id = c.tenant_id AND f.run_id = {base_run_id:UInt64}
+   AND f.series_id = c.series_id AND f.period_start = c.period_start
+WHERE c.tenant_id = {tenant_id:UUID}
+  AND c.plan_version_id = {plan_version_id:UInt64}
+  AND c.measure = 'consensus'
+  AND has(d.location_path, {region_se_node:UInt64})
+  AND c.period_start BETWEEN {from:Date} AND {to:Date}
+GROUP BY category_id, month
+ORDER BY category_id, month;
+```
+
+## 5. PostgreSQL
+
+- **Aurora PostgreSQL 16**, Multi-AZ writer + 1 reader in production.
+- Schema per module (`catalog.*`, `planning.*`, …) to make ownership visible. One database.
+- **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
+- Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
+- Large tenant tables (`planning.adjustment`, `audit.event`) are **partitioned** by `tenant_id` hash (16 partitions), then by month for audit.
+- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID.
+
+## 6. Data lifecycle and retention
+
+| Data | Default retention | Notes |
+|---|---|---|
+| Raw batches | 13 months | Then moved to S3 Glacier Instant Retrieval; deleted after 3 years unless the contract says otherwise |
+| Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
+| Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit |
+| Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
+| Audit log | 5 years | Append-only, tamper-evident hash chain |
+| Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
+
+## 7. Data exports and sharing
+
+- Self-service exports (CSV, XLSX, Parquet) of any grid view or entity, produced as async jobs into `exports/` and downloaded through signed URLs that expire after 15 minutes.
+- **Scheduled exports** to a customer bucket (S3, Azure Blob, GCS, SFTP) for BI integration.
+- Phase 3: read-only **data share** (Iceberg tables with per-tenant credentials) for customers with a data lake.

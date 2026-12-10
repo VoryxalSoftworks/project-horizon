@@ -1,0 +1,228 @@
+# 04 · Forecasting Engine
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Owners** | ML team |
+| **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
+
+The forecasting engine turns a tenant's curated history into a **probabilistic, backtested, explainable** statistical forecast for every series, every week, at low cost. It is the heart of the product and the main source of our competitive advantage.
+
+---
+
+## 1. Design goals
+
+| Goal | Concretely |
+|---|---|
+| **Accuracy you can verify** | Every series has a backtest score; every champion beats or matches a naive benchmark, or we fall back to the benchmark and say so |
+| **Probabilistic** | Quantile forecasts (default p10, p25, p50, p75, p90), calibrated, so inventory and risk can use them |
+| **Robust over clever** | A model zoo that wins on *typical* B2B demand: short, noisy, seasonal and intermittent. Deep learning is a candidate, not the default |
+| **Scales linearly and cheaply** | 100 k series end to end in < 60 min; < US$ 5 of compute per 100 k series per run on spot instances |
+| **Reproducible** | Same snapshot + config + code version ⇒ same forecast (seeded, versions pinned in the run manifest) |
+| **Explainable** | For each series: demand class, model, main drivers, decomposition (level / trend / seasonality / events) |
+
+## 2. Pipeline
+
+```mermaid
+flowchart TB
+    A["1 · Load snapshot<br/>(curated history, master data,<br/>events, drivers)"] --> B["2 · Aggregate to forecast level<br/>& bucket"]
+    B --> C["3 · Profile & classify<br/>ADI / CV², ABC / XYZ,<br/>history length, lifecycle"]
+    C --> D["4 · Cleanse<br/>outliers, stockout censoring,<br/>structural breaks, succession"]
+    D --> E["5 · Feature build<br/>calendar, events, lags,<br/>rolling stats, drivers"]
+    E --> F["6 · Backtest candidates<br/>rolling-origin CV"]
+    F --> G["7 · Select & ensemble<br/>per series / per class"]
+    G --> H["8 · Final fit & forecast<br/>quantiles"]
+    H --> I["9 · Reconcile hierarchy<br/>(Phase 2)"]
+    I --> J["10 · Calibrate intervals<br/>(conformal)"]
+    J --> K["11 · Post-process<br/>lifecycle, constraints, rounding"]
+    K --> L["12 · Publish<br/>S3 outputs, ClickHouse,<br/>run report"]
+```
+
+Each numbered step is a **Temporal activity** in the `ForecastRunWorkflow`. Heavy steps (4 to 10) run as Ray tasks over **series partitions** (shards of ~2,000 to 10,000 series). Global models (LightGBM, neural) are trained once per tenant and class, then used to predict across partitions.
+
+## 3. Profiling and demand classification
+
+Every series is profiled before modelling. Profiles route series to the right candidate models and drive the UI's exception views.
+
+| Profile | Rule | Routes to |
+|---|---|---|
+| **Smooth** | ADI < 1.32 and CV² < 0.49 | ETS, ARIMA, Theta, LightGBM global, foundation model |
+| **Erratic** | ADI < 1.32 and CV² ≥ 0.49 | ETS (damped), LightGBM global, foundation model, quantile-heavy ensembles |
+| **Intermittent** | ADI ≥ 1.32 and CV² < 0.49 | Croston (SBA), TSB, ADIDA, IMAPA, LightGBM (Tweedie) |
+| **Lumpy** | ADI ≥ 1.32 and CV² ≥ 0.49 | TSB, ADIDA, LightGBM (Tweedie), empirical bootstrap for quantiles |
+| **Short history** (< 2 seasonal cycles) | length check | Foundation model (zero-shot), hierarchy top-down, similarity (P2) |
+| **New / no history** | launch date in future or < 4 periods | New-product introduction module (P2): attribute similarity + launch curves |
+| **Dormant / phasing out** | no demand for N periods or end-of-life flag | Zero or decay forecast; flagged to the planner |
+
+ADI = average inter-demand interval; CV² = squared coefficient of variation of non-zero demand (Syntetos–Boylan classification). ABC is by value share; XYZ is by forecastability (CV of de-seasonalised demand).
+
+## 4. Cleansing
+
+Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction.
+
+| Issue | Method |
+|---|---|
+| **Outliers** | Robust STL decomposition; residuals beyond k × MAD are flagged. Flagged points that coincide with a known event (promotion, holiday) are kept and explained by the event feature instead of removed. Others are capped at the threshold. |
+| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored. The target is imputed with the model's own expectation (EM-style, one iteration) or excluded from the loss for global models. |
+| **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
+| **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
+| **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
+
+## 5. Model zoo
+
+| Family | Implementation | Role |
+|---|---|---|
+| Benchmarks: naive, seasonal naive, moving average, historic average | `statsforecast` | Always computed; the floor every model must beat |
+| Exponential smoothing (AutoETS, damped trend) | `statsforecast` | Workhorse for smooth and erratic demand |
+| AutoARIMA | `statsforecast` | Smooth series with autocorrelation |
+| Theta / Optimised Theta / Dynamic Theta | `statsforecast` | Strong, cheap baseline (M3 / M4 competition winner family) |
+| MSTL + ETS | `statsforecast` | Multiple seasonality (daily buckets, Phase 3) |
+| Croston SBA, TSB, ADIDA, IMAPA | `statsforecast` | Intermittent and lumpy demand |
+| **LightGBM global model** | `mlforecast` + LightGBM | Cross-learning across series; uses calendar, events, promotions, price and other drivers; quantile or Tweedie objectives |
+| **Time-series foundation models** (Chronos-Bolt class; TimesFM / Moirai class evaluated) | Hugging Face weights, served in Ray (CPU for small variants, GPU optional) | Zero-shot candidate for short-history and new series; strong ensemble member |
+| Neural global models (NHITS, TFT) | `neuralforecast` | Phase 2, only for tenants where backtests show a gain big enough to justify the GPU cost |
+
+**Why this mix:** published forecasting competitions (M4, M5) and our own design-partner backtests guide the default. For typical B2B weekly demand, well-tuned statistical models and gradient-boosted global models with good features are hard to beat. Foundation models are now competitive zero-shot and particularly useful where history is short. Ensembles of diverse models usually beat any single model. We keep the zoo open so the **backtest decides**, not opinion. See [ADR-0008](../02-adr/0008-forecasting-model-strategy.md).
+
+### 5.1 Features for global models
+
+| Group | Features |
+|---|---|
+| Calendar | week of year, month, quarter, days in bucket, working days (Brazilian calendar), weeks to / from major commercial dates |
+| Events | holiday flags (national / state of the location), promotion active / depth / mechanism, custom tenant events, lead / lag windows |
+| Lags & windows | lags 1..k, seasonal lags, rolling mean / std / quantiles / zero-share, expanding mean, exponentially weighted means |
+| Static | hierarchy nodes (target-encoded), item attributes, location type and region, ABC / XYZ / demand class |
+| Drivers (P2) | net price and relative price vs. category, weather anomalies, macro indicators (monthly) |
+| Target transforms | log1p for smooth demand; none + Tweedie loss for intermittent; scaling per series (mean of last 52 weeks) |
+
+Leakage is prevented by construction: features are computed by `mlforecast` with explicit availability lags, and drivers carry an `available_at` timestamp. Only values known at the forecast origin are used (for example planned promotions, but not realised prices).
+
+## 6. Backtesting
+
+**Rolling-origin cross-validation** on the cleansed target:
+
+- **Windows:** default 4 origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets), plus a final "last 13 weeks" window that carries more weight.
+- **Horizon:** evaluated at the lags that matter to the business (for example weeks 1 to 4, 5 to 13, 14 to 26). Each tenant sets a **decision lag** (often the lead time) that drives selection.
+- **Metrics:**
+  - Point: **WAPE** (primary, volume-weighted), **bias** (sum of errors / sum of actuals), **MASE / RMSSE** (scale-free, for comparing across series).
+  - Probabilistic: **pinball loss** per quantile, **scaled CRPS** (approximated by averaging pinball loss over the quantile grid), **coverage** of the 80 % interval.
+  - We avoid MAPE as a selection metric (undefined at zero, biased towards under-forecasting) but report it because customers ask for it.
+- **Weighting:** selection scores are value-weighted (revenue or margin), so the system optimises what the business cares about.
+
+Backtest outputs (`backtest.parquet`) are kept with the run, so the UI can show "how this model would have done" for any series, and the accuracy dashboards can drill down.
+
+## 7. Model selection and ensembling
+
+```mermaid
+flowchart LR
+    BT["Backtest scores<br/>per series × model × window"] --> FIL["Filter: drop models<br/>worse than seasonal naive<br/>on the decision lag"]
+    FIL --> SEL{"Series has enough<br/>backtest windows<br/>and volume?"}
+    SEL -- yes --> PS["Per-series choice:<br/>top-k ensemble<br/>(inverse-error weights)"]
+    SEL -- no --> PC["Per-class choice:<br/>best ensemble for the<br/>demand class × ABC cell"]
+    PS --> STAB["Stability rule:<br/>keep previous champion unless<br/>new one is better by > δ"]
+    PC --> STAB
+    STAB --> CH["Champion recorded in<br/>series_model_selection"]
+```
+
+- **Per-series selection** for series with enough data; **per-class** selection otherwise. This avoids overfitting the selection to noise on short or sparse series.
+- **Top-k ensembles** (default k = 3) with weights from inverse backtest error. Simple median ensembles are kept as a candidate because they are hard to beat.
+- **Stability:** a champion changes only if the challenger is better by a margin δ (default 5 % relative on the selection score). Planners hate forecasts that jump week to week for no visible reason.
+- **Overrides:** a planner (or a tenant rule) can pin a model for a series or a group; pinned choices are recorded and evaluated like any other, so their FVA is visible.
+
+## 8. Hierarchical reconciliation (Phase 2)
+
+Forecasts produced at different levels (SKU-location, category-region, total) do not add up. Reconciliation makes them coherent and usually improves accuracy at every level.
+
+- Methods: **bottom-up**, **top-down by forecast proportions**, **MinT with shrinkage**, using `hierarchicalforecast`.
+- The default is chosen per tenant by backtest; MinT-shrink is typically the strongest.
+- Probabilistic reconciliation uses bootstrap sample paths or normal approximation, depending on the method.
+- In the MVP, forecasts are produced at the leaf (forecast level) and aggregated bottom-up. Coherence is guaranteed by construction; reconciliation adds accuracy, not correctness.
+
+## 9. Uncertainty and calibration
+
+- Native quantiles where the model supports them (LightGBM quantile objectives, foundation models).
+- Statistical models: model-based intervals, then **conformal calibration** using the backtest residuals per class and horizon step. Empirical coverage of the 80 % interval is monitored and should stay between 75 % and 85 %.
+- Quantiles are kept monotone (sorted) and non-negative.
+- For lumpy series, quantiles come from a bootstrap of demand occurrence × size, because parametric intervals are meaningless there.
+
+## 10. Accuracy measurement in production
+
+Backtests tell us how a model *would* have done. **Frozen snapshots** tell us how the *published plan* actually did:
+
+1. When a plan version is published, the `planning` module freezes, for every configured lag L (for example 1, 2, 3 months), the values that will be compared with actuals L periods later.
+2. When actuals arrive, the `AccuracyWorkflow` joins snapshots and actuals and writes accuracy facts to ClickHouse: per series, per period, per lag, for every layer (naive, statistical, each input stage, consensus).
+3. This produces the **FVA waterfall**: naive → statistical → sales input → marketing input → consensus. Each layer's accuracy shows whether that step added or destroyed value.
+
+These numbers are the product's proof. They appear in the demand review, the executive summary and the customer success health score.
+
+## 11. Explainability
+
+For each series and forecast, the API and UI provide:
+
+| Explanation | How |
+|---|---|
+| What model and why | Champion, demand class, backtest scores of all candidates, the stability rule decision |
+| Decomposition | Level, trend, seasonality, event effects (ETS / STL components; LightGBM contributions grouped by feature family) |
+| Driver contribution | TreeSHAP values aggregated by feature group (calendar, promotions, price, lags) for global models |
+| Change vs. last run | Delta of the next-N-periods total with the largest contributors (new data, model change, event change) |
+| Similar series | Series with similar profiles and their accuracy (useful to argue for or against an override) |
+
+The copilot uses these same explanation endpoints ([AI copilot](07-ai-copilot.md)), so it never invents a reason.
+
+## 12. Compute architecture
+
+```mermaid
+flowchart TB
+    WF["ForecastRunWorkflow<br/>(Temporal)"] -->|"submit job"| RJ["Ray job<br/>(ephemeral cluster per run<br/>or shared pool for small tenants)"]
+    RJ --> P1["Partition 1<br/>2–10 k series"]
+    RJ --> P2["Partition 2"]
+    RJ --> PN["Partition N"]
+    RJ --> GM["Global model training<br/>(LightGBM, 1 task per class)"]
+    P1 & P2 & PN --> OUT["S3 outputs<br/>(per partition Parquet)"]
+    GM --> OUT
+    OUT --> LOAD["Load activity →<br/>ClickHouse"]
+```
+
+- **Small tenants** (< 50 k series) share a long-running Ray cluster with per-job resource quotas. **Large tenants** get an ephemeral Ray cluster (KubeRay `RayJob`) sized to the run, on **spot** nodes provisioned by Karpenter.
+- Workers get IAM credentials scoped to the tenant's S3 prefix and KMS key for the duration of the job (IRSA + session policies).
+- Statistical models are fitted with `statsforecast` (Numba-compiled, vectorised). Throughput is in the thousands of series per second per core for simple models; AutoARIMA is the most expensive member, and it is skipped for intermittent classes.
+- **Spot interruptions:** partitions are idempotent and checkpointed to S3. Temporal retries the failed partition on a new node, without restarting the run.
+- **Indicative cost** (to be confirmed by benchmark in Phase 1): a full run for 100 k weekly series with 4-window backtesting is a few hundred core-hours at most; on spot capacity this is a few US dollars.
+
+## 13. Configuration
+
+Forecast configurations are versioned objects in PostgreSQL. Example (YAML representation):
+
+```yaml
+forecast_config:
+  name: "Weekly SKU x DC"
+  level: [item, location]
+  bucket: W                 # W | M | D
+  horizon: 52
+  quantiles: [0.1, 0.25, 0.5, 0.75, 0.9]
+  history_window_weeks: 260
+  demand_measure: orders    # orders | shipments | invoices | pos
+  calendar: br_national_plus_state
+  cleansing:
+    outliers: { method: stl_mad, k: 4.0, respect_events: true }
+    stockout_censoring: true
+    structural_breaks: suggest   # off | suggest | auto
+  candidates:
+    include: [seasonal_naive, auto_ets, theta, auto_arima, croston_sba, tsb, adida, lgbm_global, chronos_bolt]
+  backtest:
+    windows: 4
+    step: 13
+    decision_lag: [5, 13]
+    selection_metric: wape_value_weighted
+    stability_margin: 0.05
+  ensemble: { top_k: 3, weighting: inverse_error }
+  reconciliation: bottom_up      # bottom_up | mint_shrink | top_down (P2)
+  schedule: "0 3 * * MON"        # Monday 03:00 America/Sao_Paulo
+```
+
+## 14. Model governance
+
+- Every run records: code version (git SHA), library lockfile hash, config hash, snapshot ID, random seeds, and a summary of the hardware used.
+- A **release gate** protects changes to the engine: a nightly benchmark on anonymised design-partner datasets and public datasets (M5 subset, other public retail data) must not regress value-weighted WAPE or pinball loss by more than 1 % relative, or the change cannot be released ([testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates)).
+- Engine upgrades roll out per tenant with a **shadow run** first: the new engine runs alongside the current one for two cycles; the tenant is moved only if accuracy is equal or better.

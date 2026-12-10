@@ -1,0 +1,87 @@
+# Pricing & Packaging
+
+| | |
+|---|---|
+| **Status** | Draft hypothesis, to be validated with design partners |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [Vision](vision.md) · [Competitive analysis](competitive-analysis.md) · [Multi-tenancy](../01-architecture/08-multi-tenancy-and-security.md) |
+
+> All prices are **hypotheses** for discovery interviews. They are documented here because architecture depends on them: the value metric decides what the platform must meter, limit and report.
+
+---
+
+## 1. Principles
+
+1. **Publish the price.** A buyer can estimate the annual cost on the website without talking to sales. This is a deliberate contrast with consulting-led competitors.
+2. **Charge for planning scale, not for seats alone.** Value grows with the number of things planned. Seats are cheap so that sales, marketing and finance join the process.
+3. **No implementation fee for standard connectors.** Onboarding is part of the subscription. Custom work goes through partners.
+4. **Annual contracts in BRL** for Brazil (USD for other markets), paid monthly or yearly.
+
+## 2. Value metric: active series
+
+An **active series** is a unique combination of the tenant's *forecast level* keys (for example item × location, or item × location × customer) that had demand in the last 24 months or has an open forecast. It is counted as the **monthly peak**.
+
+Why active series:
+- It tracks the customer's planning complexity and our compute cost.
+- It is easy to explain and to check in the product (Admin → Usage).
+- It does not punish adding users.
+
+**Planner seats** (users who can edit plans) are included per tier. **Contributor seats** (comment, add input in a restricted scope, approve) and **viewer seats** are unlimited.
+
+## 3. Tiers (hypothesis)
+
+| | **Essencial** | **Profissional** | **Enterprise** |
+|---|---|---|---|
+| For | Teams leaving Excel | Companies running S&OP | Multi-business-unit groups |
+| Active series included | 5,000 | 50,000 | 250,000+ |
+| Planner seats included | 3 | 10 | 30+ |
+| Forecasting & backtesting | ✅ | ✅ | ✅ |
+| Demand planning & FVA | ✅ | ✅ | ✅ |
+| Inventory policies | ✅ | ✅ | ✅ |
+| Replenishment & DRP | — | ✅ | ✅ |
+| S&OP workflow & scenarios | Demand review only | ✅ | ✅ |
+| AI copilot | 100 questions / month | 1,000 questions / month | Custom |
+| Connectors | File + 1 ERP | All standard | All + private connectors |
+| SSO | ✅ | ✅ | ✅ + SCIM |
+| Data retention of frozen forecasts | 2 years | 5 years | Custom |
+| Support | Email, business hours | Priority, named CSM | 24×7 P1, TAM |
+| Deployment | Pooled | Pooled | Pooled or dedicated |
+| Indicative price | **R$ 4,900 / month** | **R$ 14,900 / month** | From **R$ 35,000 / month** |
+| Overage | R$ 0.60 per extra active series / month, in blocks of 1,000 | R$ 0.25 | Negotiated |
+
+## 4. Add-ons
+
+| Add-on | Price model |
+|---|---|
+| Extra planner seat | Per seat / month |
+| Copilot in Teams / WhatsApp (Phase 3) | Per tenant / month |
+| Dedicated deployment (Phase 3) | Fixed fee / month + infrastructure at cost + margin |
+| Daily demand sensing (Phase 3) | Per active daily series |
+| Extended retention | Per TB / month |
+
+## 5. What the platform must meter
+
+These requirements feed the [metering design](../01-architecture/08-multi-tenancy-and-security.md#9-usage-metering-and-limits).
+
+| Meter | Unit | Source of truth | Granularity |
+|---|---|---|---|
+| Active series | count (monthly peak) | Forecasting run outputs in ClickHouse | Daily snapshot |
+| Planner seats | count of users with an editing role | PostgreSQL identity tables | Real time |
+| Copilot questions | count of user-initiated conversation turns | Copilot service | Per event |
+| Copilot tokens | input / output tokens | LLM gateway | Per event (cost control, not billed) |
+| Compute minutes | core-minutes per workflow | Temporal + Ray metrics | Per run (cost control, not billed) |
+| Storage | GB in lake + ClickHouse | Daily job | Daily |
+
+**Limits are soft first.** At 100 % of a limit, admins get a warning. Hard blocks apply only to copilot questions and to new connector creation, never to running the existing forecast.
+
+## 6. Partners
+
+- **Referral partners** (S&OP consultancies): 20 % of first-year revenue.
+- **Implementation partners**: certified; deliver custom integrations and process consulting, billed to the customer directly. Horizon provides sandbox tenants and partner training.
+- Partners get a **partner console** (Phase 2) to manage the tenants they serve, with the customer's consent.
+
+## 7. Billing operations
+
+- Brazil: invoices in BRL with **NFS-e** (electronic service invoice) issued for every charge; payment by **boleto** or **Pix**, or card for small tiers. A Brazilian billing provider that issues NFS-e is required. The choice of provider is an open decision. Candidates are evaluated against: NFS-e coverage for our municipality, Pix / boleto support, API quality and reconciliation exports.
+- Other markets: Stripe Billing in USD.
+- Horizon owns the **subscription and usage model** internally (PostgreSQL `billing` module) and pushes invoice lines to the provider. The provider is a payment and invoicing rail, not the source of truth for entitlements.

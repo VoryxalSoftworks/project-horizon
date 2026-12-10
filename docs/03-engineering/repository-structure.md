@@ -1,0 +1,85 @@
+# Repository Structure
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [ADR-0002](../02-adr/0002-modular-monolith.md) · [Coding standards](coding-standards.md) |
+
+Horizon is a **monorepo**. Everything that ships together lives together: backend, frontend, Bridge Agent, infrastructure, docs. This document is the target layout. Directories are created as the code arrives.
+
+---
+
+## 1. Layout
+
+```
+.
+├── apps/
+│   ├── web/                      # React + TypeScript SPA
+│   └── bridge-agent/             # Go: on-premise data agent
+├── backend/
+│   ├── pyproject.toml            # uv workspace root; dependency groups per role
+│   ├── src/horizon/
+│   │   ├── core/                 # tenant context, db sessions, outbox, settings, telemetry
+│   │   ├── modules/
+│   │   │   ├── tenancy/
+│   │   │   ├── identity/
+│   │   │   ├── catalog/
+│   │   │   ├── ingestion/
+│   │   │   ├── forecasting/
+│   │   │   ├── planning/
+│   │   │   ├── sop/
+│   │   │   ├── inventory/
+│   │   │   ├── scenarios/
+│   │   │   ├── copilot/
+│   │   │   ├── notifications/
+│   │   │   ├── billing/
+│   │   │   └── audit/
+│   │   ├── ml/                   # forecasting engine internals (models, backtest, selection)
+│   │   ├── connectors/           # connector framework + per-ERP connectors
+│   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
+│   ├── migrations/               # Alembic
+│   └── tests/
+├── packages/
+│   ├── api-client-ts/            # generated TypeScript client
+│   ├── sdk-python/               # generated public Python SDK
+│   └── semantic-model/           # metric & dimension definitions (YAML), shared by copilot and dashboards
+├── ml-research/                  # notebooks & experiments; never imported by production code
+├── benchmarks/                   # forecasting benchmark suite + datasets manifest (data in S3)
+├── infra/
+│   ├── terraform/                # AWS accounts, network, EKS, data services
+│   ├── helm/                     # charts per role
+│   ├── environments/             # values per environment (dev, staging, prod-sa1…)
+│   └── docker/                   # Dockerfiles, compose for local dev
+├── api/
+│   └── openapi.yaml              # committed contract, diffed in CI
+├── docs/                         # this documentation
+└── .github/                      # workflows, templates, CODEOWNERS
+```
+
+## 2. Module layout (backend)
+
+Every module under `backend/src/horizon/modules/<name>/` follows the same shape:
+
+```
+<name>/
+├── api.py            # PUBLIC interface: service functions + DTOs. The only file other modules may import.
+├── domain/           # entities, value objects, domain services (pure, no I/O)
+├── application/      # use cases orchestrating domain + repositories
+├── infrastructure/   # repositories (PostgreSQL / ClickHouse), external clients
+├── http/             # FastAPI routers (thin: validate → call application → map response)
+├── workflows/        # Temporal workflows & activities
+├── events.py         # domain events this module publishes
+└── tests/
+```
+
+Rules, enforced by `import-linter` in CI:
+
+1. `modules.X` may import `modules.Y.api` only.
+2. `domain/` imports nothing from `infrastructure/`, `http/` or any framework.
+3. `core/` imports no module.
+4. `ml-research/` is never imported by `backend/`.
+
+## 3. Ownership
+
+`CODEOWNERS` maps directories to owning groups. Changes to `core/`, `modules/identity/`, `migrations/`, `infra/` and security-relevant code require approval from a code owner.

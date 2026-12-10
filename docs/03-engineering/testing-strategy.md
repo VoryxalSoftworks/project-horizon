@@ -1,0 +1,61 @@
+# Testing Strategy
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [Development workflow](development-workflow.md) · [Forecasting engine §14](../01-architecture/04-forecasting-engine.md#14-model-governance) |
+
+---
+
+## 1. Principles
+
+- Test **behaviour at module boundaries** (`api.py` use cases), not private internals.
+- Prefer **real dependencies in containers** over mocks for databases and Temporal. Mock only external services we do not control (ERPs, LLM provider, billing), using recorded fixtures.
+- Every bug fix comes with a test that fails without the fix.
+- ML quality is tested with **statistical gates**, not only unit tests.
+
+## 2. Test pyramid
+
+| Level | Scope | Tools | Runs |
+|---|---|---|---|
+| Unit | Domain logic, disaggregation maths, metric functions, DSL compiler | pytest, Hypothesis, Vitest, `go test` | Every pull request, < 3 min |
+| Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest + Testcontainers / compose | Every pull request, < 10 min |
+| Contract | OpenAPI compatibility; connector contracts against recorded fixtures; webhook signatures | Schemathesis, VCR fixtures | Every pull request |
+| End-to-end | Critical user journeys in the browser | Playwright | On `main`, before release |
+| Performance | Grid latency, propagation, forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |
+| Security | Cross-tenant suite, authorization matrix, DAST | pytest, OWASP ZAP | Every pull request (cross-tenant), weekly (DAST) |
+| ML evaluation | Accuracy, calibration, run time | Benchmark harness | Nightly + on engine changes |
+
+## 3. Property-based tests for planning invariants
+
+The planning engine's invariants ([domain model §6](../01-architecture/01-domain-model.md#6-invariants)) are tested with **Hypothesis**: random hierarchies, random locks, random sequences of adjustments. After every sequence:
+
+- every aggregate equals the sum of its leaves, in every hierarchy;
+- locked leaves are unchanged;
+- `set_total` scopes hit their target exactly (within rounding rules);
+- replaying the event log from scratch gives the same cells as incremental application;
+- no leaf becomes negative unless allowed.
+
+## 4. Critical user journeys (E2E)
+
+1. Upload a CSV, map columns, fix a DQ error, commit.
+2. Run a forecast; open the accuracy report; drill into one series' explanation.
+3. Create a plan version; edit a category total; check that leaves updated; comment; undo.
+4. Two users edit overlapping scopes at the same time; both see consistent results.
+5. Publish a plan; confirm that snapshots were frozen and the version is read-only.
+6. Accept replenishment recommendations; export them.
+7. SSO login through a test IdP; access denied outside the user's data scope.
+
+## 5. ML evaluation gates
+
+- **Benchmark suite:** a fixed set of datasets (anonymised design-partner data with consent, plus public datasets such as an M5 subset), each with a frozen train / test split and stored manifests in `benchmarks/`.
+- **Metrics:** value-weighted WAPE, bias, MASE, pinball loss, 80 % interval coverage, run time and core-hours.
+- **Gate:** a change to `ml/` cannot be released if any dataset regresses by more than **1 % relative** on WAPE or pinball loss, or coverage leaves the 75 to 85 % band, unless an ADR or written approval from the ML lead accepts the regression with a reason.
+- **Reproducibility check:** the same input and seed must give identical outputs (tolerance 1e-9) across two runs.
+- Results are published as a pull-request comment and tracked over time on a dashboard.
+
+## 6. Test data
+
+- Synthetic generator for local development, CI and load tests (configurable size, seasonality, intermittency, promotions, stockouts).
+- No production data in tests. Anonymised design-partner data is used only in the benchmark suite and staging, with written consent, and is stored encrypted in a restricted bucket.

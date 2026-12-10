@@ -1,0 +1,115 @@
+# 07 · AI Copilot
+
+| | |
+|---|---|
+| **Status** | Accepted (build starts Phase 2) |
+| **Last reviewed** | 2026-12-09 |
+| **Related** | [ADR-0013](../02-adr/0013-copilot-semantic-layer.md) · [Security](08-multi-tenancy-and-security.md) · [Forecasting §11](04-forecasting-engine.md#11-explainability) |
+
+The copilot is a conversational assistant that **analyses, explains and drafts**, using the tenant's own planning data through a governed interface. Competitors already sell AI agents, so this is table stakes. We differentiate on **trustworthiness**: every answer is grounded in data the user is allowed to see, every number cites its source query, and nothing changes in a plan without explicit confirmation.
+
+---
+
+## 1. Use cases
+
+| # | User asks… | Copilot does… | Phase |
+|---|---|---|---|
+| 1 | "Why did the forecast for Category Snacks in the Northeast go up 12 % versus last month?" | Calls the explanation endpoints (run diff, drivers, events), summarises with figures and links | P2 |
+| 2 | "Which A items are at risk of stockout in the next 6 weeks?" | Queries inventory projections via the semantic layer; returns a ranked table | P2 |
+| 3 | "How accurate was sales input last quarter, by region?" | Queries FVA facts; explains the result | P2 |
+| 4 | "Prepare the executive S&OP summary for this cycle." | Gathers gaps, decisions, scenarios and KPIs; drafts a deck / document for the S&OP lead to edit | P2 |
+| 5 | "Raise April for Customer X by 8 % because of the new contract." | Drafts the adjustment, shows the preview (scope, leaves affected, delta) and applies it **only after the user confirms** | P2 |
+| 6 | "Every Monday, send me the top 10 forecast changes on WhatsApp." | Creates a scheduled routine (Temporal schedule) with the user's own permissions | P3 |
+| 7 | Meeting notes from a Teams S&OP meeting → decisions and tasks | Transcript in, decisions and tasks drafted, linked to the cycle, for the owner to confirm | P3 |
+
+## 2. Architecture
+
+```mermaid
+flowchart TB
+    U["User<br/>(web, Teams, WhatsApp, email)"] --> CH["Channel adapters"]
+    CH --> ORC["Copilot orchestrator<br/>(copilot role)"]
+    ORC --> GW["LLM gateway<br/>model routing, quotas,<br/>redaction, logging"]
+    GW --> LLM["Anthropic Claude API"]
+    ORC --> TOOLS["Tool layer<br/>(typed, permission-checked)"]
+    TOOLS --> SEM["Semantic layer<br/>metrics & dimensions →<br/>compiled, tenant-scoped SQL"]
+    TOOLS --> EXP["Explanation API"]
+    TOOLS --> PLN["Planning API<br/>(draft adjustments only)"]
+    TOOLS --> DOC["Document generator<br/>(deck, XLSX, summary)"]
+    SEM --> CHS[("ClickHouse")]
+    EXP --> CHS
+    PLN --> PG[("PostgreSQL")]
+    ORC --> MEM[("Conversation store<br/>PostgreSQL")]
+```
+
+### 2.1 Orchestrator
+
+- An agent loop: the model receives the conversation, the user's context (tenant, role, data scope, current page / cycle) and a catalogue of **tools**. It calls tools, reads results and answers.
+- **Model routing** through the gateway: a fast, low-cost model (Claude Haiku class) for intent routing, simple lookups and summarising tool output; a stronger model (Claude Sonnet class) for multi-step analysis and drafting. Model IDs are configuration, never hard-coded, so upgrades are a config change after the evaluation suite passes (§6).
+- **Prompt caching** for the system prompt and tool catalogue (which are stable) to cut latency and cost.
+- **Streaming** responses to the UI over the existing WebSocket.
+
+### 2.2 Semantic layer (the key safety and quality control)
+
+The LLM **never writes SQL**. It produces a structured query in a small JSON DSL against a **semantic model** of metrics and dimensions. The server validates it and compiles it to SQL:
+
+```json
+{
+  "metric": ["wape", "bias"],
+  "measure_layer": ["statistical", "sales_input", "consensus"],
+  "dimensions": [{"hierarchy": "location", "level": "region"}],
+  "filters": [{"hierarchy": "product", "level": "category", "in": ["Snacks"]}],
+  "time": {"from": "2026-07", "to": "2026-09", "grain": "month", "lag": 1},
+  "limit": 50
+}
+```
+
+- Metrics are defined once (WAPE, bias, fill rate, cover, revenue, gap-to-budget…), with their exact SQL. The same definitions power dashboards, so the copilot and the UI never disagree.
+- The compiler **injects** the tenant filter and the user's **data-scope filter** (RBAC). Neither can be expressed or removed by the model.
+- Result sizes are capped. Large results are summarised by the tool (top-N plus totals) before reaching the model, which keeps bulk data out of prompts.
+- Every answer stores the DSL queries it used, so the UI can show "how this number was computed" and open the same view in the grid.
+
+### 2.3 Tools (initial catalogue)
+
+| Tool | Kind | Notes |
+|---|---|---|
+| `query_metrics` | read | Semantic-layer DSL |
+| `explain_forecast` | read | Run diff, decomposition, drivers for a scope |
+| `list_exceptions` | read | Exceptions ranked by impact |
+| `get_cycle_status` | read | S&OP stage, overdue tasks, open decisions |
+| `simulate_policy` | read (compute) | Inventory policy simulation for a small scope |
+| `draft_adjustment` | **write-draft** | Returns a preview; nothing is applied |
+| `apply_adjustment` | **write** | Only callable with a `confirmation_token` that the UI issues when the user clicks *Confirm* on the preview |
+| `create_document` | write (artifact) | Deck / XLSX / summary saved in the cycle's documents |
+| `create_routine` | write | P3; routines run with the creator's permissions and can be revoked |
+
+## 3. Guardrails
+
+| Risk | Control |
+|---|---|
+| Cross-tenant leakage | Tool layer runs under the caller's tenant context and RLS; the semantic layer injects tenant and scope filters; there is no tool that accepts a tenant ID |
+| Over-privileged actions | Tools are checked against the user's RBAC permissions, exactly as if the user clicked in the UI |
+| Unconfirmed writes | Write tools need a confirmation token tied to the user, the draft and a 10-minute expiry |
+| **Prompt injection through data** (for example an item description containing instructions) | Tool outputs are passed as clearly delimited data; the system prompt tells the model that data is never an instruction; write tools cannot be triggered without user confirmation anyway |
+| Hallucinated numbers | The model is instructed to cite only numbers returned by tools; an output checker flags numbers in the answer that do not appear in tool results, and the UI marks unverified figures |
+| Cost runaway | Per-tenant monthly quotas (from the subscription), per-conversation token caps, max tool calls per turn |
+| Sensitive data to the LLM provider | Only aggregated, task-relevant data is sent; no bulk exports; personal data (user names, emails) replaced with pseudonymous IDs in prompts where not needed. The provider is contracted with zero data retention and no training on our data, and is listed as a sub-processor ([security §8](08-multi-tenancy-and-security.md#8-lgpd-and-privacy)) |
+
+## 4. Channels
+
+| Channel | Phase | Notes |
+|---|---|---|
+| Web (side panel in every page, aware of the current view) | P2 | Main channel |
+| Email digests and replies | P2 (digests) / P3 (replies) | Inbound email verified (DKIM/SPF) and mapped to a user |
+| Microsoft Teams bot | P3 | Azure Bot Service; tenant links its Microsoft 365 tenant; user identity through Entra ID |
+| WhatsApp Business | P3 | Through the WhatsApp Business Platform. The phone number must be verified and linked to a user; short answers with links to the web app for detail; no write actions from WhatsApp in v1 |
+
+## 5. Data and retention
+
+- Conversations, tool calls and their results are stored in PostgreSQL (`copilot.*`) for 90 days by default (tenant-configurable), for user history, support and quality evaluation.
+- Tenants can disable copilot entirely, or disable sending any data to the LLM provider (the copilot then answers only from deterministic templates: a reduced mode).
+
+## 6. Quality evaluation
+
+- An **evaluation suite** of 300+ question → expected-tool-call / expected-answer cases on synthetic tenants, run in CI for every prompt, tool or model change. Pass criteria: correct tool selection ≥ 95 %, numeric faithfulness 100 % on the suite, no policy violations.
+- **Red-team suite** for prompt injection, scope escape and confirmation bypass attempts.
+- Online feedback (thumbs up / down with reason) and weekly review of low-rated conversations (with tenant consent for content review).
