@@ -1,3 +1,4 @@
 **
 !backend/pyproject.toml
+!backend/uv.lock
 !backend/src/**

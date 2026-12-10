@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended by [ADR-0018](0018-reject-stale-plan-edits.md): stale absolute edits are rejected instead of last writer wins |
 | **Date** | 2026-12-09 |
 | **Related** | [Planning engine](../01-architecture/05-planning-engine.md) · [ADR-0005](0005-clickhouse-and-parquet-lake.md) |
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -47,6 +47,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
   "adjustment_id": "01JF8Q8Y2T3C4N9V6Y0X7Z1K2M",
   "plan_version_id": 48211,
   "seq": 1532,
+  "base_seq": 1529,
   "measure": "consensus",
   "scope": {
     "product": {"node_ids": [7781]},          
@@ -127,7 +128,8 @@ flowchart TB
 ### 5.3 Concurrency and conflicts
 
 - Plans are **collaborative, not locked by user**. Data-scope permissions prevent most conflicts by design (sales regions edit their own regions).
-- Overlapping edits are last-writer-wins *at the cell level, in sequence order*, and both are visible in the cell history.
+- Every edit carries `base_seq`, the version sequence the planner's grid showed. If a cell in an **absolute** edit's scope (`set_total`, `set_each`, `lock`) was written after `base_seq`, the edit is rejected with `409 Conflict`, the current values and who changed them; the planner refreshes and re-applies. **Relative** edits (`delta`, `scale`) apply on top of the current values and report the cells that changed. The check runs in the transaction that assigns `seq`. See [ADR-0018](../02-adr/0018-reject-stale-plan-edits.md).
+- Every edit, accepted or rejected, is visible in the cell history.
 - **Presence**: the grid shows who else is viewing or editing the same scope (Redis presence keys with TTL).
 
 ### 5.4 Replay on a new base

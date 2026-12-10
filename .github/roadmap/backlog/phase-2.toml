@@ -9,7 +9,7 @@ milestone = "m2-forecasting"
 area = "forecasting"
 title = "forecasting: hierarchical reconciliation (MinT-shrink, bottom-up, top-down)"
 outcome = "Forecasts are coherent across every hierarchy, with the reconciliation method chosen by backtest."
-acceptance = ["MinT-shrink, bottom-up and top-down available", "Coherence checked on every run", "Accuracy impact reported per level"]
+acceptance = ["MinT-shrink, bottom-up and top-down available", "Coherence checked on every run", "Accuracy impact reported per level", "Reconciled quantiles or sample paths give interval coverage within target at every level"]
 prereqs = ["p1-exit-accuracy"]
 
 [[issue]]

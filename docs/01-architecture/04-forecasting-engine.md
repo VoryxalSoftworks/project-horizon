@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -69,6 +69,8 @@ Cleansing changes the **training target**, never the stored history. Both raw an
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
 
+**No look-ahead in backtests.** Cleansing and imputation are fitted again at every backtest origin, using only the data available at that origin: outlier thresholds, stockout imputations and break detection never see the periods being evaluated. Otherwise the backtest would credit the model with knowledge it could not have had on the forecast date.
+
 ## 5. Model zoo
 
 | Family | Implementation | Role |
@@ -102,12 +104,15 @@ Leakage is prevented by construction: features are computed by `mlforecast` with
 
 **Rolling-origin cross-validation** on the cleansed target:
 
-- **Windows:** default 4 origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets), plus a final "last 13 weeks" window that carries more weight.
+- **Windows:** default 4 rolling origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets). They are used for **model selection and interval calibration only**.
+- **Untouched holdout:** a final window (default the last 13 weeks) is held back. It is scored once, after the model choice and calibration are frozen, and is the number reported to planners and used in exit criteria. Nothing is tuned on it.
 - **Horizon:** evaluated at the lags that matter to the business (for example weeks 1 to 4, 5 to 13, 14 to 26). Each tenant sets a **decision lag** (often the lead time) that drives selection.
 - **Metrics:**
   - Point: **WAPE** (primary, volume-weighted), **bias** (sum of errors / sum of actuals), **MASE / RMSSE** (scale-free, for comparing across series).
   - Probabilistic: **pinball loss** per quantile, **scaled CRPS** (approximated by averaging pinball loss over the quantile grid), **coverage** of the 80 % interval.
   - We avoid MAPE as a selection metric (undefined at zero, biased towards under-forecasting) but report it because customers ask for it.
+  - **Zero demand:** WAPE is Σ|forecast − actual| / Σ actual over all series and periods in the scope, never an average of per-series WAPEs. A scope whose actuals sum to zero has no WAPE: we report absolute error in units and the share of periods forecast above zero. Series with no demand in the window are ranked by absolute error, not WAPE.
+- **Breakouts:** every metric is also reported for intermittent and lumpy series and for the top value class (ABC = A), because an aggregate score can hide a costly miss in either group.
 - **Weighting:** selection scores are value-weighted (revenue or margin), so the system optimises what the business cares about.
 
 Backtest outputs (`backtest.parquet`) are kept with the run, so the UI can show "how this model would have done" for any series, and the accuracy dashboards can drill down.
@@ -145,6 +150,7 @@ Forecasts produced at different levels (SKU-location, category-region, total) do
 - Statistical models: model-based intervals, then **conformal calibration** using the backtest residuals per class and horizon step. Empirical coverage of the 80 % interval is monitored and should stay between 75 % and 85 %.
 - Quantiles are kept monotone (sorted) and non-negative.
 - For lumpy series, quantiles come from a bootstrap of demand occurrence × size, because parametric intervals are meaningless there.
+- **Aggregate ranges:** the p90 of a category is not the sum of its items' p90s. Ranges shown above the forecast level come from sample paths aggregated per level (or from reconciled quantiles in Phase 2). Coverage is validated at **every level the UI shows**, not only per series.
 
 ## 10. Accuracy measurement in production
 
@@ -172,6 +178,8 @@ The copilot uses these same explanation endpoints ([AI copilot](07-ai-copilot.md
 
 ## 12. Compute architecture
 
+**In process first.** Runs start on the `worker` itself (statsforecast is vectorised and fast), which is enough for the first local forecast (milestone M0.3) and small tenants. The run code is written against a runner interface, so the same code moves to a per-run Ray cluster when a measured run misses its time budget (milestone M1.1, `p1-ray`). The threshold (series count × horizon × quantiles × duration) is recorded from that measurement. The design below is the scaled-out target.
+
 ```mermaid
 flowchart TB
     WF["ForecastRunWorkflow<br/>(Temporal)"] -->|"1 · mint run credentials<br/>2 · create RayJob"| NS
@@ -198,6 +206,17 @@ flowchart TB
 - Statistical models are fitted with `statsforecast` (Numba-compiled, vectorised). Throughput is in the thousands of series per second per core for simple models; AutoARIMA is the most expensive member, and it is skipped for intermittent classes.
 - **Spot interruptions:** partitions are idempotent and checkpointed to S3. Temporal retries the failed partition on a new node, without restarting the run.
 - **Indicative cost** (to be confirmed by benchmark in Phase 1): a full run for 100 k weekly series with 4-window backtesting is a few hundred core-hours at most; on spot capacity this is a few US dollars.
+
+### 12.1 Run identity and publication contract
+
+A run is identified by a permanent `run_id` and a **manifest**: tenant, input snapshot, as-of date, horizon, configuration hash and code version. The same manifest produces the same results (seeded, versions pinned).
+
+PostgreSQL decides what is visible, object storage holds immutable inputs and results, and ClickHouse holds queryable projections:
+
+1. Workers write results under the run's prefix and an **output manifest** (files, row counts, checksums). The workflow verifies it before going on.
+2. One PostgreSQL transaction marks the run `completed` and writes the outbox event that makes it eligible for publication.
+3. If the run needs a serving projection, a worker loads it into ClickHouse **for that run_id**. The **published pointer** (per tenant and scope) moves to the run only after the projection is ready.
+4. Every step is idempotent by `run_id`. A retry reuses the run ID and repeats any step safely. Until the pointer moves, planners keep seeing the previous complete run; a run is never half-visible and never published twice.
 
 ## 13. Configuration
 

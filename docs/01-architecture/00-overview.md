@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Audience** | Every engineer; technical buyers (sanitised version) |
 
 This document describes the whole system on one page and links to the deep dives. If something here conflicts with a deep-dive document, the deep dive is more specific. Fix whichever one is wrong.
@@ -211,9 +211,9 @@ sequenceDiagram
     participant CH as ClickHouse
     participant RD as Redis pub/sub
 
-    UI->>API: POST /plan-versions/{id}/adjustments<br/>{scope, periods, op: set_total=12000, method: proportional}
+    UI->>API: POST /plan-versions/{id}/adjustments<br/>{scope, periods, op: set_total=12000, method: proportional, base_seq}
     API->>API: authorize scope (RBAC + locks)
-    API->>PG: insert adjustment (append-only), status=pending
+    API->>PG: check no cell in scope changed after base_seq (else 409 + current values),<br/>insert adjustment (append-only), status=pending
     API-->>UI: 202 + adjustment_id (optimistic UI shows new total)
     API->>WRK: start PropagateAdjustment (Temporal)
     WRK->>CH: read leaf base values in scope

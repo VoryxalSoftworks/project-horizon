@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Related** | [Data platform](02-data-platform.md) · [Planning engine](05-planning-engine.md) · [Glossary](../glossary.md) |
 
 ---
@@ -135,6 +135,20 @@ series_id = xxhash64(tenant_id || forecast_level_id || item_code || location_cod
 - The hash is stable across runs, so accuracy history and adjustments follow a series over time.
 - The `series_dim` table (PostgreSQL, mirrored to ClickHouse) maps `series_id` to its keys and to its node in every hierarchy, for the current hierarchy version.
 - Changes to keys (for example an item code is replaced) are handled by **series succession**: a mapping `old_series_id → new_series_id` with a start date. Forecasting concatenates histories; planning shows the successor.
+
+### 4.1 Grain and observation states
+
+Every demand dataset declares its **grain**: the keys and time bucket of one row (for example item × location × week). Uploads are validated against it; a row that doesn't match, or a duplicate at the grain, is a blocking data quality error. Forecast runs and demand snapshots record the grain they used.
+
+Each series-period is in exactly one state, and the states are never collapsed into zero:
+
+| State | Meaning | Treatment |
+|---|---|---|
+| `observed` | A recorded quantity, including a **recorded zero** (the source says nothing was sold) | Used as is |
+| `missing` | No row for the period (outside the item's active range, a gap in the extract, or not yet loaded) | Not a zero. Excluded from the training loss and from accuracy; long gaps are flagged by data quality |
+| `censored` | A recorded quantity constrained by a stockout ([forecasting §4](04-forecasting-engine.md#4-cleansing)) | Kept as recorded; the training target is imputed or excluded |
+
+Treating a missing period as a zero drags forecasts down; treating a stockout as true demand teaches the model to under-forecast. Both mistakes are common in ERP extracts, so the upload contract carries the state explicitly.
 
 ## 5. Hierarchies
 

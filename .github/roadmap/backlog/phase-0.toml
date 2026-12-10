@@ -5,6 +5,7 @@
 # evidence: merged-pr (default) | workflow-run (evidence_details "workflow: <file>") | acceptance,
 # gates: environments this item must be done before (labels gate:deploy-<env>).
 
+
 # =========================================================================== M0.1 Local foundation
 
 [[issue]]
@@ -19,6 +20,8 @@ acceptance = [
   "`make check` runs every check with quiet output and prints only failures (used by agents, ai-workflow §6)",
   "Pre-commit hooks (ruff, format, gitleaks, end-of-file) documented and optional",
   "README local setup is ≤ 5 commands and works on Windows, macOS and Linux",
+  "README opens with what runs today, how to run it with synthetic data, and the first workflow to try",
+  "`backend/uv.lock` committed; CI and the image install from it in locked mode",
 ]
 
 [[issue]]
@@ -86,6 +89,8 @@ acceptance = [
   "Product, location, customer and channel hierarchies with up to 8 levels",
   "Output in the canonical upload format (CSV and Parquet)",
   "`make seed` loads a demo tenant into the local stack once ingestion exists; until then it writes files",
+  "Also writes an ERP-style export (one file per entity, ERP column names) for the upload workflow, with missing rows, recorded zeros and stockout periods marked in a truth file",
+  "A tiny profile (≤ 200 series, ≤ 2 years) runs the whole workflow in CI in under 2 minutes",
 ]
 prereqs = ["p0-monorepo"]
 
@@ -128,11 +133,12 @@ acceptance = [
 ]
 prereqs = ["p0-local-stack", "p0-migrations"]
 
-# =========================================================================== M0.2 Core platform
+
+# =========================================================================== M0.2 Data foundation
 
 [[issue]]
 key = "p0-aurora"
-milestone = "m0-core"
+milestone = "m0-data"
 area = "data"
 title = "data: PostgreSQL migration and runtime roles with forced RLS"
 outcome = "Migrations run as an owner role and every runtime runs as its own non-owner role subject to forced row-level security, locally first and identically on every substrate (ADR-0016)."
@@ -146,7 +152,7 @@ prereqs = ["p0-migrations"]
 
 [[issue]]
 key = "p0-tenancy"
-milestone = "m0-core"
+milestone = "m0-data"
 area = "platform"
 title = "platform: tenant model, tenant context propagation and RLS enforcement"
 outcome = "Every request, job and query runs with an explicit tenant context, and the database rejects access outside it."
@@ -156,6 +162,232 @@ acceptance = [
   "Tenant can be created through the admin API",
 ]
 prereqs = ["p0-backend-skeleton", "p0-aurora"]
+
+[[issue]]
+key = "p0-api-conventions"
+milestone = "m0-data"
+area = "platform"
+title = "platform: API conventions (errors, pagination, idempotency, per-tenant rate limits)"
+outcome = "Every endpoint behaves the same way for errors, lists, retries and limits, as docs/01-architecture/09-api-design.md describes."
+acceptance = [
+  "Errors as `application/problem+json` with stable codes",
+  "Cursor pagination helper used by every list endpoint",
+  "`Idempotency-Key` honoured on POST endpoints that create resources",
+  "Per-tenant and per-user rate limits in Valkey, with `429` and `Retry-After`",
+]
+prereqs = ["p0-tenancy"]
+
+[[issue]]
+key = "p0-canonical-model"
+milestone = "m0-data"
+area = "data"
+title = "data: canonical data model v1"
+outcome = "Products, locations, customers, hierarchies and sales history have one canonical schema that every connector maps into."
+acceptance = [
+  "Schema and contracts documented and versioned",
+  "Migrations applied locally and in CI",
+  "The synthetic dataset maps into the model without loss",
+  "Every demand dataset declares its grain (for example item × location × week) and rejects rows that don't match it",
+  "Missing observation, recorded zero and stockout-constrained period are distinct states, never collapsed into zero (01-domain-model §4)",
+]
+prereqs = ["p0-aurora", "p0-tenancy", "p0-synthetic-data"]
+
+[[issue]]
+key = "p0-lake"
+milestone = "m0-data"
+area = "data"
+title = "data: Parquet lake on S3-API object storage with tenant-prefixed layout"
+outcome = "Raw and curated data land as Parquet under a per-tenant prefix on any S3-API store, and the lake is the source of truth."
+acceptance = [
+  "Layout and naming from docs/01-architecture/02-data-platform.md, MinIO locally",
+  "Each runtime can reach only the prefixes it needs (scoped credentials locally and on sandbox; IAM on AWS)",
+  "Encryption and no public access on every deployed store; lifecycle rules match the retention policy",
+]
+prereqs = ["p0-local-stack", "p0-platform-contract"]
+
+[[issue]]
+key = "p0-temporal"
+milestone = "m0-data"
+area = "platform"
+title = "platform: Temporal workflows and the worker role"
+outcome = "Long-running work runs as Temporal workflows executed by the `worker` runtime role, with one namespace per environment."
+acceptance = [
+  "Worker entrypoint with graceful shutdown; workflow and activity conventions documented",
+  "Temporal dev server locally; self-hosted on sandbox; Temporal Cloud with mTLS on AWS (configuration only)",
+  "A sample workflow carries tenant context end to end",
+]
+prereqs = ["p0-local-stack", "p0-backend-skeleton"]
+
+[[issue]]
+key = "p0-tenant-grants"
+milestone = "m0-data"
+area = "security"
+title = "security: signed tenant grants for workers"
+outcome = "Workers mint tenant context only from a grant signed by the key service and bound to the workflow id, never from a raw tenant id (ADR-0016)."
+acceptance = [
+  "Grant issued when a workflow starts, verified by every activity",
+  "A tampered or replayed grant fails closed",
+  "Signing goes through the `KeyService` port (local key locally; Vault / KMS when deployed)",
+]
+prereqs = ["p0-temporal", "p0-tenancy", "p0-platform-contract"]
+
+[[issue]]
+key = "p0-upload"
+milestone = "m0-data"
+area = "integrations"
+title = "integrations: file upload (CSV / XLSX) ingestion workflow"
+outcome = "A user can upload a CSV or XLSX file that is stored in the lake, mapped to the canonical model and loaded by a Temporal workflow."
+acceptance = [
+  "Uploads go to object storage by pre-signed URL, never through the API process",
+  "Column mapping is saved per tenant and reused",
+  "Ingestion is idempotent per upload",
+  "The original file is retained unchanged and linked to the batch",
+]
+prereqs = ["p0-canonical-model", "p0-lake", "p0-tenant-grants"]
+
+[[issue]]
+key = "p0-dq"
+milestone = "m0-data"
+area = "data"
+title = "data: data quality checks and validation report"
+outcome = "Every ingested dataset is checked against documented rules and produces a validation report the user can act on."
+acceptance = [
+  "Rules from docs/01-architecture/02-data-platform.md implemented (completeness, duplicates, negative sales, gaps)",
+  "Blocking vs warning severity",
+  "Report available through the API",
+  "Report counts missing observations, recorded zeros and stockout-constrained periods per series",
+  "Grain violations and duplicates at the declared grain are blocking",
+]
+prereqs = ["p0-upload"]
+
+[[issue]]
+key = "p0-demand-snapshot"
+milestone = "m0-data"
+area = "data"
+title = "data: versioned demand snapshots"
+outcome = "Each accepted upload produces an immutable demand snapshot at its declared grain, which forecast runs reference by ID, so any run can be reproduced from its inputs."
+acceptance = [
+  "Snapshot = manifest in PostgreSQL listing Parquet files in the lake; never modified after creation",
+  "Snapshot records tenant, grain, source batches, row counts and the DQ report",
+  "A correction creates a new snapshot; the old one stays readable while a run or published plan references it",
+]
+prereqs = ["p0-dq", "p0-lake"]
+
+
+# =========================================================================== M0.3 First local forecast
+
+[[issue]]
+key = "p1-benchmarks"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: benchmark harness and datasets manifest"
+outcome = "Every model change is measured on the same synthetic and public datasets (for example M5), with WAPE, bias, MASE and pinball loss."
+acceptance = [
+  "`benchmarks/` with a datasets manifest (data in object storage, never in git)",
+  "One command runs a benchmark locally and in CI on a sample",
+  "Results stored and comparable across commits",
+]
+prereqs = ["p0-synthetic-data"]
+
+[[issue]]
+key = "p1-classification"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: demand classification and series cleansing"
+outcome = "Every series is classified (smooth, erratic, intermittent, lumpy) and cleansed of outliers and stockout periods before modelling."
+acceptance = [
+  "ADI / CV² classification stored per series and run",
+  "Outlier and stockout corrections are reversible and explained",
+]
+prereqs = ["p0-demand-snapshot"]
+
+[[issue]]
+key = "p1-backtesting"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: rolling-origin backtesting framework"
+outcome = "Any model is evaluated the way it would have performed on the forecast date: rolling origins choose and calibrate, an untouched final window reports, and errors are shown at the lead times planners use."
+acceptance = [
+  "Rolling-origin windows are used for model selection and interval calibration only",
+  "A final holdout window is reported after every choice is frozen; nothing tunes on it",
+  "Cleansing and imputation are fitted per origin, from data available at that origin only",
+  "WAPE, bias and MASE at the tenant's decision lags; the zero-demand rule of 04-forecasting-engine §6 applied",
+  "Errors broken out for intermittent and lumpy series and for the top value class, not only in aggregate",
+  "Seasonal naive is always computed as the benchmark; results stored per series, model, origin and lag",
+  "Runs in process locally; the same code runs on per-run Ray clusters later",
+]
+prereqs = ["p1-classification", "p1-benchmarks"]
+
+[[issue]]
+key = "p0-first-models"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: first challengers to seasonal naive (ETS and TSB)"
+outcome = "Two credible challengers, ETS for regular demand and TSB for intermittent demand, compete with seasonal naive in the backtest, enough for a first useful forecast."
+acceptance = [
+  "Point and quantile forecasts (p10, p50, p90) from each model",
+  "Per-series choice between the three by rolling-origin error at the decision lag; the holdout is reported, not used",
+  "Runtime per 10 k series documented, in process",
+]
+prereqs = ["p1-backtesting"]
+
+[[issue]]
+key = "p1-forecast-run"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: reproducible forecast runs and the publication contract"
+outcome = "A forecast run is a Temporal workflow with a permanent ID and a manifest, writes immutable results, and becomes visible only through PostgreSQL, so retries never publish twice and planners never see a partial run (04-forecasting-engine §12.1)."
+acceptance = [
+  "Manifest: run ID, tenant, input snapshot, as-of date, horizon, configuration and code version; same manifest ⇒ same results",
+  "Results written immutably to the lake with an output manifest that is verified before completion",
+  "One PostgreSQL transaction records completion and the outbox event; the published pointer moves only after any projection for that run is ready",
+  "A retry reuses the run ID and repeats any step safely; until publication succeeds the previous complete run stays visible",
+  "Runs are scheduled or on demand and cancellable",
+]
+prereqs = ["p0-first-models", "p0-temporal", "p0-tenant-grants", "p0-demand-snapshot"]
+
+[[issue]]
+key = "p0-forecast-export"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: holdout report and forecast export"
+outcome = "A planner downloads the forecast and its holdout accuracy report in a layout they can compare with today's spreadsheet."
+acceptance = [
+  "CSV and XLSX export of a run: history used, point forecast and range per series and period",
+  "Holdout report per run: error and bias at the decision lags, by segment, against seasonal naive",
+  "Exports are produced from the run's immutable results, tenant-scoped, expiring and audited once audit exists",
+]
+prereqs = ["p1-forecast-run"]
+
+[[issue]]
+key = "p1-forecast-ui"
+milestone = "m0-forecast"
+area = "frontend"
+title = "frontend: forecast review screen"
+outcome = "One screen lets a planner open a run and see the history used, the forecast range, the benchmark, the model's error at their decision lag and when the run was published."
+acceptance = [
+  "Series chart with history, forecast range and seasonal naive",
+  "Error and bias at the decision lag, and the run's manifest (snapshot, as-of date, published at)",
+  "Export button for the run (p0-forecast-export)",
+  "Until Keycloak (M0.4), a development identity that works only when `HORIZON_ENV=local` and is refused anywhere else",
+]
+prereqs = ["p0-forecast-export", "p0-web-scaffold", "p0-api-conventions"]
+
+[[issue]]
+key = "p0-forecast-ci"
+milestone = "m0-forecast"
+area = "platform"
+title = "platform: the forecasting workflow runs in CI on every PR"
+outcome = "Every PR proves the whole workflow still works: the tiny synthetic ERP export goes through upload, snapshot, forecast run, holdout report and export, and the preview environment runs it against the real container."
+acceptance = [
+  "Integration test drives the workflow through the API against the CI services in under 2 minutes",
+  "The preview smoke test runs the same workflow against the built image, not only health checks",
+  "A failing step names the run ID and the step",
+]
+prereqs = ["p0-forecast-export", "p0-ci-integration"]
+
+
+# =========================================================================== M0.4 Core platform
 
 [[issue]]
 key = "p0-audit"
@@ -210,20 +442,6 @@ acceptance = [
 prereqs = ["p0-rbac"]
 
 [[issue]]
-key = "p0-api-conventions"
-milestone = "m0-core"
-area = "platform"
-title = "platform: API conventions (errors, pagination, idempotency, per-tenant rate limits)"
-outcome = "Every endpoint behaves the same way for errors, lists, retries and limits, as docs/01-architecture/09-api-design.md describes."
-acceptance = [
-  "Errors as `application/problem+json` with stable codes",
-  "Cursor pagination helper used by every list endpoint",
-  "`Idempotency-Key` honoured on POST endpoints that create resources",
-  "Per-tenant and per-user rate limits in Valkey, with `429` and `Retry-After`",
-]
-prereqs = ["p0-tenancy"]
-
-[[issue]]
 key = "p0-openapi-contract"
 milestone = "m0-core"
 area = "platform"
@@ -249,24 +467,9 @@ acceptance = [
 ]
 prereqs = ["p0-tenancy", "p0-audit"]
 
-# =========================================================================== M0.3 Data foundation
-
-[[issue]]
-key = "p0-canonical-model"
-milestone = "m0-data"
-area = "data"
-title = "data: canonical data model v1"
-outcome = "Products, locations, customers, hierarchies and sales history have one canonical schema that every connector maps into."
-acceptance = [
-  "Schema and contracts documented and versioned",
-  "Migrations applied locally and in CI",
-  "The synthetic dataset maps into the model without loss",
-]
-prereqs = ["p0-aurora", "p0-synthetic-data"]
-
 [[issue]]
 key = "p0-master-data"
-milestone = "m0-data"
+milestone = "m0-core"
 area = "data"
 title = "data: master data and hierarchies API"
 outcome = "Tenants manage products, locations, customers, channels and up to 4 hierarchies of up to 8 levels, which forecasts and plans aggregate along."
@@ -278,87 +481,23 @@ acceptance = [
 prereqs = ["p0-canonical-model", "p0-rbac"]
 
 [[issue]]
-key = "p0-lake"
-milestone = "m0-data"
-area = "data"
-title = "data: Parquet lake on S3-API object storage with tenant-prefixed layout"
-outcome = "Raw and curated data land as Parquet under a per-tenant prefix on any S3-API store, and the lake is the source of truth."
-acceptance = [
-  "Layout and naming from docs/01-architecture/02-data-platform.md, MinIO locally",
-  "Each runtime can reach only the prefixes it needs (scoped credentials locally and on sandbox; IAM on AWS)",
-  "Encryption and no public access on every deployed store; lifecycle rules match the retention policy",
-]
-prereqs = ["p0-local-stack", "p0-platform-contract"]
-
-[[issue]]
-key = "p0-temporal"
-milestone = "m0-data"
-area = "platform"
-title = "platform: Temporal workflows and the worker role"
-outcome = "Long-running work runs as Temporal workflows executed by the `worker` runtime role, with one namespace per environment."
-acceptance = [
-  "Worker entrypoint with graceful shutdown; workflow and activity conventions documented",
-  "Temporal dev server locally; self-hosted on sandbox; Temporal Cloud with mTLS on AWS (configuration only)",
-  "A sample workflow carries tenant context end to end",
-]
-prereqs = ["p0-local-stack", "p0-backend-skeleton"]
-
-[[issue]]
-key = "p0-tenant-grants"
-milestone = "m0-data"
-area = "security"
-title = "security: signed tenant grants for workers"
-outcome = "Workers mint tenant context only from a grant signed by the key service and bound to the workflow id, never from a raw tenant id (ADR-0016)."
-acceptance = [
-  "Grant issued when a workflow starts, verified by every activity",
-  "A tampered or replayed grant fails closed",
-  "Signing goes through the `KeyService` port (local key locally; Vault / KMS when deployed)",
-]
-prereqs = ["p0-temporal", "p0-tenancy", "p0-platform-contract"]
-
-[[issue]]
-key = "p0-upload"
-milestone = "m0-data"
-area = "integrations"
-title = "integrations: file upload (CSV / XLSX) ingestion workflow"
-outcome = "A user can upload a CSV or XLSX file that is stored in the lake, mapped to the canonical model and loaded by a Temporal workflow."
-acceptance = [
-  "Uploads go to object storage by pre-signed URL, never through the API process",
-  "Column mapping is saved per tenant and reused",
-  "Ingestion is idempotent per upload",
-]
-prereqs = ["p0-canonical-model", "p0-lake", "p0-tenant-grants"]
-
-[[issue]]
-key = "p0-dq"
-milestone = "m0-data"
-area = "data"
-title = "data: data quality checks and validation report"
-outcome = "Every ingested dataset is checked against documented rules and produces a validation report the user can act on."
-acceptance = [
-  "Rules from docs/01-architecture/02-data-platform.md implemented (completeness, duplicates, negative sales, gaps)",
-  "Blocking vs warning severity",
-  "Report available through the API",
-]
-prereqs = ["p0-upload"]
-
-[[issue]]
 key = "p0-clickhouse"
-milestone = "m0-data"
+milestone = "m0-core"
 area = "data"
-title = "data: ClickHouse serving store with tenant-scoped identity"
-outcome = "Validated data is served from ClickHouse, and every query runs under an identity that can only read its tenant's rows."
+title = "data: ClickHouse serving projections with tenant-scoped identity"
+outcome = "Forecasts and validated data are projected into ClickHouse per run or snapshot version for interactive queries, under identities that can only read their tenant's rows; PostgreSQL still decides what is published."
 acceptance = [
   "Row policies per tenant; the application cannot query without tenant settings",
   "Interactive and batch workloads use separate settings profiles with per-tenant caps (ADR-0016)",
   "Load from the lake is idempotent",
   "Schema managed by versioned migrations, applied locally and in CI",
+  "The publication contract waits for the run's projection before moving the published pointer",
 ]
-prereqs = ["p0-local-stack", "p0-canonical-model"]
+prereqs = ["p0-local-stack", "p0-canonical-model", "p1-forecast-run"]
 
 [[issue]]
 key = "p0-cache"
-milestone = "m0-data"
+milestone = "m0-core"
 area = "platform"
 title = "platform: tenant-scoped cache"
 outcome = "Hot reads are cached in Valkey under keys that cannot collide across tenants, with explicit invalidation."
@@ -371,7 +510,7 @@ prereqs = ["p0-tenancy", "p0-local-stack"]
 
 [[issue]]
 key = "p0-cross-tenant"
-milestone = "m0-data"
+milestone = "m0-core"
 area = "security"
 title = "security: cross-tenant isolation test suite (API, jobs, caches, exports)"
 outcome = "An automated suite proves that no API call, background job, cache entry or export can read or write another tenant's data."
@@ -379,10 +518,13 @@ acceptance = [
   "Suite runs in CI against real PostgreSQL and ClickHouse",
   "Covers API, Temporal activities, Valkey keys and export files",
   "A deliberately broken policy makes the suite fail",
+  "Two tenants in CI: viewing a run, downloading an export, publishing a plan and reading lake artifacts across tenants all fail",
+  "Retrying a job with another tenant's context or grant fails closed",
 ]
-prereqs = ["p0-clickhouse", "p0-upload", "p0-cache"]
+prereqs = ["p0-clickhouse", "p0-upload", "p0-cache", "p0-forecast-export", "p0-rbac"]
 
-# =========================================================================== M0.4 App shell and first screens
+
+# =========================================================================== M0.5 App shell and first screens
 
 [[issue]]
 key = "p0-design-system"
@@ -454,15 +596,16 @@ key = "p0-e2e"
 milestone = "m0-app"
 area = "frontend"
 title = "frontend: end-to-end test of the Phase 0 path"
-outcome = "A Playwright test signs in, creates a tenant, uploads the synthetic dataset and checks the validated data, on every PR and against any environment URL."
+outcome = "A Playwright test signs in, creates a tenant, uploads the synthetic ERP export, runs a forecast, reviews it and exports it, on every PR and against any environment URL."
 acceptance = [
   "Runs in CI against the Compose stack",
   "Parameterised by base URL, so the same test runs against sandbox",
   "Traces and screenshots kept as CI artefacts on failure",
 ]
-prereqs = ["p0-data-ui", "p0-admin-ui"]
+prereqs = ["p0-data-ui", "p0-admin-ui", "p1-forecast-ui"]
 
-# =========================================================================== M0.5 Sandbox foundation
+
+# =========================================================================== M0.6 Sandbox foundation
 
 [[issue]]
 key = "p0-company-cnpj"

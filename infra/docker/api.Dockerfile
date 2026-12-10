@@ -1,11 +1,17 @@
 # syntax=docker/dockerfile:1.7
 # Image for the `api` runtime role. Built once per commit, promoted by digest.
+# Dependencies come only from backend/uv.lock (--locked fails if it is out of date).
 FROM python:3.12-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.5 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
-COPY backend/pyproject.toml ./
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
 COPY backend/src ./src
-RUN uv venv /opt/venv && VIRTUAL_ENV=/opt/venv uv pip install --no-cache .
+RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim
 ARG HORIZON_COMMIT=unknown

@@ -54,24 +54,27 @@ Each phase is split into **milestones that climb the environment ladder** (local
 
 | Phase | Milestones (due) |
 |---|---|
-| 0. Foundations | M0.1 Local foundation (2027-01-08) → M0.2 Core platform (01-29) → M0.3 Data foundation (02-19) → M0.4 App shell and first screens (03-05) → **M0.5 Sandbox foundation** (03-19, phase exit) |
-| 1. Trusted Forecast | M1.0 Cloud foundation, AWS dev and staging (04-02) → M1.1 Forecasting engine v1 (05-28) · M1.2 Integrations v1 (06-04) · M1.3 Planning v1 (06-11) · M1.4 Inventory v1 (06-25) · M1.5 Customer platform (06-25) → M1.6 Production foundation (07-09) → **M1.7 Design-partner launch** (08-02, phase exit) |
+| 0. Foundations | M0.1 Local foundation (2027-01-08) → M0.2 Data foundation (01-29) → **M0.3 First local forecast** (02-19) → M0.4 Core platform (03-05) → M0.5 App shell and first screens (03-19) → **M0.6 Sandbox foundation** (04-02, phase exit) |
+| 1. Trusted Forecast | M1.0 Cloud foundation, AWS dev and staging (04-16) → M1.1 Forecasting engine v1 (05-28) · M1.2 Integrations v1 (06-04) · M1.3 Planning v1 (06-11) · M1.4 Inventory v1 (06-25) · M1.5 Customer platform (06-25) → M1.6 Production foundation (07-09) → **M1.7 Design-partner launch** (08-02, phase exit) |
 | 2. Plan Together | M2.1 Forecasting v2 (10-08) · M2.2 Supply v2 (10-29) · M2.3 S&OP and scenarios (11-26) · M2.4 Integrations v2 (12-10) · M2.5 Copilot v1 (12-17) → **M2.6 Go-to-market** (2028-02-07, phase exit) |
 | 3. Scale & Sense | M3.1 Demand sensing and capacity (2028-05-05) · M3.2 Multi-echelon optimisation (06-30) · M3.3 Copilot channels and Excel (07-28) · M3.4 Finance and collaboration (09-08) · M3.5 Enterprise and scale (11-10) → **M3.6 Certifications** (12-27, phase exit) |
 
 Real customer data never enters `local` or `sandbox`; design-partner data first reaches `staging` in M1.0 through the approved anonymisation pipeline.
 
-### Phase 0: Foundations (months 0 to 2)
+### Phase 0: Foundations (months 0 to 3)
 
-**Goal:** the platform skeleton that every module builds on.
+**Goal:** a first useful forecast, early, then the platform skeleton that every module builds on.
+
+The first useful forecast comes before the platform polish: by M0.3 a planner can upload synthetic ERP-style history, get a reproducible forecast evaluated on an untouched holdout, review it on one screen and export it, all locally. Identity, the serving store and the sandbox follow and answer needs that workflow exposes (a batch missing its deadline, a query missing its latency target, an export needing a stronger contract).
 
 - Monorepo, local stack (Docker Compose), CI/CD, infrastructure as code. Everything runs locally first; the zero-cost `sandbox` comes next, then dev / staging / production on AWS in Phase 1 or when a [graduation trigger](../01-architecture/13-hosting-substrates-and-sandbox.md#7-graduation-from-sandbox-to-aws) fires.
 - Tenancy, Keycloak identity, RBAC, audit log.
-- Canonical data model, file upload (CSV / XLSX), data quality checks.
-- Lake (S3 / Parquet), ClickHouse serving store, Temporal workflows.
+- Canonical data model with a declared grain, file upload (CSV / XLSX), data quality checks, versioned demand snapshots.
+- First forecast: seasonal naive and two challengers, rolling-origin backtest with an untouched holdout, reproducible runs, review screen and export.
+- Lake (S3 / Parquet), Temporal workflows, then ClickHouse projections.
 - Design system and app shell.
 
-**Exit criteria:** on the sandbox, an internal user can create a tenant, upload the synthetic dataset, see validated data in the UI, and every step is traced and audited.
+**Exit criteria:** on the sandbox, an internal user can create a tenant, upload the synthetic dataset, see validated data and an evaluated forecast in the UI, export it, and every step is traced and audited.
 
 ### Phase 1: MVP, "Trusted Forecast" (months 2 to 7)
 
@@ -143,12 +146,13 @@ gantt
     title Milestones (indicative)
     section Phase 0
     M0.1 Local foundation           :m01, 2026-12-14, 2027-01-08
-    M0.2 Core platform              :m02, after m01, 2027-01-29
-    M0.3 Data foundation            :m03, after m02, 2027-02-19
-    M0.4 App shell                  :m04, after m03, 2027-03-05
-    M0.5 Sandbox foundation         :m05, after m04, 2027-03-19
+    M0.2 Data foundation            :m02, after m01, 2027-01-29
+    M0.3 First local forecast       :m03, after m02, 2027-02-19
+    M0.4 Core platform              :m04, after m03, 2027-03-05
+    M0.5 App shell                  :m05, after m04, 2027-03-19
+    M0.6 Sandbox foundation         :m06, after m05, 2027-04-02
     section Phase 1
-    M1.0 Cloud foundation           :m10, after m05, 2027-04-02
+    M1.0 Cloud foundation           :m10, after m06, 2027-04-16
     M1.1 Forecasting engine v1      :m11, after m10, 2027-05-28
     M1.2 Integrations v1            :m12, after m10, 2027-06-04
     M1.3 Planning v1                :m13, after m10, 2027-06-11

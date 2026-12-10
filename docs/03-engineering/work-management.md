@@ -43,7 +43,7 @@ The roadmap lives in [`.github/roadmap/`](../../.github/roadmap/) and is synced 
 Work is organised as **phase → milestone → work item**:
 
 - **Phase** = a stage of the [roadmap](../00-product/roadmap.md#2-phases) (Foundations, Trusted Forecast, …). Each phase has one tracking issue (label `kind:milestone`, assigned to its owner) that lists its milestones and links every exit criterion to the work item whose evidence proves it.
-- **Milestone** = a GitHub milestone, a shippable step that climbs the environment ladder (for example *M0.1 Local foundation*, *M0.5 Sandbox foundation*). Its description names the **owner** (accountable person), the **due date** and the **exit criteria**. A milestone is done when all of its exit-criterion items are closed with `evidence:verified`.
+- **Milestone** = a GitHub milestone, a shippable step that climbs the environment ladder (for example *M0.1 Local foundation*, *M0.6 Sandbox foundation*). Its description names the **owner** (accountable person), the **due date** and the **exit criteria**. A milestone is done when all of its exit-criterion items are closed with `evidence:verified`.
 
 To re-plan, edit the files in a PR, then run `sync_roadmap.py --dry-run`, and after merge `sync_roadmap.py` (add `--rewrite all` to push changed scope to unclaimed issues). Keys are never reused; an item that is dropped is closed by hand as *not planned*.
 - **Work item** = an issue created from the *Work item* form (label `kind:work`). It has:

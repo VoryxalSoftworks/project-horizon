@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -105,6 +105,8 @@ s3://horizon-lake-{env}-{region}/
 - We start with plain Parquet + manifests in PostgreSQL. **Apache Iceberg** is the planned upgrade when we need schema evolution across many tables, time travel by SQL, or external engines (customer data sharing). See [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
 
 ## 4. Serving store: ClickHouse
+
+ClickHouse holds **projections** for interactive queries; it never decides what is published. PostgreSQL does, and a run becomes visible only after its projection is ready ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). The first local forecast (milestone M0.3) works without ClickHouse; projections arrive in M0.4.
 
 ### 4.1 Deployment
 

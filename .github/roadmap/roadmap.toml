@@ -16,7 +16,7 @@ key = "phase-0"
 title = "Phase 0 — Foundations"
 owner = "v-macrev"
 owner_team = "horizon-maintainers"
-goal = "The platform skeleton every module builds on, proven locally and then on the zero-cost sandbox."
+goal = "A first useful, reproducible forecast locally, then the platform skeleton every module builds on, proven on the zero-cost sandbox."
 
 [[phase]]
 key = "phase-1"
@@ -56,54 +56,70 @@ exit = [
 ]
 
 [[milestone]]
-key = "m0-core"
+key = "m0-data"
 phase = "phase-0"
-title = "M0.2 Core platform"
+title = "M0.2 Data foundation"
 due = "2027-01-29"
-owner = "g-brrzzn"
+owner = "v-macrev"
 owner_team = "software-engineering"
-goal = "Tenants, identity, access control and audit work end to end on the local stack."
+goal = "A tenant's demand file becomes a validated, versioned snapshot at a declared grain, through Temporal workflows, locally."
 exit = [
-  "An admin creates a tenant and invites a user who logs in through Keycloak (p0-users-invites).",
-  "Every request runs with a verified tenant context; a query without one fails closed (p0-tenancy).",
-  "Every state change is audited and every endpoint declares a permission (p0-audit, p0-rbac).",
-  "The API contract is committed and diffed in CI (p0-openapi-contract).",
+  "Every request and job runs with a tenant context; a query without one fails closed (p0-tenancy).",
+  "A CSV / XLSX upload is ingested idempotently and the original is retained (p0-upload).",
+  "Data quality report distinguishes missing observations, recorded zeros and stockout-constrained periods (p0-dq).",
+  "Each accepted upload produces an immutable, versioned demand snapshot at a declared grain (p0-demand-snapshot).",
 ]
 
 [[milestone]]
-key = "m0-data"
+key = "m0-forecast"
 phase = "phase-0"
-title = "M0.3 Data foundation"
+title = "M0.3 First local forecast"
 due = "2027-02-19"
-owner = "v-macrev"
-owner_team = "software-engineering"
-goal = "A tenant's file becomes validated, canonical data in the lake and ClickHouse, through Temporal workflows, locally."
+owner = "g-brrzzn"
+owner_team = "data-analytics-bi"
+goal = "A planner uploads synthetic ERP-style history and gets a reproducible forecast they can evaluate, review on one screen and export, locally. Platform work after this milestone answers needs this workflow exposes."
 exit = [
-  "A CSV / XLSX upload is ingested idempotently and mapped to the canonical model (p0-upload).",
-  "Data quality report with blocking and warning rules (p0-dq).",
-  "Validated data is served from ClickHouse under tenant-scoped identities (p0-clickhouse).",
-  "Cross-tenant isolation suite passes for API, jobs, caches and exports (p0-cross-tenant).",
+  "A forecast run has a permanent ID and a manifest (snapshot, tenant, as-of date, horizon, configuration, code version); a retry reuses it and never publishes twice (p1-forecast-run).",
+  "Seasonal naive and at least two challengers are backtested with rolling origins and reported on an untouched holdout at the planner's decision lags (p1-backtesting, p0-first-models).",
+  "One screen shows the history used, the forecast range, the benchmark, the error at the decision lag and the publication time; the result exports to CSV / XLSX (p1-forecast-ui, p0-forecast-export).",
+  "The whole workflow runs on a tiny synthetic dataset in CI on every PR (p0-forecast-ci).",
+]
+
+[[milestone]]
+key = "m0-core"
+phase = "phase-0"
+title = "M0.4 Core platform"
+due = "2027-03-05"
+owner = "g-brrzzn"
+owner_team = "software-engineering"
+goal = "Identity, access control, audit and the serving store work end to end on the local stack, and tenant isolation is proven through every entry point."
+exit = [
+  "An admin creates a tenant and invites a user who logs in through Keycloak (p0-users-invites).",
+  "Every state change is audited and every endpoint declares a permission (p0-audit, p0-rbac).",
+  "The API contract is committed and diffed in CI (p0-openapi-contract).",
+  "Forecast projections are served from ClickHouse under tenant-scoped identities (p0-clickhouse).",
+  "Cross-tenant suite passes for API, jobs, retries, caches, artifacts and exports (p0-cross-tenant).",
 ]
 
 [[milestone]]
 key = "m0-app"
 phase = "phase-0"
-title = "M0.4 App shell and first screens"
-due = "2027-03-05"
+title = "M0.5 App shell and first screens"
+due = "2027-03-19"
 owner = "g-brrzzn"
 owner_team = "software-engineering"
-goal = "The Phase 0 path works through the web app, in PT-BR and EN, covered by an end-to-end test."
+goal = "The Phase 0 path works through the signed-in web app, in PT-BR and EN, covered by an end-to-end test."
 exit = [
   "Login, upload, column mapping, validation report and data views work in the UI (p0-data-ui).",
   "Tenant and user administration screens (p0-admin-ui).",
-  "Playwright end-to-end test of the whole path runs in CI (p0-e2e).",
+  "Playwright end-to-end test from upload to exported forecast runs in CI (p0-e2e).",
 ]
 
 [[milestone]]
 key = "m0-sandbox"
 phase = "phase-0"
-title = "M0.5 Sandbox foundation"
-due = "2027-03-19"
+title = "M0.6 Sandbox foundation"
+due = "2027-04-02"
 owner = "v-macrev"
 owner_team = "cloud-devops"
 goal = "The Phase 0 path runs on the always-on, zero-cost sandbox, deployed on every merge, with telemetry and backups. Phase 0 exit."
@@ -111,7 +127,7 @@ exit = [
   "Company registered, so the OCI tenancy can be created (p0-company-cnpj).",
   "sandbox provisioned from Terraform at US$ 0 with smoke checks passing (p0-infra-sandbox).",
   "The Phase 0 path passes end to end at the public sandbox URL after every deploy (p0-sandbox-e2e).",
-  "Phase 0 exit review: tenant to validated data, traced and audited, on sandbox (p0-exit).",
+  "Phase 0 exit review: tenant to evaluated, exported forecast, traced and audited, on sandbox (p0-exit).",
 ]
 
 # =========================================================================== Phase 1
@@ -120,7 +136,7 @@ exit = [
 key = "m1-cloud"
 phase = "phase-1"
 title = "M1.0 Cloud foundation (AWS dev and staging)"
-due = "2027-04-02"
+due = "2027-04-16"
 owner = "v-macrev"
 owner_team = "cloud-devops"
 goal = "dev and staging run on AWS with managed data services, and merges flow sandbox → dev → staging by digest. Started when a graduation trigger fires."
@@ -138,11 +154,11 @@ title = "M1.1 Forecasting engine v1"
 due = "2027-05-28"
 owner = "g-brrzzn"
 owner_team = "data-analytics-bi"
-goal = "Probabilistic, backtested forecasts with per-series champion selection, run as an isolated, auditable workflow."
+goal = "The full model zoo with per-series champion selection and calibrated quantiles, on the run contract from M0.3, with compute scaled out only where measurements require it."
 exit = [
-  "Benchmark harness reports WAPE, bias and pinball loss on synthetic and public data (p1-benchmarks).",
-  "Champion selection and quantile forecasts beat seasonal naive on the benchmark (p1-champion).",
-  "Forecast runs execute as workflows, one tenant per isolated Ray cluster, with stored, pinned outputs (p1-forecast-run, p1-ray).",
+  "Champion selection and calibrated quantiles beat seasonal naive on the benchmark's untouched holdout (p1-champion).",
+  "Interval coverage is validated at every level the UI shows, not only per series (p1-champion).",
+  "Runs that miss their time budget in process run on one isolated Ray cluster per run, with the same code (p1-ray).",
 ]
 
 [[milestone]]
