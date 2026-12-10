@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended by [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) |
 | **Date** | 2026-12-09 |
 | **Related** | [Data platform §5](../01-architecture/02-data-platform.md#5-postgresql) · [Security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation) |
 

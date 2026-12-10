@@ -59,24 +59,68 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 
 ## 4. Tenant isolation
 
-Isolation is enforced in **two independent layers**, so one bug cannot cause a leak on its own.
+Tenant isolation is the biggest launch risk. The design answers two different failures:
 
-| Store | Layer 1 (application) | Layer 2 (infrastructure) |
+- **A missing filter** (a query that forgets `tenant_id`). The database layers below catch this on their own.
+- **A wrong tenant context** (the code believes it is acting for tenant B while serving tenant A). Both the application filter and the database policy would follow that wrong value, so a second filter layer does not help. The defence is to **mint the tenant context in very few places**, from verified credentials only, and to make every downstream credential tenant-bound, so a mistake fails closed instead of reading another tenant's data. See [ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md).
+
+### 4.1 Where the tenant context comes from
+
+`TenantContext` can be created in exactly three places, each a small module owned by security code owners:
+
+| Entry point | Source of the tenant | Verification |
 |---|---|---|
-| PostgreSQL | Repository base class requires a `TenantContext`; every query is built with it | **Row-level security** on all tenant tables: `USING (tenant_id = current_setting('app.tenant_id')::uuid)`. The app role is `NOBYPASSRLS`. `SET LOCAL app.tenant_id` per transaction, from the authenticated context. |
-| ClickHouse | Query compiler injects `tenant_id = {param}` in every query; no raw SQL accepted from callers | A **row policy** on every tenant table (`USING tenant_id = toUUID(getSetting('SQL_tenant_id'))`), with the custom setting sent on each query by the query layer, so a missing filter returns nothing instead of everything |
-| S3 | Paths built only from `TenantContext` | IAM session policies limit each job to `tenant={id}/*`; per-tenant **KMS keys**, so decryption fails outside the tenant's key grant |
-| Redis | Key prefix `t:{tenant_id}:` mandatory in the cache helper | Separate logical DBs are not used; isolation relies on the helper plus short TTLs; no tenant data that is not cache |
-| Temporal | Workflow IDs and search attributes include `tenant_id`; activities re-create `TenantContext` from the workflow input | Payload **encryption codec** with the tenant's data key, so Temporal Cloud stores only ciphertext |
+| `api` and `copilot` request middleware | The `tenant_id` claim of a verified access token (signature, issuer, audience, expiry) | No header, path, query parameter or body field can set or override the tenant. Resource IDs in requests are looked up *within* the context; a resource of another tenant is simply not found (404). |
+| Ingestion gateway | The tenant bound to the agent's mTLS client certificate at enrolment | Certificate chain, revocation list, and a match between the certificate and the agent record ([integrations §3](03-integrations.md#3-bridge-agent)) |
+| Temporal workers and ML jobs | A **tenant grant** in the workflow input: `{tenant_id, workflow_id, issued_at, expires_at}`, signed with a KMS key by the code that starts the workflow (itself inside an authenticated context) | Every activity verifies the signature and that the grant's `workflow_id` matches the running workflow before it creates the context. An activity cannot run without a valid grant. |
+
+Every other piece of code receives a `TenantContext` object. It never builds one from a raw ID.
+
+### 4.2 Isolation layers per store
+
+| Store | Application layer | Infrastructure layer |
+|---|---|---|
+| PostgreSQL | Repository base class requires a `TenantContext`; every query is built with it | **Row-level security** on all tenant tables, `ENABLE` and `FORCE`: `USING (tenant_id = current_setting('app.tenant_id')::uuid)`. `SET LOCAL app.tenant_id` per transaction from the context. Runtime roles are not table owners and are `NOBYPASSRLS` (§4.3). |
+| ClickHouse | Query compiler injects `tenant_id = {param}` in every query; no raw SQL accepted from callers | **Tenant-scoped read identity**: the query layer connects as the tenant's own ClickHouse user `t_{tenant}`. That user's `SQL_tenant_id` setting is fixed by a `CONST` constraint, and a row policy on every tenant table (`USING tenant_id = toUUID(getSetting('SQL_tenant_id'))`) applies to all tenant users. A query that forgets its filter returns only that tenant's rows, and the setting cannot be changed from the session. |
+| S3 | Paths built only from `TenantContext` | Each runtime has its own IAM role (§4.3). Jobs get session policies limited to `tenant={id}/*` (ML jobs: to the run's inputs and outputs only); per-tenant **KMS keys**, so decryption fails outside the tenant's key grant |
+| Redis | Key prefix `t:{tenant_id}:` built from the context by the cache helper; cached values also carry the tenant ID and are checked on read | Cache only; short TTLs; no data that is not rebuildable |
+| Temporal | Workflow IDs and search attributes include `tenant_id`; activities verify the signed tenant grant | Payload **encryption codec** with the tenant's data key, so Temporal Cloud stores only ciphertext, and a payload decrypted with the wrong tenant's key fails |
+| Exports | Downloads go through `GET /v1/exports/{id}/download`, which checks the session's tenant and the user's permission, then redirects to a pre-signed URL valid for 60 seconds | Object keys under the tenant prefix, encrypted with the tenant key |
 | Logs / traces | `tenant_id` attribute on every span and log; no row-level business data logged | Log pipeline redaction rules for known sensitive fields |
 
-**Continuous verification:**
-- An automated **cross-tenant test suite** creates two tenants and tries every API endpoint and copilot tool with the other tenant's IDs; any non-404 fails the build.
-- A nightly job in staging checks that RLS is enabled on every table that has a `tenant_id` column.
+### 4.3 Database roles and runtime credentials
+
+Each runtime role gets its own credentials with the least privilege it needs. No runtime uses an owner or administrator account.
+
+| Identity | PostgreSQL | ClickHouse | S3 / KMS |
+|---|---|---|---|
+| Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin`: schema changes | — |
+| `api` | `api_rt`: DML on the tables of modules it serves; `NOBYPASSRLS`; not an owner | Tenant read users `t_{tenant}` | Read exports, write uploads under tenant prefixes |
+| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | `loader`: `INSERT` only on fact, forecast and plan-cell tables; `retention`: `ALTER DELETE` on `forecast` only | Read / write lake prefixes per job session policy |
+| `copilot` | `copilot_rt`: read-only on the semantic-layer views, write on `copilot.*` | Tenant read users `t_{tenant}`, with a stricter settings profile | None |
+| Ingestion gateway | `ingest_rt`: agents, batches and job-plan tables only | None | Issue pre-signed uploads to `raw/` only |
+| ML jobs (Ray) | **No database access**; inputs and outputs go through S3 and Temporal activities | None | One run's inputs (read) and outputs (write) |
+
+- PostgreSQL logins use IAM database authentication bound to each pod's Kubernetes service account (IRSA), so credentials are short-lived and never stored in configuration.
+- ClickHouse tenant users are created and rotated by the `tenancy` module when a tenant is provisioned. Passwords live in Secrets Manager and are fetched per tenant by the query layer's connection pool.
+- **What still depends on the context being right:** the choice of ClickHouse user, KMS key and RLS setting all come from the context. Getting the context wrong is therefore the failure that matters most, which is why §4.1 keeps the places that create it few, small and tested.
+
+### 4.4 Continuous verification
+
+- **Cross-tenant test suite**, run on every pull request. It creates two tenants with overlapping codes and tries each path with the other tenant's identifiers; any result other than "not found" or "forbidden" fails the build:
+  - every API endpoint and WebSocket subscription;
+  - every copilot tool;
+  - **background jobs**: start each workflow type for tenant A with resource IDs of tenant B, and replay a workflow with a grant signed for another workflow;
+  - **cached results**: warm the cache as tenant A, then request the same view as tenant B;
+  - **export downloads**: request A's export as a B user, reuse an expired redirect URL, and reuse A's download endpoint with a B token;
+  - webhook deliveries and notifications, which must only ever reach the owning tenant's endpoints and users.
+- **Credential tests:** a tenant ClickHouse user that tries to change `SQL_tenant_id` gets an error; runtime PostgreSQL roles cannot `ALTER`, `DISABLE ROW LEVEL SECURITY` or `SET ROLE` to an owner.
+- **Nightly checks in staging:** RLS is enabled and forced on every table with a `tenant_id` column; runtime roles hold no privileges beyond the declared matrix (§4.3); every ClickHouse tenant table has the row policy.
 
 ## 5. Network security
 
-- Public entry only through **CloudFront + AWS WAF** (managed rule sets, rate limiting, geo rules if a tenant asks) → ALB.
+- Public entry for users only through **CloudFront + AWS WAF** (managed rule sets, rate limiting, geo rules if a tenant asks) → ALB.
+- Bridge Agents use a **separate entry point**: their own hostname and load balancer with mTLS verification, routed only to the ingestion gateway in its own namespace ([integrations §3.3](03-integrations.md#33-ingestion-gateway)).
 - Everything else in **private subnets**; databases not reachable from the internet; VPC endpoints for S3, KMS, Secrets Manager, ECR.
 - **Egress control** from the cluster through NAT with an allow-list proxy for the external services we call (LLM provider, weather API, billing provider, customer cloud ERPs). ML node pools have no internet egress at all.
 - Kubernetes **NetworkPolicies**: default deny; explicit allow per role.
@@ -126,7 +170,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 
 - The `billing` module records meters ([pricing §5](../00-product/pricing-and-packaging.md#5-what-the-platform-must-meter)) in PostgreSQL from events (copilot questions) and daily snapshot jobs (active series, storage).
 - **Entitlements** (features, limits) are resolved by `tenancy.entitlements(tenant)` and cached for 60 s. Features are gated in the API (authoritative) and in the UI (presentation only).
-- **Fair-use protection**: per-tenant concurrency limits on forecast runs and exports, per-user API rate limits (token bucket in Redis), Ray resource quotas per tenant.
+- **Fair-use protection**: per-tenant concurrency limits on forecast runs and exports, per-user API rate limits (token bucket in Redis), a cap on concurrent Ray clusters and vCPUs per tenant, and ClickHouse workload limits per tenant ([data platform §4.5](02-data-platform.md#45-workload-isolation)).
 
 ## 10. Audit log
 

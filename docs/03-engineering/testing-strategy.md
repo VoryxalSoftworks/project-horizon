@@ -23,8 +23,8 @@
 | Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest + Testcontainers / compose | Every pull request, < 10 min |
 | Contract | OpenAPI compatibility; connector contracts against recorded fixtures; webhook signatures | Schemathesis, VCR fixtures | Every pull request |
 | End-to-end | Critical user journeys in the browser | Playwright | On `main`, before release |
-| Performance | Grid latency, propagation, forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |
-| Security | Cross-tenant suite, authorization matrix, DAST | pytest, OWASP ZAP | Every pull request (cross-tenant), weekly (DAST) |
+| Performance | Grid latency and propagation **under mixed load** (concurrent forecast loads, ingestion, exports), forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |
+| Security | Cross-tenant suite (API, WebSocket, copilot tools, background jobs, caches, export downloads, webhooks), credential and role checks, authorization matrix, DAST | pytest, OWASP ZAP | Every pull request (cross-tenant), nightly (roles, RLS), weekly (DAST) |
 | ML evaluation | Accuracy, calibration, run time | Benchmark harness | Nightly + on engine changes |
 
 ## 3. Property-based tests for planning invariants

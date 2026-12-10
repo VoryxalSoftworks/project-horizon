@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended by [ADR-0014](0014-separate-ingestion-gateway.md) |
 | **Date** | 2026-12-09 |
 | **Related** | [Overview §4](../01-architecture/00-overview.md#4-modules-inside-the-monolith) · [Repository structure](../03-engineering/repository-structure.md) |
 

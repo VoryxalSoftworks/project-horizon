@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended by [ADR-0015](0015-isolated-forecast-compute-per-run.md): no shared cluster across tenants |
 | **Date** | 2026-12-09 |
 | **Related** | [Forecasting engine §12](../01-architecture/04-forecasting-engine.md#12-compute-architecture) · [Infrastructure](../01-architecture/11-infrastructure.md) |
 
@@ -14,7 +14,7 @@ Forecast runs are embarrassingly parallel across series (local models) with a fe
 
 Use **Ray** on EKS via the **KubeRay** operator:
 
-- A shared, autoscaling Ray cluster for small tenants (with per-job quotas).
+- ~~A shared, autoscaling Ray cluster for small tenants (with per-job quotas).~~ Replaced by one isolated cluster per run ([ADR-0015](0015-isolated-forecast-compute-per-run.md)).
 - Ephemeral `RayJob` clusters for large runs, sized from the series count.
 - Worker nodes on **spot** instances provisioned by Karpenter, in a node pool with no internet egress.
 - Temporal activities submit and monitor Ray jobs; partitions are idempotent and checkpointed to S3.

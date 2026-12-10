@@ -36,7 +36,7 @@ This document describes the whole system on one page and links to the deep dives
 2. **Postgres is the system of record for state; the lake is the system of record for facts.** ClickHouse and every cache can be rebuilt from those two. ([ADR-0004](../02-adr/0004-postgresql-system-of-record.md), [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md))
 3. **Immutable data, versioned outputs.** Ingestion batches, forecast runs and published plans are immutable and identified by IDs. Corrections create new versions; they never overwrite.
 4. **Everything long-running is a durable workflow.** Ingestion, forecasting, publishing and copilot routines run in Temporal, with retries, timeouts and visibility. No hand-built job tables, no cron scripts. ([ADR-0006](../02-adr/0006-temporal-workflows.md))
-5. **Tenant context is explicit and mandatory.** No query, job, file or log line exists without a `tenant_id`. Isolation is enforced in the database (row-level security) *and* in the application.
+5. **Tenant context is explicit, mandatory and minted in few places.** No query, job, file or log line exists without a `tenant_id`. The context is created only from verified credentials (access token, agent certificate, signed workflow grant), and every downstream credential is tenant-bound, so a mistake fails closed. ([ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md))
 6. **Managed services for undifferentiated heavy lifting.** We run what makes us different (forecasting, planning) and buy the rest (databases, workflow engine, LLMs).
 7. **Design for the median customer, scale for the 95th percentile.** The median tenant has ~20 k series; the architecture must handle 2 M without redesign.
 
@@ -81,6 +81,11 @@ flowchart TB
     subgraph Edge
         CF["CloudFront + WAF"]
         ALB["Application Load Balancer"]
+        ILB["Agent load balancer<br/>(mTLS, separate hostname)"]
+    end
+
+    subgraph Gateway["EKS: ingest namespace (own network boundary)"]
+        IGW["ingest-gateway<br/>agent enrolment, job plans,<br/>upload hand-off"]
     end
 
     subgraph App["EKS cluster: application"]
@@ -92,7 +97,7 @@ flowchart TB
     end
 
     subgraph Compute["EKS cluster: ML node pools (spot)"]
-        RAY["Ray clusters (KubeRay)<br/>forecasting, backtesting,<br/>optimization"]
+        RAY["Ray clusters (KubeRay)<br/>one per run, one tenant each:<br/>forecasting, backtesting, optimization"]
     end
 
     subgraph Data["Managed data services"]
@@ -108,14 +113,19 @@ flowchart TB
     CF --> WEB
     CF --> ALB --> API
     ALB --> KC
-    BA -- "mTLS, outbound only" --> ALB
+    BA -- "mTLS, outbound only" --> ILB --> IGW
+    IGW -- "agent tables only" --> PG
+    IGW -- "pre-signed raw/ uploads" --> S3
+    IGW -- "start ingestion workflows" --> TMP
     API --> PG & CH & RD & S3 & TMP
     CPL --> API
     TMP <--> WRK
     TMP <--> RAY
     WRK --> PG & CH & S3
-    RAY --> S3 & CH
+    RAY -- "run prefix only" --> S3
 ```
+
+ML jobs never touch the databases: they read inputs from and write outputs to S3, and a `worker` activity loads the outputs into ClickHouse and records run metadata in PostgreSQL.
 
 | Container | Technology | Responsibility | Scales on |
 |---|---|---|---|
@@ -124,6 +134,7 @@ flowchart TB
 | `worker` | Same codebase, Temporal Python SDK | Ingestion, validation, adjustment propagation, inventory policy computation, exports | Temporal task-queue backlog |
 | `ml` (Ray) | Same codebase, Ray 2.x, statsforecast, mlforecast, LightGBM, PyTorch | Feature building, training, backtesting, forecasting, reconciliation | Number of series in queued runs |
 | `copilot` | Same codebase, Anthropic SDK | LLM conversations, tool calls on the semantic layer | Concurrent conversations |
+| `ingest-gateway` | Separate small Python service in the monorepo (own image, imports only `core` and the ingestion contracts) | The only endpoint Bridge Agents talk to: enrolment, mTLS authentication, signed job plans, heartbeats, upload hand-off to S3, starting ingestion workflows | Connected agents, upload rate |
 | Keycloak | Keycloak 26 | Login, SSO federation, MFA, tokens | Rarely |
 | Bridge Agent | Go, single static binary (Windows / Linux) | Pull data from on-premise databases and push it to Horizon | Per customer |
 
@@ -164,7 +175,8 @@ sequenceDiagram
     participant ING as worker: ingestion
     participant S3 as S3 lake
     participant DQ as worker: data quality
-    participant ML as Ray: forecasting
+    participant ML as Ray cluster for this run
+    participant LD as worker: load
     participant CH as ClickHouse
     participant PG as PostgreSQL
     participant UI as Planner (web)
@@ -175,12 +187,14 @@ sequenceDiagram
     DQ->>S3: curated tables (new snapshot)
     DQ->>CH: load facts for serving
     DQ->>PG: batch status + DQ report
-    SCH->>ML: ForecastRunWorkflow(tenant, snapshot)
+    SCH->>ML: ForecastRunWorkflow(tenant, snapshot): new isolated cluster, run-scoped credentials
     ML->>S3: read curated snapshot
     ML->>ML: classify → cleanse → backtest → select → forecast → reconcile
-    ML->>S3: model artifacts, run outputs
-    ML->>CH: forecast quantiles (run_id)
-    ML->>PG: run metadata, accuracy summary
+    ML->>S3: model artifacts, run outputs (run prefix only)
+    Note over ML: cluster and namespace deleted
+    LD->>S3: read run outputs
+    LD->>CH: forecast quantiles (run_id), batch workload class
+    LD->>PG: run metadata, accuracy summary
     PG-->>UI: "New statistical forecast ready" (notification)
     UI->>PG: create plan version from run_id
 ```

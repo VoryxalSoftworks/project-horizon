@@ -108,21 +108,39 @@ A small program the customer installs inside their network to read their databas
 sequenceDiagram
     autonumber
     participant AG as Bridge Agent
-    participant API as Horizon ingestion API
+    participant GW as Ingestion gateway
     participant PG as PostgreSQL
     participant S3 as S3 raw zone
+    participant TMP as Temporal
 
-    AG->>API: GET /agent/v1/plan (mTLS)
-    API->>PG: load approved job plan for agent
-    API-->>AG: signed plan {jobs, schedules, template hashes}
+    AG->>GW: GET /agent/v1/plan (mTLS)
+    GW->>PG: load approved, already-signed job plan for this agent
+    GW-->>AG: signed plan {jobs, schedules, template hashes}
     AG->>AG: verify signature, run due job against local DB (read-only)
-    AG->>API: POST /agent/v1/batches (metadata)
-    API-->>AG: batch_id + pre-signed multipart upload URLs
+    AG->>GW: POST /agent/v1/batches (metadata)
+    GW-->>AG: batch_id + pre-signed multipart upload URLs (raw/ of this tenant only)
     AG->>S3: upload Parquet chunks (compressed, checksummed)
-    AG->>API: POST /agent/v1/batches/{id}/complete
-    API->>API: start IngestBatchWorkflow
-    AG->>API: heartbeat + job status
+    AG->>GW: POST /agent/v1/batches/{id}/complete
+    GW->>TMP: start IngestBatchWorkflow (signed tenant grant)
+    AG->>GW: heartbeat + job status
 ```
+
+### 3.3 Ingestion gateway
+
+Agent traffic comes from inside customer networks, from machines Horizon does not control. It is the one interface with a clear reason to run behind its own network boundary and with its own credentials, so it is the one component deployed as a **separate service** from day one ([ADR-0014](../02-adr/0014-separate-ingestion-gateway.md)). Everything else, including planning, inventory and approvals, stays in the modular monolith.
+
+| Aspect | Design |
+|---|---|
+| Entry point | Its own hostname (`agents.{region}.…`) and its own load balancer with **mTLS verification** against the agent CA trust store. The user-facing API hostname does not accept agent certificates, and the agent hostname accepts nothing else. |
+| Surface | Only `/agent/v1/*`: enrolment with a one-time token, plan download, batch creation and completion, heartbeats, logs. No user endpoints, no planning or forecast data. |
+| Code | A small service in the monorepo (`backend/src/horizon_gateway`), built into its own image. It may import only `horizon.core` and the ingestion module's public contracts; an import-linter contract enforces this. |
+| Network | Own Kubernetes namespace; NetworkPolicy allows egress only to PostgreSQL, the S3 / KMS / STS endpoints and Temporal. It cannot reach ClickHouse, Redis, Keycloak or the `api` pods. |
+| Credentials | PostgreSQL role `ingest_rt` limited to agent, batch and job-plan tables; S3 permission only to create pre-signed uploads under `tenant={id}/raw/`; Temporal permission only to start ingestion workflows. |
+| Plan signing | Job plans are signed by the core platform when a tenant admin approves them, with a KMS key the gateway **cannot use**. The gateway only serves plans that are already signed, so a compromised gateway cannot push new SQL to customer agents. |
+| Tenant context | Taken only from the verified client certificate ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)). |
+| Scaling and release | Scales on connected agents and upload rate; can be released and rolled back independently of the monolith. |
+
+Customer pushes through the public API (`/v1/imports`) use user or API-key tokens and stay on the main `api`. They are authenticated like any other API call.
 
 The agent converts query results to **Parquet** locally (columnar, compressed). This cuts upload size by 5 to 20 times compared with CSV, which matters on the slow links common at plants and distribution centres.
 

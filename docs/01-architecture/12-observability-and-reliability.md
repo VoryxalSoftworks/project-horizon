@@ -79,6 +79,6 @@ flowchart LR
 
 ## 6. Capacity management
 
-- Load tests (k6 for API / grid, Locust for mixed workloads, synthetic tenants of 20 k, 300 k and 2 M series) run before every release in staging and weekly on `main`.
+- Load tests (k6 for API / grid, Locust for mixed workloads, synthetic tenants of 20 k, 300 k and 2 M series) run before every release in staging and weekly on `main`. The **mixed-load benchmark** ([data platform §4.5](02-data-platform.md#45-workload-isolation)) is the reference test: grid latency is always measured while forecast loads, ingestion and exports run at the same time, never on an idle cluster.
 - Capacity review monthly: ClickHouse disk / CPU, Aurora CPU / connections, Ray spot usage, Temporal actions.
 - Per-tenant guardrails (concurrency, quotas) stop a single tenant from exhausting shared capacity ([security §9](08-multi-tenancy-and-security.md#9-usage-metering-and-limits)).

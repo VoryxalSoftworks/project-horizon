@@ -174,18 +174,27 @@ The copilot uses these same explanation endpoints ([AI copilot](07-ai-copilot.md
 
 ```mermaid
 flowchart TB
-    WF["ForecastRunWorkflow<br/>(Temporal)"] -->|"submit job"| RJ["Ray job<br/>(ephemeral cluster per run<br/>or shared pool for small tenants)"]
-    RJ --> P1["Partition 1<br/>2–10 k series"]
-    RJ --> P2["Partition 2"]
-    RJ --> PN["Partition N"]
-    RJ --> GM["Global model training<br/>(LightGBM, 1 task per class)"]
-    P1 & P2 & PN --> OUT["S3 outputs<br/>(per partition Parquet)"]
+    WF["ForecastRunWorkflow<br/>(Temporal)"] -->|"1 · mint run credentials<br/>2 · create RayJob"| NS
+    subgraph NS["Namespace ml-run-{run_id}: one tenant, one run"]
+        RJ["Ephemeral Ray cluster<br/>(KubeRay RayJob, sized to the run)"]
+        RJ --> P1["Partition 1<br/>2–10 k series"]
+        RJ --> P2["Partition 2"]
+        RJ --> PN["Partition N"]
+        RJ --> GM["Global model training<br/>(LightGBM, 1 task per class)"]
+    end
+    P1 & P2 & PN --> OUT["S3 outputs<br/>(run prefix only)"]
     GM --> OUT
     OUT --> LOAD["Load activity →<br/>ClickHouse"]
 ```
 
-- **Small tenants** (< 50 k series) share a long-running Ray cluster with per-job resource quotas. **Large tenants** get an ephemeral Ray cluster (KubeRay `RayJob`) sized to the run, on **spot** nodes provisioned by Karpenter.
-- Workers get IAM credentials scoped to the tenant's S3 prefix and KMS key for the duration of the job (IRSA + session policies).
+**Isolation rule: one tenant per isolated job environment.** Ray's own security guidance is that jobs sharing a Ray cluster are not isolated from one another (they share the object store, the cluster's processes and its credentials), and that isolation must be enforced *outside* Ray by using separate clusters. So no Ray cluster ever holds the data of two tenants, and in the MVP no Ray cluster outlives its run. See [ADR-0015](../02-adr/0015-isolated-forecast-compute-per-run.md).
+
+- **Every run gets its own ephemeral Ray cluster** (KubeRay `RayJob`) in its own Kubernetes namespace `ml-run-{run_id}`, sized from the series count, on **spot** nodes provisioned by Karpenter. A small tenant's run is a single-pod cluster (head only); a large one fans out to many workers. The namespace is deleted when the run ends.
+- **Network:** a default-deny NetworkPolicy in the run namespace allows traffic only between the run's own pods and to the S3 / KMS VPC endpoints. Ray's ports (GCS, dashboard, client) are reachable only from inside the namespace. The ML node pool has no internet egress.
+- **Credentials scoped to the run:** the Temporal activity that starts the run (inside a verified tenant grant, [security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)) assumes the ML base role with an inline session policy that allows **read** of the run's input snapshot prefixes, **write** of `tenant={id}/outputs/forecast_runs/run={run_id}/*` only, and use of the tenant's KMS key only. The temporary credentials are placed in a Kubernetes Secret in the run namespace and expire within the run's time budget; the activity refreshes them for long runs. ML jobs have no database access.
+- **Cost of isolation:** each run pays a cluster start-up of roughly one to three minutes (scheduling, image pull). Images are slimmed per role and pre-cached on the ML node pool to keep this low. For a weekly batch with a 60-minute budget this is acceptable; per-run clusters also make per-tenant cost attribution exact.
+- **Revisit** only if start-up overhead becomes material (for example daily demand sensing in Phase 3). The fallback is a warm cluster **per tenant**, never one shared across tenants.
+- The same rule applies to every other Ray workload (inventory policy simulation, scenario runs).
 - Statistical models are fitted with `statsforecast` (Numba-compiled, vectorised). Throughput is in the thousands of series per second per core for simple models; AutoARIMA is the most expensive member, and it is skipped for intermittent classes.
 - **Spot interruptions:** partitions are idempotent and checkpointed to S3. Temporal retries the failed partition on a new node, without restarting the run.
 - **Indicative cost** (to be confirmed by benchmark in Phase 1): a full run for 100 k weekly series with 4-window backtesting is a few hundred core-hours at most; on spot capacity this is a few US dollars.

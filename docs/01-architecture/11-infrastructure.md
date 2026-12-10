@@ -38,14 +38,15 @@ flowchart TB
 flowchart TB
     subgraph VPC["VPC 10.20.0.0/16, 3 AZs"]
         subgraph Public["Public subnets"]
-            ALB["ALB"]
+            ALB["ALB (users)"]
+            ILB["Agent load balancer<br/>(mTLS)"]
             NAT["NAT gateways"]
         end
         subgraph PrivApp["Private app subnets"]
             subgraph EKS["EKS cluster"]
                 NG1["system node group<br/>(on-demand, Graviton)"]
-                NG2["app pool: api, worker, copilot,<br/>Keycloak (Karpenter, on-demand + spot)"]
-                NG3["ml pool: Ray<br/>(Karpenter, spot, no egress)"]
+                NG2["app pool: api, worker, copilot,<br/>ingest-gateway (own namespace), Keycloak<br/>(Karpenter, on-demand + spot)"]
+                NG3["ml pool: one Ray cluster per run<br/>(Karpenter, spot, no egress)"]
                 NG4["clickhouse pool<br/>(on-demand, memory-optimised,<br/>dedicated)"]
             end
         end
@@ -55,17 +56,19 @@ flowchart TB
         end
     end
     CF["CloudFront + WAF"] --> ALB
+    AGT["Bridge Agents<br/>(customer networks)"] --> ILB
     EKS -. "PrivateLink" .-> TC["Temporal Cloud"]
     EKS -. "VPC endpoints" .-> S3[("S3, KMS, Secrets Manager, ECR")]
 ```
 
-| Component | Service | Initial size (production) |
+| Component | Service | Starting size (production; final ClickHouse and app sizes come from the [mixed-load benchmark](02-data-platform.md#45-workload-isolation)) |
 |---|---|---|
 | Kubernetes | EKS, latest supported minor, Karpenter, AWS Load Balancer Controller, External Secrets, cert-manager | — |
 | `api` | Deployment, HPA on CPU and requests | 3 × (1 vCPU, 2 GiB) → max 20 |
+| `ingest-gateway` | Deployment in its own namespace, HPA; behind the agent load balancer ([integrations §3.3](03-integrations.md#33-ingestion-gateway)) | 2 × (0.5 vCPU, 1 GiB) → max 10 |
 | `worker` | Deployment, KEDA scaler on Temporal task-queue backlog | 2 → 30 |
 | `copilot` | Deployment, HPA | 2 → 10 |
-| Ray | KubeRay operator; shared cluster + ephemeral `RayJob`s | Head on-demand; workers spot, 0 → 400 vCPU |
+| Ray | KubeRay operator; one ephemeral `RayJob` cluster per forecast run, in its own namespace ([forecasting §12](04-forecasting-engine.md#12-compute-architecture)) | Spot; 0 → 400 vCPU across concurrent runs |
 | ClickHouse | Altinity operator, 3 replicas (1 shard), ClickHouse Keeper × 3 | 3 × r7g.2xlarge-class, gp3 1 TB each |
 | PostgreSQL | Aurora PostgreSQL 16 | r7g.large-class writer + reader |
 | Redis | ElastiCache (Valkey / Redis OSS compatible) | 2 × cache.r7g.large-class |

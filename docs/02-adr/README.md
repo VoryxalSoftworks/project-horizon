@@ -7,15 +7,18 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | # | Title | Status | Date |
 |---|---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted | 2026-12-09 |
-| [0002](0002-modular-monolith.md) | Modular monolith with multiple runtime roles | Accepted | 2026-12-09 |
+| [0002](0002-modular-monolith.md) | Modular monolith with multiple runtime roles | Accepted, amended by 0014 | 2026-12-09 |
 | [0003](0003-python-backend-typescript-frontend.md) | Python backend, TypeScript frontend | Accepted | 2026-12-09 |
-| [0004](0004-postgresql-system-of-record.md) | PostgreSQL as system of record, with row-level security | Accepted | 2026-12-09 |
+| [0004](0004-postgresql-system-of-record.md) | PostgreSQL as system of record, with row-level security | Accepted, amended by 0016 | 2026-12-09 |
 | [0005](0005-clickhouse-and-parquet-lake.md) | Parquet lake on S3 for facts, ClickHouse as serving store | Accepted | 2026-12-09 |
 | [0006](0006-temporal-workflows.md) | Temporal for workflow orchestration | Accepted | 2026-12-09 |
-| [0007](0007-ray-for-distributed-ml.md) | Ray on Kubernetes for distributed ML compute | Accepted | 2026-12-09 |
+| [0007](0007-ray-for-distributed-ml.md) | Ray on Kubernetes for distributed ML compute | Accepted, amended by 0015 | 2026-12-09 |
 | [0008](0008-forecasting-model-strategy.md) | Backtest-driven model zoo; probabilistic by default | Accepted | 2026-12-09 |
 | [0009](0009-event-sourced-adjustments.md) | Event-sourced plan adjustments | Accepted | 2026-12-09 |
 | [0010](0010-aws-sa-east-1-primary-region.md) | AWS with sa-east-1 as primary region | Accepted | 2026-12-09 |
 | [0011](0011-keycloak-identity.md) | Keycloak for identity and SSO | Accepted | 2026-12-09 |
 | [0012](0012-bridge-agent-in-go.md) | Bridge Agent in Go, outbound-only | Accepted | 2026-12-09 |
 | [0013](0013-copilot-semantic-layer.md) | Copilot queries through a semantic layer, never raw SQL | Accepted | 2026-12-09 |
+| [0014](0014-separate-ingestion-gateway.md) | Run the Bridge ingestion gateway as a separate service | Accepted | 2026-12-10 |
+| [0015](0015-isolated-forecast-compute-per-run.md) | Isolated forecast compute: one tenant per Ray cluster, one cluster per run | Accepted | 2026-12-10 |
+| [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted | 2026-12-10 |

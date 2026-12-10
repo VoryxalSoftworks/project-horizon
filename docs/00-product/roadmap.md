@@ -78,7 +78,7 @@ flowchart TB
 - 3 design partners live, each with ≥ 2 published cycles.
 - Backtested WAPE beats seasonal naive on ≥ 80 % of revenue-weighted series for every partner.
 - Weekly forecast run for 100 k series completes in < 60 min at p95.
-- Grid p95 < 300 ms on a 200 k-series tenant.
+- Grid p95 < 300 ms on a 200 k-series tenant **while** a 100 k-series forecast run loads and other tenants ingest and export (the mixed-load benchmark in [data platform §4.5](../01-architecture/02-data-platform.md#45-workload-isolation)). The first production cell is sized from this test.
 - No P1 security finding open from the external penetration test.
 
 ### Phase 2: "Plan Together" (months 7 to 13)

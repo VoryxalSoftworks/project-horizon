@@ -97,17 +97,20 @@ flowchart LR
 
     subgraph Horizon["Horizon (AWS sa-east-1)"]
         WEB["Web app<br/>React + TS"]
+        IGW["Ingestion gateway<br/>agents only, own boundary"]
         API["Core API<br/>FastAPI modular monolith"]
         WF["Temporal<br/>workflows"]
         WK["Workers<br/>ingest · planning · inventory"]
-        ML["ML compute<br/>Ray on Kubernetes"]
+        ML["ML compute<br/>one isolated Ray cluster per run"]
         CP["AI copilot<br/>Claude + semantic layer"]
         PG[("PostgreSQL<br/>system of record")]
         CH[("ClickHouse<br/>analytical serving")]
         S3[("S3 lake<br/>Parquet · artifacts")]
     end
 
-    BA -- "HTTPS / mTLS" --> API
+    BA -- "HTTPS / mTLS" --> IGW
+    IGW --> S3
+    IGW --> WF
     WEB --> API
     API --> PG
     API --> CH
@@ -117,11 +120,10 @@ flowchart LR
     WK --> S3
     ML --> S3
     WK --> CH
-    ML --> CH
     CP --> API
 ```
 
-**Main choices:** one Python modular monolith with several deployable roles; PostgreSQL as the system of record; a Parquet lake on S3 as the source of truth for facts, with ClickHouse as a serving store that can be rebuilt from it; Temporal for every long-running process; Ray for ML work spread across many machines; probabilistic forecasts chosen per series by backtesting; planner adjustments stored as an event-sourced log, which makes Forecast Value Added (FVA) measurement come almost for free. [The overview](docs/01-architecture/00-overview.md) explains each choice.
+**Main choices:** one Python modular monolith with several deployable roles (planning, inventory and approvals stay together), plus a small ingestion gateway that is the only thing customer agents can reach; PostgreSQL as the system of record; a Parquet lake on S3 as the source of truth for facts, with ClickHouse as a serving store that can be rebuilt from it; Temporal for every long-running process; Ray for ML work spread across many machines; probabilistic forecasts chosen per series by backtesting; planner adjustments stored as an event-sourced log, which makes Forecast Value Added (FVA) measurement come almost for free. [The overview](docs/01-architecture/00-overview.md) explains each choice.
 
 ---
 

@@ -110,6 +110,7 @@ s3://horizon-lake-{env}-{region}/
 
 - Phase 0 to 2: a 3-node cluster (1 shard × 3 replicas, ClickHouse Keeper), run on EKS with the Altinity operator, on memory-optimised instances with gp3 volumes, in sa-east-1. A managed ClickHouse service is acceptable if it is available in-region at a comparable price; the decision is recorded in [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
 - Sharding by `tenant_id` is introduced when the cluster exceeds ~5 TB compressed or a single tenant's grid queries need more than one node's cores.
+- The node size above is a **starting point, not a sizing decision**. The production size is set from the mixed-load benchmark in §4.5, because shared ClickHouse capacity is the first bottleneck we expect.
 
 ### 4.2 Core tables (simplified)
 
@@ -157,6 +158,7 @@ CREATE TABLE forecast
 (
     tenant_id     UUID,
     run_id        UInt64,
+    run_date      Date,                     -- day the run started; drives partitioning only
     series_id     UInt64,
     period_start  Date,
     p50           Float64,
@@ -164,10 +166,10 @@ CREATE TABLE forecast
     model         LowCardinality(String)
 )
 ENGINE = MergeTree
-PARTITION BY (run_id % 64)
+PARTITION BY toYYYYMM(run_date)
 ORDER BY (tenant_id, run_id, series_id, period_start);
--- Retention is not a ClickHouse TTL: a lifecycle job drops partitions of runs
--- that are past retention and not pinned by a published plan (see §6).
+-- Retention works per run, never per partition: a partition holds many runs,
+-- some of which may be pinned. See §4.4.
 
 -- Materialised plan cells: the current value of each leaf cell for each plan version.
 CREATE TABLE plan_cell
@@ -213,6 +215,54 @@ GROUP BY category_id, month
 ORDER BY category_id, month;
 ```
 
+### 4.4 Forecast retention (per run)
+
+The pin list lives in PostgreSQL (`forecasting.run.pinned_until`, set when a plan built on the run is published). ClickHouse partitions group runs by month started, so one partition always mixes pinned and unpinned runs, often from many tenants. **Dropping a partition is therefore never a retention mechanism by itself.**
+
+The weekly `ForecastRetentionWorkflow`:
+
+1. Reads from PostgreSQL the runs that are past retention **and** not pinned, for one tenant at a time, after taking a short advisory lock that blocks pinning those runs while the job runs (publishing waits for it, or re-checks and fails cleanly).
+2. Deletes exactly those runs: `ALTER TABLE forecast DELETE WHERE tenant_id = {t} AND run_id IN ({expired_runs})`. Partition pruning on `run_date` keeps the mutation to the few parts that hold them. Deletes are batched (≤ 500 runs per mutation) and run in the batch workload class (§4.5).
+3. Drops a whole partition only as an optimisation, and only when PostgreSQL confirms that **every** run in it is expired and unpinned (checked with `SELECT DISTINCT tenant_id, run_id FROM forecast WHERE _partition_id = …` against the pin list immediately before the drop).
+4. Records each deleted run in PostgreSQL. The run's lake outputs follow the same per-run rule, and pinned runs stay in the lake for the life of the contract, so a mistaken ClickHouse delete can always be reloaded from S3.
+
+A property test seeds partitions that mix pinned and expired runs and asserts that pinned rows survive every retention pass ([testing strategy](../03-engineering/testing-strategy.md)).
+
+### 4.5 Workload isolation
+
+The API, workers and ML jobs scale separately, but they all meet in the same ClickHouse cluster. Grid reads, forecast loads, exports, accuracy jobs and other tenants' ingestion compete for the same CPU, memory and disk. Without controls, a large tenant's Monday forecast load can push another tenant's grid past its latency budget. **This contention is the first scaling risk to test.**
+
+**Workload classes.** Every ClickHouse user belongs to exactly one class, enforced by a settings profile on the server, not by the client:
+
+| Class | Who | Profile (starting values, tuned by benchmark) |
+|---|---|---|
+| `interactive` | Grid and dashboard reads (`t_{tenant}` users) | Highest scheduling priority (`priority` setting); `max_execution_time` 10 s; bounded `max_threads` and `max_memory_usage`; `max_concurrent_queries_for_user` ≈ 20 |
+| `assistant` | Copilot semantic-layer queries (`t_{tenant}_copilot`) | Medium priority; `max_execution_time` 20 s; result rows capped |
+| `batch` | Forecast loads, plan-cell propagation for large scopes, export reads, accuracy jobs, retention deletes (`loader`, `retention`, `t_{tenant}_batch`) | Lowest priority; `max_threads` ≤ 4 per query; `max_concurrent_queries_for_user` ≈ 2; inserts in blocks of ~1 M rows to limit part counts |
+
+Where the deployed ClickHouse version supports workload scheduling (`CREATE WORKLOAD` / `CREATE RESOURCE`), CPU and disk I/O shares are assigned per class as well, so batch work yields to interactive work under contention instead of only being queued.
+
+**Per-tenant caps in the application**, enforced by Temporal task-queue rate limits and per-tenant semaphores, so one tenant cannot fill the batch class alone:
+
+| Work | Per tenant | Cluster-wide |
+|---|---|---|
+| Forecast output loads | 1 concurrent | 4 concurrent |
+| Export jobs | 2 concurrent | 8 concurrent |
+| Ingestion commits | 2 concurrent | 8 concurrent |
+| Large-scope propagations | 2 concurrent | 10 concurrent |
+
+**If the benchmark fails** with these controls, escalate in this order: tune profiles → add a replica → route the `batch` class to a dedicated replica, so interactive replicas never execute batch work → shard by tenant.
+
+**Mixed-load benchmark (Phase 1 exit criterion).** Measure grid latency while the cluster is busy, not on an idle cluster:
+
+| Running at the same time | Target |
+|---|---|
+| A 200 k-series tenant: 40 simulated planners browsing and editing the grid | Grid read p95 < 300 ms; adjustment applied p95 < 3 s for ≤ 50 k leaves |
+| A 100 k-series tenant: forecast run completing and loading its output | Run end-to-end < 60 min |
+| 10 other tenants (20 k series each): ingestion commits and 2 exports each | No failed jobs; exports complete within 15 min |
+
+The first production cell is sized from the result of this test ([infrastructure §3](11-infrastructure.md#3-production-topology-sa-east-1)), and the test is repeated before each release and whenever the cell is resized ([reliability §6](12-observability-and-reliability.md#6-capacity-management)).
+
 ## 5. PostgreSQL
 
 - **Aurora PostgreSQL 16**, Multi-AZ writer + 1 reader in production.
@@ -228,13 +278,13 @@ ORDER BY category_id, month;
 |---|---|---|
 | Raw batches | 13 months | Then moved to S3 Glacier Instant Retrieval; deleted after 3 years unless the contract says otherwise |
 | Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
-| Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit |
+| Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only, tamper-evident hash chain |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing
 
-- Self-service exports (CSV, XLSX, Parquet) of any grid view or entity, produced as async jobs into `exports/` and downloaded through signed URLs that expire after 15 minutes.
+- Self-service exports (CSV, XLSX, Parquet) of any grid view or entity, produced as async jobs into `exports/` and downloaded through an API endpoint that checks the tenant and permission, then redirects to a pre-signed URL valid for 60 seconds ([security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store)).
 - **Scheduled exports** to a customer bucket (S3, Azure Blob, GCS, SFTP) for BI integration.
 - Phase 3: read-only **data share** (Iceberg tables with per-tenant credentials) for customers with a data lake.
