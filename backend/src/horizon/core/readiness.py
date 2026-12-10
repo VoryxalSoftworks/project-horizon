@@ -1,0 +1,125 @@
+"""Readiness: can this process serve traffic? Each check probes one real dependency.
+
+`/readyz` runs every check at once, each with a timeout. A check answers with a `CheckOutcome`; a check that
+raises or times out is not ready. Reasons are logged, never returned, so the endpoint leaks nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+
+from redis.asyncio import Redis
+from sqlalchemy import URL, text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from horizon.core.platform.object_storage import BucketState, ObjectStorage
+from horizon.core.settings import Settings
+
+logger = logging.getLogger("horizon.readiness")
+
+
+@dataclass(frozen=True, slots=True)
+class CheckOutcome:
+    status: str
+    ready: bool
+
+
+OK = CheckOutcome("ok", ready=True)
+FAILED = CheckOutcome("failed", ready=False)
+TIMEOUT = CheckOutcome("timeout", ready=False)
+
+ReadinessCheck = Callable[[], Awaitable[CheckOutcome]]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadinessReport:
+    ready: bool
+    checks: dict[str, str]
+
+
+async def run_checks(checks: Mapping[str, ReadinessCheck], timeout: float) -> ReadinessReport:
+    """Run every check concurrently; the process is ready only if every check is."""
+
+    async def run(name: str, check: ReadinessCheck) -> tuple[str, CheckOutcome]:
+        try:
+            return name, await asyncio.wait_for(check(), timeout)
+        except TimeoutError:
+            logger.warning("readiness check timed out", extra={"check": name, "timeout_seconds": timeout})
+            return name, TIMEOUT
+        except Exception as exc:
+            logger.warning("readiness check failed", extra={"check": name, "error": f"{type(exc).__name__}: {exc}"})
+            return name, FAILED
+
+    outcomes = dict(await asyncio.gather(*(run(name, check) for name, check in checks.items())))
+    return ReadinessReport(
+        ready=all(outcome.ready for outcome in outcomes.values()),
+        checks={name: outcome.status for name, outcome in outcomes.items()},
+    )
+
+
+def database_check(engine: AsyncEngine) -> ReadinessCheck:
+    async def check() -> CheckOutcome:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        return OK
+
+    return check
+
+
+def cache_check(cache: Redis) -> ReadinessCheck:
+    async def check() -> CheckOutcome:
+        await cache.ping()
+        return OK
+
+    return check
+
+
+def object_storage_check(storage: ObjectStorage, *, missing_bucket_is_ready: bool) -> ReadinessCheck:
+    """A missing bucket is a placeholder (`bucket_missing`, still ready) locally and in CI, where nothing has
+    created it yet; deployed, Terraform provisions it, so a missing bucket is a real fault."""
+
+    async def check() -> CheckOutcome:
+        if await storage.bucket_state() is BucketState.PRESENT:
+            return OK
+        logger.warning("object storage bucket is missing", extra={"bucket": storage.bucket})
+        return CheckOutcome("bucket_missing", ready=missing_bucket_is_ready)
+
+    return check
+
+
+def create_database_engine(settings: Settings) -> AsyncEngine:
+    url = URL.create(
+        "postgresql+asyncpg",
+        username=settings.pg_user,
+        password=settings.pg_password.get_secret_value(),
+        host=settings.pg_host,
+        port=settings.pg_port,
+        database=settings.pg_database,
+    )
+    return create_async_engine(url, pool_pre_ping=True, connect_args={"timeout": settings.readiness_timeout_seconds})
+
+
+@asynccontextmanager
+async def dependency_checks(settings: Settings) -> AsyncIterator[dict[str, ReadinessCheck]]:
+    """Open the clients the checks use for the life of the process, and close them on shutdown."""
+    engine = create_database_engine(settings)
+    cache = Redis.from_url(
+        settings.cache_url.get_secret_value(),
+        socket_connect_timeout=settings.readiness_timeout_seconds,
+        socket_timeout=settings.readiness_timeout_seconds,
+    )
+    storage = ObjectStorage.from_settings(settings)
+    try:
+        yield {
+            "database": database_check(engine),
+            "cache": cache_check(cache),
+            "object_storage": object_storage_check(storage, missing_bucket_is_ready=settings.is_local),
+        }
+    finally:
+        await engine.dispose()
+        await cache.aclose()
+        storage.close()

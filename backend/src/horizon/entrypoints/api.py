@@ -1,35 +1,65 @@
 """HTTP entrypoint of the `api` runtime role.
 
-Only operational endpoints exist so far. They are what deployments and
-Kubernetes probes use to verify a release (see docs/01-architecture/11-infrastructure.md).
+Only operational endpoints exist so far. They are what deployments and Kubernetes probes use to verify a
+release (see docs/01-architecture/11-infrastructure.md). Settings are loaded when this module is imported,
+so an invalid configuration stops the process before it serves.
 """
 
-import os
+from __future__ import annotations
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from horizon import __version__
-
-app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None)
-
-
-@app.get("/healthz")
-def healthz() -> dict[str, str]:
-    """Liveness: the process is up."""
-    return {"status": "ok"}
+from horizon.core.logging import RequestContextMiddleware, configure_logging
+from horizon.core.readiness import ReadinessCheck, dependency_checks, run_checks
+from horizon.core.settings import Settings, load_settings
 
 
-@app.get("/readyz")
-def readyz() -> dict[str, str]:
-    """Readiness: dependencies will be checked here as they are added."""
-    return {"status": "ready"}
+def create_app(
+    settings: Settings | None = None, *, readiness_checks: Mapping[str, ReadinessCheck] | None = None
+) -> FastAPI:
+    """Build the API. `readiness_checks` replaces the real dependency checks (tests only)."""
+    settings = settings or load_settings()
+    configure_logging(level=settings.log_level, environment=settings.environment)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if readiness_checks is not None:
+            app.state.readiness_checks = readiness_checks
+            yield
+            return
+        async with dependency_checks(settings) as checks:
+            app.state.readiness_checks = checks
+            yield
+
+    app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.settings = settings
+    app.add_middleware(RequestContextMiddleware)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        """Liveness: the process is up."""
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        """Readiness: every dependency answers. 503 names the checks that did not."""
+        report = await run_checks(request.app.state.readiness_checks, settings.readiness_timeout_seconds)
+        return JSONResponse(
+            {"status": "ready" if report.ready else "not_ready", "checks": report.checks},
+            status_code=200 if report.ready else 503,
+        )
+
+    @app.get("/version")
+    async def version() -> dict[str, str]:
+        """Build identity, used by deployment smoke checks to confirm the rollout."""
+        return {"version": __version__, "commit": settings.commit, "environment": settings.environment}
+
+    return app
 
 
-@app.get("/version")
-def version() -> dict[str, str]:
-    """Build identity, used by deployment smoke checks to confirm the rollout."""
-    return {
-        "version": __version__,
-        "commit": os.environ.get("HORIZON_COMMIT", "unknown"),
-        "environment": os.environ.get("HORIZON_ENVIRONMENT", "local"),
-    }
+app = create_app()
