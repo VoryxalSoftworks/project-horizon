@@ -102,7 +102,6 @@ acceptance = [
   "GitHub environment variables and the `OCI_API_PRIVATE_KEY` secrets set as listed in infra/terraform/README.md",
   "Private keys exist only in GitHub environment secrets (and, optionally, the admin's password manager)",
 ]
-prereqs = ["p0-monorepo"]
 evidence = "acceptance"
 evidence_details = "A maintainer checks the quota policy, budget alert, IAM policies and the GitHub environment configuration, then comments /accept."
 
