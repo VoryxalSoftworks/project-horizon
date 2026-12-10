@@ -109,11 +109,11 @@ def test_make_check_wraps_check_py() -> None:
     assert "tools/check.py" in recipe("check")
 
 
-def test_unbuilt_targets_fail_loudly() -> None:
-    # seed arrives with #73; until then it stops with an error instead of faking success.
-    for target, issue in (("seed", "73"),):
-        body = recipe(target)
-        assert "$(error" in body and issue in body, target
+def test_make_seed_runs_the_synthetic_generator() -> None:
+    # #73: until ingestion exists, seed writes files to the git-ignored data/ directory.
+    body = recipe("seed")
+    assert "horizon.synthetic" in body and "data/synthetic" in body
+    assert "data/" in read(".gitignore").splitlines()
 
 
 @pytest.mark.skipif(not (shutil.which("make") and shutil.which("uv")), reason="GNU make not installed")
@@ -121,9 +121,8 @@ def test_make_targets_behave() -> None:
     # Runs in the quickstart workflow on Linux, macOS and Windows, where make is installed.
     dry = subprocess.run(["make", "-n", "check"], cwd=ROOT, capture_output=True, text=True)
     assert dry.returncode == 0 and "tools/check.py" in dry.stdout, dry.stderr
-    for target, issue in (("seed", "73"),):
-        proc = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
-        assert proc.returncode != 0 and f"issue {issue}" in proc.stderr, (target, proc.stderr)
+    seed = subprocess.run(["make", "-n", "seed", "PROFILE=tiny"], cwd=ROOT, capture_output=True, text=True)
+    assert seed.returncode == 0 and "horizon.synthetic --profile tiny" in seed.stdout, seed.stderr
 
 
 def test_check_py_web_area_runs_pnpm_recursive() -> None:

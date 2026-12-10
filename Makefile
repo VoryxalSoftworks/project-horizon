@@ -5,6 +5,8 @@
 .DEFAULT_GOAL := help
 UV := uv run --project backend
 WEB_PACKAGES := $(wildcard apps/*/package.json packages/*/package.json)
+PROFILE ?= default
+SEED ?= 42
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
@@ -28,8 +30,8 @@ down: ## Stop the local stack and keep its data
 reset: ## Stop the local stack and wipe its volumes
 	$(COMPOSE) down -v --remove-orphans
 
-seed: ## Load a synthetic demo tenant
-	@$(error make seed arrives with issue 73, the synthetic demand generator)
+seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
+	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite
 
 # --directory backend: pytest, ruff and mypy read their settings from backend/pyproject.toml.
 test: ## Run the backend and tools tests
