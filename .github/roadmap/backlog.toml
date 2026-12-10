@@ -18,6 +18,7 @@ exit = [
   "An internal user can create a tenant, upload a sample dataset and see validated data in the UI, in staging (p0-exit).",
   "Every step of that path is traced and audited (p0-exit).",
   "Cross-tenant isolation suite passes for API, jobs, caches and exports (p0-cross-tenant).",
+  "sandbox is provisioned from Terraform at zero cost with smoke checks passing, and every merge deploys to it (p0-infra-sandbox).",
   "dev, staging and production are provisioned from Terraform with smoke checks passing (p0-infra-dev, p0-infra-staging, p0-infra-production).",
 ]
 
@@ -75,6 +76,80 @@ acceptance = [
   "`ci` workflow runs backend, workbot, docs, infra, secrets and preview jobs on every PR",
   "README explains local setup in ≤ 5 commands",
 ]
+
+[[issue]]
+key = "p0-platform-contract"
+milestone = "phase-0"
+area = "platform"
+title = "platform: platform-contract adapters and the provider import rule"
+outcome = "Application code depends only on the platform contract; provider SDKs are confined to adapters, so any substrate can host Horizon without code changes (ADR-0017)."
+acceptance = [
+  "`horizon.core.platform` holds the adapters (object storage, key service, secrets) selected by configuration",
+  "An import-linter contract in CI fails when `boto3` or `oci` is imported outside `horizon.core.platform`",
+  "Workload caps (`HORIZON_LIMITS_*`: series per run, run concurrency, tenants, upload size) are configuration with per-environment values",
+]
+prereqs = ["p0-monorepo"]
+
+[[issue]]
+key = "p0-oci-bootstrap"
+milestone = "phase-0"
+area = "infra"
+title = "infra: OCI tenancy bootstrap for the zero-cost sandbox"
+outcome = "The sandbox compartment can only hold Always Free capacity, any spend alerts, Terraform state is remote and versioned, and each GitHub environment has its own scoped OCI identity."
+acceptance = [
+  "Tenancy home region is `sa-saopaulo-1` and the tenancy is on Pay As You Go",
+  "`infra/terraform/bootstrap/oci` applied: quota policy, US$ 1 budget with alerts, state bucket, CI users and policies",
+  "GitHub environment variables and the `OCI_API_PRIVATE_KEY` secrets set as listed in infra/terraform/README.md",
+  "Private keys exist only in GitHub environment secrets (and, optionally, the admin's password manager)",
+]
+prereqs = ["p0-monorepo"]
+evidence = "acceptance"
+evidence_details = "A maintainer checks the quota policy, budget alert, IAM policies and the GitHub environment configuration, then comments /accept."
+
+[[issue]]
+key = "p0-infra-sandbox"
+milestone = "phase-0"
+area = "infra"
+title = "infra: provision the sandbox environment (OKE Basic on OCI Always Free)"
+outcome = "The sandbox VCN, OKE Basic cluster and A1 node pool exist, are managed by Terraform, stay inside the Always Free allowance, and accept deployments from the sandbox GitHub environment."
+acceptance = [
+  "`infra-sandbox` workflow succeeds: terraform apply + nodes Ready + `horizon` namespace + deploy role binding",
+  "Node pool is 2 × A1.Flex (2 OCPU, 12 GB); block storage totals ≤ 200 GB",
+  "The OCI invoice for the month of provisioning is US$ 0.00",
+]
+prereqs = ["p0-oci-bootstrap"]
+evidence = "workflow-run"
+evidence_details = "workflow: infra-sandbox.yml"
+gates = ["sandbox"]
+
+[[issue]]
+key = "p0-sandbox-secrets"
+milestone = "phase-0"
+area = "infra"
+title = "infra: sandbox deployment and application secrets"
+outcome = "The sandbox can pull images and its application secrets come from OCI Vault through External Secrets, never from repository-wide secrets."
+acceptance = [
+  "`GHCR_PULL_TOKEN` set as an environment secret on `sandbox` (read:packages only)",
+  "External Secrets Operator installed with an OCI Vault `SecretStore` (node instance principal, read-only, compartment-scoped)",
+  "No secret is stored at repository or organisation level for deployments",
+]
+prereqs = ["p0-infra-sandbox"]
+evidence = "acceptance"
+evidence_details = "A maintainer reviews the sandbox environment secrets and the External Secrets configuration."
+gates = ["sandbox"]
+
+[[issue]]
+key = "p0-sandbox-edge"
+milestone = "phase-0"
+area = "infra"
+title = "infra: sandbox HTTPS entry point (Network Load Balancer, Envoy Gateway, cert-manager)"
+outcome = "The sandbox serves the product at https://sandbox.<company domain> through the Gateway API, with automatically renewed certificates."
+acceptance = [
+  "Envoy Gateway behind an OCI Network Load Balancer (Always Free); port 80 only redirects to HTTPS",
+  "cert-manager issues and renews the certificate (Let's Encrypt)",
+  "Smoke checks also run against the public URL",
+]
+prereqs = ["p0-infra-sandbox"]
 
 [[issue]]
 key = "p0-aws-bootstrap"
@@ -156,24 +231,25 @@ area = "operations"
 title = "operations: OpenTelemetry pipeline, dashboards and alert routing baseline"
 outcome = "Traces, metrics and logs from every runtime role reach the observability backend with tenant context, and on-call receives alerts."
 acceptance = [
-  "OTel collector deployed in dev and staging",
+  "OTel collector deployed in sandbox, exporting to Grafana Cloud (and in dev and staging once provisioned)",
   "Golden-signal dashboard per runtime role",
-  "A synthetic alert pages the on-call rotation",
+  "A synthetic alert reaches the on-call rotation (sandbox alerts go to the cloud-devops channel, never paging)",
 ]
-prereqs = ["p0-infra-dev"]
+prereqs = ["p0-infra-sandbox"]
 
 [[issue]]
 key = "p0-aurora"
 milestone = "phase-0"
 area = "data"
-title = "data: Aurora PostgreSQL with separate migration and runtime roles"
-outcome = "Each environment has an Aurora PostgreSQL 16 cluster where migrations run as an owner role and the application runs as a non-owner role subject to RLS."
+title = "data: PostgreSQL system of record with separate migration and runtime roles"
+outcome = "Each environment has PostgreSQL 16 (CloudNativePG on oci-compact, Aurora on aws-managed) where migrations run as an owner role and the application runs as a non-owner role subject to RLS."
 acceptance = [
   "Runtime role cannot bypass RLS (`NOBYPASSRLS`, not table owner)",
   "Migrations run as a Kubernetes Job with the migration role only",
-  "Credentials rotate through Secrets Manager",
+  "Credentials are delivered by External Secrets and rotate (OCI Vault on sandbox, Secrets Manager on AWS)",
+  "Running on sandbox with daily backups to object storage and one tested restore",
 ]
-prereqs = ["p0-infra-dev"]
+prereqs = ["p0-infra-sandbox", "p0-sandbox-secrets"]
 
 [[issue]]
 key = "p0-tenancy"
@@ -208,11 +284,11 @@ area = "security"
 title = "security: Keycloak identity and OIDC login"
 outcome = "Users sign in through Keycloak with OIDC, and tokens carry the tenant and roles the API trusts."
 acceptance = [
-  "Keycloak deployed in dev and staging with infrastructure as code",
+  "Keycloak deployed in sandbox with infrastructure as code (dev and staging once provisioned)",
   "API validates tokens (issuer, audience, expiry) and derives tenant context from them",
   "MFA available for tenant admins",
 ]
-prereqs = ["p0-infra-dev", "p0-tenancy"]
+prereqs = ["p0-infra-sandbox", "p0-tenancy"]
 
 [[issue]]
 key = "p0-rbac"
@@ -235,7 +311,7 @@ title = "data: canonical data model v1"
 outcome = "Products, locations, customers, hierarchies and sales history have one canonical schema that every connector maps into."
 acceptance = [
   "Schema and contracts documented and versioned",
-  "Migrations applied in dev",
+  "Migrations applied in sandbox",
   "Sample dataset maps into the model without loss",
 ]
 prereqs = ["p0-aurora"]
@@ -244,27 +320,27 @@ prereqs = ["p0-aurora"]
 key = "p0-lake"
 milestone = "phase-0"
 area = "data"
-title = "data: S3 Parquet lake with tenant-prefixed layout"
+title = "data: Parquet lake on S3-API object storage with tenant-prefixed layout"
 outcome = "Raw and curated data land in S3 as Parquet under a per-tenant prefix, and the lake is the source of truth."
 acceptance = [
-  "Buckets per environment with KMS encryption and no public access",
-  "IAM limits each runtime role to the prefixes it needs",
+  "Buckets per environment, encrypted, no public access (OCI Object Storage on sandbox, S3 with KMS on AWS)",
+  "Each runtime role can reach only the prefixes it needs (IAM on AWS; scoped credentials on sandbox)",
   "Lifecycle rules match the retention policy",
 ]
-prereqs = ["p0-infra-dev"]
+prereqs = ["p0-infra-sandbox", "p0-platform-contract"]
 
 [[issue]]
 key = "p0-temporal"
 milestone = "phase-0"
 area = "platform"
-title = "platform: Temporal Cloud namespaces and the worker role"
+title = "platform: Temporal namespaces and the worker role"
 outcome = "Long-running workflows run on Temporal Cloud with one namespace per environment, executed by the `worker` runtime role."
 acceptance = [
-  "Namespaces per environment with mTLS client certificates in Secrets Manager",
+  "A namespace per environment: self-hosted Temporal on sandbox; Temporal Cloud with mTLS certificates in Secrets Manager on AWS",
   "Worker deployment with graceful shutdown",
   "A sample workflow carries tenant context end to end",
 ]
-prereqs = ["p0-monorepo", "p0-infra-dev"]
+prereqs = ["p0-monorepo", "p0-infra-sandbox"]
 
 [[issue]]
 key = "p0-upload"
@@ -302,8 +378,9 @@ acceptance = [
   "Row policies per tenant; the application cannot query without tenant settings",
   "Interactive and batch workloads use separate settings profiles with per-tenant caps (ADR-0016)",
   "Load from the lake is idempotent",
+  "Runs on the Altinity operator: 1 replica on sandbox, 3 replicas + Keeper on AWS",
 ]
-prereqs = ["p0-infra-dev", "p0-canonical-model"]
+prereqs = ["p0-infra-sandbox", "p0-canonical-model"]
 
 [[issue]]
 key = "p0-cross-tenant"
@@ -360,6 +437,19 @@ evidence = "acceptance"
 evidence_details = "The milestone owner runs the scenario in staging, links the trace and audit export, then a maintainer comments /accept."
 
 # =========================================================================== Phase 1
+
+[[issue]]
+key = "p1-sandbox-oidc"
+milestone = "phase-1"
+area = "security"
+title = "security: replace sandbox CI API keys with GitHub OIDC token exchange"
+outcome = "sandbox and infra-sandbox workflows obtain short-lived OCI sessions from GitHub's OIDC tokens; no OCI private key is stored in GitHub (closes the ADR-0017 debt)."
+acceptance = [
+  "OCI identity domain trusts GitHub's OIDC issuer for exactly `repo:VoryxalSoftworks/forecasting-saas-project:environment:sandbox` and `:environment:infra-sandbox`",
+  "`.github/actions/oci-login` exchanges the token for a session; `OCI_API_PRIVATE_KEY` secrets and API keys deleted",
+  "A run from a non-`main` ref cannot obtain a session",
+]
+prereqs = ["p0-infra-sandbox"]
 
 [[issue]]
 key = "p1-ray"

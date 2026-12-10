@@ -1,6 +1,8 @@
 name: _deploy
 
-# Reusable: gate, then deploy one environment, then verify it.
+# Reusable: gate, then deploy one environment, then verify it. Only the step that
+# connects to the cluster depends on the hosting substrate
+# (docs/01-architecture/13-hosting-substrates-and-sandbox.md §9).
 on:
   workflow_call:
     inputs:
@@ -18,6 +20,10 @@ on:
         description: Minimum repository role of the person who triggered the run
         type: string
         default: ""
+      substrate:
+        description: aws-managed (EKS, OIDC role) or oci-compact (OKE, API key)
+        type: string
+        default: aws-managed
 
 permissions:
   contents: read
@@ -60,12 +66,20 @@ jobs:
       name: ${{ inputs.environment }}
     permissions:
       contents: read
-      id-token: write   # OIDC token, exchanged for a short-lived AWS role session
+      id-token: write   # OIDC token, exchanged for a short-lived AWS role session (aws-managed)
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Environment is provisioned
+      - name: Known substrate
+        run: |
+          case "${{ inputs.substrate }}" in
+            aws-managed|oci-compact) ;;
+            *) echo "::error::Unknown substrate '${{ inputs.substrate }}'"; exit 1 ;;
+          esac
+      # --- aws-managed ---------------------------------------------------------
+      - name: Environment is provisioned (aws-managed)
+        if: inputs.substrate == 'aws-managed'
         run: |
           missing=()
           [ -n "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ] || missing+=(AWS_DEPLOY_ROLE_ARN)
@@ -74,11 +88,31 @@ jobs:
             echo "::error::Environment '${{ inputs.environment }}' is not provisioned: missing variables ${missing[*]} (see infra/terraform/README.md)."
             exit 1
           fi
-      - uses: aws-actions/configure-aws-credentials@v4
+      - if: inputs.substrate == 'aws-managed'
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'sa-east-1' }}
-      - run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER }}"
+      - if: inputs.substrate == 'aws-managed'
+        run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER }}"
+      # --- oci-compact ---------------------------------------------------------
+      - name: Environment is provisioned (oci-compact)
+        if: inputs.substrate == 'oci-compact'
+        run: |
+          if [ -z "${{ vars.OKE_CLUSTER_ID }}" ]; then
+            echo "::error::Environment '${{ inputs.environment }}' is not provisioned: missing variable OKE_CLUSTER_ID (see infra/terraform/README.md)."
+            exit 1
+          fi
+      - if: inputs.substrate == 'oci-compact'
+        uses: ./.github/actions/oci-login
+        with:
+          tenancy: ${{ vars.OCI_TENANCY_OCID }}
+          user: ${{ vars.OCI_USER_OCID }}
+          fingerprint: ${{ vars.OCI_KEY_FINGERPRINT }}
+          region: ${{ vars.OCI_REGION }}
+          private-key: ${{ secrets.OCI_API_PRIVATE_KEY }}
+          cluster-id: ${{ vars.OKE_CLUSTER_ID }}
+      # --- every substrate -----------------------------------------------------
       - uses: azure/setup-helm@v4
       - name: Registry pull secret
         env:

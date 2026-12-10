@@ -15,10 +15,11 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0007](0007-ray-for-distributed-ml.md) | Ray on Kubernetes for distributed ML compute | Accepted, amended by 0015 | 2026-12-09 |
 | [0008](0008-forecasting-model-strategy.md) | Backtest-driven model zoo; probabilistic by default | Accepted | 2026-12-09 |
 | [0009](0009-event-sourced-adjustments.md) | Event-sourced plan adjustments | Accepted | 2026-12-09 |
-| [0010](0010-aws-sa-east-1-primary-region.md) | AWS with sa-east-1 as primary region | Accepted | 2026-12-09 |
+| [0010](0010-aws-sa-east-1-primary-region.md) | AWS with sa-east-1 as primary region | Accepted, amended by 0017 (`sandbox` only) | 2026-12-09 |
 | [0011](0011-keycloak-identity.md) | Keycloak for identity and SSO | Accepted | 2026-12-09 |
 | [0012](0012-bridge-agent-in-go.md) | Bridge Agent in Go, outbound-only | Accepted | 2026-12-09 |
 | [0013](0013-copilot-semantic-layer.md) | Copilot queries through a semantic layer, never raw SQL | Accepted | 2026-12-09 |
 | [0014](0014-separate-ingestion-gateway.md) | Run the Bridge ingestion gateway as a separate service | Accepted | 2026-12-10 |
 | [0015](0015-isolated-forecast-compute-per-run.md) | Isolated forecast compute: one tenant per Ray cluster, one cluster per run | Accepted | 2026-12-10 |
 | [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted | 2026-12-10 |
+| [0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md) | Make a zero-cost `sandbox` the first environment, built on a portable platform contract | Accepted | 2026-12-10 |

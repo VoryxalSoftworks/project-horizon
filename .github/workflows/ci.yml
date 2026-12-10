@@ -64,7 +64,7 @@ jobs:
       - run: terraform fmt -check -recursive -diff infra/terraform
       - name: terraform validate
         run: |
-          for dir in infra/terraform/bootstrap infra/terraform/envs/*; do
+          for dir in infra/terraform/bootstrap/* infra/terraform/envs/*; do
             echo "::group::$dir"
             terraform -chdir="$dir" init -backend=false -input=false
             terraform -chdir="$dir" validate
@@ -73,7 +73,7 @@ jobs:
       - uses: azure/setup-helm@v4
       - name: helm lint and render
         run: |
-          for env in preview dev staging production; do
+          for env in preview sandbox dev staging production; do
             helm lint infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml"
             helm template horizon-api infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml" >/dev/null
           done

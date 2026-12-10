@@ -54,7 +54,7 @@ flowchart TB
 
 **Goal:** the platform skeleton that every module builds on.
 
-- Monorepo, CI/CD, infrastructure as code, dev / staging / production environments.
+- Monorepo, CI/CD, infrastructure as code. A zero-cost `sandbox` environment comes first, then dev / staging / production on AWS when a [graduation trigger](../01-architecture/13-hosting-substrates-and-sandbox.md#7-graduation-from-sandbox-to-aws) fires.
 - Tenancy, Keycloak identity, RBAC, audit log.
 - Canonical data model, file upload (CSV / XLSX), data quality checks.
 - Lake (S3 / Parquet), ClickHouse serving store, Temporal workflows.

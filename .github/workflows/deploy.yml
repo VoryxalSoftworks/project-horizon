@@ -1,7 +1,11 @@
 name: deploy
 
-# Rollout (docs/03-engineering/development-workflow.md §4):
-#   merge to main -> dev -> staging (same image digest, only after dev succeeded)
+# Rollout (docs/03-engineering/development-workflow.md §4,
+# docs/01-architecture/13-hosting-substrates-and-sandbox.md §2):
+#   merge to main -> sandbox (oci-compact, zero cost)
+#                 -> dev -> staging (aws-managed; only when the repository variable
+#                    HORIZON_AWS_DELIVERY is "enabled"; same digest, each only after the
+#                    previous environment succeeded)
 #   release tag v* -> production (maintainer only, only a commit already live on staging)
 on:
   push:
@@ -13,8 +17,8 @@ on:
       environment:
         description: Environment to deploy this ref to
         type: choice
-        options: [dev, staging, production]
-        default: dev
+        options: [sandbox, dev, staging, production]
+        default: sandbox
 
 permissions:
   contents: read
@@ -27,6 +31,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
+      sandbox: ${{ steps.plan.outputs.sandbox }}
       dev: ${{ steps.plan.outputs.dev }}
       staging: ${{ steps.plan.outputs.staging }}
       production: ${{ steps.plan.outputs.production }}
@@ -36,17 +41,19 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           TARGET: ${{ inputs.environment }}
+          AWS_DELIVERY: ${{ vars.HORIZON_AWS_DELIVERY }}
         run: |
-          dev=false; staging=false; production=false
+          sandbox=false; dev=false; staging=false; production=false
           if [ "$EVENT" = workflow_dispatch ]; then
             declare "$TARGET=true"
           elif [[ "$REF" == refs/tags/v* ]]; then
             production=true
           else
-            dev=true; staging=true
+            sandbox=true
+            if [ "$AWS_DELIVERY" = enabled ]; then dev=true; staging=true; fi
           fi
-          echo "dev=$dev staging=$staging production=$production"
-          { echo "dev=$dev"; echo "staging=$staging"; echo "production=$production"; } >> "$GITHUB_OUTPUT"
+          echo "sandbox=$sandbox dev=$dev staging=$staging production=$production (HORIZON_AWS_DELIVERY=${AWS_DELIVERY:-unset})"
+          { echo "sandbox=$sandbox"; echo "dev=$dev"; echo "staging=$staging"; echo "production=$production"; } >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -79,9 +86,26 @@ jobs:
           provenance: true
           sbom: true
 
-  dev:
+  sandbox:
     needs: [plan, build]
-    if: needs.plan.outputs.dev == 'true'
+    if: needs.plan.outputs.sandbox == 'true'
+    permissions:
+      contents: read
+      issues: read
+      deployments: read
+      id-token: write
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: sandbox
+      substrate: oci-compact
+      digest: ${{ needs.build.outputs.digest }}
+    secrets: inherit
+
+  dev:
+    needs: [plan, build, sandbox]
+    if: >-
+      always() && needs.plan.outputs.dev == 'true' && needs.build.result == 'success' &&
+      (needs.sandbox.result == 'success' || needs.sandbox.result == 'skipped')
     permissions:
       contents: read
       issues: read
@@ -91,6 +115,7 @@ jobs:
     with:
       environment: dev
       digest: ${{ needs.build.outputs.digest }}
+      require_deployed: sandbox
     secrets: inherit
 
   staging:

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended by [ADR-0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md): the zero-cost `sandbox` environment runs on OCI Always Free (São Paulo) |
 | **Date** | 2026-12-09 |
 | **Related** | [Infrastructure](../01-architecture/11-infrastructure.md) · [Security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy) |
 

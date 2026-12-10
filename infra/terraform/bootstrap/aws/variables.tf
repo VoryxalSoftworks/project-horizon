@@ -11,7 +11,7 @@ variable "github_repository" {
 }
 
 variable "environments" {
-  description = "Deployment environments (docs/01-architecture/11-infrastructure.md §4)."
+  description = "AWS deployment environments (docs/01-architecture/11-infrastructure.md §4). sandbox runs on OCI: see ../oci."
   type        = list(string)
   default     = ["dev", "staging", "production"]
 }

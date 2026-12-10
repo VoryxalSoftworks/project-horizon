@@ -40,7 +40,9 @@ Closing an issue is not enough: workbot checks its **completion evidence** (a me
 
 ## 5. Releases
 
-Merges to `main` deploy to `dev`, then the same image to `staging`, each behind a gate and smoke checks. Production deploys only from a `v*` tag created by a maintainer, for a commit already live on staging. See [development workflow §4](docs/03-engineering/development-workflow.md#4-releases).
+Merges to `main` deploy to `sandbox` (zero-cost, OCI). Once AWS delivery is enabled, the same image then goes to `dev` and `staging`, each behind a gate and smoke checks. Production deploys only from a `v*` tag created by a maintainer, for a commit already live on staging. See [development workflow §4](docs/03-engineering/development-workflow.md#4-releases).
+
+**Never put customer, design-partner or personal data in `sandbox`**, not even anonymised. It holds synthetic and public benchmark data only ([hosting substrates §8.4](docs/01-architecture/13-hosting-substrates-and-sandbox.md#84-data)).
 
 ## 6. AI agents
 

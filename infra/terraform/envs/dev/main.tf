@@ -23,7 +23,7 @@ provider "aws" {
 }
 
 module "environment" {
-  source = "../../modules/environment"
+  source = "../../modules/aws-environment"
 
   environment        = "dev"
   vpc_cidr           = "10.10.0.0/16"

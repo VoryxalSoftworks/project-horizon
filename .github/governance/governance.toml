@@ -54,6 +54,10 @@ permission = "push"
 # wait timers need a plan upgrade (see docs/03-engineering/work-management.md §8).
 # ---------------------------------------------------------------------------
 [[environments]]
+name = "sandbox"
+branches = ["main"]
+
+[[environments]]
 name = "dev"
 branches = ["main"]
 
@@ -65,6 +69,11 @@ branches = ["main"]
 name = "production"
 tags = ["v*"]
 reviewers_team = "horizon-maintainers"
+
+[[environments]]
+name = "infra-sandbox"
+branches = ["main"]
+reviewers_team = "cloud-devops"
 
 [[environments]]
 name = "infra-dev"
@@ -92,6 +101,7 @@ reviewers_team = "horizon-maintainers"
 "status:in-progress" = ["1d76db", "Owner is working on it (/start)"]
 "status:in-review" = ["5319e7", "A linked, non-draft PR is open"]
 "evidence:verified" = ["0e8a16", "Completion evidence checked by workbot — satisfies dependents"]
+"gate:deploy-sandbox" = ["d93f0b", "Must be done before any deployment to sandbox"]
 "gate:deploy-dev" = ["d93f0b", "Must be done before any deployment to dev"]
 "gate:deploy-staging" = ["d93f0b", "Must be done before any deployment to staging"]
 "gate:deploy-production" = ["d93f0b", "Must be done before any deployment to production"]

@@ -4,7 +4,10 @@ Creates what is missing and never rewrites an issue humans may have edited: exis
 issues (found by their hidden `roadmap:<key>` marker) only get missing labels and their
 milestone. Then every work item's status label is recomputed by workbot.
 
-    py tools/governance/sync_roadmap.py [--dry-run]
+An item re-planned in the backlog (new scope or prerequisites) is pushed to its issue only
+when named explicitly with --rewrite; check first that nobody has edited the issue body.
+
+    py tools/governance/sync_roadmap.py [--dry-run] [--rewrite KEY ...]
 """
 
 from __future__ import annotations
@@ -73,6 +76,8 @@ def main() -> int:
     parser.add_argument("--repo")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-refresh", action="store_true")
+    parser.add_argument("--rewrite", action="append", default=[], metavar="KEY",
+                        help="regenerate title and body of this existing item from the backlog (repeatable)")
     args = parser.parse_args()
     gh = client(args.repo)
     data = tomllib.loads(BACKLOG.read_text(encoding="utf-8"))
@@ -85,6 +90,9 @@ def main() -> int:
             if p not in keys:
                 raise SystemExit(f"{it['key']}: prerequisite {p} is not defined earlier in the backlog")
         keys.add(it["key"])
+    unknown = set(args.rewrite) - keys
+    if unknown:
+        raise SystemExit(f"--rewrite: unknown backlog keys {sorted(unknown)}")
 
     # Milestones
     existing_ms = {m["title"]: m for m in gh.paginate(f"{gh.r}/milestones?state=all")}
@@ -122,7 +130,12 @@ def main() -> int:
                 gh.post(f"{gh.r}/issues/{issue['number']}/labels", {"labels": missing})
             if not issue.get("milestone") and not args.dry_run:
                 gh.patch(f"{gh.r}/issues/{issue['number']}", {"milestone": ms_number[it["milestone"]]})
-            print(f"#{issue['number']} {it['key']}: exists" + (f", added {missing}" if missing else ""))
+            rewritten = it["key"] in args.rewrite
+            if rewritten and not args.dry_run:
+                # Prerequisites are defined earlier in the backlog, so their numbers are known here.
+                gh.patch(f"{gh.r}/issues/{issue['number']}", {"title": it["title"], "body": work_body(it, numbers)})
+            print(f"#{issue['number']} {it['key']}: exists" + (f", added {missing}" if missing else "")
+                  + (", rewritten from backlog" if rewritten else ""))
             continue
         if args.dry_run:
             numbers[it["key"]] = -1

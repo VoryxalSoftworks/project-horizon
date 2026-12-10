@@ -1,0 +1,8 @@
+# sandbox: oci-compact substrate, OCI Always Free (arm64 nodes, multi-arch image).
+# Requests must stay within the capacity budget in
+# docs/01-architecture/13-hosting-substrates-and-sandbox.md §5.1 (api: 0.1 vCPU, 0.5 GiB).
+environment: sandbox
+replicaCount: 1
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }

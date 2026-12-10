@@ -1,0 +1,85 @@
+name: OCI login
+description: >-
+  Writes an OCI CLI profile from one GitHub environment's identity and, when a cluster
+  is given, a kubeconfig whose tokens are generated per call by the OCI CLI
+  (oci-compact substrate, docs/01-architecture/13-hosting-substrates-and-sandbox.md §8.1).
+
+inputs:
+  tenancy:
+    description: Tenancy OCID
+    required: true
+  user:
+    description: OCID of the environment's CI user
+    required: true
+  fingerprint:
+    description: Fingerprint of that user's API key
+    required: true
+  region:
+    description: OCI region
+    required: true
+  private-key:
+    description: PEM private key (pass the environment secret)
+    required: true
+  cluster-id:
+    description: OKE cluster OCID; when set, ~/.kube/config is written for it
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check inputs
+      shell: bash
+      env:
+        TENANCY: ${{ inputs.tenancy }}
+        USER_OCID: ${{ inputs.user }}
+        FINGERPRINT: ${{ inputs.fingerprint }}
+        REGION: ${{ inputs.region }}
+        KEY: ${{ inputs.private-key }}
+      run: |
+        missing=()
+        [ -n "$TENANCY" ] || missing+=(OCI_TENANCY_OCID)
+        [ -n "$USER_OCID" ] || missing+=(OCI_USER_OCID)
+        [ -n "$FINGERPRINT" ] || missing+=(OCI_KEY_FINGERPRINT)
+        [ -n "$REGION" ] || missing+=(OCI_REGION)
+        [ -n "$KEY" ] || missing+=("OCI_API_PRIVATE_KEY (secret)")
+        if [ ${#missing[@]} -gt 0 ]; then
+          echo "::error::This GitHub environment is not configured for OCI: missing ${missing[*]} (see infra/terraform/README.md)."
+          exit 1
+        fi
+    - name: Install the OCI CLI
+      shell: bash
+      run: (command -v oci >/dev/null || pipx install oci-cli >/dev/null) && oci --version
+    - name: Write the OCI profile
+      shell: bash
+      env:
+        TENANCY: ${{ inputs.tenancy }}
+        USER_OCID: ${{ inputs.user }}
+        FINGERPRINT: ${{ inputs.fingerprint }}
+        REGION: ${{ inputs.region }}
+        KEY: ${{ inputs.private-key }}
+      run: |
+        umask 077
+        mkdir -p "$HOME/.oci"
+        printf '%s\n' "$KEY" > "$HOME/.oci/ci.pem"
+        cat > "$HOME/.oci/config" <<EOF
+        [DEFAULT]
+        tenancy=$TENANCY
+        user=$USER_OCID
+        fingerprint=$FINGERPRINT
+        region=$REGION
+        key_file=$HOME/.oci/ci.pem
+        EOF
+        echo "OCI profile ready for $USER_OCID in $REGION"
+    - name: Write the kubeconfig
+      if: inputs.cluster-id != ''
+      shell: bash
+      env:
+        CLUSTER: ${{ inputs.cluster-id }}
+        REGION: ${{ inputs.region }}
+      run: |
+        umask 077
+        mkdir -p "$HOME/.kube"
+        oci ce cluster create-kubeconfig --cluster-id "$CLUSTER" --region "$REGION" \
+          --file "$HOME/.kube/config" --token-version 2.0.0 --kube-endpoint PUBLIC_ENDPOINT
+        kubectl version

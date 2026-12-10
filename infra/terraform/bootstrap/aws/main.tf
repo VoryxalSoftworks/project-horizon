@@ -1,6 +1,6 @@
 # One-time account bootstrap: Terraform state, and the GitHub OIDC trust that lets
 # GitHub Actions deploy without any stored cloud keys. Apply it once per AWS account
-# with an administrator's credentials (see ../README.md); everything else runs from CI.
+# with an administrator's credentials (see ../../README.md); everything else runs from CI.
 
 terraform {
   required_version = ">= 1.6"
@@ -99,7 +99,7 @@ data "aws_iam_policy_document" "trust" {
 }
 
 # Deploy roles: may only describe their environment's cluster. Kubernetes rights come
-# from an EKS access entry limited to the `horizon` namespace (modules/environment).
+# from an EKS access entry limited to the `horizon` namespace (modules/aws-environment).
 resource "aws_iam_role" "deploy" {
   for_each           = toset(var.environments)
   name               = "horizon-gha-deploy-${each.key}"

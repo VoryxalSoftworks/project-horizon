@@ -61,6 +61,7 @@ If you have 15 minutes, read these four documents in this order:
 | [10 Frontend](docs/01-architecture/10-frontend.md) | Web app, planning grid, real-time collaboration, i18n |
 | [11 Infrastructure](docs/01-architecture/11-infrastructure.md) | AWS layout, Kubernetes, environments, cost model |
 | [12 Observability & reliability](docs/01-architecture/12-observability-and-reliability.md) | SLOs, telemetry, backups, disaster recovery |
+| [13 Hosting substrates & sandbox](docs/01-architecture/13-hosting-substrates-and-sandbox.md) | Platform contract, environment ladder, the zero-cost `sandbox` on OCI, graduation to AWS |
 
 ### 02 · Architecture Decision Records
 The [ADR index](docs/02-adr/README.md) lists every significant decision, the alternatives considered and the reasons for the choice.

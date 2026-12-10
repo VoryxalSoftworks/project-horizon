@@ -36,12 +36,12 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 | Tenant isolation | Cross-tenant test suite ([security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation)) |
 | ML (nightly + on `ml/` changes) | Benchmark gate ([testing §5](testing-strategy.md#5-ml-evaluation-gates)) |
 | Build | Multi-arch images, SBOM (Syft), cosign signature |
-| E2E (on `main`) | Playwright against `dev` |
+| E2E (on `main`) | Playwright against `sandbox` (against `dev` once AWS delivery is enabled) |
 
 ## 4. Releases
 
-- Implemented in `.github/workflows/deploy.yml`: every merge builds the image once and deploys it by digest to `dev`, then `staging`; a `v*` tag pushed by a maintainer promotes the same digest to `production`. Each step runs the deployment gate ([work management §5](work-management.md#5-dependencies-and-completion-evidence)) and smoke checks.
-- Continuous delivery to `dev` on every merge; **release train to production twice a week** (Tuesday and Thursday mornings, São Paulo time), never on Fridays or before Brazilian holidays.
+- Implemented in `.github/workflows/deploy.yml`: every merge builds the image once (amd64 + arm64) and deploys it by digest to `sandbox` ([hosting substrates](../01-architecture/13-hosting-substrates-and-sandbox.md)), then, once the `HORIZON_AWS_DELIVERY` repository variable is `enabled`, to `dev` and `staging`; a `v*` tag pushed by a maintainer promotes the same digest to `production`. Each step runs the deployment gate ([work management §5](work-management.md#5-dependencies-and-completion-evidence)) and smoke checks.
+- Continuous delivery to `sandbox` (and `dev`, once on AWS) on every merge; **release train to production twice a week** (Tuesday and Thursday mornings, São Paulo time), never on Fridays or before Brazilian holidays.
 - Production rollout is a canary with automatic analysis ([infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery)).
 - Hotfixes follow the same pipeline with an expedited approval.
 - Forecasting-engine changes additionally go through **shadow runs** per tenant before activation ([forecasting §14](../01-architecture/04-forecasting-engine.md#14-model-governance)).

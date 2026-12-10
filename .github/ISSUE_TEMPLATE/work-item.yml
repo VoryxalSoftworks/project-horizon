@@ -9,6 +9,7 @@ body:
       value: |
         One owner at a time: comment `/claim` to take it, `/update` at least every 48 h, `/release` to hand it back.
         Rules: [work management](https://github.com/VoryxalSoftworks/forecasting-saas-project/blob/main/docs/03-engineering/work-management.md).
+        Data rule: `sandbox` holds synthetic and public benchmark data only. Never customer, design-partner or personal data ([hosting substrates §8.4](https://github.com/VoryxalSoftworks/forecasting-saas-project/blob/main/docs/01-architecture/13-hosting-substrates-and-sandbox.md#84-data)).
   - type: textarea
     id: outcome
     attributes:

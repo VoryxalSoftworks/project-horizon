@@ -1,12 +1,18 @@
 name: _infra
 
-# Reusable: terraform apply for one environment, then verify the cluster.
+# Reusable: terraform apply for one environment, then verify the cluster. The substrate
+# decides how the job authenticates and which backend holds the state
+# (docs/01-architecture/13-hosting-substrates-and-sandbox.md §9).
 on:
   workflow_call:
     inputs:
       environment:
         type: string
         required: true
+      substrate:
+        description: aws-managed (EKS, OIDC role) or oci-compact (OKE, API key)
+        type: string
+        default: aws-managed
 
 permissions:
   contents: read
@@ -25,7 +31,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Account is bootstrapped
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      # --- aws-managed ---------------------------------------------------------
+      - name: Account is bootstrapped (aws-managed)
+        if: inputs.substrate == 'aws-managed'
         run: |
           missing=()
           [ -n "${{ vars.AWS_INFRA_ROLE_ARN }}" ] || missing+=(AWS_INFRA_ROLE_ARN)
@@ -35,12 +47,13 @@ jobs:
             echo "::error::infra-${{ inputs.environment }} is not configured: missing variables ${missing[*]} (see infra/terraform/README.md)."
             exit 1
           fi
-      - uses: aws-actions/configure-aws-credentials@v4
+      - if: inputs.substrate == 'aws-managed'
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'sa-east-1' }}
-      - uses: hashicorp/setup-terraform@v3
-      - name: terraform apply
+      - name: terraform apply (aws-managed)
+        if: inputs.substrate == 'aws-managed'
         working-directory: infra/terraform/envs/${{ inputs.environment }}
         run: |
           terraform init -input=false \
@@ -48,9 +61,78 @@ jobs:
             -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}" \
             -backend-config="region=${{ vars.AWS_REGION || 'sa-east-1' }}"
           terraform apply -input=false -auto-approve
-      - name: Smoke checks (cluster reachable, nodes ready, namespace present)
+      - name: Smoke checks (aws-managed)
+        if: inputs.substrate == 'aws-managed'
         run: |
           aws eks update-kubeconfig --name "horizon-${{ inputs.environment }}"
           kubectl wait --for=condition=Ready nodes --all --timeout=10m
           kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
           kubectl get nodes -o wide
+
+      # --- oci-compact ---------------------------------------------------------
+      - name: Tenancy is bootstrapped (oci-compact)
+        if: inputs.substrate == 'oci-compact'
+        run: |
+          missing=()
+          [ -n "${{ vars.OCI_COMPARTMENT_OCID }}" ] || missing+=(OCI_COMPARTMENT_OCID)
+          [ -n "${{ vars.TF_STATE_BUCKET }}" ] || missing+=(TF_STATE_BUCKET)
+          [ -n "${{ vars.OCI_NAMESPACE }}" ] || missing+=(OCI_NAMESPACE)
+          [ -n "${{ vars.OCI_DEPLOY_USER_OCID }}" ] || missing+=(OCI_DEPLOY_USER_OCID)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::infra-${{ inputs.environment }} is not configured: missing variables ${missing[*]} (see infra/terraform/README.md)."
+            exit 1
+          fi
+      - if: inputs.substrate == 'oci-compact'
+        uses: ./.github/actions/oci-login
+        with:
+          tenancy: ${{ vars.OCI_TENANCY_OCID }}
+          user: ${{ vars.OCI_USER_OCID }}
+          fingerprint: ${{ vars.OCI_KEY_FINGERPRINT }}
+          region: ${{ vars.OCI_REGION }}
+          private-key: ${{ secrets.OCI_API_PRIVATE_KEY }}
+      - name: terraform apply (oci-compact)
+        id: oci_apply
+        if: inputs.substrate == 'oci-compact'
+        working-directory: infra/terraform/envs/${{ inputs.environment }}
+        env:
+          TF_VAR_region: ${{ vars.OCI_REGION }}
+          TF_VAR_tenancy_ocid: ${{ vars.OCI_TENANCY_OCID }}
+          TF_VAR_compartment_ocid: ${{ vars.OCI_COMPARTMENT_OCID }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="namespace=${{ vars.OCI_NAMESPACE }}" \
+            -backend-config="region=${{ vars.OCI_REGION }}"
+          # A1 capacity in a region can be briefly exhausted: retry before failing.
+          for attempt in 1 2 3; do
+            terraform apply -input=false -auto-approve && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::apply attempt $attempt failed; retrying in 5 minutes (A1 capacity is the usual cause)"
+            sleep 300
+          done
+          echo "cluster_id=$(terraform output -raw cluster_id)" >> "$GITHUB_OUTPUT"
+      - if: inputs.substrate == 'oci-compact'
+        uses: ./.github/actions/oci-login
+        with:
+          tenancy: ${{ vars.OCI_TENANCY_OCID }}
+          user: ${{ vars.OCI_USER_OCID }}
+          fingerprint: ${{ vars.OCI_KEY_FINGERPRINT }}
+          region: ${{ vars.OCI_REGION }}
+          private-key: ${{ secrets.OCI_API_PRIVATE_KEY }}
+          cluster-id: ${{ steps.oci_apply.outputs.cluster_id }}
+      - name: Smoke checks and deploy access (oci-compact)
+        if: inputs.substrate == 'oci-compact'
+        run: |
+          kubectl wait --for=condition=Ready nodes --all --timeout=15m
+          kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
+          # The deploy identity may only edit workloads in namespace horizon.
+          kubectl -n horizon create rolebinding github-deploy --clusterrole=edit \
+            --user="${{ vars.OCI_DEPLOY_USER_OCID }}" --dry-run=client -o yaml | kubectl apply -f -
+          kubectl get nodes -o wide
+          {
+            echo "### ${{ inputs.environment }} is provisioned"
+            echo
+            echo "Set \`OKE_CLUSTER_ID\` on the \`${{ inputs.environment }}\` GitHub environment to:"
+            echo
+            echo "\`${{ steps.oci_apply.outputs.cluster_id }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

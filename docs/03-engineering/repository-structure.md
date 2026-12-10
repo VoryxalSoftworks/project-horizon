@@ -48,9 +48,12 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 ├── ml-research/                  # notebooks & experiments; never imported by production code
 ├── benchmarks/                   # forecasting benchmark suite + datasets manifest (data in S3)
 ├── infra/
-│   ├── terraform/                # AWS accounts, network, EKS, data services
+│   ├── terraform/
+│   │   ├── bootstrap/{aws,oci}/  # one-time account setup per provider: state, CI identities, guardrails
+│   │   ├── modules/              # one module per substrate: aws-environment, oci-compact-environment
+│   │   └── envs/                 # one root module per environment (sandbox, dev, staging, production)
 │   ├── helm/                     # charts per role
-│   ├── environments/             # values per environment (dev, staging, prod-sa1…)
+│   ├── environments/             # values per environment (sandbox, dev, staging, production…)
 │   └── docker/                   # Dockerfiles, compose for local dev
 ├── api/
 │   └── openapi.yaml              # committed contract, diffed in CI

@@ -25,6 +25,7 @@
 /infra/terraform/bootstrap/         @VoryxalSoftworks/cloud-devops @VoryxalSoftworks/horizon-maintainers
 /infra/environments/production/     @VoryxalSoftworks/cloud-devops @VoryxalSoftworks/horizon-maintainers
 /.github/workflows/                 @VoryxalSoftworks/cloud-devops @VoryxalSoftworks/horizon-maintainers
+/.github/actions/                   @VoryxalSoftworks/cloud-devops @VoryxalSoftworks/horizon-maintainers
 
 # Governance: the rules of this workflow are themselves maintainer-owned
 /.github/CODEOWNERS                 @VoryxalSoftworks/horizon-maintainers

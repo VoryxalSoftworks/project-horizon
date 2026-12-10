@@ -1,0 +1,24 @@
+name: infra-sandbox
+
+# Provision or update the zero-cost sandbox (oci-compact substrate on OCI Always Free,
+# ADR-0017). A successful run is the completion evidence for the "sandbox
+# infrastructure" work item (workflow-run evidence).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-sandbox
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/_infra.yml
+    with:
+      environment: sandbox
+      substrate: oci-compact

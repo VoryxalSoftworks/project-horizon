@@ -38,14 +38,17 @@ Terms used across Horizon's product, code and documentation, with the Portuguese
 | MinT | MinT | Minimum-trace hierarchical reconciliation |
 | MOQ | Lote mínimo | Minimum order quantity |
 | Pinball loss | Pinball loss | Loss function for quantile forecasts |
+| Platform contract | Contrato de plataforma | The capabilities Horizon's code may assume about where it runs (Kubernetes, PostgreSQL, ClickHouse, S3 API, Temporal, OIDC, OTLP); implemented by every substrate |
 | Plan version | Versão do plano | A working or published plan for a cycle |
 | Quantile | Quantil | Value below which a given share of outcomes falls (p10, p50, p90…) |
 | Reconciliation | Reconciliação | Making forecasts at different hierarchy levels add up |
 | S&OE | S&OE | Sales & operations execution: short-term (weekly) planning |
 | S&OP | S&OP | Sales & operations planning: the monthly cross-functional planning process |
 | Safety stock | Estoque de segurança | Stock held to protect against demand and supply uncertainty |
+| Sandbox | Sandbox | The first hosted environment: zero-cost, on OCI Always Free, synthetic data only; every merge to `main` deploys there first |
 | Scenario | Cenário | A fork of a plan version with different assumptions |
 | Semantic layer | Camada semântica | Governed definitions of metrics and dimensions used by the copilot and dashboards |
+| Substrate | Substrato | One way of hosting the platform contract: `aws-managed` (managed AWS services) or `oci-compact` (one cluster running its own data services) |
 | Series | Série | A time series at the forecast level, identified by `series_id` |
 | Service level | Nível de serviço | Target probability (cycle service level) or fill rate used to set stock |
 | SKU | SKU | Stock-keeping unit; an item |

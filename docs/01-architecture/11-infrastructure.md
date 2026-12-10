@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Accepted |
 | **Last reviewed** | 2026-12-09 |
-| **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [Observability & reliability](12-observability-and-reliability.md) · [Development workflow](../03-engineering/development-workflow.md) |
+| **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0017](../02-adr/0017-zero-cost-sandbox-on-a-portable-platform-contract.md) · [Hosting substrates and the sandbox](13-hosting-substrates-and-sandbox.md) · [Observability & reliability](12-observability-and-reliability.md) · [Development workflow](../03-engineering/development-workflow.md) |
 
 ---
 
@@ -13,6 +13,7 @@
 - **AWS**, primary region **sa-east-1 (São Paulo)** for data residency and latency to Brazilian users ([ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md)).
 - **Disaster-recovery region: us-east-1**, for encrypted backups only (no customer workload). The cross-border transfer of encrypted backups is disclosed in the DPA. Customers who refuse it can opt out, in which case their backups stay in sa-east-1 across multiple AZs only.
 - A second **serving** region (us-east-1 for North America) is planned in Phase 3 as a separate *cell* (see §6), not as an active-active stretch.
+- The first hosted environment, **`sandbox`**, runs at zero cost on OCI Always Free in São Paulo, on the `oci-compact` substrate. Everything in this document describes the `aws-managed` substrate. Both implement the same platform contract ([hosting substrates](13-hosting-substrates-and-sandbox.md), [ADR-0017](../02-adr/0017-zero-cost-sandbox-on-a-portable-platform-contract.md)).
 
 ## 2. AWS account structure
 
@@ -83,22 +84,23 @@ flowchart TB
 
 ## 4. Environments
 
-| Environment | Purpose | Data | Scale |
-|---|---|---|---|
-| `local` | Developer machines | Synthetic | Docker Compose: Postgres, ClickHouse, Redis, MinIO, Temporal dev server, Keycloak |
-| `preview` | One per pull request (ephemeral namespace in the dev cluster) | Synthetic seed | Minimal; destroyed on merge |
-| `dev` | Integration of `main` | Synthetic + anonymised fixtures | Small |
-| `staging` | Release candidate, load tests, pen tests | Anonymised copies of design-partner data, with written consent | ~25 % of production |
-| `production` | Customers | Real | Full |
+| Environment | Substrate | Purpose | Data | Scale |
+|---|---|---|---|---|
+| `local` | Docker Compose | Developer machines | Synthetic | Postgres, ClickHouse, Redis, MinIO, Temporal dev server, Keycloak |
+| `preview` | `kind` in CI (later: ephemeral namespace in the dev cluster) | One per pull request | Synthetic seed | Minimal; destroyed with the run |
+| `sandbox` | `oci-compact` (OCI Always Free) | First hosted environment: every merge to `main`, demos | Synthetic + public benchmark data only | 4 OCPU / 24 GB, US$ 0 ([sizing](13-hosting-substrates-and-sandbox.md#5-sandbox-sizing)) |
+| `dev` | `aws-managed` | Integration of `main` after `sandbox` | Synthetic + anonymised fixtures | Small |
+| `staging` | `aws-managed` | Release candidate, load tests, pen tests | Anonymised copies of design-partner data, with written consent | ~25 % of production |
+| `production` | `aws-managed` | Customers | Real | Full |
 
-Production data is **never** copied to lower environments unless anonymised by the approved pipeline and approved by the customer.
+Production data is **never** copied to lower environments unless anonymised by the approved pipeline and approved by the customer, and never to `sandbox` at all. AWS environments are provisioned when a [graduation trigger](13-hosting-substrates-and-sandbox.md#7-graduation-from-sandbox-to-aws) fires.
 
 ## 5. Infrastructure as code and delivery
 
-- **Terraform** (modules in `infra/terraform`) for AWS accounts, networking, EKS, data services, IAM, KMS. State in S3 with DynamoDB locking in `shared-services`. `terraform plan` on every pull request, `apply` through CI with manual approval for staging and production.
+- **Terraform** (modules in `infra/terraform`, one module per substrate) for OCI and AWS accounts, networking, EKS, data services, IAM, KMS. State in S3 with DynamoDB locking in `shared-services`. `terraform plan` on every pull request, `apply` through CI with manual approval for staging and production.
 - **Argo CD** (GitOps) for everything inside Kubernetes. Helm charts in `infra/helm`, environment values in `infra/environments/{env}`.
 - **Container images** built once per commit (multi-arch), signed with cosign, promoted between environments by digest (never rebuilt).
-- Release flow: merge to `main` → deploy to `dev` → automated tests → promote to `staging` → smoke + load tests → manual approval → **progressive rollout to production** (Argo Rollouts canary: 10 % → 50 % → 100 % with automatic analysis on error rate and latency SLOs).
+- Release flow: merge to `main` → deploy to `sandbox` → deploy to `dev` (once AWS delivery is enabled) → automated tests → promote to `staging` → smoke + load tests → manual approval → **progressive rollout to production** (Argo Rollouts canary: 10 % → 50 % → 100 % with automatic analysis on error rate and latency SLOs).
 - Database migrations run as a pre-deploy Kubernetes Job; they must be backward-compatible with the previous app version (expand / contract).
 
 ## 6. Scaling strategy: cells
@@ -112,7 +114,7 @@ A **cell** is a complete, independent copy of the production stack (EKS, Aurora,
 
 ## 7. Cost model
 
-Estimates for the **first production cell** in sa-east-1, on-demand list prices with modest commitments (savings plans) in year 1, in US$ per month. sa-east-1 is typically 30 to 50 % more expensive than us-east-1; these numbers account for that. Validate against the AWS pricing calculator before budgeting.
+`sandbox` costs US$ 0 and is excluded below ([guardrails](13-hosting-substrates-and-sandbox.md#6-zero-cost-guardrails)). Estimates for the **first production cell** in sa-east-1, on-demand list prices with modest commitments (savings plans) in year 1, in US$ per month. sa-east-1 is typically 30 to 50 % more expensive than us-east-1; these numbers account for that. Validate against the AWS pricing calculator before budgeting.
 
 | Item | Phase 1 (≤ 10 tenants) | Phase 2 (~40 tenants) |
 |---|---|---|
