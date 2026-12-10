@@ -34,6 +34,10 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
 5. All `ci` checks must be green and a code owner must approve. Maintainers squash-merge.
 
+### Optional: pre-commit
+
+[`.pre-commit-config.yaml`](.pre-commit-config.yaml) runs ruff (lint), the ruff formatter, gitleaks and an end-of-file fixer on every commit. It's optional: CI runs the same checks, so skipping the hooks never lets anything through. To enable them, run `uvx pre-commit install` once. To run them on every file, use `uvx pre-commit run --all-files`.
+
 ## 4. Done means proven
 
 Closing an issue is not enough: workbot checks its **completion evidence** (a merged PR with green checks, a successful named workflow run, or a maintainer's `/accept`). Only then does it get `evidence:verified` and unblock its dependents. Without evidence the issue is reopened.

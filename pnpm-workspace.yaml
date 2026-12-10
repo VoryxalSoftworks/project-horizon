@@ -1,0 +1,4 @@
+# Root pnpm workspace (repository-structure §1): the web app and the shared TypeScript packages.
+packages:
+  - "apps/*"
+  - "packages/*"

@@ -62,6 +62,9 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
 ├── docs/                         # this documentation
 ├── .claude/                      # Claude Code: project settings, skills (/work, /handoff), subagents
+├── Makefile                      # task runner: `make help` lists setup, up, down, seed, test, lint, fmt, check, api
+├── package.json, pnpm-workspace.yaml  # root pnpm workspace (apps/*, packages/*)
+├── .pre-commit-config.yaml       # optional local hooks (ruff, format, gitleaks, end-of-file)
 ├── AGENTS.md, CLAUDE.md          # agent instructions (area CLAUDE.md files in backend/, infra/, docs/, tools/)
 └── .github/                      # workflows, templates, CODEOWNERS, governance/, roadmap/, workbot.toml
 ```

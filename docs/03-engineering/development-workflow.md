@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot`, `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|
@@ -51,25 +51,27 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 
 ### Today
 
+The README quickstart works with only uv; `make` wraps the same commands. `make help` lists the targets:
+
+| Without make | With make | Does |
+|---|---|---|
+| `uv sync --project backend --all-groups --locked` | `make setup` | Backend dependencies from `backend/uv.lock`; web dependencies too, once the pnpm workspace has a package |
+| `uv run --project backend tools/check.py [area]` | `make check [AREA=…]` | Every check, or one area: backend, tools, web, infra, docs |
+| — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check and types · format and safe fixes |
+| `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
+
+`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt` and the link check, and prints only what fails. A tool that isn't installed locally (terraform, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
+
+Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyproject.toml`, `backend/uv.lock`). TypeScript uses the root pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`). Optional pre-commit hooks are described in [CONTRIBUTING](../../CONTRIBUTING.md#optional-pre-commit).
+
+### After the local stack and synthetic data
+
+Planned in [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70) and [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73). Until they land, these targets stop with a message naming the issue:
+
 ```bash
-uv sync --project backend --all-groups                     # backend dependencies, from backend/uv.lock
-uv run --project backend tools/check.py [area]             # all checks, or one of: backend, workbot, infra, docs
-uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
-```
-
-`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the workbot tests, `terraform fmt` and the link check, and prints only what fails. A tool that isn't installed locally (terraform, lychee) is reported as skipped; CI always runs it.
-
-### After M0.1 Local foundation
-
-Planned in [#1](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/1), [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70) and [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73); these commands don't exist yet:
-
-```bash
-make setup           # backend and web dependencies
 make up              # postgres, clickhouse, valkey, minio, temporal, keycloak, mailpit (Docker Compose)
+make down            # stop the stack
 make seed            # synthetic tenant with ~20k series
-make check           # wraps tools/check.py
-make api             # FastAPI with reload
-make worker          # Temporal worker
 ```
 
 The synthetic data generator produces realistic demand (seasonality, promotions, intermittent tails, stockouts) so the whole stack, including forecasting, can be exercised on a laptop.

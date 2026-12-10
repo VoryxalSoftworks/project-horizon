@@ -1,12 +1,16 @@
 """Run the repository's checks quietly and print only what fails.
 
-The one command for people, agents and (later) `make check`:
+The one command for people, agents and `make check`:
 
     uv run --project backend tools/check.py            # every area
-    uv run --project backend tools/check.py backend    # one area: backend, workbot, infra, docs
+    uv run --project backend tools/check.py backend    # one area: backend, tools, web, infra, docs
 
 Exit code 0 when every check that could run passed. A check whose tool is not installed
-(terraform, lychee) is reported as skipped; CI always runs it.
+(terraform, lychee, pnpm) is reported as skipped; CI always runs it.
+
+The list grows with each new area. A check may carry a guard: `web` runs only once the pnpm workspace
+has a package (apps/*, packages/*), and then runs each package's `lint`, `typecheck` and `test`
+scripts. The Go bridge agent adds its area the same way when it arrives.
 """
 
 from __future__ import annotations
@@ -15,34 +19,55 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 TAIL = 30  # lines of output shown for a failing check
 
-CHECKS: dict[str, list[tuple[str, list[str], Path]]] = {
+
+def has_web_packages(root: Path = ROOT) -> bool:
+    """True once the pnpm workspace has a member (pnpm-workspace.yaml: apps/*, packages/*)."""
+    return any(root.glob("apps/*/package.json")) or any(root.glob("packages/*/package.json"))
+
+
+def always(root: Path = ROOT) -> bool:
+    return True
+
+
+Guard = Callable[[Path], bool]
+
+CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
     "backend": [
-        ("ruff", ["uv", "run", "ruff", "check", "-q", "."], BACKEND),
-        ("format", ["uv", "run", "ruff", "format", "--check", "-q", "."], BACKEND),
-        ("mypy", ["uv", "run", "mypy", "--no-error-summary", "src"], BACKEND),
-        ("pytest", ["uv", "run", "pytest", "-q", "-x", "--no-header"], BACKEND),
+        ("ruff", ["uv", "run", "ruff", "check", "-q", "."], BACKEND, always),
+        ("format", ["uv", "run", "ruff", "format", "--check", "-q", "."], BACKEND, always),
+        ("mypy", ["uv", "run", "mypy", "--no-error-summary", "src"], BACKEND, always),
+        ("pytest", ["uv", "run", "pytest", "-q", "-x", "--no-header"], BACKEND, always),
     ],
-    "workbot": [
-        ("workbot", ["uv", "run", "--project", "backend", "python", "-m", "pytest", "-q", "-x", "--no-header",
-                     "tools/workbot"], ROOT),
+    "tools": [
+        ("tools", ["uv", "run", "--project", "backend", "python", "-m", "pytest", "-q", "-x", "--no-header",
+                   "tools"], ROOT, always),
+    ],
+    "web": [
+        ("web-lint", ["pnpm", "-r", "--if-present", "run", "lint"], ROOT, has_web_packages),
+        ("web-typecheck", ["pnpm", "-r", "--if-present", "run", "typecheck"], ROOT, has_web_packages),
+        ("web-test", ["pnpm", "-r", "--if-present", "run", "test"], ROOT, has_web_packages),
     ],
     "infra": [
-        ("terraform-fmt", ["terraform", "fmt", "-check", "-recursive", "infra/terraform"], ROOT),
+        ("terraform-fmt", ["terraform", "fmt", "-check", "-recursive", "infra/terraform"], ROOT, always),
     ],
     "docs": [
-        ("links", ["lychee", "--offline", "--no-progress", "./**/*.md"], ROOT),
+        ("links", ["lychee", "--offline", "--no-progress", "./**/*.md"], ROOT, always),
     ],
 }
 
 
-def run(name: str, cmd: list[str], cwd: Path) -> str:
+def run(name: str, cmd: list[str], cwd: Path, guard: Guard) -> str:
     """Return 'ok', 'skipped' or 'failed'; print output only on failure."""
+    if not guard(ROOT):
+        print(f"skip {name}: nothing to check yet ({guard.__name__} is false)")
+        return "skipped"
     if shutil.which(cmd[0]) is None:
         print(f"skip {name}: `{cmd[0]}` not installed (CI runs it)")
         return "skipped"
@@ -63,8 +88,8 @@ def main(argv: list[str]) -> int:
         return 2
     start, results = time.monotonic(), []
     for area in areas:
-        for name, cmd, cwd in CHECKS[area]:
-            results.append(run(name, cmd, cwd))
+        for name, cmd, cwd, guard in CHECKS[area]:
+            results.append(run(name, cmd, cwd, guard))
     failed, skipped = results.count("failed"), results.count("skipped")
     verdict = "FAILED" if failed else "PASSED"
     print(f"{verdict}: {results.count('ok')} ok, {failed} failed, {skipped} skipped ({time.monotonic() - start:.0f}s)")

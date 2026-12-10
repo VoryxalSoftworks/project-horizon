@@ -1,0 +1,18 @@
+# Optional local hooks (CONTRIBUTING "Optional: pre-commit"). CI runs the same checks, so skipping them
+# never lets anything through. Enable with: uvx pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6 # keep equal to ruff in backend/uv.lock
+    hooks:
+      - id: ruff-check
+        files: ^backend/
+      - id: ruff-format
+        files: ^backend/
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.28.0 # keep equal to the CI secrets job
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer

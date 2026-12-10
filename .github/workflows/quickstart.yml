@@ -1,0 +1,87 @@
+name: quickstart
+
+# Runs the README quickstart verbatim on Linux, Windows and macOS. tools/tests/test_repo.py keeps
+# these commands equal to the README. It runs only when the quickstart can change, because macOS and
+# Windows runners cost more than Linux; the ci workflow checks the backend on every PR. PRs run Linux
+# and Windows; macOS runs only after a merge to main, so PRs never wait on scarce macOS runners.
+
+on:
+  pull_request:
+    paths:
+      - README.md
+      - Makefile
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - tools/check.py
+      - tools/make_help.py
+      - .github/workflows/quickstart.yml
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - Makefile
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - tools/check.py
+      - tools/make_help.py
+      - .github/workflows/quickstart.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstart-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  quickstart:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4 # the README's git clone and cd
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13" # no python-version: the README says uv installs Python when it's missing
+      - run: uv sync --project backend --all-groups --locked
+      - name: Install GNU make on Windows # make is optional; installed here so its Windows behaviour is tested
+        if: runner.os == 'Windows'
+        run: choco install make -y --no-progress
+      - run: uv run --project backend tools/check.py # includes tools/tests, which run make where it exists
+      - name: The same check from PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: uv run --project backend tools/check.py backend
+      - name: The API answers /healthz
+        run: |
+          uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src > api.log 2>&1 &
+          pid=$!
+          stop() {
+            if [ "$RUNNER_OS" = Windows ]; then
+              taskkill //F //T //PID "$(cat /proc/$pid/winpid)" > /dev/null 2>&1 || true
+            else
+              pkill -P "$pid" 2> /dev/null || true
+              kill "$pid" 2> /dev/null || true
+            fi
+          }
+          trap stop EXIT
+          for _ in $(seq 1 45); do
+            if curl -fsS http://localhost:8000/healthz; then exit 0; fi
+            sleep 2
+          done
+          cat api.log
+          echo "::error::the API did not answer /healthz within 90 s"
+          exit 1
+      - run: make help

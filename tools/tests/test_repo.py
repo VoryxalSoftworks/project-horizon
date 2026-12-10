@@ -1,0 +1,212 @@
+"""Repository layout, task runner and quickstart checks (issue #1).
+
+Each test pins one acceptance criterion so later changes can't drift silently. Standard library and
+pytest only, so the CI `workbot` job runs them without installing the backend.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import check  # noqa: E402
+
+MAKE_TARGETS = ["setup", "up", "down", "seed", "test", "lint", "fmt", "check"]
+LAYOUT_ROOTS = ("backend", "apps", "infra", "tools")  # apps/ holds the frontend (apps/web)
+
+
+def read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+# -- Layout -------------------------------------------------------------------------------------------
+
+
+def documented_dirs() -> list[str]:
+    """Directories in the repository-structure.md §1 tree under the four layout roots."""
+    doc = read("docs/03-engineering/repository-structure.md")
+    tree = re.search(r"## 1\. Layout\s+```\n(.*?)```", doc, re.S)
+    assert tree, "repository-structure.md §1 tree not found"
+    stack: list[str] = []
+    found: list[str] = []
+    for line in tree.group(1).splitlines():
+        m = re.match(r"^((?:│   |    )*)(?:├── |└── )(\S+)", line)
+        if not m:
+            continue
+        depth = len(m.group(1)) // 4
+        name = m.group(2)
+        stack = stack[:depth]
+        if not name.endswith("/"):
+            continue
+        stack.append(name.rstrip("/"))
+        path = "/".join(stack)
+        if path.split("/")[0] not in LAYOUT_ROOTS:
+            continue
+        brace = re.search(r"\{(.+?)\}", path)
+        found += [path.replace(brace.group(0), v) for v in brace.group(1).split(",")] if brace else [path]
+    return found
+
+
+def test_layout_matches_repository_structure() -> None:
+    dirs = documented_dirs()
+    assert "apps/web" in dirs and "backend/src/horizon/modules/audit" in dirs  # the parser sees the tree
+    missing = [d for d in dirs if not (ROOT / d).is_dir()]
+    assert not missing, f"documented but missing: {missing}"
+
+
+# -- Workspaces ---------------------------------------------------------------------------------------
+
+
+def test_uv_workspace_root() -> None:
+    # repository-structure §1: backend/pyproject.toml is the uv workspace root, driven from the repo root.
+    assert (ROOT / "backend/pyproject.toml").is_file()
+    assert not (ROOT / "pyproject.toml").exists(), "the uv workspace root is backend/, not the repo root"
+    makefile = read("Makefile")
+    assert "--project backend" in makefile or "--directory backend" in makefile
+
+
+def test_pnpm_workspace_declared() -> None:
+    pkg = json.loads(read("package.json"))
+    assert pkg.get("private") is True
+    assert str(pkg.get("packageManager", "")).startswith("pnpm@")
+    ws = read("pnpm-workspace.yaml")
+    for glob in ("apps/*", "packages/*"):
+        assert re.search(rf"^\s*-\s*['\"]?{re.escape(glob)}['\"]?\s*$", ws, re.M), glob
+
+
+# -- Task runner --------------------------------------------------------------------------------------
+
+
+def test_make_help_lists_targets() -> None:
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "tools/make_help.py"), str(ROOT / "Makefile")],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    if shutil.which("make") and shutil.which("uv"):
+        out = subprocess.run(["make", "-s", "help"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    listed = re.findall(r"^\s*(\S+)\s{2,}\S", out, re.M)
+    assert [t for t in MAKE_TARGETS if t not in listed] == [], out
+    phony = re.search(r"^\.PHONY:(.*)$", read("Makefile"), re.M)
+    assert phony and set(MAKE_TARGETS) <= set(phony.group(1).split())
+
+
+def recipe(target: str) -> str:
+    m = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", read("Makefile"), re.M)
+    assert m, f"no recipe for {target}"
+    return m.group(1)
+
+
+def test_make_check_wraps_check_py() -> None:
+    assert "tools/check.py" in recipe("check")
+
+
+def test_unbuilt_targets_fail_loudly() -> None:
+    # up, down and seed arrive with #70 / #73; until then they stop with an error instead of faking success.
+    for target, issue in (("up", "70"), ("down", "70"), ("seed", "73")):
+        body = recipe(target)
+        assert "$(error" in body and issue in body, target
+
+
+@pytest.mark.skipif(not (shutil.which("make") and shutil.which("uv")), reason="GNU make not installed")
+def test_make_targets_behave() -> None:
+    # Runs in the quickstart workflow on Linux, macOS and Windows, where make is installed.
+    dry = subprocess.run(["make", "-n", "check"], cwd=ROOT, capture_output=True, text=True)
+    assert dry.returncode == 0 and "tools/check.py" in dry.stdout, dry.stderr
+    for target, issue in (("up", "70"), ("down", "70"), ("seed", "73")):
+        proc = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
+        assert proc.returncode != 0 and f"issue {issue}" in proc.stderr, (target, proc.stderr)
+
+
+def test_check_py_web_area_runs_pnpm_recursive() -> None:
+    web = check.CHECKS["web"]
+    assert web and all(cmd[:3] == ["pnpm", "-r", "--if-present"] for _, cmd, _, _ in web)
+
+
+def test_check_py_area_list_documented() -> None:
+    doc = check.__doc__ or ""
+    for area in check.CHECKS:
+        assert area in doc, f"area {area} not in the check.py docstring"
+    agents = read("AGENTS.md")
+    assert "[" + "\\|".join(check.CHECKS) + "]" in agents, "AGENTS.md command table lists other areas"
+
+
+def test_check_py_skips_web_without_packages(tmp_path: Path) -> None:
+    assert check.has_web_packages(tmp_path) is False
+    (tmp_path / "apps/web").mkdir(parents=True)
+    (tmp_path / "apps/web/package.json").write_text("{}", encoding="utf-8")
+    assert check.has_web_packages(tmp_path) is True
+
+
+# -- Pre-commit ---------------------------------------------------------------------------------------
+
+
+def test_precommit_hooks() -> None:
+    ids = set(re.findall(r"^\s*-\s*id:\s*(\S+)", read(".pre-commit-config.yaml"), re.M))
+    assert {"ruff-check", "ruff-format", "gitleaks", "end-of-file-fixer"} <= ids, ids
+    contributing = read("CONTRIBUTING.md")
+    assert "pre-commit" in contributing and "optional" in contributing.lower()
+
+
+# -- README -------------------------------------------------------------------------------------------
+
+
+def quickstart() -> str:
+    readme = read("README.md")
+    first = re.search(r"^## (.+?)$(.*?)(?=^## |\Z)", readme, re.M | re.S)
+    assert first, "README has no ## section"
+    assert first.group(1).startswith("Quickstart"), f"README opens with '{first.group(1)}', not Quickstart"
+    return first.group(2)
+
+
+def setup_commands() -> list[str]:
+    block = re.search(r"```(?:bash|sh|shell)\n(.*?)```", quickstart(), re.S)
+    assert block, "no shell block in the Quickstart"
+    return [ln.split("  #")[0].strip() for ln in block.group(1).splitlines() if ln.strip() and not ln.startswith("#")]
+
+
+def test_readme_opens_with_quickstart() -> None:
+    section = quickstart()
+    for heading in ("### What runs today", "### Run it with synthetic data", "### First workflow to try"):
+        assert heading in section, heading
+
+
+def test_readme_quickstart_at_most_five_commands() -> None:
+    cmds = setup_commands()
+    assert 1 <= len(cmds) <= 5, cmds
+    # Plain uv commands work on Windows, macOS and Linux; make is optional, so setup never needs it.
+    assert not any(c.startswith("make ") for c in cmds), cmds
+
+
+def test_quickstart_workflow_runs_readme_commands() -> None:
+    wf = read(".github/workflows/quickstart.yml")
+    for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
+        assert os_name in wf, os_name
+    for cmd in setup_commands():
+        if cmd.startswith(("git clone", "cd ")):
+            continue  # actions/checkout does these
+        assert cmd in wf, f"README command not exercised by quickstart.yml: {cmd}"
+
+
+# -- Locked installs ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pattern", [".github/workflows/*.yml", "infra/docker/*Dockerfile*", "Makefile", "README.md"])
+def test_every_uv_sync_is_locked(pattern: str) -> None:
+    for path in ROOT.glob(pattern):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.search(r"\buv sync\b", line):
+                assert "--locked" in line or "--frozen" in line, f"{path.relative_to(ROOT)}: {line.strip()}"
+
+
+def test_lock_file_committed() -> None:
+    tracked = subprocess.run(["git", "ls-files", "backend/uv.lock"], cwd=ROOT, capture_output=True, text=True)
+    assert tracked.stdout.strip() == "backend/uv.lock"
