@@ -23,10 +23,10 @@ Every workflow authenticates as an identity that only one GitHub environment can
 
 **0. Account.** Create the OCI tenancy with **São Paulo (`sa-saopaulo-1`) as home region**. Always Free capacity only exists in the home region, and the home region cannot be changed later. Then upgrade the tenancy to **Pay As You Go**. This removes idle reclamation of Always Free instances, and spend stays at zero because of the quota applied in step 2. Install Terraform ≥ 1.12 and the OCI CLI, and run `oci setup config` with your administrator user.
 
-> **No company registration (CNPJ) yet?** Sign up as an individual with a founder's CPF. Treat that tenancy as disposable:
-> - Use an email the company will keep, and turn on MFA.
-> - Add a second founder as an administrator, so access never depends on one person.
-> - When the CNPJ exists, create the company tenancy, run steps 1–5 there, and delete the personal one. That takes under an hour and moves no data, because `sandbox` holds only synthetic data and everything else is code ([hosting substrates §7](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#7-graduation-from-sandbox-to-aws)). You can also ask Oracle Support to transfer the tenancy, but don't count on it.
+> **No company registration (CNPJ) yet?** In Brazil, Oracle's sign-up requires a CNPJ for a *Corporate* account. Never enter someone else's CNPJ or an invented one: billing details must be accurate, or Oracle can close the account.
+> - If the form offers an *Individual* customer type, a founder may sign up with their CPF. Treat that tenancy as disposable: when the CNPJ exists, create the company tenancy, run steps 1–5 there, and delete the personal one. That takes under an hour and moves no data, because `sandbox` holds only synthetic data and everything else is code.
+> - Otherwise, create the tenancy once the CNPJ is issued. Until then, work that needs no cloud (local stack, platform contract) proceeds locally, and `p0-oci-bootstrap` is released with that reason.
+> - Either way: use an email the company will keep, turn on MFA, and add a second founder as an administrator.
 
 **1. CI key pairs**, generated on your machine. Only the public halves go to Terraform.
 
