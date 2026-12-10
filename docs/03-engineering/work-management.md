@@ -144,7 +144,26 @@ Live verification on 2026-12-10, on sandbox issues labelled [`verification`](htt
 
 | Scenario | Expected | Observed |
 |---|---|---|
-| Two `/claim`s posted at the same second on #62 | One owner, one lock | (pending) |
+| Two `/claim`s posted in the same second | One owner, one lock; the other told who owns it | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): one lock ref, one assignee, second claim answered “already claimed” |
+| `/update` without what changed or a link | Rejected, deadline unchanged | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): rejected with the missing fields |
+| Sweep 11 h before the deadline | One reminder to the owner | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471850617): reminder posted once |
+| Valid `/update` | Deadline reset to 48 h after it | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): 👍 and claim card deadline moved |
+| Sweep after the original deadline but before the reset one | Claim kept | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471951208) |
+| Sweep after the reset deadline | Released, reason recorded, back to Ready | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471989571): unassigned, lock deleted, card “expired”, `status:ready` |
+| `/claim` on an issue with an open prerequisite | Refused, stays Blocked | [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61): refused, lists ⛔ #60 |
+| Manual `status:in-progress` label / manual assignment without a claim | Reverted | [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61): both reverted with a comment |
+| PR closing an unclaimed issue with an open prerequisite | `horizon/dependencies` fails | [PR #63](https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/63): failure, both reasons listed |
+| Prerequisite closed without its evidence | Reopened | [#60](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/60): reopened, “needs `/accept`” |
+| Prerequisite closed after a maintainer `/accept` | `evidence:verified`; dependent becomes Ready; PR gate re-evaluated | [#60](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/60) verified → [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61) Ready; PR status updated without a push |
+| Claim + PR on the now-ready issue | All checks green | [PR #63](https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/63): `ci` (backend, workbot, docs, infra, secrets, preview) and `horizon/dependencies` pass |
+| Merge of that PR | Issue closed with verified `merged-pr` evidence | This PR closes [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61) |
+| Push to `main` → deploy | Image built once; `dev` refused until its gate items are done | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472600294): build ✅, gate ⛔ #3, #5 |
+| Dispatch staging deploy | Refused: not live on dev, gate items open | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48473018146): ⛔ not deployed to dev, ⛔ #4, #5 |
+| Dispatch production deploy from `main` | Refused: not a tag, not live on staging, gate items open | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472628717) |
+| Run `infra-staging` from a feature branch | Refused by the environment's branch policy | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472632567): “not allowed to deploy to infra-staging due to environment protection rules” |
+| Run `infra-staging` from `main` | Stops before touching AWS while the account is not bootstrapped | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472636158): missing `AWS_INFRA_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_LOCK_TABLE` |
+
+Not verified live (no second account with repository access): a claim by a `read` user and a deployment triggered by a non-maintainer. Both are covered by unit tests (`test_read_only_user_cannot_claim`, `test_deploy_gate`).
 
 
 ## 9. What GitHub does not enforce on the current plan
