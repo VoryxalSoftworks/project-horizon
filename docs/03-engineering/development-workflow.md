@@ -74,9 +74,9 @@ Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyprojec
 | `docker compose -f infra/docker/compose.yaml down` | `make down` | Stop the stack and keep its data |
 | `docker compose -f infra/docker/compose.yaml down -v --remove-orphans` | `make reset` | Stop the stack and wipe its volumes |
 
-Ports bind to `127.0.0.1` only. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it.
+Ports bind to `127.0.0.1` only. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
 
-Memory: the limit is the most a service may use. Idle use was measured with `docker stats` right after `make up`.
+Memory: the limit is the most a service may use. Idle use was measured with `docker stats` right after `make up`, on Docker Desktop (Windows 11, x86_64, a 4-CPU and 6 GB VM).
 
 | Service | Image | Endpoints | Limit | Idle |
 |---|---|---|---|---|
@@ -91,7 +91,7 @@ Memory: the limit is the most a service may use. Idle use was measured with `doc
 
 The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a browser. On Docker Desktop, give the VM at least 6 GB. `tools/tests/test_local_stack.py` keeps this table, the limits (at most 6 GiB in total) and the pinned versions in step with the compose file.
 
-**Changing a version.** Images are pinned by tag and multi-arch digest; change both together (`docker buildx imagetools inspect <image>:<tag>` prints the digest). The compose file is the source of truth: the sandbox data services and the CI service containers must use the same versions, and the test fails on any drift. MinIO no longer publishes images upstream, so the stack uses Chainguard's build. Its free tier has floating tags only, so the digest is the pin and a `horizon.version` label records the MinIO release. The Temporal dev server's `horizon.temporal-server` label records the server version it embeds; sandbox's `temporalio/server` tag must equal it.
+**Changing a version.** Images are pinned by tag and multi-arch digest; change both together (`docker buildx imagetools inspect <image>:<tag>` prints the digest). The compose file is the source of truth: the sandbox data services ([#91](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/91)) and the CI service containers ([#76](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/76)) must use the same versions. The test compares every image they reference with this file, so it will fail on drift once they land; today neither exists yet. MinIO no longer publishes images upstream, so the stack uses Chainguard's build. Its free tier has floating tags only, so the digest is the pin and a hand-maintained `horizon.version` label records the MinIO release. When bumping, or when an old digest can no longer be pulled, re-pin to the current `latest-dev` digest and set the label from `docker run --rm cgr.dev/chainguard/minio:latest-dev@<digest> --version`. The Temporal dev server's `horizon.temporal-server` label records the server version it embeds; sandbox's `temporalio/server` tag must equal it.
 
 ### After the synthetic data
 
