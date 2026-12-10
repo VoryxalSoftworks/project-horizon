@@ -6,7 +6,7 @@ The one command for people, agents and `make check`:
     uv run --project backend tools/check.py backend    # one area: backend, tools, web, infra, docs
 
 Exit code 0 when every check that could run passed. A check whose tool is not installed
-(terraform, lychee, pnpm) is reported as skipped; CI always runs it.
+(terraform, docker, lychee, pnpm) is reported as skipped; CI always runs it.
 
 The list grows with each new area. A check may carry a guard: `web` runs only once the pnpm workspace
 has a package (apps/*, packages/*), and then runs each package's `lint`, `typecheck` and `test`
@@ -56,6 +56,7 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
     ],
     "infra": [
         ("terraform-fmt", ["terraform", "fmt", "-check", "-recursive", "infra/terraform"], ROOT, always),
+        ("compose-config", ["docker", "compose", "-f", "infra/docker/compose.yaml", "config", "-q"], ROOT, always),
     ],
     "docs": [
         ("links", ["lychee", "--offline", "--no-progress", "./**/*.md"], ROOT, always),

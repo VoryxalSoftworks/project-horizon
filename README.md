@@ -10,7 +10,7 @@
 
 | Runs today | Arrives with M0.1 Local foundation |
 |---|---|
-| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, CI and the contribution tooling (workbot, roadmap sync) | The local stack in Docker Compose ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)), synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
+| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, the local stack in Docker Compose (`make up`), CI and the contribution tooling (workbot, roadmap sync) | Synthetic demand data ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)), the web app ([#75](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/75)) |
 
 You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
@@ -28,15 +28,15 @@ With GNU make installed, `make help` lists the shortcuts for the same actions (`
 
 ### Run it with synthetic data
 
-Horizon never needs real data. Once the local stack ([#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70)) and the synthetic demand generator ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)) land, this is the whole loop:
+Horizon never needs real data. Once the synthetic demand generator ([#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73)) lands, this is the whole loop:
 
 ```bash
-make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit
+make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit (Docker Compose)
 make seed    # a demo tenant with about 20 000 synthetic series
 make api
 ```
 
-Until then, `make up`, `make down` and `make seed` stop with an error naming the issue that delivers them.
+`make up` works today and needs Docker; `make down` stops the stack and `make reset` wipes its data. Ports, credentials and memory use (about 1 GiB idle, at most 4.9 GiB) are in [Development workflow §5](docs/03-engineering/development-workflow.md#local-stack). Until #73 lands, `make seed` stops with an error naming it.
 
 ### First workflow to try
 

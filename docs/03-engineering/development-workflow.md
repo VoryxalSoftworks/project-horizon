@@ -60,17 +60,44 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 | — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check and types · format and safe fixes |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
 
-`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt` and the link check, and prints only what fails. A tool that isn't installed locally (terraform, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
+`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
 
 Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyproject.toml`, `backend/uv.lock`). TypeScript uses the root pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`). Optional pre-commit hooks are described in [CONTRIBUTING](../../CONTRIBUTING.md#optional-pre-commit).
 
-### After the local stack and synthetic data
+### Local stack
 
-Planned in [#70](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/70) and [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73). Until they land, these targets stop with a message naming the issue:
+`infra/docker/compose.yaml` runs every backing service of the [platform contract](../01-architecture/13-hosting-substrates-and-sandbox.md#3-platform-contract), with the versions the sandbox data services use. It needs Docker with Compose v2.
+
+| Without make | With make | Does |
+|---|---|---|
+| `docker compose -f infra/docker/compose.yaml up -d --wait` | `make up` | Start the stack; returns once every service is healthy (about 80 s cold, 50 s warm) |
+| `docker compose -f infra/docker/compose.yaml down` | `make down` | Stop the stack and keep its data |
+| `docker compose -f infra/docker/compose.yaml down -v --remove-orphans` | `make reset` | Stop the stack and wipe its volumes |
+
+Ports bind to `127.0.0.1` only. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
+
+Memory: the limit is the most a service may use. Idle use was measured with `docker stats` right after `make up`, on Docker Desktop (Windows 11, x86_64, a 4-CPU and 6 GB VM).
+
+| Service | Image | Endpoints | Limit | Idle |
+|---|---|---|---|---|
+| `postgres` | `postgres:16.16` | `localhost:5432`, databases `horizon` and `keycloak` | 512 MiB | 81 MiB |
+| `clickhouse` | `clickhouse/clickhouse-server:26.8.61.11` | HTTP `localhost:8123`, native `localhost:9000` | 2 GiB | 129 MiB |
+| `valkey` | `valkey/valkey:9.2.2-alpine` | `localhost:6379` (cache only, no persistence) | 256 MiB | 11 MiB |
+| `minio` | `cgr.dev/chainguard/minio` (MinIO `RELEASE.2026-12-07T00-10-36Z`) | S3 API `http://localhost:9900`, console `http://localhost:9901` | 512 MiB | 63 MiB |
+| `temporal` | `temporalio/temporal:1.10.2` (dev server, Temporal Server 1.32.3) | gRPC `localhost:7233`, UI `http://localhost:8233` | 512 MiB | 70 MiB |
+| `keycloak` | `quay.io/keycloak/keycloak:26.8.2` | `http://localhost:8080` | 1 GiB | 576 MiB |
+| `mailpit` | `axllent/mailpit:v1.34.1` | SMTP `localhost:1025`, UI `http://localhost:8025` | 128 MiB | 12 MiB |
+| **Total** | | | **4.9 GiB** | **0.95 GiB** |
+
+The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a browser. On Docker Desktop, give the VM at least 6 GB. `tools/tests/test_local_stack.py` keeps this table, the limits (at most 6 GiB in total) and the pinned versions in step with the compose file.
+
+**Changing a version.** Images are pinned by tag and multi-arch digest; change both together (`docker buildx imagetools inspect <image>:<tag>` prints the digest). The compose file is the source of truth: the sandbox data services ([#91](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/91)) and the CI service containers ([#76](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/76)) must use the same versions. The test compares every image they reference with this file, so it will fail on drift once they land; today neither exists yet. MinIO no longer publishes images upstream, so the stack uses Chainguard's build. Its free tier has floating tags only, so the digest is the pin and a hand-maintained `horizon.version` label records the MinIO release. When bumping, or when an old digest can no longer be pulled, re-pin to the current `latest-dev` digest and set the label from `docker run --rm cgr.dev/chainguard/minio:latest-dev@<digest> --version`. The Temporal dev server's `horizon.temporal-server` label records the server version it embeds; sandbox's `temporalio/server` tag must equal it.
+
+### After the synthetic data
+
+Planned in [#73](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/73). Until it lands, this target stops with a message naming the issue:
 
 ```bash
-make up              # postgres, clickhouse, valkey, minio, temporal, keycloak, mailpit (Docker Compose)
-make down            # stop the stack
 make seed            # synthetic tenant with ~20k series
 ```
 
