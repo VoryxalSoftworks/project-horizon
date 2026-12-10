@@ -161,8 +161,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
-    { name = "numpy" },
-    { name = "pyarrow" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -170,16 +168,20 @@ dependencies = [
 dev = [
     { name = "httpx" },
     { name = "mypy" },
+    { name = "numpy" },
+    { name = "pyarrow" },
     { name = "pyarrow-stubs" },
     { name = "pytest" },
     { name = "ruff" },
+]
+synthetic = [
+    { name = "numpy" },
+    { name = "pyarrow" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
@@ -187,9 +189,15 @@ requires-dist = [
 dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", specifier = ">=1.13" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "pyarrow-stubs", specifier = ">=20.0.0.20260819" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "ruff", specifier = ">=0.8" },
+]
+synthetic = [
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
 ]
 
 [[package]]
