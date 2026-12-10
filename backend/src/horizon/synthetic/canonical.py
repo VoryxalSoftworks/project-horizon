@@ -114,22 +114,24 @@ def series_keys(block: Block, master: MasterData) -> dict[str, npt.NDArray[np.ob
 
 
 def demand_table(block: Block, master: MasterData, calendar: Calendar) -> pa.Table:
-    """Rows for every active period: observed (zeros included), missing or censored."""
-    keep = (block.state != INACTIVE).ravel()
+    """Rows for every period the source recorded: observed (recorded zeros included) or censored.
+
+    A missing period has no row (01-domain-model §4.1); the truth file says which periods are missing.
+    """
+    keep = ~np.isin(block.state, (INACTIVE, MISSING)).ravel()
     state = block.state.ravel()[keep]
-    missing = state == MISSING
     quantity = block.recorded.ravel()[keep]
     price = master.items.unit_price[master.series_item[block.first_series : block.first_series + block.size]]
     value = np.round(block.recorded * price[:, None], 2).ravel()[keep]
     periods = len(calendar.starts)
-    labels = np.where(missing, "missing", np.where(state == CENSORED, "censored", "observed"))
+    labels = np.where(state == CENSORED, "censored", "observed")
     columns: dict[str, pa.Array[Any]] = {
         "period_start": pa.array(np.tile(np.array(calendar.starts, dtype="datetime64[D]"), block.size)[keep]),
     }
     for name, codes in series_keys(block, master).items():
         columns[name] = pa.array(np.repeat(codes, periods)[keep], pa.string())
     columns["demand_type"] = pa.array(np.full(int(keep.sum()), DEMAND_TYPE, dtype=object), pa.string())
-    columns["quantity"] = pa.array(quantity, pa.int64(), mask=missing)
-    columns["value"] = pa.array(value, pa.float64(), mask=missing)
+    columns["quantity"] = pa.array(quantity, pa.int64())
+    columns["value"] = pa.array(value, pa.float64())
     columns["observation_state"] = pa.array(labels.astype(object), pa.string())
     return pa.Table.from_pydict(columns, schema=DEMAND_SCHEMA)

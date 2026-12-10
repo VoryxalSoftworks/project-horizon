@@ -66,7 +66,7 @@ Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyprojec
 
 ### Synthetic data
 
-`make seed` (or `uv run --project backend python -m horizon.synthetic`, `--help` for every option) writes a deterministic dataset to `data/synthetic/`. The generator (`backend/src/horizon/synthetic/`) produces realistic demand (trend, yearly seasonality, Brazilian national holidays, Black Friday and year-end peaks, promotions, smooth, erratic, intermittent and lumpy series, stockouts) so the whole stack, including forecasting, can be exercised on a laptop. It reads no input and uses no network.
+`make seed` (or `uv run --project backend python -m horizon.synthetic`, `--help` for every option) writes a deterministic dataset to `data/synthetic/`. The generator (`backend/src/horizon/synthetic/`) produces realistic demand (trend, yearly seasonality, Brazilian national holidays, Black Friday and year-end peaks, promotions, smooth, erratic, intermittent and lumpy series, stockouts) so the whole stack, including forecasting, can be exercised on a laptop. It reads no input and uses no network. Its libraries (`numpy`, `pyarrow`) are in the backend's `synthetic` dependency group, part of `dev`, so the API image does not ship them; production code never imports the package (a test checks it).
 
 | Profile | Series × history | Time | Disk |
 |---|---|---|---|
@@ -78,7 +78,7 @@ Measured on a laptop (Windows, Python 3.14). Memory stays around 60 MB at any si
 
 | Output | What it holds |
 |---|---|
-| `canonical/` | The upload format, CSV and Parquet: `items`, `locations`, `customers`, `channels`, `hierarchy_levels`, `hierarchy_nodes` (product hierarchy with 8 levels, location 4, customer 3, channel 2) and `demand_history` at item × location × customer × channel × period, with `observation_state` ([domain model §4.1](../01-architecture/01-domain-model.md#41-grain-and-observation-states)). Provisional until the canonical data model item fixes the format. |
+| `canonical/` | The upload format, CSV and Parquet: `items`, `locations`, `customers`, `channels`, `hierarchy_levels`, `hierarchy_nodes` (product hierarchy with 8 levels, location 4, customer 3, channel 2) and `demand_history` at item × location × customer × channel × period. A missing period has no row; `observation_state` is `observed` (recorded zeros included) or `censored` ([domain model §4.1](../01-architecture/01-domain-model.md#41-grain-and-observation-states)). Provisional until the canonical data model item fixes the format. |
 | `erp/` | A Protheus-style extract, one CSV per entity (`SB1`, `SM0`, `SA1`, `SD2`): missing periods have no row, recorded zeros have a zero row, stockout periods carry the censored quantity |
 | `truth/truth.parquet` | Every series-period with its true demand, state (`inactive`, `observed`, `recorded_zero`, `missing`, `censored`), demand class, promotion and holiday flags: the answer key for data quality and forecasting tests |
 | `manifest.json` | Profile, seed, grain, row counts and a SHA-256 per file. Written last: a directory without it is incomplete |
@@ -95,7 +95,7 @@ The ERP extract maps to the canonical files as follows. The upload workflow ([#1
 | `SD2` · `D2_EMISSAO` | `demand_history` · `period_start` | `YYYYMMDD` text, the start of the period |
 | `SD2` · `D2_QUANT`, `D2_TOTAL` | `demand_history` · `quantity`, `value` | A period with no `SD2` row is `missing`, not zero |
 
-The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes); only the generator's own files are replaced.
+The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes), and even then only if the generator created it (it holds a `.horizon-synthetic` marker); only the generator's own files are replaced, and sub-directories that are symbolic links are refused.
 
 ### After the local stack
 

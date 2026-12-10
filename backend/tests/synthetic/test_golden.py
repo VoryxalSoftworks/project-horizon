@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 GOLDEN = {
     "canonical/channels.csv": "02a69a747e7eee774e43060f73d11be4f1ce006a30ae5b0fbe779d811867d6e9",
     "canonical/customers.csv": "6eef193efaf78d1fe61e552c7ffdbfdbfd8f07605e06876e05cb0c61da5d52a6",
-    "canonical/demand_history.csv": "8a1b4ae362cad4481bf453aabde7aea46a69bf9a7b4268dc9331b327cc4f5e58",
+    "canonical/demand_history.csv": "56d67c8f011c0fe59e4474f252c25aaa51222efaf9f305bf623913d84a568b0b",
     "canonical/hierarchy_levels.csv": "e986743e916363dcb40bead75d1e0ac8d20c249108b7cc390b9c18da112faf9b",
     "canonical/hierarchy_nodes.csv": "80fc220ed4fd27f8f1e83ae7211ab8d893e7d0834a0c3ebc991d2a01ba8b7a01",
     "canonical/items.csv": "b14a583792a287e90fbc6b3ed17d18cb6ff1ee3ce16bb475072359232aeb4e3e",

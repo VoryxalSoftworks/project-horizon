@@ -1,6 +1,7 @@
 import csv
 from pathlib import Path
 
+import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
@@ -26,13 +27,20 @@ def test_rows_are_unique_at_the_declared_grain(tiny: Path) -> None:
     assert counts.num_rows == demand.num_rows
 
 
-def test_observation_state_is_observed_missing_or_censored(tiny: Path) -> None:
+def test_observation_state_is_observed_or_censored(tiny: Path) -> None:
     demand = pq.read_table(tiny / "canonical/demand_history.parquet")
-    states = set(demand["observation_state"].to_pylist())
-    assert states == {"observed", "missing", "censored"}
-    missing = pc.equal(demand["observation_state"], "missing")
-    assert demand.filter(missing)["quantity"].null_count == demand.filter(missing).num_rows
-    assert demand.filter(pc.invert(missing))["quantity"].null_count == 0
+    assert set(demand["observation_state"].to_pylist()) == {"observed", "censored"}
+    assert demand["quantity"].null_count == 0
+    assert pc.min(demand["quantity"]).as_py() == 0  # recorded zeros are rows, not gaps
+
+
+def test_missing_and_inactive_periods_have_no_row(tiny: Path, truth: pa.Table) -> None:
+    demand = pq.read_table(tiny / "canonical/demand_history.parquet")
+    keys = ["period_start", "item_code", "location_code", "customer_code", "channel_code"]
+    recorded = truth.filter(pc.is_in(truth["truth_state"], pa.array(["observed", "recorded_zero", "censored"])))
+    assert demand.num_rows == recorded.num_rows
+    rows = {tuple(r.values()) for r in demand.select(keys).to_pylist()}
+    assert rows == {tuple(r.values()) for r in recorded.select(keys).to_pylist()}
 
 
 def test_no_text_cell_starts_with_a_formula_character(tiny: Path) -> None:
