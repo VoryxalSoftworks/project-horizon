@@ -1,0 +1,62 @@
+name: Work item
+description: A claimable unit of roadmap work with an outcome, acceptance criteria and prerequisites.
+title: "<area>: <outcome in a few words>"
+labels: ["kind:work"]
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One owner at a time: comment `/claim` to take it, `/update` at least every 48 h, `/release` to hand it back.
+        Rules: [work management](https://github.com/VoryxalSoftworks/forecasting-saas-project/blob/main/docs/03-engineering/work-management.md).
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What is true when this is done, in one or two sentences. Describe the result, not the activity.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkable statements. A reviewer must be able to verify each one.
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: textarea
+    id: prerequisites
+    attributes:
+      label: Prerequisites
+      description: Issues that must be done (closed with verified evidence) before this can be claimed, started or merged. One `#number` per line; leave empty if none.
+      placeholder: |
+        - #12
+    validations:
+      required: false
+  - type: dropdown
+    id: evidence
+    attributes:
+      label: Completion evidence
+      description: What proves this is done. Checked by workbot when the issue is closed; dependents unblock only after it passes.
+      options:
+        - merged-pr — a merged PR that closes this issue, with all checks green
+        - workflow-run — a successful run of a named workflow (e.g. infrastructure provisioning + smoke checks)
+        - acceptance — a maintainer verifies the outcome and comments /accept
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: evidence-details
+    attributes:
+      label: Evidence details
+      description: "For `workflow-run`, the workflow file, e.g. `workflow: infra-staging.yml`. For `acceptance`, what the maintainer checks."
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [platform, data, integrations, forecasting, planning, inventory, copilot, frontend, infra, security, operations, product]
+    validations:
+      required: true

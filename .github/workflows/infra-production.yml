@@ -1,0 +1,22 @@
+name: infra-production
+
+# Provision or update the production environment. A successful run is the completion
+# evidence for the "production infrastructure" work item (workflow-run evidence).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-production
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/_infra.yml
+    with:
+      environment: production

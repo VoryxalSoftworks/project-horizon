@@ -1,0 +1,6 @@
+environment: preview
+replicaCount: 1
+image:
+  repository: horizon-api
+  tag: ci
+  pullPolicy: Never

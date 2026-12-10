@@ -1,0 +1,22 @@
+name: infra-staging
+
+# Provision or update the staging environment. A successful run is the completion
+# evidence for the "staging infrastructure" work item (workflow-run evidence).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-staging
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/_infra.yml
+    with:
+      environment: staging

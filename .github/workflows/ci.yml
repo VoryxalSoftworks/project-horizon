@@ -1,0 +1,109 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync
+        working-directory: backend
+      - run: uv run ruff check .
+        working-directory: backend
+      - run: uv run ruff format --check .
+        working-directory: backend
+      - run: uv run mypy src
+        working-directory: backend
+      - run: uv run pytest
+        working-directory: backend
+
+  workbot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest==8.3.4
+      - run: python -m pytest -q tools/workbot
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check internal links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress './**/*.md'
+          fail: true
+
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive -diff infra/terraform
+      - name: terraform validate
+        run: |
+          for dir in infra/terraform/bootstrap infra/terraform/envs/*; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+      - uses: azure/setup-helm@v4
+      - name: helm lint and render
+        run: |
+          for env in preview dev staging production; do
+            helm lint infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml"
+            helm template horizon-api infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml" >/dev/null
+          done
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --no-banner --redact
+
+  preview:
+    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the image,
+    # deploy it with the real Helm chart to a throwaway Kubernetes cluster and run the
+    # same smoke checks the cloud deployments run.
+    needs: [backend, infra]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f infra/docker/api.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-api:ci .
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: preview
+      - run: kind load docker-image horizon-api:ci --name preview
+      - run: |
+          helm upgrade --install horizon-api infra/helm/horizon-api \
+            --namespace horizon --create-namespace \
+            -f infra/environments/preview/api.values.yaml --wait --timeout 3m
+      - run: bash infra/scripts/smoke.sh horizon horizon-api preview ${{ github.sha }}

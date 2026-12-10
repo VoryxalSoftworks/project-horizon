@@ -54,8 +54,11 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── docker/                   # Dockerfiles, compose for local dev
 ├── api/
 │   └── openapi.yaml              # committed contract, diffed in CI
+├── tools/
+│   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
+│   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
 ├── docs/                         # this documentation
-└── .github/                      # workflows, templates, CODEOWNERS
+└── .github/                      # workflows, templates, CODEOWNERS, governance/, roadmap/, workbot.toml
 ```
 
 ## 2. Module layout (backend)
@@ -83,4 +86,4 @@ Rules, enforced by `import-linter` in CI:
 
 ## 3. Ownership
 
-`CODEOWNERS` maps directories to owning groups. Changes to `core/`, `modules/identity/`, `migrations/`, `infra/` and security-relevant code require approval from a code owner.
+[`CODEOWNERS`](../../.github/CODEOWNERS) maps directories to owning teams ([work management §1](work-management.md#1-roles)). Changes to `core/`, `modules/identity/`, `migrations/`, `infra/` and security-relevant code require approval from a code owner.

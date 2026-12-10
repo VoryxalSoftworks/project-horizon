@@ -1,0 +1,98 @@
+name: _deploy
+
+# Reusable: gate, then deploy one environment, then verify it.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+      require_deployed:
+        description: Environment the same commit must already be live on (promotion order)
+        type: string
+        default: ""
+      require_role:
+        description: Minimum repository role of the person who triggered the run
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/workbot
+            .github/workbot.toml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Deployment prerequisites
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          args=(--environment "${{ inputs.environment }}" --actor "${{ github.triggering_actor }}" --ref "${{ github.ref }}" --sha "${{ github.sha }}")
+          [ -n "${{ inputs.require_deployed }}" ] && args+=(--require-deployed "${{ inputs.require_deployed }}")
+          [ -n "${{ inputs.require_role }}" ] && args+=(--require-role "${{ inputs.require_role }}")
+          python tools/workbot/workbot.py deploy-gate "${args[@]}"
+
+  deploy:
+    name: deploy (${{ inputs.environment }})
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write   # OIDC token, exchanged for a short-lived AWS role session
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Environment is provisioned
+        run: |
+          missing=()
+          [ -n "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ] || missing+=(AWS_DEPLOY_ROLE_ARN)
+          [ -n "${{ vars.EKS_CLUSTER }}" ] || missing+=(EKS_CLUSTER)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Environment '${{ inputs.environment }}' is not provisioned: missing variables ${missing[*]} (see infra/terraform/README.md)."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'sa-east-1' }}
+      - run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER }}"
+      - uses: azure/setup-helm@v4
+      - name: Registry pull secret
+        env:
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          kubectl -n horizon create secret docker-registry ghcr-pull \
+            --docker-server=ghcr.io --docker-username=horizon-deploy --docker-password="$GHCR_PULL_TOKEN" \
+            --dry-run=client -o yaml | kubectl apply -f -
+      - name: Helm upgrade (atomic, rolls back on failure)
+        run: |
+          helm upgrade --install horizon-api infra/helm/horizon-api --namespace horizon \
+            -f "infra/environments/${{ inputs.environment }}/api.values.yaml" \
+            --set image.digest="${{ inputs.digest }}" --set image.tag="${{ github.sha }}" \
+            --set "imagePullSecrets[0].name=ghcr-pull" \
+            --atomic --wait --timeout 5m
+      - name: Smoke checks
+        run: bash infra/scripts/smoke.sh horizon horizon-api "${{ inputs.environment }}" "${{ github.sha }}"

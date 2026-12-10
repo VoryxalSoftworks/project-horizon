@@ -1,0 +1,59 @@
+name: workbot-sweep
+
+# Hourly: remind owners 12 h before their claim deadline, expire claims at 48 h without
+# a progress update, and reconcile status labels.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      simulate_now:
+        description: "Verification only: pretend it is this time (ISO 8601, UTC). Requires an issue number."
+        required: false
+      issue:
+        description: "Limit the sweep to one issue"
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  statuses: write
+
+concurrency:
+  group: workbot-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/workbot
+            .github/workbot.toml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Only maintainers may simulate time
+        if: inputs.simulate_now != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          role=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.triggering_actor }}/permission" --jq .role_name)
+          echo "triggering actor ${{ github.triggering_actor }} has role $role"
+          case "$role" in admin|maintain) ;; *) echo "::error::simulate_now requires maintain or admin"; exit 1;; esac
+      - name: Sweep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOW: ${{ inputs.simulate_now }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          args=()
+          [ -n "$NOW" ] && args+=(--now "$NOW")
+          [ -n "$ISSUE" ] && args+=(--issue "$ISSUE")
+          python tools/workbot/workbot.py sweep "${args[@]}"

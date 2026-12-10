@@ -1,0 +1,112 @@
+# Repository governance as code. Applied by tools/governance/apply_governance.py.
+# Changes need a horizon-maintainers review (CODEOWNERS).
+
+[repository]
+delete_branch_on_merge = true
+allow_squash_merge = true
+allow_merge_commit = false
+allow_rebase_merge = false
+allow_auto_merge = false
+
+# ---------------------------------------------------------------------------
+# Teams. Existing org teams are reused; two are created to close gaps:
+#   horizon-maintainers: release approval, governance, architecture (no existing team had that authority)
+#   horizon-agents:      scoped access for AI agent identities (must never be code owners or approvers)
+# Repository roles: write = push branches, open PRs, claim work; maintain = approve releases,
+# accept evidence, claim for others (see .github/workbot.toml).
+# ---------------------------------------------------------------------------
+[[teams]]
+slug = "horizon-maintainers"
+create = true
+name = "Horizon Maintainers"
+description = "Accountable for Horizon architecture, governance, merges to main and production releases."
+members = ["v-macrev", "g-brrzzn"]
+permission = "maintain"
+
+[[teams]]
+slug = "software-engineering"
+permission = "push"
+
+[[teams]]
+slug = "data-analytics-bi"
+permission = "push"
+
+[[teams]]
+slug = "cloud-devops"
+permission = "push"
+
+[[teams]]
+slug = "monitoring-operation"
+permission = "push"
+
+[[teams]]
+slug = "horizon-agents"
+create = true
+name = "Horizon Agents"
+description = "AI agent identities (machine users). Can claim issues, push branches and open PRs. Never code owners or release approvers."
+members = []
+permission = "push"
+
+# open-source (child of software-engineering) has no role in this private repository.
+
+# ---------------------------------------------------------------------------
+# Environments. Branch policies work on the current plan; required reviewers and
+# wait timers need a plan upgrade (see docs/03-engineering/work-management.md §8).
+# ---------------------------------------------------------------------------
+[[environments]]
+name = "dev"
+branches = ["main"]
+
+[[environments]]
+name = "staging"
+branches = ["main"]
+
+[[environments]]
+name = "production"
+tags = ["v*"]
+reviewers_team = "horizon-maintainers"
+
+[[environments]]
+name = "infra-dev"
+branches = ["main"]
+
+[[environments]]
+name = "infra-staging"
+branches = ["main"]
+reviewers_team = "cloud-devops"
+
+[[environments]]
+name = "infra-production"
+branches = ["main"]
+reviewers_team = "horizon-maintainers"
+
+# ---------------------------------------------------------------------------
+# Labels
+# ---------------------------------------------------------------------------
+[labels]
+"kind:work" = ["1d76db", "Claimable unit of work (issue form: Work item)"]
+"kind:milestone" = ["0e8a16", "Milestone tracking issue: owner and exit criteria"]
+"status:blocked" = ["b60205", "Prerequisites not done (managed by workbot)"]
+"status:ready" = ["0e8a16", "Prerequisites done; nobody owns it yet — /claim it"]
+"status:claimed" = ["fbca04", "Owned; 48 h rolling deadline (managed by workbot)"]
+"status:in-progress" = ["1d76db", "Owner is working on it (/start)"]
+"status:in-review" = ["5319e7", "A linked, non-draft PR is open"]
+"evidence:verified" = ["0e8a16", "Completion evidence checked by workbot — satisfies dependents"]
+"gate:deploy-dev" = ["d93f0b", "Must be done before any deployment to dev"]
+"gate:deploy-staging" = ["d93f0b", "Must be done before any deployment to staging"]
+"gate:deploy-production" = ["d93f0b", "Must be done before any deployment to production"]
+"agent-authored" = ["c5def5", "Opened by an AI agent identity"]
+"governance:no-issue" = ["ededed", "PR exempt from linking a work item (valid only when a maintainer applies it)"]
+"verification" = ["ededed", "Sandbox issue used to verify the workflow"]
+"area:platform" = ["c2e0c6", "Owner: software-engineering"]
+"area:data" = ["c2e0c6", "Owner: software-engineering"]
+"area:integrations" = ["c2e0c6", "Owner: software-engineering"]
+"area:forecasting" = ["c2e0c6", "Owner: data-analytics-bi"]
+"area:planning" = ["c2e0c6", "Owner: software-engineering"]
+"area:inventory" = ["c2e0c6", "Owner: data-analytics-bi"]
+"area:copilot" = ["c2e0c6", "Owner: software-engineering"]
+"area:frontend" = ["c2e0c6", "Owner: software-engineering"]
+"area:infra" = ["c2e0c6", "Owner: cloud-devops"]
+"area:security" = ["c2e0c6", "Owner: horizon-maintainers"]
+"area:operations" = ["c2e0c6", "Owner: monitoring-operation"]
+"area:product" = ["c2e0c6", "Owner: horizon-maintainers"]

@@ -1,0 +1,155 @@
+name: deploy
+
+# Rollout (docs/03-engineering/development-workflow.md §4):
+#   merge to main -> dev -> staging (same image digest, only after dev succeeded)
+#   release tag v* -> production (maintainer only, only a commit already live on staging)
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy this ref to
+        type: choice
+        options: [dev, staging, production]
+        default: dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      dev: ${{ steps.plan.outputs.dev }}
+      staging: ${{ steps.plan.outputs.staging }}
+      production: ${{ steps.plan.outputs.production }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TARGET: ${{ inputs.environment }}
+        run: |
+          dev=false; staging=false; production=false
+          if [ "$EVENT" = workflow_dispatch ]; then
+            declare "$TARGET=true"
+          elif [[ "$REF" == refs/tags/v* ]]; then
+            production=true
+          else
+            dev=true; staging=true
+          fi
+          echo "dev=$dev staging=$staging production=$production"
+          { echo "dev=$dev"; echo "staging=$staging"; echo "production=$production"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.production != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: HORIZON_COMMIT=${{ github.sha }}
+          tags: ghcr.io/voryxalsoftworks/horizon-api:${{ github.sha }}
+          provenance: true
+          sbom: true
+
+  dev:
+    needs: [plan, build]
+    if: needs.plan.outputs.dev == 'true'
+    permissions:
+      contents: read
+      issues: read
+      deployments: read
+      id-token: write
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: dev
+      digest: ${{ needs.build.outputs.digest }}
+    secrets: inherit
+
+  staging:
+    needs: [plan, build, dev]
+    if: >-
+      always() && needs.plan.outputs.staging == 'true' && needs.build.result == 'success' &&
+      (needs.dev.result == 'success' || needs.dev.result == 'skipped')
+    permissions:
+      contents: read
+      issues: read
+      deployments: read
+      id-token: write
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: staging
+      digest: ${{ needs.build.outputs.digest }}
+      require_deployed: dev
+    secrets: inherit
+
+  # Production never rebuilds: it deploys the exact image digest that was built for this
+  # commit on main and already passed dev and staging.
+  promote:
+    needs: plan
+    if: needs.plan.outputs.production == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      digest: ${{ steps.resolve.outputs.digest }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: resolve
+        run: |
+          image="ghcr.io/voryxalsoftworks/horizon-api:${{ github.sha }}"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest) || true
+          if [ -z "$digest" ] || [ "$digest" = null ]; then
+            echo "::error::No image was built for ${{ github.sha }} on main; production only promotes images that went through dev and staging."
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  production:
+    needs: [plan, promote]
+    if: needs.plan.outputs.production == 'true'
+    permissions:
+      contents: read
+      issues: read
+      deployments: read
+      id-token: write
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: production
+      digest: ${{ needs.promote.outputs.digest }}
+      require_deployed: staging
+      require_role: maintain
+    secrets: inherit

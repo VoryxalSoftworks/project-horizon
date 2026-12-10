@@ -1,0 +1,10 @@
+# Workbot policy. Read by tools/workbot/workbot.py; changes need a maintainer review (CODEOWNERS).
+[workbot]
+claim_ttl_hours = 48          # rolling deadline, reset by each valid /update from the owner
+reminder_hours_before = 12    # reminder posted this long before the deadline
+stale_lock_minutes = 10       # a lock with no assignee older than this is treated as a crashed claim
+claimer_min_role = "write"    # minimum repository role to own an issue
+approver_min_role = "maintain" # minimum role to accept evidence, claim for others, approve production
+status_context = "horizon/dependencies"
+# GitHub App bot logins of AI agents allowed to claim work (apps are not collaborators).
+agent_logins = []

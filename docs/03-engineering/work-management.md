@@ -1,0 +1,153 @@
+# Work Management
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-10 |
+| **Related** | [CONTRIBUTING](../../CONTRIBUTING.md) · [Development workflow](development-workflow.md) · [Roadmap](../00-product/roadmap.md) · [Infrastructure §4–5](../01-architecture/11-infrastructure.md#4-environments) |
+
+How roadmap work is planned, owned, tracked, proven done and released. The rules are enforced by **workbot** (`tools/workbot/workbot.py`, run by `.github/workflows/workbot*.yml`) and by GitHub environments. Where GitHub cannot enforce a rule on the current plan, §9 says so.
+
+---
+
+## 1. Roles
+
+| Role | Who | Can |
+|---|---|---|
+| **Maintainer** | Team `horizon-maintainers` (repository role `maintain`) | Everything a contributor can, plus: merge to `main`, accept evidence (`/accept`), claim for someone else, release anyone's claim, approve production releases, exempt a PR from linking an issue |
+| **Contributor** | Teams `software-engineering`, `data-analytics-bi`, `cloud-devops`, `monitoring-operation` (role `write`) | Claim and own work items, push branches, open PRs, review PRs in their area |
+| **Agent** | Team `horizon-agents` (role `write`) or a GitHub App listed in `.github/workbot.toml` | Same as a contributor, through structured commands only (§7). Never code owner, reviewer of record, merger or release approver |
+| **Reader** | Role `read` | Comment; cannot claim |
+
+Ownership of areas (who reviews, who is asked first):
+
+| Area | Owning team | Paths (see [`CODEOWNERS`](../../.github/CODEOWNERS)) |
+|---|---|---|
+| Platform, data, integrations, planning, copilot, frontend | `software-engineering` | `backend/`, `frontend/`, `docs/03-engineering/` |
+| Forecasting, inventory, ML benchmarks | `data-analytics-bi` | `backend/src/horizon/forecasting/`, `inventory/`, `ml/`, `benchmarks/` |
+| Infrastructure, delivery | `cloud-devops` | `infra/`, `.github/workflows/` (with maintainers) |
+| Operations, observability | `monitoring-operation` | `docs/04-operations/` |
+| Architecture, product, security, governance | `horizon-maintainers` | `docs/00-product/`, `docs/02-adr/`, `.github/governance/`, `tools/workbot/` |
+
+The org team `open-source` has no role in this private repository.
+
+## 2. Milestones and work items
+
+The roadmap lives in [`.github/roadmap/backlog.toml`](../../.github/roadmap/backlog.toml) and is synced to GitHub with `tools/governance/sync_roadmap.py`.
+
+- **Milestone** = a roadmap phase. Its description names the **owner** (accountable person) and the **exit criteria**. Each milestone also has a tracking issue (label `kind:milestone`, assigned to the owner) that links every exit criterion to the work item whose evidence proves it. A milestone is done when all of its exit-criterion items are closed with `evidence:verified`.
+- **Work item** = an issue created from the *Work item* form (label `kind:work`). It has:
+  - **Outcome**: what is true when it is done.
+  - **Acceptance criteria**: checkable statements.
+  - **Prerequisites**: `#numbers` of work items that must be done first. Workbot mirrors them into GitHub's native *blocked by* links.
+  - **Completion evidence**: what proves it is done (§5).
+
+### Status
+
+Each open work item has exactly one status label, kept by workbot:
+
+| Label | Meaning | Who sets it |
+|---|---|---|
+| `status:blocked` | A prerequisite is not done | workbot |
+| `status:ready` | Prerequisites done, nobody owns it: claim it | workbot |
+| `status:claimed` | Owned; the 48-hour clock runs | workbot on `/claim` |
+| `status:in-progress` | The owner is working on it | owner via `/start` (or the label, if allowed) |
+| `status:in-review` | A linked, non-draft PR is open | workbot |
+
+Views: filter issues by `label:status:ready`, `label:status:blocked`, etc., or by milestone. Each claimed issue has a **claim card** comment (owner, claimed at, last update, deadline) that workbot edits in place.
+
+## 3. Claiming
+
+```
+/claim            take the issue
+/claim @login     (maintainers) assign it to someone
+/start            move it to In Progress
+/release          give it back (optional reason on the same line)
+```
+
+- **One accountable owner.** The claim is an atomic Git reference `refs/claims/issue-<n>` created through the API. Two simultaneous `/claim`s race on creating that ref; GitHub accepts exactly one, and the loser is told who owns the issue. The assignee always mirrors the lock: assignments that don't match it are reverted.
+- A claim is refused when the issue is not a work item, the claimer's role is below `write`, a prerequisite is not done, or someone already owns it.
+
+## 4. The 48-hour rule
+
+- A claim has a **rolling 48-hour deadline** from the claim.
+- A **substantive update** by the owner resets it. It must contain what changed, what's next, blockers and at least one link:
+
+  ```
+  /update
+  Changed: loader now validates column types; tests added
+  Next: wire the DQ report endpoint
+  Blockers: none
+  Links: #123, https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/130
+  ```
+
+  Workbot reacts 👍 and moves the deadline, or replies with what is missing (the deadline does not move). Updates by anyone other than the owner never count.
+- **Reminder:** 12 hours before the deadline the owner is mentioned in a reminder (once per deadline).
+- **Expiry:** at the deadline the hourly sweep releases the claim, removes the assignee, records the reason on the claim card and in a comment, and returns the issue to `status:ready`, or `status:blocked` if a prerequisite has since regressed.
+
+## 5. Dependencies and completion evidence
+
+A prerequisite is **done** only when it is closed as completed **and** carries `evidence:verified`. Workbot adds that label when the issue is closed and its evidence checks out; otherwise it reopens the issue and says why.
+
+| Evidence | Checked by workbot |
+|---|---|
+| `merged-pr` | A merged PR closes the issue and every check on its head commit passed |
+| `workflow-run` | A successful run of the named workflow (`workflow: infra-staging.yml`) on the default branch, after the issue was opened. Link specific runs with `/evidence <run URL>` |
+| `acceptance` | A maintainer commented `/accept` (they verified the outcome by hand) |
+
+Example: *provision staging* (#4) needs `workflow-run` of `infra-staging.yml`, which only succeeds when `terraform apply` and the cluster smoke checks succeed.
+
+Dependencies are enforced at four points:
+
+| Point | Enforcement |
+|---|---|
+| Claim | `/claim` refused while a prerequisite is not done |
+| In Progress | `/start` refused; a manually added `status:in-progress` label is reverted with a comment |
+| Merge | The `horizon/dependencies` commit status fails unless the PR closes a work item **claimed by the PR author** whose prerequisites are done. It is recomputed whenever a prerequisite changes. PRs with no work item need `governance:no-issue` applied by a maintainer |
+| Deployment | `deploy.yml` runs a gate before each environment: every issue labelled `gate:deploy-<env>` must be done, the commit must already be live on the previous environment, and production needs a `v*` tag pushed by a maintainer |
+
+## 6. Delivery path
+
+```mermaid
+flowchart LR
+    A[/claim/] --> B[branch + PR<br/>Closes #n]
+    B --> C{PR checks<br/>ci + horizon/dependencies}
+    C -->|green + review| D[squash merge to main]
+    D --> E[build image once<br/>by digest]
+    E --> F[gate → dev<br/>helm --atomic + smoke]
+    F --> G[gate → staging<br/>same digest + smoke]
+    G --> H[tag v* by maintainer]
+    H --> I[gate → production<br/>same digest + smoke]
+```
+
+- **PR checks** (`ci.yml`): backend lint / format / types / tests, workbot tests, docs links, `terraform fmt` + `validate`, Helm lint, gitleaks, and a **preview** deployment of the built image to a throwaway kind cluster with the same smoke checks as the cloud environments.
+- **Infrastructure** (`infra-<env>.yml` → `_infra.yml`): Terraform apply through the `infra-<env>` environment, then cluster smoke checks.
+- **Deployments** (`deploy.yml` → `_deploy.yml`): gate, OIDC to AWS (no stored cloud keys), `helm upgrade --atomic` (automatic rollback), then `infra/scripts/smoke.sh` verifies health, readiness and that the running build is the expected commit in the expected environment.
+- **Environment permissions**: `dev` and `staging` deploy only from `main`; `production` only from `v*` tags. Each AWS role trusts exactly one GitHub environment (`infra/terraform/bootstrap`).
+- **Secrets**: no cloud keys in GitHub. Environment-scoped secrets only (`GHCR_PULL_TOKEN`); application secrets come from AWS Secrets Manager. gitleaks runs on every PR.
+- Until Argo CD and Argo Rollouts are installed (Phase 0 infrastructure work), the rollout is push-based Helm with `--atomic`, and the canary in [infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) is not yet active. The gates and promotion by digest are already the target behaviour.
+
+## 7. AI agents
+
+Agents follow the same flow as people, with a narrower identity and a fuller audit trail.
+
+- **Identity.** Each agent runs as a GitHub App (preferred; short-lived installation tokens, permissions: contents write, issues write, pull requests write, no administration, no environments) or as a machine user in `horizon-agents`. App logins are listed in `agent_logins` in `.github/workbot.toml`. Never use a person's token.
+- **Structured work.** Agents pick only `status:ready` items, claim with `/claim`, post `/update` in the format of §4 at least every 48 hours, and open PRs that say `Closes #n`. PRs from agents are labelled `agent-authored`.
+- **Audit.** Every claim, update, release, expiry and gate decision is a comment, a label event or a commit status on GitHub; the claim lock commit records who claimed and when.
+- **Limits.** Agents never approve PRs, merge, push tags, run `infra-*` workflows or approve deployments. A human maintainer merges and releases. `horizon-agents` is not a code owner, so an agent's review cannot satisfy code-owner review.
+
+## 8. Verification
+
+`tools/workbot/test_workbot.py` covers parsing, concurrent claims, refusals, the 48-hour clock, dependency gates and deployment gates against a fake GitHub. The live verification runs are listed in the governance pull request and re-runnable through `workbot-sweep` (`simulate_now` + `issue`, maintainers only).
+
+## 9. What GitHub does not enforce on the current plan
+
+The organisation is on GitHub Free and the repository is private. These controls are configured as code but **refused by GitHub** until the plan changes (`py tools/governance/apply_governance.py` reports them):
+
+| Control | Status | Mitigation now | To enable |
+|---|---|---|---|
+| Required PR checks, code-owner review, no direct pushes to `main`, squash only (`.github/governance/rulesets/main.json`) | Not enforced (rulesets need Team or Pro) | Checks still run and are visible; `horizon/dependencies` fails loudly; maintainers merge only green, reviewed PRs | Upgrade to GitHub Team, rerun `apply_governance.py` |
+| Only maintainers create `v*` tags (`release-tags.json`) | Not enforced | Production gate rejects tags pushed by non-maintainers | Same |
+| Required reviewers on `production`, `infra-staging`, `infra-production` | Not enforced (private repos need Enterprise for environment reviewers) | Branch / tag policies on every environment; actor role check in the deploy gate; AWS roles trust one environment each | GitHub Enterprise, or make the deploy gate the approval record |
+| Agent merges | Agents with `write` could merge (no ruleset) | Agent App permissions exclude merging where possible; maintainers watch `agent-authored` PRs | Rulesets with bypass only for maintainers |
+| Project board view | Not created (token lacks the `project` scope) | Status labels + milestones | `gh auth refresh -s project`, then create the board |

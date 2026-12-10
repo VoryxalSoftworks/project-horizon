@@ -1,0 +1,23 @@
+# Defaults; per-environment overrides live in infra/environments/<env>/api.values.yaml.
+image:
+  repository: ghcr.io/voryxalsoftworks/horizon-api
+  # Deployments pin the image by digest; the tag is only for humans.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+environment: local
+replicaCount: 1
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }
+service:
+  port: 80
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }

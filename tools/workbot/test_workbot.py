@@ -1,0 +1,460 @@
+"""Tests for the workbot, against an in-memory fake of the GitHub API."""
+
+from __future__ import annotations
+
+import datetime as dt
+import itertools
+import re
+import threading
+import urllib.parse
+
+import pytest
+
+import workbot as wb
+
+REPO = "acme/horizon"
+T0 = dt.datetime(2027, 1, 4, 9, 0, tzinfo=dt.timezone.utc)
+
+
+def body(prereqs: str = "_No response_", evidence: str = "merged-pr", details: str = "_No response_") -> str:
+    return (
+        "### Outcome\n\nSomething useful exists.\n\n"
+        "### Acceptance criteria\n\n- [ ] it works\n\n"
+        f"### Prerequisites\n\n{prereqs}\n\n"
+        f"### Completion evidence\n\n{evidence}\n\n"
+        f"### Evidence details\n\n{details}\n"
+    )
+
+
+class FakeGitHub(wb.GitHub):
+    """Just enough of the REST API for the bot's logic."""
+
+    def __init__(self) -> None:
+        super().__init__("token", REPO)
+        self.issues: dict[int, dict] = {}
+        self.comments_: dict[int, list[dict]] = {}
+        self.refs: dict[str, str] = {}
+        self.commits: dict[str, dict] = {}
+        self.statuses: list[dict] = []
+        self.roles: dict[str, str] = {}
+        self.pr_links: dict[int, list[int]] = {}  # pr -> issues it closes
+        self.prs: dict[int, dict] = {}
+        self.ids = itertools.count(1000)
+        self.clock = T0
+        self.lock = threading.Lock()
+
+    # -- helpers for tests -------------------------------------------------
+    def add_issue(self, number: int, text: str, labels=("kind:work",), state="open", reason=None) -> dict:
+        issue = {"number": number, "id": number * 10, "title": f"Issue {number}", "body": text, "state": state,
+                 "state_reason": reason, "labels": [{"name": l} for l in labels], "assignees": [],
+                 "created_at": wb.iso(T0 - dt.timedelta(days=1)), "html_url": f"https://github.com/{REPO}/issues/{number}"}
+        self.issues[number] = issue
+        self.comments_[number] = []
+        return issue
+
+    def add_comment(self, number: int, login: str, text: str, at: dt.datetime) -> dict:
+        c = {"id": next(self.ids), "user": {"login": login}, "body": text, "created_at": wb.iso(at),
+             "html_url": f"https://github.com/{REPO}/issues/{number}#c"}
+        self.comments_[number].append(c)
+        return c
+
+    def label_names(self, number: int) -> set[str]:
+        return {l["name"] for l in self.issues[number]["labels"]}
+
+    # -- API ------------------------------------------------------------------
+    def role(self, login, agent_logins=()):
+        if login in agent_logins:
+            return "write"
+        return self.roles.get(login, "none")
+
+    def graphql(self, query, **v):
+        n = v.get("i") or v.get("p")
+        if "closedByPullRequestsReferences" in query:
+            nodes = [{"number": p, "isDraft": self.prs[p].get("draft", False), "author": {"login": self.prs[p]["user"]["login"]},
+                      "headRefOid": self.prs[p]["head"]["sha"], "url": "u", "merged": self.prs[p].get("merged", False)}
+                     for p, issues in self.pr_links.items() if n in issues
+                     and ("includeClosedPrs:true" in query or self.prs[p]["state"] == "open")]
+            return {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": nodes}}}}
+        if "closingIssuesReferences" in query:
+            return {"repository": {"pullRequest": {"closingIssuesReferences": {"nodes": [{"number": i} for i in self.pr_links.get(n, [])]}}}}
+        raise AssertionError(query)
+
+    def request(self, method, path, body=None):  # noqa: C901 - a routing table
+        with self.lock:
+            path = path.replace(f"/repos/{REPO}", "")
+            path, _, qs = path.partition("?")
+            q = urllib.parse.parse_qs(qs)
+            if q.get("page", ["1"])[0] != "1":
+                return []
+            m = re.fullmatch(r"/issues/(\d+)", path)
+            if m:
+                issue = self.issues[int(m.group(1))]
+                if method == "PATCH":
+                    if "assignees" in body:
+                        issue["assignees"] = [{"login": a} for a in body["assignees"]]
+                    if "state" in body:
+                        issue["state"] = body["state"]
+                return issue
+            m = re.fullmatch(r"/issues/(\d+)/comments", path)
+            if m:
+                n = int(m.group(1))
+                if method == "POST":
+                    return self.add_comment(n, "github-actions[bot]", body["body"], self.clock)
+                return list(self.comments_[n])
+            m = re.fullmatch(r"/issues/comments/(\d+)(/reactions)?", path)
+            if m:
+                if not m.group(2):
+                    for cs in self.comments_.values():
+                        for c in cs:
+                            if c["id"] == int(m.group(1)):
+                                c["body"] = body["body"]
+                return {}
+            m = re.fullmatch(r"/issues/(\d+)/labels(?:/(.+))?", path)
+            if m:
+                issue = self.issues[int(m.group(1))]
+                if method == "POST":
+                    for l in body["labels"]:
+                        if l not in self.label_names(issue["number"]):
+                            issue["labels"].append({"name": l})
+                elif method == "DELETE":
+                    name = urllib.parse.unquote(m.group(2))
+                    issue["labels"] = [l for l in issue["labels"] if l["name"] != name]
+                return {}
+            m = re.fullmatch(r"/issues/(\d+)/assignees", path)
+            if m:
+                issue = self.issues[int(m.group(1))]
+                if method == "DELETE":
+                    issue["assignees"] = [a for a in issue["assignees"] if a["login"] not in body["assignees"]]
+                else:
+                    issue["assignees"] += [{"login": a} for a in body["assignees"]]
+                return issue
+            if re.fullmatch(r"/issues/\d+/dependencies/blocked_by", path):
+                raise wb.GitHubError(404, "Not Found")
+            if path == "/issues":
+                label = q.get("labels", [""])[0]
+                state = q.get("state", ["open"])[0]
+                return [i for i in self.issues.values() if label in {l["name"] for l in i["labels"]}
+                        and (state == "all" or i["state"] == state)]
+            if path == "/git/trees":
+                return {"sha": "emptytree"}
+            if path == "/git/commits" and method == "POST":
+                sha = f"c{next(self.ids)}"
+                self.commits[sha] = {"sha": sha, "message": body["message"], "committer": {"date": wb.iso(self.clock)}}
+                return self.commits[sha]
+            m = re.fullmatch(r"/git/commits/(\w+)", path)
+            if m:
+                return self.commits[m.group(1)]
+            if path == "/git/refs" and method == "POST":
+                if body["ref"] in self.refs:
+                    raise wb.GitHubError(422, "Reference already exists")
+                self.refs[body["ref"]] = body["sha"]
+                return {"ref": body["ref"]}
+            m = re.fullmatch(r"/git/refs?/(.+)", path)
+            if m:
+                ref = "refs/" + m.group(1)
+                if ref not in self.refs:
+                    raise wb.GitHubError(404, "Not Found")
+                if method == "DELETE":
+                    del self.refs[ref]
+                    return None
+                return {"object": {"sha": self.refs[ref]}}
+            m = re.fullmatch(r"/pulls/(\d+)", path)
+            if m:
+                return self.prs[int(m.group(1))]
+            m = re.fullmatch(r"/statuses/(\w+)", path)
+            if m:
+                self.statuses.append({"sha": m.group(1), **body})
+                return {}
+            if re.fullmatch(r"/issues/\d+/events", path):
+                return []
+            raise AssertionError(f"unrouted {method} {path}")
+
+
+@pytest.fixture
+def gh() -> FakeGitHub:
+    g = FakeGitHub()
+    g.roles.update({"alice": "write", "bob": "write", "mia": "maintain", "rita": "read"})
+    return g
+
+
+def make_bot(gh: FakeGitHub, at: dt.datetime = T0) -> wb.Bot:
+    gh.clock = at
+    return wb.Bot(gh, wb.Config(), clock=at)
+
+
+def claim(bot: wb.Bot, gh: FakeGitHub, n: int, who: str, at: dt.datetime, text: str = "/claim") -> None:
+    gh.clock = at
+    bot.clock = at
+    c = gh.add_comment(n, who, text, at)
+    bot.cmd_claim(gh.issues[n], who, wb.command_of(text)[1], c)
+
+
+# --------------------------------------------------------------------------- parsing
+
+
+def test_parse_sections_and_prerequisites():
+    issue = {"number": 7, "body": body(prereqs=f"- #3\n- https://github.com/{REPO}/issues/5\n- #7 (self)")}
+    assert wb.prerequisites_of(issue, REPO) == [3, 5]
+    assert wb.prerequisites_of({"number": 1, "body": body()}, REPO) == []
+
+
+def test_evidence_kind_defaults_to_merged_pr():
+    assert wb.evidence_of({"body": body(evidence="workflow-run", details="workflow: infra-staging.yml")}) == (
+        "workflow-run", "workflow: infra-staging.yml")
+    assert wb.evidence_of({"body": "no sections"}) == ("merged-pr", "")
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("/update\nChanged: wrote the ingestion contract and its tests\nNext: wire the gateway\nBlockers: None\nLinks: #42", True),
+    ("/update\n**Changed:** added RLS policies to the catalog schema\n**Next:** roles\n**Blockers:** none\nhttps://github.com/x/y/pull/3", True),
+    ("/update\n### Changed\nmigrated the forecast table to monthly partitions\n### Next\nretention job\n### Blockers\nNone\n#12", True),
+    ("/update\nChanged: stuff\nNext: more\nBlockers: None\n#1", False),           # Changed too short
+    ("/update\nChanged: wrote the ingestion contract and its tests\nBlockers: None\n#1", False),  # no Next
+    ("/update\nChanged: wrote the ingestion contract and its tests\nNext: x\nBlockers: None", False),  # no link
+])
+def test_validate_update(text, ok):
+    assert wb.validate_update(text).ok is ok
+
+
+def test_next_inside_changed_is_not_a_field():
+    check = wb.validate_update("/update\nChanged: refactored the loader so\nnext week we can batch\nNext: batch\nBlockers: None\n#3")
+    assert check.ok and check.fields["next"] == "batch"
+
+
+def test_command_parsing():
+    assert wb.command_of("  /claim @bob") == ("claim", "@bob")
+    assert wb.command_of("please /claim") is None
+
+
+# --------------------------------------------------------------------------- claims
+
+
+def test_claim_sets_owner_status_and_card(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]
+    assert "status:claimed" in gh.label_names(1)
+    card = [c for c in gh.comments_[1] if c["body"].startswith(wb.CARD_MARK)]
+    assert len(card) == 1 and '"owner": "alice"' in card[0]["body"]
+
+
+def test_concurrent_claims_have_exactly_one_winner(gh):
+    gh.add_issue(1, body())
+    results = []
+
+    def attempt(who):
+        bot = make_bot(gh)
+        won, current = bot.try_lock(1, who, who)
+        results.append((who, won, current.owner))
+
+    threads = [threading.Thread(target=attempt, args=(w,)) for w in ("alice", "bob", "alice", "bob")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    winners = [r for r in results if r[1]]
+    assert len(winners) == 1
+    assert all(r[2] == winners[0][0] for r in results)
+
+
+def test_second_claim_is_refused(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    claim(bot, gh, 1, "bob", T0 + dt.timedelta(minutes=1))
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]
+    assert "already claimed by @alice" in gh.comments_[1][-1]["body"]
+
+
+def test_read_only_user_cannot_claim(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "rita", T0)
+    assert gh.issues[1]["assignees"] == []
+    assert "refs/claims/issue-1" not in gh.refs
+
+
+def test_maintainer_can_claim_for_someone(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "mia", T0, "/claim @bob")
+    assert gh.issues[1]["assignees"] == [{"login": "bob"}]
+
+
+def test_agent_app_can_claim_when_configured(gh):
+    gh.add_issue(1, body())
+    bot = wb.Bot(gh, wb.Config(agent_logins=("horizon-agent[bot]",)), clock=T0)
+    claim(bot, gh, 1, "horizon-agent[bot]", T0)
+    assert gh.issues[1]["assignees"] == [{"login": "horizon-agent[bot]"}]
+
+
+# --------------------------------------------------------------------------- dependencies
+
+
+def test_blocked_issue_cannot_be_claimed_then_becomes_eligible(gh):
+    gh.add_issue(1, body())
+    gh.add_issue(2, body(prereqs="- #1"))
+    bot = make_bot(gh)
+    assert bot.refresh(2) == "blocked"
+    claim(bot, gh, 2, "alice", T0)
+    assert gh.issues[2]["assignees"] == [] and "status:blocked" in gh.label_names(2)
+
+    # Closed without verified evidence still blocks.
+    gh.issues[1].update(state="closed", state_reason="completed")
+    assert bot.refresh(2) == "blocked"
+    # Verified evidence unblocks.
+    gh.issues[1]["labels"].append({"name": wb.VERIFIED_LABEL})
+    assert bot.refresh(2) == "ready"
+    claim(bot, gh, 2, "alice", T0 + dt.timedelta(minutes=5))
+    assert gh.issues[2]["assignees"] == [{"login": "alice"}]
+
+
+def test_not_planned_prerequisite_keeps_dependent_blocked(gh):
+    gh.add_issue(1, body(), state="closed", reason="not_planned", labels=("kind:work", wb.VERIFIED_LABEL))
+    gh.add_issue(2, body(prereqs="#1"))
+    assert make_bot(gh).refresh(2) == "blocked"
+
+
+def test_moving_to_in_progress_is_reverted_when_blocked(gh):
+    gh.add_issue(1, body())
+    gh.add_issue(2, body(prereqs="#1"), labels=("kind:work", "status:in-progress"))
+    bot = make_bot(gh)
+    bot.on_status_label(gh.issues[2], "status:in-progress", "alice")
+    assert gh.label_names(2) == {"kind:work", "status:blocked"}
+    assert "reverted" in gh.comments_[2][-1]["body"]
+
+
+def test_start_moves_claimed_issue_to_in_progress(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    c = gh.add_comment(1, "alice", "/start", T0)
+    bot.cmd_start(gh.issues[1], "alice", c)
+    assert "status:in-progress" in gh.label_names(1)
+
+
+def test_manual_assignment_without_claim_is_reverted(gh):
+    gh.add_issue(1, body())
+    gh.issues[1]["assignees"] = [{"login": "bob"}]
+    make_bot(gh).on_assigned(gh.issues[1], "bob", "bob")
+    assert gh.issues[1]["assignees"] == []
+
+
+# --------------------------------------------------------------------------- 48-hour rule
+
+
+def valid_update(gh, n, who, at):
+    return gh.add_comment(n, who, "/update\nChanged: finished the loader and its tests\nNext: open the PR\nBlockers: None\nLinks: #9", at)
+
+
+def test_reminder_then_expiry_returns_issue_to_ready(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+
+    make_bot(gh, T0 + dt.timedelta(hours=30)).sweep()
+    assert not any(wb.REMINDER_MARK in c["body"] for c in gh.comments_[1])
+
+    make_bot(gh, T0 + dt.timedelta(hours=37)).sweep()
+    make_bot(gh, T0 + dt.timedelta(hours=38)).sweep()  # no duplicate reminder
+    assert sum(wb.REMINDER_MARK in c["body"] for c in gh.comments_[1]) == 1
+
+    make_bot(gh, T0 + dt.timedelta(hours=48, minutes=1)).sweep()
+    assert gh.issues[1]["assignees"] == []
+    assert "refs/claims/issue-1" not in gh.refs
+    assert "status:ready" in gh.label_names(1)
+    assert "expired" in gh.comments_[1][-1]["body"] and "Ready" in gh.comments_[1][-1]["body"]
+
+
+def test_valid_update_resets_deadline_invalid_does_not(gh):
+    gh.add_issue(1, body())
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    gh.add_comment(1, "alice", "/update\nChanged: busy\nNext: x\nBlockers: none", T0 + dt.timedelta(hours=40))
+    gh.add_comment(1, "bob", "/update\nChanged: not the owner so this must not count\nNext: x\nBlockers: none\n#3",
+                   T0 + dt.timedelta(hours=41))
+    make_bot(gh, T0 + dt.timedelta(hours=49)).sweep()
+    assert gh.issues[1]["assignees"] == []  # neither update counted
+
+    claim(bot, gh, 1, "alice", T0 + dt.timedelta(hours=50))
+    valid_update(gh, 1, "alice", T0 + dt.timedelta(hours=90))
+    make_bot(gh, T0 + dt.timedelta(hours=100)).sweep()
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]  # 90 + 48 > 100
+
+
+def test_expired_claim_with_open_prerequisite_returns_to_blocked(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed", labels=("kind:work", wb.VERIFIED_LABEL))
+    gh.add_issue(2, body(prereqs="#1"))
+    bot = make_bot(gh)
+    claim(bot, gh, 2, "alice", T0)
+    gh.issues[1].update(state="open")  # prerequisite reopened during the claim
+    make_bot(gh, T0 + dt.timedelta(hours=49)).sweep()
+    assert "status:blocked" in gh.label_names(2)
+
+
+# --------------------------------------------------------------------------- pull requests
+
+
+def add_pr(gh, number, author, closes):
+    gh.prs[number] = {"number": number, "state": "open", "user": {"login": author, "type": "User"},
+                      "head": {"sha": f"sha{number}"}, "html_url": "u", "labels": []}
+    gh.pr_links[number] = closes
+
+
+def test_pr_gate(gh):
+    gh.add_issue(1, body())
+    gh.add_issue(2, body(prereqs="#1"))
+    bot = make_bot(gh)
+    add_pr(gh, 10, "alice", [1])
+    assert bot.gate_pr(10) is False  # not claimed
+    claim(bot, gh, 1, "bob", T0)
+    assert bot.gate_pr(10) is False  # claimed by someone else
+    add_pr(gh, 11, "bob", [1])
+    assert bot.gate_pr(11) is True
+    assert gh.statuses[-1]["state"] == "success" and gh.statuses[-1]["context"] == "horizon/dependencies"
+    assert "status:in-review" in gh.label_names(1)
+
+    add_pr(gh, 12, "alice", [])
+    assert bot.gate_pr(12) is False  # no linked issue
+
+
+def test_pr_gate_fails_on_unmet_prerequisite_and_recovers(gh):
+    gh.add_issue(1, body())
+    gh.add_issue(2, body(prereqs="#1"))
+    bot = make_bot(gh)
+    gh.refs["refs/claims/issue-2"] = "c1"  # claimed earlier, before #1 was reopened
+    gh.commits["c1"] = {"message": '{"owner": "alice", "claimed_at": "2027-01-04T09:00:00Z"}'}
+    add_pr(gh, 20, "alice", [2])
+    assert bot.gate_pr(20) is False
+    gh.issues[1].update(state="closed", state_reason="completed")
+    gh.issues[1]["labels"].append({"name": wb.VERIFIED_LABEL})
+    bot.refresh_dependents(1)
+    assert gh.statuses[-1]["state"] == "success"
+
+
+def test_acceptance_evidence(gh):
+    gh.add_issue(1, body(evidence="acceptance"), state="closed", reason="completed")
+    bot = make_bot(gh)
+    bot.on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "open"  # reopened: no acceptance yet
+    gh.add_comment(1, "alice", "/accept", T0)  # not a maintainer
+    gh.issues[1]["state"] = "closed"
+    bot.on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "open"
+    gh.add_comment(1, "mia", "/accept", T0)
+    gh.issues[1]["state"] = "closed"
+    bot.on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "closed" and wb.VERIFIED_LABEL in gh.label_names(1)
+
+
+def test_deploy_gate(gh):
+    gh.add_issue(5, body(), labels=("kind:work", "gate:deploy-staging"))
+    bot = make_bot(gh)
+    assert bot.deploy_gate("staging", None, None, None) is False
+    gh.issues[5].update(state="closed", state_reason="completed")
+    gh.issues[5]["labels"].append({"name": wb.VERIFIED_LABEL})
+    assert bot.deploy_gate("staging", None, None, None) is True
+    assert bot.deploy_gate("production", "alice", "refs/tags/v1.0.0", "maintain") is False  # role
+    assert bot.deploy_gate("production", "mia", "refs/heads/main", "maintain") is False  # not a tag
+    assert bot.deploy_gate("production", "mia", "refs/tags/v1.0.0", "maintain") is True

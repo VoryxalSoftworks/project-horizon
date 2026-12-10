@@ -2,21 +2,49 @@
 
 Thanks for working on Horizon. This repository is private and proprietary to Voryxal Softworks.
 
-## Before you start
+The full rules are in [Work management](docs/03-engineering/work-management.md); this page is the short version.
 
-1. Read the [architecture overview](docs/01-architecture/00-overview.md) and the [coding standards](docs/03-engineering/coding-standards.md).
-2. Check open issues and ADRs. If your change affects a decision recorded in an ADR, discuss it first.
+## 1. Pick work
 
-## How to contribute
+1. Find a work item labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready) in the current milestone. Blocked items show their prerequisites under *Prerequisites* and in GitHub's *blocked by* panel.
+2. Comment `/claim`. You are now the single owner; the claim card on the issue shows your deadline.
+3. Comment `/start` when you begin.
 
-1. Create a short-lived branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`.
-2. Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages.
-3. Keep pull requests small and focused; fill in the pull request template.
-4. Update documentation in the same pull request when behaviour or architecture changes.
-5. Significant or hard-to-reverse decisions need an ADR ([template](docs/02-adr/template.md)).
-6. Every pull request needs green CI and at least one approving review (two for `core/`, `identity`, `migrations/` and `infra/`).
+No suitable issue? Open one with the **Work item** form (outcome, acceptance criteria, prerequisites, completion evidence) and ask a maintainer to prioritise it.
 
-See the full [development workflow](docs/03-engineering/development-workflow.md).
+## 2. Keep it alive: the 48-hour rule
+
+Post an update at least every 48 hours. Each valid update resets the deadline:
+
+```
+/update
+Changed: <what changed since the last update>
+Next: <what you will do next>
+Blockers: <none, or what blocks you>
+Links: <PR, commit, run or issue links>
+```
+
+You get a reminder 12 hours before the deadline. If it passes, the claim is released and the issue goes back to Ready. Can't continue? `/release` it.
+
+## 3. Open a pull request
+
+1. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`.
+2. Use [Conventional Commits](https://www.conventionalcommits.org/).
+3. Write `Closes #<issue>` in the PR description. The `horizon/dependencies` check passes only if you own that issue and its prerequisites are done.
+4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
+5. All `ci` checks must be green and a code owner must approve. Maintainers squash-merge.
+
+## 4. Done means proven
+
+Closing an issue is not enough: workbot checks its **completion evidence** (a merged PR with green checks, a successful named workflow run, or a maintainer's `/accept`). Only then does it get `evidence:verified` and unblock its dependents. Without evidence the issue is reopened.
+
+## 5. Releases
+
+Merges to `main` deploy to `dev`, then the same image to `staging`, each behind a gate and smoke checks. Production deploys only from a `v*` tag created by a maintainer, for a commit already live on staging. See [development workflow §4](docs/03-engineering/development-workflow.md#4-releases).
+
+## 6. AI agents
+
+Agents use their own identity (GitHub App or `horizon-agents`), the same commands and the same update format, and never merge, tag or approve. See [work management §7](docs/03-engineering/work-management.md#7-ai-agents).
 
 ## Documentation style
 
