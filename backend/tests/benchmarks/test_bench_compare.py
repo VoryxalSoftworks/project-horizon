@@ -1,0 +1,79 @@
+"""Comparing two results of the same dataset across commits (testing-strategy §5 thresholds)."""
+
+from dataclasses import replace
+
+import pytest
+
+from horizon.benchmarks.compare import compare
+from horizon.benchmarks.results import ModelResult, Result, Split
+
+METRICS: dict[str, float | None] = {
+    "wape": 0.5,
+    "bias": -0.02,
+    "mase": 0.9,
+    "pinball": 0.2,
+    "coverage_80": 0.8,
+    "absolute_error": 1000.0,
+    "share_forecast_above_zero": 0.7,
+}
+
+
+def result(commit: str, **changes: float | None) -> Result:
+    return Result(
+        format_version=1,
+        dataset="synthetic-tiny",
+        dataset_sha256="a" * 64,
+        entry_sha256="b" * 64,
+        seed=42,
+        commit=commit,
+        dirty=False,
+        uv_lock_sha256="c" * 64,
+        created_at="2026-12-10T00:00:00+00:00",
+        host={"python": "3.12"},
+        split=Split(test_start="2026-08-31", horizon=13, season_length=52, series=200, train_periods=91),
+        quantiles=(0.1, 0.5, 0.9),
+        models={"seasonal_naive": ModelResult(metrics={**METRICS, **changes}, seconds=0.1)},
+    )
+
+
+def flagged(base: Result, head: Result) -> set[str]:
+    return {c.metric for c in compare(base, head) if c.flagged}
+
+
+def test_a_two_percent_wape_regression_is_flagged() -> None:
+    assert flagged(result("base"), result("head", wape=0.51)) == {"wape"}
+
+
+def test_a_half_percent_wape_change_is_not_flagged() -> None:
+    assert flagged(result("base"), result("head", wape=0.5025)) == set()
+
+
+def test_improvements_are_never_flagged() -> None:
+    assert flagged(result("base"), result("head", wape=0.4, pinball=0.1)) == set()
+
+
+def test_pinball_regression_is_flagged() -> None:
+    assert flagged(result("base"), result("head", pinball=0.21)) == {"pinball"}
+
+
+def test_coverage_outside_75_to_85_percent_is_flagged() -> None:
+    assert flagged(result("base"), result("head", coverage_80=0.7)) == {"coverage_80"}
+    assert flagged(result("base"), result("head", coverage_80=0.86)) == {"coverage_80"}
+
+
+def test_every_metric_is_reported_with_its_relative_change() -> None:
+    changes = {c.metric: c for c in compare(result("base"), result("head", mase=0.99))}
+    assert set(changes) == set(METRICS)
+    assert changes["mase"].relative == pytest.approx(0.1)
+    assert changes["wape"].relative == pytest.approx(0.0)
+
+
+def test_a_metric_missing_on_one_side_has_no_relative_change() -> None:
+    changes = {c.metric: c for c in compare(result("base", wape=None), result("head"))}
+    assert changes["wape"].relative is None and not changes["wape"].flagged
+
+
+def test_results_on_different_data_are_not_comparable() -> None:
+    other = replace(result("head"), dataset_sha256="d" * 64)
+    with pytest.raises(ValueError, match="different data"):
+        compare(result("base"), other)

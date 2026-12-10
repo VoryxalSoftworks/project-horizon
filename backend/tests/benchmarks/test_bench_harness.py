@@ -1,0 +1,101 @@
+"""Running the suite on the CI sample (synthetic-tiny) and storing the result."""
+
+import json
+import math
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from horizon.benchmarks.manifest import Manifest, load_manifest
+from horizon.benchmarks.results import Result
+from horizon.benchmarks.runner import DatasetMismatch, run
+
+ROOT = Path(__file__).resolve().parents[3]
+MANIFEST = ROOT / "benchmarks" / "datasets.toml"
+
+
+@pytest.fixture(scope="module")
+def manifest() -> Manifest:
+    return load_manifest(MANIFEST)
+
+
+@pytest.fixture(scope="module")
+def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("benchmarks")
+
+
+@pytest.fixture(scope="module")
+def first(manifest: Manifest, data_dir: Path) -> tuple[Result, Path]:
+    return run(manifest, "synthetic-tiny", data_dir)
+
+
+def test_ci_sample_matches_its_pinned_checksum(first: tuple[Result, Path], manifest: Manifest) -> None:
+    result, _ = first
+    assert result.dataset == "synthetic-tiny"
+    assert result.dataset_sha256 == manifest.get("synthetic-tiny").sha256
+
+
+def test_split_is_the_frozen_one(first: tuple[Result, Path]) -> None:
+    split = first[0].split
+    assert (split.test_start, split.horizon, split.season_length) == ("2026-08-31", 13, 52)
+    assert split.train_periods == 104 - 13
+    assert split.series == 200
+
+
+def test_seasonal_naive_scores_every_metric(first: tuple[Result, Path]) -> None:
+    scores = first[0].models["seasonal_naive"]
+    assert scores.seconds >= 0
+    for name in ("wape", "bias", "mase", "pinball", "coverage_80"):
+        value = scores.metrics[name]
+        assert value is not None and math.isfinite(value), name
+    assert 0 < (scores.metrics["wape"] or 0) < 2
+
+
+def test_result_records_what_produced_it(first: tuple[Result, Path], manifest: Manifest) -> None:
+    result = first[0]
+    tiny = manifest.get("synthetic-tiny")
+    assert result.entry_sha256 == tiny.entry_sha256()
+    assert result.seed == 42
+    assert result.commit and result.uv_lock_sha256 and len(result.uv_lock_sha256) == 64
+    assert {"python", "platform", "cpus", "numpy", "polars"} <= set(result.host)
+
+
+def test_result_is_stored_by_dataset_and_commit(first: tuple[Result, Path], data_dir: Path) -> None:
+    result, path = first
+    suffix = "-dirty" if result.dirty else ""
+    assert path == data_dir / "results" / "synthetic-tiny" / f"{result.commit[:12]}{suffix}.json"
+    assert Result.from_dict(json.loads(path.read_text(encoding="utf-8"))) == result
+
+
+def test_same_input_gives_identical_metrics(manifest: Manifest, data_dir: Path, first: tuple[Result, Path]) -> None:
+    again, _ = run(manifest, "synthetic-tiny", data_dir)  # reuses the generated data
+    assert {m: r.metrics for m, r in again.models.items()} == {m: r.metrics for m, r in first[0].models.items()}
+
+
+def test_data_that_does_not_match_the_manifest_stops_the_run(manifest: Manifest, data_dir: Path) -> None:
+    wrong = replace(manifest.get("synthetic-tiny"), sha256="0" * 64)
+    changed = replace(manifest, datasets={**manifest.datasets, "synthetic-tiny": wrong})
+    with pytest.raises(DatasetMismatch, match="sha256"):
+        run(changed, "synthetic-tiny", data_dir)
+
+
+def test_split_beyond_the_data_is_refused(manifest: Manifest, data_dir: Path) -> None:
+    late = replace(manifest.get("synthetic-tiny"), test_start=date(2026, 11, 16))
+    changed = replace(manifest, datasets={**manifest.datasets, "synthetic-tiny": late})
+    with pytest.raises(ValueError, match="past the last period"):
+        run(changed, "synthetic-tiny", data_dir)
+
+
+def test_object_storage_datasets_are_not_loadable_yet(manifest: Manifest, data_dir: Path) -> None:
+    public = replace(
+        manifest.get("synthetic-tiny"),
+        name="public",
+        source="object-storage",
+        uri="s3://benchmarks/public.parquet",
+        license="CC-BY-4.0",
+    )
+    changed = replace(manifest, datasets={"public": public})
+    with pytest.raises(ValueError, match="object storage"):
+        run(changed, "public", data_dir)

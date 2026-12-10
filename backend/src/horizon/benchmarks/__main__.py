@@ -1,0 +1,87 @@
+"""Command line: `python -m horizon.benchmarks run|compare|list`."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from horizon.benchmarks.compare import compare
+from horizon.benchmarks.manifest import load_manifest
+from horizon.benchmarks.results import Result
+from horizon.benchmarks.runner import run
+
+
+def _number(value: float | None) -> str:
+    return "-" if value is None else f"{value:.4f}"
+
+
+def _run(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    result, path = run(manifest, args.dataset, args.data_dir)
+    split = result.split
+    print(
+        f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
+        f"{split.horizon} test periods from {split.test_start}"
+    )
+    for name, model in result.models.items():
+        scores = "  ".join(f"{metric} {_number(value)}" for metric, value in model.metrics.items())
+        print(f"  {name} ({model.seconds:.2f} s): {scores}")
+    print(f"written to {path}")
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    base, head = Result.read(args.base), Result.read(args.head)
+    print(f"{base.dataset}: {base.commit[:12]} -> {head.commit[:12]}")
+    for change in compare(base, head):
+        relative = "" if change.relative is None else f" ({change.relative:+.2%})"
+        flag = f"  <- {change.reason}" if change.flagged else ""
+        print(f"  {change.model} {change.metric}: {_number(change.base)} -> {_number(change.head)}{relative}{flag}")
+    return 0
+
+
+def _list(args: argparse.Namespace) -> int:
+    for name, dataset in load_manifest(args.manifest).datasets.items():
+        print(f"{name}  [{dataset.source}]  {dataset.description}")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m horizon.benchmarks", description="Run the forecasting benchmark suite."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    manifest = argparse.ArgumentParser(add_help=False)
+    manifest.add_argument("--manifest", type=Path, default=Path("benchmarks/datasets.toml"), help="datasets manifest")
+
+    run_parser = commands.add_parser("run", parents=[manifest], help="score every model on one dataset")
+    run_parser.add_argument("dataset", help="dataset name from the manifest (`list` shows them)")
+    run_parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path("data/benchmarks"),
+        help="generated datasets and results (git-ignored)",
+    )
+    run_parser.set_defaults(handler=_run)
+
+    compare_parser = commands.add_parser("compare", help="compare two result files of the same dataset")
+    compare_parser.add_argument("base", type=Path, help="result of the base commit")
+    compare_parser.add_argument("head", type=Path, help="result of the head commit")
+    compare_parser.set_defaults(handler=_compare)
+
+    list_parser = commands.add_parser("list", parents=[manifest], help="list the datasets of the manifest")
+    list_parser.set_defaults(handler=_list)
+
+    args = parser.parse_args(argv)
+    try:
+        code: int = args.handler(args)
+    except (ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
