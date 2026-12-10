@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: deploy-${{ github.ref }}-${{ inputs.environment || 'push' }}
   cancel-in-progress: false
 
 jobs:
