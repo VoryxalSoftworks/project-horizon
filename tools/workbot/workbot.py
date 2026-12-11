@@ -97,6 +97,10 @@ STATUS_BY_LABEL = {v: k for k, v in STATUS.items()}
 ROLE_RANK = {"none": 0, "read": 1, "triage": 2, "write": 3, "maintain": 4, "admin": 5}
 EVIDENCE_KINDS = ("merged-pr", "workflow-run", "acceptance")
 BOT_LOGINS = {"github-actions[bot]", "github-actions"}
+# Workbot's own job. Its check runs are bookkeeping, not evidence: one merge starts a
+# pull_request_target run whose check lands on the PR head while the issues run reads it.
+OWN_WORKFLOW = ".github/workflows/workbot.yml"
+OWN_JOB = "handle"
 
 CARD_MARK = "<!-- workbot:card "
 REMINDER_MARK = "<!-- workbot:reminder "
@@ -799,8 +803,25 @@ class Bot:
                 return True, f"accepted by @{c['user']['login']} ({c['html_url']})"
         return False, "needs `/accept` from a maintainer (completion evidence: `acceptance`)"
 
+    def is_own_check_run(self, run: dict, workflow_of: dict[str, str]) -> bool:
+        """Whether a check run is workbot's own ``handle`` job; ``workflow_of`` caches run id -> workflow path."""
+        if run.get("name") != OWN_JOB or (run.get("app") or {}).get("slug") != "github-actions":
+            return False
+        m = re.search(r"/actions/runs/(\d+)", run.get("details_url") or "")
+        if not m:
+            return False
+        run_id = m.group(1)
+        if run_id not in workflow_of:
+            try:
+                workflow_of[run_id] = self.gh.get(f"{self.gh.r}/actions/runs/{run_id}").get("path", "")
+            except GitHubError:
+                workflow_of[run_id] = ""
+        return workflow_of[run_id] == OWN_WORKFLOW
+
     def checks_green(self, sha: str) -> tuple[bool, str]:
-        runs = list(self.gh.paginate(f"{self.gh.r}/commits/{sha}/check-runs"))
+        workflow_of: dict[str, str] = {}
+        runs = [r for r in self.gh.paginate(f"{self.gh.r}/commits/{sha}/check-runs")
+                if not self.is_own_check_run(r, workflow_of)]
         bad = [r["name"] for r in runs if r["status"] != "completed" or r["conclusion"] not in ("success", "neutral", "skipped")]
         status = self.gh.get(f"{self.gh.r}/commits/{sha}/status")
         bad += [s["context"] for s in status.get("statuses", []) if s["state"] != "success"]
