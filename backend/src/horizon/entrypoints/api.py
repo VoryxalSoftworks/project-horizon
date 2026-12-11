@@ -15,10 +15,25 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from horizon import __version__
+from horizon.core.database import create_database_engine
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.readiness import ReadinessCheck, dependency_checks, run_checks
 from horizon.core.settings import Settings, load_settings
 from horizon.core.telemetry import configure_telemetry, instrument_app
+from horizon.core.unit_of_work import UnitOfWork
+
+
+@asynccontextmanager
+async def _unit_of_work(settings: Settings) -> AsyncIterator[UnitOfWork | None]:
+    """The process's one engine and pool, disposed of on shutdown; None without a database."""
+    if not settings.database_configured:
+        yield None
+        return
+    engine = create_database_engine(settings)
+    try:
+        yield UnitOfWork(engine)
+    finally:
+        await engine.dispose()
 
 
 def create_app(
@@ -38,8 +53,9 @@ def create_app(
                 app.state.readiness_checks = readiness_checks
                 yield
                 return
-            async with dependency_checks(settings) as checks:
+            async with dependency_checks(settings) as checks, _unit_of_work(settings) as unit_of_work:
                 app.state.readiness_checks = checks
+                app.state.unit_of_work = unit_of_work
                 yield
         finally:
             # Send buffered telemetry on shutdown; off the event loop, since an export can wait on the network.
@@ -48,6 +64,7 @@ def create_app(
     app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
+    app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
 

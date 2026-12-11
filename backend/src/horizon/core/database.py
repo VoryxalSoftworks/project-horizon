@@ -1,8 +1,9 @@
-"""The PostgreSQL connection URL, built once from the settings so the API and the migrations agree."""
+"""The PostgreSQL connection URL and engine, built from the settings so every process agrees."""
 
 from __future__ import annotations
 
 from sqlalchemy import URL
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from horizon.core.settings import Settings
 
@@ -17,4 +18,25 @@ def database_url(settings: Settings) -> URL:
         host=settings.pg_host,
         port=settings.pg_port,
         database=settings.pg_database,
+    )
+
+
+def create_database_engine(settings: Settings) -> AsyncEngine:
+    """The one engine of a process: a bounded pool, and server-side timeouts on every connection.
+
+    Create it once at start-up and dispose of it on shutdown. Tenant queries go through
+    `horizon.core.unit_of_work.UnitOfWork`, never through the engine directly.
+    """
+    return create_async_engine(
+        database_url(settings),
+        pool_size=settings.pg_pool_size,
+        max_overflow=settings.pg_pool_max_overflow,
+        pool_timeout=settings.pg_pool_timeout_seconds,
+        pool_pre_ping=True,  # a connection the server or a failover closed is replaced, not handed out
+        connect_args={
+            "server_settings": {
+                "statement_timeout": str(settings.pg_statement_timeout_ms),
+                "idle_in_transaction_session_timeout": str(settings.pg_idle_in_transaction_timeout_ms),
+            }
+        },
     )
