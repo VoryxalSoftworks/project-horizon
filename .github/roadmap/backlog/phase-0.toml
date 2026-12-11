@@ -223,6 +223,42 @@ acceptance = [
 ]
 prereqs = []
 
+# #60
+[[issue]]
+key = "p0-workbot-verify-a"
+milestone = "m0-local"
+area = "platform"
+title = "[verification] A: prerequisite closed by maintainer acceptance"
+outcome = "Sandbox prerequisite for the dependency gate test."
+acceptance = [
+  "Workbot behaves as documented in docs/03-engineering/work-management.md",
+]
+prereqs = []
+
+# #61
+[[issue]]
+key = "p0-workbot-verify-b"
+milestone = "m0-local"
+area = "platform"
+title = "[verification] B: dependent work item for the full claim → PR → merge path"
+outcome = "Sandbox work item blocked by A; completed by a merged PR that records the verification results."
+acceptance = [
+  "Workbot behaves as documented in docs/03-engineering/work-management.md",
+]
+prereqs = ["p0-workbot-verify-a"]
+
+# #62
+[[issue]]
+key = "p0-workbot-verify-c"
+milestone = "m0-local"
+area = "platform"
+title = "[verification] C: duplicate claims and 48-hour expiry"
+outcome = "Sandbox for concurrent claims, reminders and expiry."
+acceptance = [
+  "Workbot behaves as documented in docs/03-engineering/work-management.md",
+]
+prereqs = []
+
 # =========================================================================== M0.2 Data foundation
 
 [[issue]]
