@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   sweep:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+# Short jobs that start no containers (issue #207): a second runner takes them, so they never wait behind CI.
+LIGHT_RUNNER = "${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml"}
 MATRIX_RUNNER = "${{ matrix.os }}"  # quickstart: its matrix picks the runner (see below)
 
 
@@ -37,9 +40,25 @@ def test_linux_jobs_use_runner_variable() -> None:
     wrong = [
         f"{name}:{number}: runs-on: {value}"
         for name, number, value in runs_on_lines()
-        if value not in (RUNNER, MATRIX_RUNNER)
+        if name not in LIGHT_WORKFLOWS and value not in (RUNNER, MATRIX_RUNNER)
     ]
     assert not wrong, f"runs-on must be {RUNNER}:\n" + "\n".join(wrong)
+
+
+def test_short_jobs_use_the_light_runner() -> None:
+    wrong = [
+        f"{name}:{number}: runs-on: {value}"
+        for name, number, value in runs_on_lines()
+        if name in LIGHT_WORKFLOWS and value != LIGHT_RUNNER
+    ]
+    assert not wrong, f"runs-on must be {LIGHT_RUNNER}:\n" + "\n".join(wrong)
+
+
+def test_the_light_runner_never_starts_containers() -> None:
+    """Service containers bind fixed host ports; two runners at once would clash on them."""
+    for name in LIGHT_WORKFLOWS:
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s+(services|container):|docker |kind-action", text, re.MULTILINE), name
 
 
 def test_only_quickstart_uses_a_matrix_runner() -> None:

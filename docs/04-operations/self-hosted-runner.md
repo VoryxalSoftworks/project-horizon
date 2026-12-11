@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [AI contribution workflow](../03-engineering/ai-workflow.md) · [Work management](../03-engineering/work-management.md) · [`runner-ephemeral.sh`](../../infra/scripts/runner-ephemeral.sh) |
 
 ---
@@ -15,13 +15,15 @@ While the repository is private, GitHub-hosted runners use paid Actions minutes.
 | unset | GitHub-hosted `ubuntu-latest` (and quickstart's Windows and macOS legs) |
 | `horizon-wsl` | The self-hosted runner with that label. Quickstart runs only its Linux leg. |
 
+A second, light runner takes the short jobs that start no containers: workbot, the workbot sweep, the roadmap progress report and AI review. They read `HORIZON_RUNNER_LIGHT` first, then `HORIZON_RUNNER`. A runner runs one job at a time, so without the light runner a `/claim` waits behind a CI run of 20 minutes or more. The light runner never gets a CI job: those start service containers on fixed host ports, and two at once would clash.
+
 Every step below is an operator action (AGENTS.md rule 6): registering a runner, setting the variable and making the registration token all need repository admin rights.
 
 ## 1. What runs on it, and the risk
 
 Every job runs there, including CI, workbot, the roadmap jobs, AI review, deploy and infra. Deploy and infra jobs put the OCI API key and the GHCR pull token on the PC while they run. Anyone who can push a workflow to the repository can run code on the PC. That is acceptable only while the repository is private and limited to its members.
 
-**Before making the repository public:** unset `HORIZON_RUNNER`, stop the runner and remove it under Settings → Actions → Runners. Public repositories get hosted minutes for free, and a self-hosted runner on a public repository runs code from strangers' pull requests.
+**Before making the repository public:** unset `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`, stop both runners and remove them under Settings → Actions → Runners. Public repositories get hosted minutes for free, and a self-hosted runner on a public repository runs code from strangers' pull requests.
 
 ## 2. Install, once
 
@@ -50,11 +52,17 @@ Every job runs there, including CI, workbot, the roadmap jobs, AI review, deploy
 ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl
 ```
 
-Start it inside the Ubuntu distribution that has Docker's WSL integration turned on. The script loops. Each pass registers an ephemeral runner, runs one job and clears the job workspace, keeping only the tool cache. Stop it with Ctrl+C, which also removes the idle runner from GitHub.
+Then the light runner, in a second terminal. It needs its own copy of the runner: extract the same download again into `~/actions-runner-light`.
+
+```bash
+RUNNER_DIR=~/actions-runner-light ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl-light
+```
+
+Start both inside the Ubuntu distribution that has Docker's WSL integration turned on. The script loops. Each pass registers an ephemeral runner, runs one job and clears the job workspace, keeping only the tool cache. Stop it with Ctrl+C, which also removes the idle runner from GitHub.
 
 **Keep it running.** Jobs only run while the script runs, WSL is up and the PC is awake. A queued job waits up to 24 hours for a runner, then fails.
 - Set the Windows power plan so the PC doesn't sleep while plugged in.
-- To start the runner at sign-in, create a Task Scheduler task that runs `wsl.exe -d Ubuntu-24.04 -- ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl`.
+- To start the runners at sign-in, create a Task Scheduler task for each one. One runs `wsl.exe -d Ubuntu-24.04 -- ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl`. The other runs `wsl.exe -d Ubuntu-24.04 -- env RUNNER_DIR=/home/<user>/actions-runner-light ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl-light`.
 
 **Resources.** The integration job runs PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak together, and the preview job adds a kind cluster. Give WSL at least 8 GB of memory and 4 processors in `%UserProfile%\.wslconfig`:
 
@@ -72,7 +80,7 @@ CI binds the local stack's host ports: 5432, 6379, 7233, 8080, 8123, 8233, 9000,
 
 | Do | Where |
 |---|---|
-| Use the runner | Settings → Secrets and variables → Actions → Variables: set `HORIZON_RUNNER` to `horizon-wsl` |
-| Back to hosted | Delete `HORIZON_RUNNER` |
+| Use the runners | Settings → Secrets and variables → Actions → Variables: set `HORIZON_RUNNER` to `horizon-wsl` and `HORIZON_RUNNER_LIGHT` to `horizon-wsl-light` |
+| Back to hosted | Delete both variables |
 
 The workflows read the variable when a run starts, so the switch changes no code. A test in `tools/tests/test_workflows.py` fails if a job hard-codes its runner.
