@@ -59,6 +59,9 @@ class Config:
     approver_min_role: str = "maintain"
     status_context: str = "horizon/dependencies"
     agent_logins: tuple[str, ...] = ()  # GitHub App bot logins allowed to own work, e.g. "horizon-agent[bot]"
+    # A work item is claimable only once it is on the roadmap: a backlog entry's `roadmap:<key>`
+    # marker in its body and a milestone (docs/03-engineering/work-management.md §2).
+    require_roadmap: bool = True
     # Risk tiers (docs/03-engineering/ai-workflow.md §3). The [tiers] table of workbot.toml overrides these.
     approval_context: str = "horizon/approval"
     plan_label: str = "plan:approved"
@@ -364,6 +367,24 @@ def labels_of(issue: dict) -> set[str]:
 
 def is_work_item(issue: dict) -> bool:
     return WORK_LABEL in labels_of(issue) and "pull_request" not in issue
+
+
+ROADMAP_MARK_RE = re.compile(r"<!-- roadmap:([\w-]+) -->")
+
+
+def roadmap_key_of(issue: dict) -> str | None:
+    m = ROADMAP_MARK_RE.search(issue.get("body") or "")
+    return m.group(1) if m else None
+
+
+def roadmap_gaps(issue: dict) -> list[str]:
+    """What a work item lacks to be on the roadmap: its backlog entry's marker, its milestone, or both."""
+    gaps = []
+    if not roadmap_key_of(issue):
+        gaps.append("a backlog entry (the `<!-- roadmap:<key> -->` marker in the body)")
+    if not issue.get("milestone"):
+        gaps.append("a milestone")
+    return gaps
 
 
 def role_at_least(role: str, minimum: str) -> bool:
@@ -677,6 +698,16 @@ class Bot:
             return
         if not role_at_least(self.gh.role(target, self.cfg.agent_logins), self.cfg.claimer_min_role):
             self.reply(number, comment, f"@{actor} @{target} needs at least `{self.cfg.claimer_min_role}` access to own an issue.")
+            return
+        gaps = roadmap_gaps(issue) if self.cfg.require_roadmap else []
+        if gaps:
+            self.reply(
+                number, comment,
+                f"@{actor} this issue is **not on the roadmap** yet: it has no {' and no '.join(gaps)}. "
+                "Add an entry with a key and a milestone to `.github/roadmap/backlog/phase-N.toml`, then put the "
+                "issue in that milestone and add the marker to its body (or run `tools/governance/sync_roadmap.py`). "
+                "See docs/03-engineering/work-management.md §2. Claim it again once it is mapped.",
+                reaction="-1")
             return
         prereqs = self.prereqs(issue)
         unmet = self.unmet(prereqs)

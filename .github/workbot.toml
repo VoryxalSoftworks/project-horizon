@@ -6,6 +6,7 @@ stale_lock_minutes = 10       # a lock with no assignee older than this is treat
 claimer_min_role = "write"    # minimum repository role to own an issue
 approver_min_role = "maintain" # minimum role to accept evidence, claim for others, approve production
 status_context = "horizon/dependencies"
+require_roadmap = true        # /claim needs a backlog entry (roadmap:<key> marker) and a milestone
 # GitHub App bot logins of AI agents allowed to claim work (apps are not collaborators).
 agent_logins = []
 approval_context = "horizon/approval"
