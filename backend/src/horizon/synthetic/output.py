@@ -20,9 +20,10 @@ import pyarrow.parquet as pq
 
 from horizon import __version__
 from horizon.synthetic import canonical, erp_export
-from horizon.synthetic.demand import Block, block_count, generate_block
-from horizon.synthetic.hierarchies import MasterData, build_master_data
-from horizon.synthetic.periods import Calendar, build_calendar
+from horizon.synthetic.demand import block_count, generate_block
+from horizon.synthetic.hierarchies import build_master_data
+from horizon.synthetic.inventory import inventory_block
+from horizon.synthetic.periods import build_calendar
 from horizon.synthetic.profiles import RNG_BLOCK, Profile
 
 FORMAT_VERSION = 1
@@ -38,9 +39,11 @@ ERP_MASTER = ("SB1", "SM0", "SA1")
 def owned_files() -> tuple[str, ...]:
     """Every path the generator writes, relative to the output directory. Nothing else is touched."""
     canonical_files = [
-        f"canonical/{name}.{ext}" for name in (*CANONICAL_MASTER, "demand_history") for ext in ("csv", "parquet")
+        f"canonical/{name}.{ext}"
+        for name in (*CANONICAL_MASTER, "demand_history", "inventory_snapshot")
+        for ext in ("csv", "parquet")
     ]
-    erp_files = [f"erp/{name}.csv" for name in (*ERP_MASTER, "SD2")]
+    erp_files = [f"erp/{name}.csv" for name in (*ERP_MASTER, "SD2", "SB2")]
     return (MARKER, *canonical_files, *erp_files, "truth/truth.parquet", MANIFEST)
 
 
@@ -120,13 +123,12 @@ class _Sink:
         self.close()
 
 
-def _blocks(profile: Profile, master: MasterData, calendar: Calendar) -> Iterator[Block]:
+def _blocks(profile: Profile) -> Iterator[int]:
     """Blocks in series order, grouped in chunks of chunk_size series (the unit to parallelise later)."""
     per_chunk = profile.chunk_size // RNG_BLOCK
     total = block_count(profile.series)
     for chunk_start in range(0, total, per_chunk):
-        for block in range(chunk_start, min(chunk_start + per_chunk, total)):
-            yield generate_block(block, profile, master, calendar)
+        yield from range(chunk_start, min(chunk_start + per_chunk, total))
 
 
 def _sha256(path: Path) -> str:
@@ -161,14 +163,26 @@ def write_dataset(profile: Profile, out_dir: Path, *, overwrite: bool = False) -
         ) as demand,
         _Sink(erp_export.SALES_SCHEMA, None, out_dir / "erp/SD2.csv") as sales,
         _Sink(erp_export.TRUTH_SCHEMA, out_dir / "truth/truth.parquet", None) as truth,
+        _Sink(
+            canonical.INVENTORY_SCHEMA,
+            out_dir / "canonical/inventory_snapshot.parquet",
+            out_dir / "canonical/inventory_snapshot.csv",
+        ) as inventory,
+        _Sink(erp_export.STOCK_SCHEMA, None, out_dir / "erp/SB2.csv") as stock,
     ):
-        for block in _blocks(profile, master, calendar):
+        for index in _blocks(profile):
+            block = generate_block(index, profile, master, calendar)
             demand.write(canonical.demand_table(block, master, calendar))
             sales.write(erp_export.sales_table(block, master, calendar))
             truth.write(erp_export.truth_table(block, master, calendar))
+            balances = inventory_block(index, profile, master, calendar)
+            inventory.write(canonical.inventory_table(balances, master, calendar))
+            stock.write(erp_export.stock_table(balances, master, calendar))
     counts["canonical/demand_history"] = demand.rows
     counts["erp/SD2"] = sales.rows
     counts["truth/truth"] = truth.rows
+    counts["canonical/inventory_snapshot"] = inventory.rows
+    counts["erp/SB2"] = stock.rows
 
     files = {
         relative: {"bytes": (out_dir / relative).stat().st_size, "sha256": _sha256(out_dir / relative)}

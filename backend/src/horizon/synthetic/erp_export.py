@@ -1,9 +1,10 @@
 """An ERP-style extract for exercising the upload workflow, and the truth file that grades it.
 
 The extract imitates TOTVS Protheus tables (one file per entity, Protheus column names): SB1 products,
-SM0 branches, SA1 customers and SD2, here a per-period sales extract. Periods missing from the extract
-have no SD2 row, recorded zeros have a row with quantity 0, and stockout periods carry the censored
-quantity. The truth file holds every series-period with its true demand and state.
+SM0 branches, SA1 customers, SD2, here a per-period sales extract, and SB2 stock balances, here one
+opening balance per period. Periods missing from the extract have no SD2 row, recorded zeros have a row
+with quantity 0, and stockout periods carry the censored quantity. The truth file holds every
+series-period with its true demand and state.
 """
 
 from __future__ import annotations
@@ -16,9 +17,11 @@ import pyarrow as pa
 from horizon.synthetic.canonical import series_keys, typed_schema
 from horizon.synthetic.demand import CENSORED, CLASSES, INACTIVE, MISSING, OBSERVED, RECORDED_ZERO, STATES, Block
 from horizon.synthetic.hierarchies import MasterData
+from horizon.synthetic.inventory import Inventory
 from horizon.synthetic.periods import Calendar
 
 STORE = "01"  # Protheus customer store (A1_LOJA): one per customer here
+WAREHOUSE = "01"  # Protheus warehouse (B2_LOCAL): one per branch here
 
 SALES_SCHEMA = typed_schema(
     [
@@ -31,6 +34,20 @@ SALES_SCHEMA = typed_schema(
         pa.field("D2_QUANT", pa.int64()),
         pa.field("D2_PRCVEN", pa.float64()),
         pa.field("D2_TOTAL", pa.float64()),
+    ]
+)
+
+# SB2 holds the current balance only; a history needs one extract per period, dated in a custom field.
+STOCK_SCHEMA = typed_schema(
+    [
+        pa.field("B2_FILIAL", pa.string()),
+        pa.field("B2_COD", pa.string()),
+        pa.field("B2_LOCAL", pa.string()),
+        pa.field("B2_XDATA", pa.string()),  # custom field: extract date, YYYYMMDD
+        pa.field("B2_QATU", pa.int64()),  # on hand
+        pa.field("B2_SALPEDI", pa.int64()),  # on purchase orders: in transit
+        pa.field("B2_RESERVA", pa.int64()),  # reserved: allocated
+        pa.field("B2_XBLOQ", pa.int64()),  # custom field: blocked (quality hold)
     ]
 )
 
@@ -128,3 +145,24 @@ def truth_table(block: Block, master: MasterData, calendar: Calendar) -> pa.Tabl
     columns["promotion"] = pa.array(block.promotion.ravel(), pa.bool_())
     columns["holiday"] = pa.array(np.tile(calendar.holiday_days > 0, block.size), pa.bool_())
     return pa.Table.from_pydict(columns, schema=TRUTH_SCHEMA)
+
+
+def stock_table(inventory: Inventory, master: MasterData, calendar: Calendar) -> pa.Table:
+    """SB2 rows: the same balances as canonical inventory_snapshot, with Protheus columns."""
+    keep = inventory.active.ravel()
+    periods = len(calendar.starts)
+    dates = np.array([d.strftime("%Y%m%d") for d in calendar.starts], dtype=object)
+    rows = int(keep.sum())
+    return pa.Table.from_pydict(
+        {
+            "B2_FILIAL": pa.array(np.repeat(master.location_codes[inventory.location], periods)[keep], pa.string()),
+            "B2_COD": pa.array(np.repeat(master.item_codes[inventory.item], periods)[keep], pa.string()),
+            "B2_LOCAL": pa.array(np.full(rows, WAREHOUSE, dtype=object), pa.string()),
+            "B2_XDATA": pa.array(np.tile(dates, inventory.item.size)[keep], pa.string()),
+            "B2_QATU": pa.array(inventory.on_hand.ravel()[keep], pa.int64()),
+            "B2_SALPEDI": pa.array(inventory.in_transit.ravel()[keep], pa.int64()),
+            "B2_RESERVA": pa.array(inventory.allocated.ravel()[keep], pa.int64()),
+            "B2_XBLOQ": pa.array(inventory.blocked.ravel()[keep], pa.int64()),
+        },
+        schema=STOCK_SCHEMA,
+    )

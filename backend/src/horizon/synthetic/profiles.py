@@ -14,6 +14,7 @@ MAX_YEARS = 10
 RNG_BLOCK = 256
 DEFAULT_CHUNK = 16 * RNG_BLOCK
 DEFAULT_SEED = 42
+MAX_SEED = 2**64 - 1  # seeds are folded into 64-bit counter-based draws
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +37,8 @@ class Profile:
             errors.append(f"years must be between 1 and {MAX_YEARS}, got {self.years}")
         if self.bucket not in get_args(Bucket):
             errors.append(f"bucket must be week or month, got {self.bucket!r}")
-        if self.seed < 0:
-            errors.append(f"seed must be zero or positive, got {self.seed}")
+        if not 0 <= self.seed <= MAX_SEED:
+            errors.append(f"seed must be between 0 and 2**64 - 1, got {self.seed}")
         if self.chunk_size <= 0 or self.chunk_size % RNG_BLOCK:
             errors.append(f"chunk size must be a positive multiple of {RNG_BLOCK}, got {self.chunk_size}")
         if errors:

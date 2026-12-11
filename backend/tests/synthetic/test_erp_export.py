@@ -7,7 +7,7 @@ import pyarrow.csv as pacsv
 from horizon.synthetic.demand import STATES
 
 EXTRACT_STATES = ("observed", "recorded_zero", "censored")
-ENTITIES = {"SB1": "B1_", "SM0": "M0_", "SA1": "A1_", "SD2": "D2_"}
+ENTITIES = {"SB1": "B1_", "SM0": "M0_", "SA1": "A1_", "SD2": "D2_", "SB2": "B2_"}
 
 
 def _sales(tiny: Path) -> pa.Table:
