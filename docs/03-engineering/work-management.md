@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [CONTRIBUTING](../../CONTRIBUTING.md) · [Development workflow](development-workflow.md) · [Roadmap](../00-product/roadmap.md) · [Infrastructure §4–5](../01-architecture/11-infrastructure.md#4-environments) |
 
 How roadmap work is planned, owned, tracked, proven done and released. The rules are enforced by **workbot** (`tools/workbot/workbot.py`, run by `.github/workflows/workbot*.yml`) and by GitHub environments. Where GitHub cannot enforce a rule on the current plan, §9 says so.
@@ -189,3 +189,40 @@ The organisation is on GitHub Free and the repository is private. These controls
 | Required reviewers on `production`, `infra-staging`, `infra-production` | Not enforced (private repos need Enterprise for environment reviewers) | Branch / tag policies on every environment; actor role check in the deploy gate; AWS roles trust one environment each | GitHub Enterprise, or make the deploy gate the approval record |
 | Agent merges | Agents with `write` could merge (no ruleset) | Agent App permissions exclude merging where possible; maintainers watch `agent-authored` PRs | Rulesets with bypass only for maintainers |
 | Project board view | Not created (token lacks the `project` scope) | Status labels + milestones | `gh auth refresh -s project`, then create the board |
+
+## 10. Roadmap progress
+
+How far the roadmap is, per phase and milestone, without counting issues by hand. You can read it in three places, all from one data file:
+
+| File | What it is |
+|---|---|
+| [`docs/status/roadmap-progress.json`](../status/roadmap-progress.json) | The data. The other two are rendered from it alone. |
+| [`docs/status/roadmap-progress.md`](../status/roadmap-progress.md) | The report: a table per phase and per milestone |
+| [`docs/status/index.html`](../status/index.html) | The dashboard: a progress bar per phase and milestone. It has no build step and makes no network requests: the JSON is inlined, so it opens from disk too. |
+
+`tools/governance/roadmap_progress.py` reads `.github/roadmap/` and every `kind:work` issue. It matches each issue to its backlog item by the `roadmap:<key>` marker and puts the item in one bucket:
+
+| Bucket | Rule |
+|---|---|
+| Done | Closed with `evidence:verified` |
+| In review | `status:in-review`, or closed without `evidence:verified` (workbot reopens those, §5) |
+| In progress | `status:in-progress` or `status:claimed` |
+| Ready | `status:ready` |
+| Blocked | `status:blocked` |
+| Untracked | No issue yet (run `sync_roadmap.py`), or an open issue with no status label |
+
+Items closed as *not planned* are listed but left out of every total. **% complete = done / total.** The script only reads GitHub. It rewrites the files only when something besides the `as_of` time changed. To run it locally (it uses your `gh` login):
+
+```sh
+py tools/governance/roadmap_progress.py
+```
+
+The **`roadmap-progress` workflow** runs it daily and on demand (*Actions → roadmap-progress → Run workflow*). When the result differs from `main`, it force-updates the branch `bot/roadmap-progress` and opens or updates one PR. It never pushes to `main`. The PR links no work item, so workbot blocks it until a maintainer applies `governance:no-issue`. Then the maintainer merges it.
+
+### Operator steps
+
+These are repository settings and secrets, so a maintainer does them (AGENTS.md rule 6):
+
+1. **Let the workflow open PRs.** *Settings → Actions → General → Workflow permissions*: tick **Allow GitHub Actions to create and approve pull requests**. Without it, `gh pr create` fails in the workflow.
+2. **Optional: CI on the bot PR.** A PR opened with `GITHUB_TOKEN` doesn't trigger other workflows, so CI doesn't run on it. Add a fine-grained token or GitHub App token as the secret `ROADMAP_PR_TOKEN`, with *Contents* and *Pull requests* read and write on this repository, and the workflow uses it instead. Without one, close and reopen the PR to run CI.
+3. **Publish the dashboard on GitHub Pages.** *Settings → Pages → Build and deployment*: choose *Deploy from a branch*, branch `main`, folder `/docs`. The dashboard is then at `https://<owner>.github.io/<repo>/status/`. `docs/.nojekyll` makes Pages serve the files as they are, with no Jekyll build. Pages on a private repository needs a paid plan (§9), and the site is public unless the plan is Enterprise, which can restrict it to members. Until then, open `docs/status/index.html` from a clone, or read the Markdown report on GitHub.
