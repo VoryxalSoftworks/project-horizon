@@ -1,14 +1,16 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import LOCAL_ENVIRONMENTS, Settings, SettingsError, load_settings
 
 
-def test_settings_read_horizon_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HORIZON_ENVIRONMENT", "staging")
+def test_settings_read_horizon_variables(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_PG_HOST", "db.internal")
     monkeypatch.setenv("HORIZON_PG_PORT", "6432")
     monkeypatch.setenv("HORIZON_PG_USER", "api_rt")
@@ -55,9 +57,8 @@ def test_invalid_setting_is_rejected_by_name(monkeypatch: pytest.MonkeyPatch, na
     assert value not in str(error.value)
 
 
-def test_deployed_environment_starts_without_connection_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deployed_environment_starts_without_connection_settings(deployed: None) -> None:
     # Until infra sets them, a deployed role starts and /readyz reports the dependency as not_configured.
-    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
 
     settings = load_settings()
 
@@ -65,7 +66,7 @@ def test_deployed_environment_starts_without_connection_settings(monkeypatch: py
     assert settings.pg_host is None and settings.s3_access_key is None and settings.s3_endpoint is None
 
 
-def test_partial_database_settings_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_partial_database_settings_are_rejected(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "production")
     monkeypatch.setenv("HORIZON_PG_HOST", "db.internal")
 
@@ -109,3 +110,119 @@ def test_settings_are_immutable() -> None:
 
     with pytest.raises(ValueError):
         settings.pg_host = "elsewhere"  # type: ignore[misc]
+
+
+# --- Secrets from mounted files (External Secrets → Kubernetes Secret → volume) ---
+
+
+def test_settings_read_a_mounted_secret_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "HORIZON_PG_PASSWORD").write_text("from-a-file\n", encoding="utf-8")
+    monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path))
+
+    settings = load_settings()
+
+    assert settings.pg_password is not None
+    assert settings.pg_password.get_secret_value() == "from-a-file"
+
+
+def test_an_environment_variable_wins_over_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "HORIZON_PG_PASSWORD").write_text("from-a-file", encoding="utf-8")
+    monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("HORIZON_PG_PASSWORD", "from-the-environment")
+
+    settings = load_settings()
+
+    assert settings.pg_password is not None
+    assert settings.pg_password.get_secret_value() == "from-the-environment"
+
+
+def test_a_missing_secrets_directory_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path / "not-mounted"))
+
+    with pytest.raises(SettingsError, match="HORIZON_SECRETS_DIR"):
+        load_settings()
+
+
+def test_a_bad_secret_file_is_named_without_its_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "HORIZON_PG_PORT").write_text("s3cr3t-port", encoding="utf-8")
+    monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path))
+
+    with pytest.raises(SettingsError) as error:
+        load_settings()
+
+    assert "HORIZON_PG_PORT" in str(error.value)
+    assert "s3cr3t" not in str(error.value)
+
+
+# --- Workload limits (13-hosting-substrates-and-sandbox §5.3) ---
+
+LIMIT_NAMES = ("series_per_run", "run_concurrency", "tenants", "upload_mb")
+
+
+def test_limits_have_local_defaults() -> None:
+    limits = load_settings().limits
+
+    assert all(getattr(limits, name) > 0 for name in LIMIT_NAMES)
+
+
+def test_limits_are_read_from_the_environment(deployed: None) -> None:
+    limits = load_settings().limits
+
+    assert (limits.series_per_run, limits.run_concurrency, limits.tenants, limits.upload_mb) == (5000, 1, 10, 50)
+
+
+@pytest.mark.parametrize("missing", [f"HORIZON_LIMITS_{name.upper()}" for name in LIMIT_NAMES])
+def test_a_deployed_environment_without_a_limit_fails_closed(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.delenv(missing)
+    settings = load_settings()  # roles that enforce no cap, such as the migration job, still start
+
+    with pytest.raises(SettingsError, match=missing):
+        settings.limits  # noqa: B018 - reading them is the check
+
+
+@pytest.mark.parametrize("missing", [f"HORIZON_LIMITS_{name.upper()}" for name in LIMIT_NAMES])
+def test_the_api_refuses_to_start_without_a_limit(
+    deployed: None, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    from horizon.entrypoints.api import create_app
+
+    monkeypatch.delenv(missing)
+
+    with pytest.raises(SettingsError, match=missing):
+        create_app(load_settings())
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_limits_reject_zero_negative_and_text(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("HORIZON_LIMITS_TENANTS", value)
+
+    with pytest.raises(SettingsError, match="HORIZON_LIMITS_TENANTS"):
+        load_settings()
+
+
+def _environment_values() -> dict[str, dict[str, Any]]:
+    root = Path(__file__).resolve().parents[3] / "infra" / "environments"
+    return {
+        path.parent.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in sorted(root.glob("*/api.values.yaml"))
+    }
+
+
+def test_every_deployed_environment_sets_every_limit() -> None:
+    values = _environment_values()
+    deployed = {env: v for env, v in values.items() if v["environment"] not in LOCAL_ENVIRONMENTS}
+
+    assert set(deployed) == {"sandbox", "dev", "staging", "production"}
+    for env, v in deployed.items():
+        limits = v.get("limits", {})
+        assert set(limits) == set(LIMIT_NAMES), env
+        assert all(isinstance(limits[name], int) and limits[name] > 0 for name in LIMIT_NAMES), env
+
+
+def test_sandbox_limits_match_its_capacity_budget() -> None:
+    # 13-hosting-substrates-and-sandbox §5.3: one run at a time, 5 000 series, 10 tenants, 50 MB uploads.
+    limits = _environment_values()["sandbox"]["limits"]
+
+    assert limits == {"series_per_run": 5000, "run_concurrency": 1, "tenants": 10, "upload_mb": 50}
