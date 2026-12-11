@@ -13,7 +13,7 @@ FORMULA_START = ("=", "+", "-", "@")
 
 
 def test_csv_and_parquet_hold_the_same_rows(tiny: Path) -> None:
-    for name in (*CANONICAL_MASTER, "demand_history"):
+    for name in (*CANONICAL_MASTER, "demand_history", "inventory_snapshot"):
         parquet = pq.read_table(tiny / f"canonical/{name}.parquet")
         options = pacsv.ConvertOptions(
             column_types=parquet.schema, strings_can_be_null=True, quoted_strings_can_be_null=False

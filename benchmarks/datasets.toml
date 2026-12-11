@@ -15,7 +15,7 @@ bucket = "week"
 season_length = 52
 test_start = 2026-08-31
 horizon = 13
-sha256 = "ad16b7b169ad4111b004beff09cfa18d2881a2bb5343f4e560003f962667dc62"
+sha256 = "8d9ac9c1d6d989c7e73d9ce87e5fab7a4d707a875b7ea2a3c500614afad0c805"
 
 [datasets.synthetic-default]
 description = "20 000 weekly series, 3 years: the local benchmark"
@@ -26,4 +26,4 @@ bucket = "week"
 season_length = 52
 test_start = 2026-08-31
 horizon = 13
-sha256 = "52e9d5c4d3c0b3fe72526ed59d7eaaee54fb3de4372a523cb605ef19adc53875"
+sha256 = "918499b4b00fa517aa150f72021f5e7ceaa68e39244c8564193f6b02573781b9"
