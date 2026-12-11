@@ -61,10 +61,18 @@ def spans() -> Iterator[InMemorySpanExporter]:
 
 @pytest.fixture(scope="session")
 def database_roles() -> None:
-    """The database roles on the local stack's `horizon` database, as `make up` creates them. Idempotent."""
+    """The database roles on the local stack's `horizon` database, as `make up` creates them. Idempotent.
+
+    Session-scoped, so it runs before `_clean_horizon_environment`: it clears HORIZON_* itself, so it bootstraps
+    the same database the tests then connect to.
+    """
     import asyncio
 
     from horizon.core.db_roles import ADMIN, bootstrap_database, local_passwords
     from horizon.core.settings import load_settings
 
-    asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for name in list(os.environ):
+            if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
+                monkeypatch.delenv(name)
+        asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
