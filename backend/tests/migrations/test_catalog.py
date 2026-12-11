@@ -1,0 +1,150 @@
+"""The canonical master data in PostgreSQL (issue #13): the synthetic dataset loads without loss, hierarchy
+versions are immutable, and each tenant sees only its own rows. On a migrated throwaway database of the local
+stack; run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import asyncpg
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+import pytest
+
+from horizon.core.database import create_database_engine
+from horizon.core.db_roles import API, WORKER
+from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.catalog import api as catalog
+from horizon.modules.tenancy import api as tenancy
+from horizon.synthetic import resolve, write_dataset
+from horizon.synthetic.output import CANONICAL_MASTER
+
+pytestmark = pytest.mark.integration
+
+Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
+
+
+@pytest.fixture(scope="module")
+def synthetic(tmp_path_factory: pytest.TempPathFactory) -> dict[str, pa.Table]:
+    out = tmp_path_factory.mktemp("synthetic")
+    write_dataset(resolve("tiny"), out)
+    return {name: pq.read_table(Path(out) / f"canonical/{name}.parquet") for name in CANONICAL_MASTER}
+
+
+@asynccontextmanager
+async def unit_of_work(role: str) -> AsyncIterator[UnitOfWork]:
+    engine = create_database_engine(load_settings(local_database_role=role))
+    try:
+        yield UnitOfWork(engine)
+    finally:
+        await engine.dispose()
+
+
+async def two_tenants() -> tuple[TenantContext, TenantContext]:
+    async with unit_of_work(API) as work:
+        acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
+        globex = await tenancy.create_tenant(work, slug="globex", name="Globex")
+    return TenantContext(acme.id), TenantContext(globex.id)
+
+
+def normalised(table: pa.Table) -> list[dict[str, object]]:
+    """Rows in a stable order, with a column the source left out read as null, as the contract says."""
+    rows = table.to_pylist()
+    return sorted(rows, key=lambda row: tuple(str(value) for value in row.values()))
+
+
+def same_rows(loaded: pa.Table, source: pa.Table) -> bool:
+    absent = [name for name in loaded.column_names if name not in source.column_names]
+    assert all(pc.all(pc.is_null(loaded.column(name))).as_py() for name in absent), absent
+    return normalised(loaded.select(source.column_names)) == normalised(source)
+
+
+def test_the_synthetic_master_data_loads_without_loss(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> tuple[catalog.MasterDataLoad, dict[str, pa.Table]]:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            loaded = await catalog.load_master_data(work, acme, synthetic)
+        async with unit_of_work(API) as work:
+            return loaded, await catalog.read_master_data(work, acme)
+
+    loaded, read = asyncio.run(scenario())
+    assert loaded.hierarchy_versions == {"product": 1, "location": 1, "customer": 1, "channel": 1}
+    for name, source in synthetic.items():
+        assert read[name].num_rows == source.num_rows, name
+        assert same_rows(read[name], source), name
+
+
+def test_a_reload_updates_entities_and_versions_the_hierarchy(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> tuple[catalog.MasterDataLoad, dict[str, pa.Table]]:
+        acme, _ = await two_tenants()
+        renamed = synthetic["items"].set_column(1, "description", pa.array(["Renamed"] * synthetic["items"].num_rows))
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, synthetic)
+            second = await catalog.load_master_data(work, acme, {**synthetic, "items": renamed})
+        async with unit_of_work(API) as work:
+            return second, await catalog.read_master_data(work, acme)
+
+    second, read = asyncio.run(scenario())
+    assert second.hierarchy_versions["product"] == 2
+    assert read["items"].num_rows == synthetic["items"].num_rows  # updated in place, not duplicated
+    assert set(read["items"].column("description").to_pylist()) == {"Renamed"}
+
+
+def test_another_tenant_sees_no_master_data(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> dict[str, pa.Table]:
+        acme, globex = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, synthetic)
+        async with unit_of_work(API) as work:
+            return await catalog.read_master_data(work, globex)
+
+    assert all(table.num_rows == 0 for table in asyncio.run(scenario()).values())
+
+
+def test_the_api_cannot_write_master_data(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> None:
+        acme, _ = await two_tenants()
+        async with unit_of_work(API) as work:
+            await catalog.load_master_data(work, acme, {"channels": synthetic["channels"]})
+
+    with pytest.raises(Exception, match="permission denied"):
+        asyncio.run(scenario())
+
+
+def test_a_dataset_that_breaks_its_contract_is_refused_before_writing(
+    migrated: str, synthetic: dict[str, pa.Table]
+) -> None:
+    async def scenario() -> dict[str, pa.Table]:
+        acme, _ = await two_tenants()
+        doubled = pa.concat_tables([synthetic["channels"], synthetic["channels"]])
+        async with unit_of_work(WORKER) as work:
+            with pytest.raises(catalog.InvalidDataset) as error:
+                await catalog.load_master_data(work, acme, {"items": synthetic["items"], "channels": doubled})
+            assert error.value.report.counts() == {("duplicate_key", None): synthetic["channels"].num_rows}
+        async with unit_of_work(API) as work:
+            return await catalog.read_master_data(work, acme)
+
+    assert asyncio.run(scenario())["items"].num_rows == 0  # nothing of the load was written
+
+
+def test_hierarchy_versions_cannot_be_changed(migrated: str, connect: Connect, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> None:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, synthetic)
+        connection = await connect(WORKER, migrated)
+        try:
+            async with connection.transaction():
+                await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id))
+                await connection.execute("UPDATE catalog.hierarchy_nodes SET name = 'x'")
+        finally:
+            await connection.close()
+
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        asyncio.run(scenario())

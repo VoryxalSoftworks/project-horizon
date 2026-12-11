@@ -1,14 +1,8 @@
 from pathlib import Path
 
-import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-LEAVES = {
-    "product": ("items", "item_code", "product_line_code"),
-    "location": ("locations", "location_code", "city_code"),
-    "customer": ("customers", "customer_code", "customer_group_code"),
-    "channel": ("channels", "channel_code", "channel_type_code"),
-}
+LEAVES = {"product": "items", "location": "locations", "customer": "customers", "channel": "channels"}
 
 
 def test_four_hierarchies_up_to_eight_levels(tiny: Path) -> None:
@@ -27,11 +21,15 @@ def test_every_leaf_has_one_ancestor_per_level(tiny: Path) -> None:
     for row in pq.read_table(tiny / "canonical/hierarchy_levels.parquet").to_pylist():
         depth[row["hierarchy"]] = max(depth.get(row["hierarchy"], 0), row["level"])
     by_code = {(n["hierarchy"], n["node_code"]): n for n in nodes}
-    for hierarchy, (table, _, parent_column) in LEAVES.items():
-        for leaf in pacsv.read_csv(tiny / f"canonical/{table}.csv").to_pylist():
-            code, seen = leaf[parent_column], []
+    leaves = pq.read_table(tiny / "canonical/hierarchy_leaves.parquet").to_pylist()
+    for hierarchy, table in LEAVES.items():
+        members = {leaf["member_code"]: leaf["node_code"] for leaf in leaves if leaf["hierarchy"] == hierarchy}
+        codes = pq.read_table(tiny / f"canonical/{table}.parquet").column(0).to_pylist()
+        assert set(members) == set(codes), hierarchy  # every entity is a leaf, once
+        for member, code in members.items():
+            seen: list[int] = []
             while code is not None:
                 node = by_code[(hierarchy, code)]
                 seen.append(node["level"])
                 code = node["parent_code"]
-            assert seen == list(range(2, depth[hierarchy] + 1)), (hierarchy, leaf)
+            assert seen == list(range(2, depth[hierarchy] + 1)), (hierarchy, member)
