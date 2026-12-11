@@ -62,7 +62,7 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 kept, 0 broken" in result.stdout
+    assert "4 kept, 0 broken" in result.stdout
 
 
 def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:
@@ -130,3 +130,36 @@ def test_core_importing_a_module_is_rejected(src: Path) -> None:
     add(src, "core/uses_a_module.py", "from horizon.modules.catalog import api\n")
 
     assert_broken(lint_imports(src), "core/ imports no module (rule 3)")
+
+
+# Provider SDKs only in horizon.core.platform (ADR-0017, 13-hosting-substrates-and-sandbox §3).
+PROVIDER_SDKS = "Provider SDKs only in horizon.core.platform (ADR-0017)"
+
+
+@pytest.mark.parametrize("sdk", ["boto3", "botocore", "oci"])
+@pytest.mark.parametrize("where", ["modules/catalog/infrastructure/store.py", "core/files.py", "entrypoints/job.py"])
+def test_provider_sdk_outside_platform_breaks_the_contract(src: Path, sdk: str, where: str) -> None:
+    add(src, where, f"import {sdk}\n")
+
+    assert_broken(lint_imports(src), PROVIDER_SDKS)
+
+
+@pytest.mark.parametrize("where", ["core/platform/oci_vault.py", "core/platform/__init__.py"])
+@pytest.mark.parametrize("sdk", ["boto3", "botocore", "oci"])
+def test_provider_sdk_inside_platform_keeps_the_contract(src: Path, where: str, sdk: str) -> None:
+    add(src, where, f"import {sdk}\n")
+
+    result = lint_imports(src)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_code_that_uses_an_adapter_keeps_the_contract(src: Path) -> None:
+    # The SDK stays behind the adapter: importing the adapter is the intended way to reach the provider.
+    add(
+        src,
+        "modules/catalog/infrastructure/files.py",
+        "from horizon.core.platform.object_storage import ObjectStorage\n",
+    )
+
+    result = lint_imports(src)
+    assert result.returncode == 0, result.stdout + result.stderr
