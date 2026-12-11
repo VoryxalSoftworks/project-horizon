@@ -1,0 +1,7 @@
+# Table privileges each runtime role holds after `alembic upgrade head` (08-multi-tenancy-and-security §4.3).
+# The migration that creates a table grants them; tests/migrations/test_tenant_isolation.py fails when the
+# database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
+
+[api_rt]
+
+[worker_rt]

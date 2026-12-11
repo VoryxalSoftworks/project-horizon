@@ -1,0 +1,196 @@
+"""Roles, grants and forced row-level security after `alembic upgrade head`, on a throwaway database of the
+local stack (08-multi-tenancy-and-security §4.2–4.4). Run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import tomllib
+import uuid
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+import asyncpg
+import pytest
+from alembic import command
+from alembic.config import Config
+
+from horizon.core.db_roles import API, OWNER, RUNTIME_ROLES, WORKER
+from horizon.core.tenant_tables import TENANT_SETTING, UNISOLATED_TENANT_TABLES, tenant_isolation_statements
+
+pytestmark = pytest.mark.integration
+
+BACKEND = Path(__file__).resolve().parents[2]
+Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
+
+
+@pytest.fixture
+def migrated(empty_database: str) -> str:
+    config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
+    config.attributes["configure_logging"] = False
+    command.upgrade(config, "head")
+    return empty_database
+
+
+async def _rows(connect: Connect, role: str, database: str, query: str, *args: object) -> list[asyncpg.Record]:
+    connection = await connect(role, database)
+    try:
+        return list(await connection.fetch(query, *args))
+    finally:
+        await connection.close()
+
+
+def test_every_tenant_table_has_forced_rls(migrated: str, connect: Connect) -> None:
+    assert asyncio.run(_rows(connect, OWNER, migrated, UNISOLATED_TENANT_TABLES)) == []
+
+
+def test_runtime_grants_match_the_declared_matrix(migrated: str, connect: Connect) -> None:
+    declared = tomllib.loads((BACKEND / "migrations" / "privileges.toml").read_text(encoding="utf-8"))
+    rows = asyncio.run(
+        _rows(
+            connect,
+            OWNER,
+            migrated,
+            """SELECT grantee, table_schema || '.' || table_name AS name, privilege_type
+               FROM information_schema.role_table_grants WHERE grantee = ANY($1::text[])""",
+            list(RUNTIME_ROLES),
+        )
+    )
+    actual: dict[str, dict[str, set[str]]] = {role: {} for role in RUNTIME_ROLES}
+    for row in rows:
+        actual[row["grantee"]].setdefault(row["name"], set()).add(row["privilege_type"])
+
+    assert set(declared) == set(RUNTIME_ROLES), "privileges.toml lists every runtime role"
+    assert actual == {role: {t: set(p) for t, p in declared[role].items()} for role in RUNTIME_ROLES}
+
+
+def test_runtime_roles_own_nothing_and_cannot_create(migrated: str, connect: Connect) -> None:
+    owned = asyncio.run(
+        _rows(
+            connect,
+            OWNER,
+            migrated,
+            """SELECT c.relname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+               WHERE r.rolname = ANY($1::text[])
+               UNION ALL SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
+               WHERE r.rolname = ANY($1::text[])""",
+            list(RUNTIME_ROLES),
+        )
+    )
+    assert owned == []
+    can_create = asyncio.run(
+        _rows(
+            connect,
+            OWNER,
+            migrated,
+            """SELECT r.rolname, n.nspname FROM pg_roles r CROSS JOIN pg_namespace n
+               WHERE r.rolname = ANY($1::text[]) AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+               AND has_schema_privilege(r.rolname, n.oid, 'CREATE')""",
+            list(RUNTIME_ROLES),
+        )
+    )
+    assert can_create == []
+
+
+# -- A tenant table made with the helper, as a module's migration will make it -------------------------------
+
+TENANT_A, TENANT_B = str(uuid.uuid4()), str(uuid.uuid4())
+
+
+async def _make_tenant_table(connect: Connect, database: str) -> None:
+    owner = await connect(OWNER, database)
+    try:
+        await owner.execute("CREATE TABLE demo (id serial PRIMARY KEY, tenant_id uuid NOT NULL, label text)")
+        for statement in tenant_isolation_statements("demo"):
+            await owner.execute(statement)
+        await owner.execute(f'GRANT SELECT, INSERT ON demo TO "{API}"')
+        await owner.execute(f'GRANT USAGE ON SEQUENCE demo_id_seq TO "{API}"')
+    finally:
+        await owner.close()
+    api = await connect(API, database)
+    try:
+        for tenant in (TENANT_A, TENANT_B):
+            async with api.transaction():
+                await api.execute(f"SET LOCAL {TENANT_SETTING} = '{tenant}'")
+                await api.execute("INSERT INTO demo (tenant_id, label) VALUES ($1, 'row')", uuid.UUID(tenant))
+    finally:
+        await api.close()
+
+
+def test_a_runtime_sees_only_its_tenant_and_nothing_without_one(migrated: str, connect: Connect) -> None:
+    async def scenario() -> tuple[int, list[str], int]:
+        await _make_tenant_table(connect, migrated)
+        api = await connect(API, migrated)
+        try:
+            without = await api.fetchval("SELECT count(*) FROM demo")
+            async with api.transaction():
+                await api.execute(f"SET LOCAL {TENANT_SETTING} = '{TENANT_A}'")
+                seen = [str(r["tenant_id"]) for r in await api.fetch("SELECT tenant_id FROM demo")]
+            after = await api.fetchval("SELECT count(*) FROM demo")  # the setting is '' once the transaction ends
+            return without, seen, after
+        finally:
+            await api.close()
+
+    without, seen, after = asyncio.run(scenario())
+
+    assert (without, seen, after) == (0, [TENANT_A], 0)
+
+
+def test_a_runtime_cannot_write_another_tenants_row(migrated: str, connect: Connect) -> None:
+    async def scenario() -> None:
+        await _make_tenant_table(connect, migrated)
+        api = await connect(API, migrated)
+        try:
+            async with api.transaction():
+                await api.execute(f"SET LOCAL {TENANT_SETTING} = '{TENANT_A}'")
+                await api.execute("INSERT INTO demo (tenant_id, label) VALUES ($1, 'x')", uuid.UUID(TENANT_B))
+        finally:
+            await api.close()
+
+    with pytest.raises(asyncpg.InsufficientPrivilegeError, match="row-level security"):
+        asyncio.run(scenario())
+
+
+def test_the_owner_is_subject_to_rls_too(migrated: str, connect: Connect) -> None:
+    asyncio.run(_make_tenant_table(connect, migrated))
+
+    assert asyncio.run(_rows(connect, OWNER, migrated, "SELECT * FROM demo")) == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER TABLE demo DISABLE ROW LEVEL SECURITY",
+        "ALTER TABLE demo NO FORCE ROW LEVEL SECURITY",
+        "DROP POLICY tenant_isolation ON demo",
+        f'SET ROLE "{OWNER}"',
+        "CREATE TABLE sneaky (tenant_id uuid)",
+        "SET row_security = off; SELECT * FROM demo",
+    ],
+)
+def test_a_runtime_cannot_get_around_rls(migrated: str, connect: Connect, statement: str) -> None:
+    async def scenario() -> None:
+        await _make_tenant_table(connect, migrated)
+        for role in (API, WORKER):
+            connection = await connect(role, migrated)
+            try:
+                with pytest.raises(asyncpg.PostgresError):
+                    await connection.execute(statement)
+            finally:
+                await connection.close()
+
+    asyncio.run(scenario())
+
+
+def test_the_guard_catches_a_tenant_table_without_rls(migrated: str, connect: Connect) -> None:
+    async def scenario() -> list[str]:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute("CREATE TABLE careless (tenant_id uuid NOT NULL)")
+            await owner.execute("CREATE TABLE half (tenant_id uuid NOT NULL)")
+            await owner.execute("ALTER TABLE half ENABLE ROW LEVEL SECURITY")  # enabled, not forced, no policy
+            return sorted(r["name"] for r in await owner.fetch(UNISOLATED_TENANT_TABLES))
+        finally:
+            await owner.close()
+
+    assert asyncio.run(scenario()) == ["public.careless", "public.half"]
