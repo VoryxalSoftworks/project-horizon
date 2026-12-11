@@ -5,7 +5,7 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 
 ## Rules
 
-1. Work only on an issue you own (`/claim`). One issue → one branch → one PR with `Closes #n`. Its **Outcome** and **Acceptance criteria** are the spec: meet every criterion, add nothing else. Out-of-scope findings become new issues.
+1. Work only on an issue you own (`/claim`). One issue → one branch → one PR with `Closes #n`. Its **Outcome** and **Acceptance criteria** are the spec: meet every criterion, add nothing else. Out-of-scope findings become new issues, each mapped to the roadmap and its milestone ([work-management §2](docs/03-engineering/work-management.md#every-work-item-is-on-the-roadmap)); workbot won't let anyone claim an unmapped one.
 2. Check the tier (ai-workflow §3). Tier 2 and 3 need the `plan:approved` label before any code.
 3. Tenant safety: everything runs in a tenant context. Never bypass RLS. A new tenant table gets forced RLS and a cross-tenant test.
 4. Only synthetic or public data. Never read or print `.env*`, `*.pem`, `*.key`, `*.tfvars` or tokens.

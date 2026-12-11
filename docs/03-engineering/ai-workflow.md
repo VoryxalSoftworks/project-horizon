@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [Work management](work-management.md) · [Development workflow](development-workflow.md) · [AGENTS.md](../../AGENTS.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 Horizon is built mostly by AI agents. **Agents do the work and humans make the decisions**: priorities, plan approvals for risky changes, merges, money, secrets, accounts and acceptance. This page defines who does what, the loop every work item follows, and how token use stays low.
@@ -12,7 +12,7 @@ Horizon is built mostly by AI agents. **Agents do the work and humans make the d
 
 ## 1. Principles
 
-1. **The issue is the spec.** Every work item has an Outcome, Acceptance criteria, Prerequisites and Completion evidence ([work management §2](work-management.md#2-milestones-and-work-items)). Agents implement exactly that. They never invent scope.
+1. **The issue is the spec.** Every work item has an Outcome, Acceptance criteria, Prerequisites and Completion evidence ([work management §2](work-management.md#2-milestones-and-work-items)). Agents implement exactly that. They never invent scope. An out-of-scope finding becomes a new work item, mapped to the roadmap and its milestone ([work management §2](work-management.md#every-work-item-is-on-the-roadmap)).
 2. **The same rails for agents and people.** Agents claim, update and close through workbot. Their PRs pass the same checks and the same dependency and deployment gates.
 3. **Risk decides how much a human is involved** (§3), not who wrote the code.
 4. **Small context is a design goal.** One issue per session, short memory files, docs read by section, noisy work done in subagents (§6).
@@ -65,14 +65,14 @@ flowchart LR
 |---|---|---|
 | 1. Pick | `/work` with no number lists `status:ready` items in the earliest open milestone. The operator picks one, or passes the number. | Issue number |
 | 2. Load | `gh issue view N` (title, body, labels, milestone), the latest `/update` if resuming, then only the [context map](../../AGENTS.md#context-map-read-sections-not-whole-files) rows for the issue's area | Minimal context |
-| 3. Claim | `/claim` then `/start` as issue comments. Workbot refuses if prerequisites are open. | Claim card |
+| 3. Claim | `/claim` then `/start` as issue comments. Workbot refuses if prerequisites are open, or if the item has no backlog entry or milestone. | Claim card |
 | 4. Plan | One `/update` comment with the plan (template below). It also resets the 48-hour clock. | Plan of record |
 | 5. Gate | Tier 2–3: stop until the `plan:approved` label is on the issue | — |
 | 6. Build | Branch `feat/<n>-<slug>`. For each acceptance criterion, a failing test, then the code. Small commits. | Commits |
 | 7. Verify | The `verifier` subagent runs all checks. Fix and repeat; after the same failure survives 2 fixes, escalate (§7). | Green |
 | 8. Review | The `reviewer` subagent reads `git diff main...` against the issue. Fix the findings. | Clean review |
 | 9. PR | Push, then open the PR from the template: `Closes #N`, an acceptance → test mapping, and how it was tested | PR |
-| 10. Report | `/update` with the PR link. The issue moves to `status:in-review` automatically. | — |
+| 10. Report | `/update` with the PR link. The issue moves to `status:in-review` automatically. Each follow-up issue filed along the way is mapped to the roadmap and its milestone. | — |
 | 11. Merge | The operator merges a green PR (squash). Workbot checks the evidence and unblocks dependents. | `evidence:verified` |
 
 ### Plan template (posted as one comment)

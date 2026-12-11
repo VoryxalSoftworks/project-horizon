@@ -16,13 +16,15 @@ REPO = "acme/horizon"
 T0 = dt.datetime(2027, 1, 4, 9, 0, tzinfo=dt.timezone.utc)
 
 
-def body(prereqs: str = "_No response_", evidence: str = "merged-pr", details: str = "_No response_") -> str:
+def body(prereqs: str = "_No response_", evidence: str = "merged-pr", details: str = "_No response_",
+         roadmap: str | None = "p0-sample") -> str:
     return (
         "### Outcome\n\nSomething useful exists.\n\n"
         "### Acceptance criteria\n\n- [ ] it works\n\n"
         f"### Prerequisites\n\n{prereqs}\n\n"
         f"### Completion evidence\n\n{evidence}\n\n"
         f"### Evidence details\n\n{details}\n"
+        + (f"\n### Area\n\nplatform\n\n<!-- roadmap:{roadmap} -->\n" if roadmap else "")
     )
 
 
@@ -48,9 +50,11 @@ class FakeGitHub(wb.GitHub):
         self.lock = threading.Lock()
 
     # -- helpers for tests -------------------------------------------------
-    def add_issue(self, number: int, text: str, labels=("kind:work",), state="open", reason=None) -> dict:
+    def add_issue(self, number: int, text: str, labels=("kind:work",), state="open", reason=None,
+                  milestone: str | None = "M0.1 Local foundation") -> dict:
         issue = {"number": number, "id": number * 10, "title": f"Issue {number}", "body": text, "state": state,
                  "state_reason": reason, "labels": [{"name": l} for l in labels], "assignees": [],
+                 "milestone": {"number": 1, "title": milestone} if milestone else None,
                  "created_at": wb.iso(T0 - dt.timedelta(days=1)), "html_url": f"https://github.com/{REPO}/issues/{number}"}
         self.issues[number] = issue
         self.comments_[number] = []
@@ -310,6 +314,39 @@ def test_agent_app_can_claim_when_configured(gh):
     bot = wb.Bot(gh, wb.Config(agent_logins=("horizon-agent[bot]",)), clock=T0)
     claim(bot, gh, 1, "horizon-agent[bot]", T0)
     assert gh.issues[1]["assignees"] == [{"login": "horizon-agent[bot]"}]
+
+
+@pytest.mark.parametrize("roadmap,milestone,missing", [
+    (None, "M0.1 Local foundation", "backlog entry"),
+    ("p0-sample", None, "milestone"),
+    (None, None, "backlog entry"),
+])
+def test_claim_refused_without_a_roadmap_marker_or_milestone(gh, roadmap, milestone, missing):
+    gh.add_issue(1, body(roadmap=roadmap), milestone=milestone)
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    assert gh.issues[1]["assignees"] == []
+    assert "refs/claims/issue-1" not in gh.refs
+    reply = gh.comments_[1][-1]["body"]
+    assert "not on the roadmap" in reply and missing in reply and ".github/roadmap/backlog/" in reply
+    assert "no a " not in reply
+
+
+def test_claim_allowed_once_mapped(gh):
+    gh.add_issue(1, body(roadmap=None), milestone=None)
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    gh.issues[1]["body"] = body()
+    gh.issues[1]["milestone"] = {"number": 1, "title": "M0.1 Local foundation"}
+    claim(bot, gh, 1, "alice", T0 + dt.timedelta(minutes=1))
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]
+
+
+def test_roadmap_check_can_be_turned_off(gh):
+    gh.add_issue(1, body(roadmap=None), milestone=None)
+    bot = wb.Bot(gh, wb.Config(require_roadmap=False), clock=T0)
+    claim(bot, gh, 1, "alice", T0)
+    assert gh.issues[1]["assignees"] == [{"login": "alice"}]
 
 
 # --------------------------------------------------------------------------- dependencies

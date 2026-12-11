@@ -20,4 +20,5 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
 8. **Verify.** Delegate to the `verifier` subagent. Fix what it reports. If the same failure survives 2 fixes, label `needs:human`, post the diagnosis and stop.
 9. **Review.** Delegate to the `reviewer` subagent with the issue number. Fix every finding marked must-fix.
 10. **PR.** `git push -u origin HEAD`, then open the PR from `.github/PULL_REQUEST_TEMPLATE.md` with `gh pr create --title "<type>(<scope>): <summary>" --body-file <file>`. Include `Closes #N` and the acceptance → test mapping.
-11. **Report.** Post a `/update` with the PR link. Tell the operator in 3 lines or fewer: the PR URL, the tier, and anything needing their eyes.
+11. **Follow-ups.** Each out-of-scope finding becomes a `kind:work` issue mapped to the roadmap (work-management §2 "Every work item is on the roadmap"): file it with `--milestone "<title>"` and a body ending in `<!-- roadmap:<key> -->`, and add the matching entry to `.github/roadmap/backlog/phase-N.toml` in this branch or a PR of its own.
+12. **Report.** Post a `/update` with the PR link. Tell the operator in 3 lines or fewer: the PR URL, the tier, and anything needing their eyes.
