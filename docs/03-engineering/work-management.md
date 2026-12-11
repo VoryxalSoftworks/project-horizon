@@ -101,7 +101,7 @@ A prerequisite is **done** only when it is closed as completed **and** carries `
 
 | Evidence | Checked by workbot |
 |---|---|
-| `merged-pr` | A merged PR closes the issue and every check on its head commit passed |
+| `merged-pr` | A merged PR closes the issue and every check on its head commit passed. Workbot's own `handle` runs don't count: the merge starts one on that commit while the evidence is being read |
 | `workflow-run` | A successful run of the named workflow (`workflow: infra-staging.yml`) on the default branch, after the issue was opened. Link specific runs with `/evidence <run URL>` |
 | `acceptance` | A maintainer commented `/accept` (they verified the outcome by hand) |
 
