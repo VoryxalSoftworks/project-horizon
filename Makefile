@@ -22,8 +22,9 @@ ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
 
-up: ## Start the local stack in Docker Compose and wait until every service is healthy
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles
 	$(COMPOSE) up -d --wait
+	$(UV) python -m horizon.entrypoints.db_roles
 
 down: ## Stop the local stack and keep its data
 	$(COMPOSE) down

@@ -12,7 +12,7 @@ import redis
 
 from horizon.core.settings import load_settings
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("database_roles")]  # API role
 
 COMPOSE = Path(__file__).resolve().parents[3] / "infra/docker/compose.yaml"
 CLICKHOUSE_URL = "http://127.0.0.1:8123"  # compose.yaml; the backend has no ClickHouse settings yet

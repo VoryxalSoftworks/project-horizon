@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from horizon.core.database import database_url
 from horizon.core.settings import load_settings
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("database_roles")]  # API role
 
 BUSINESS_VALUE = "sku-0042 at 19.90"  # stands in for a quantity or price that must never reach a trace
 

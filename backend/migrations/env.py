@@ -16,6 +16,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from horizon.core.database import database_url
+from horizon.core.db_roles import OWNER
 from horizon.core.logging import configure_logging
 from horizon.core.settings import ENV_PREFIX, SettingsError, load_settings
 
@@ -24,7 +25,7 @@ config = context.config
 
 def configured_url() -> URL:
     try:
-        settings = load_settings()
+        settings = load_settings(local_database_role=OWNER)  # migrations run as the owner, the only DDL role
     except SettingsError as exc:
         raise CommandError(str(exc)) from None
     if not settings.database_configured:
