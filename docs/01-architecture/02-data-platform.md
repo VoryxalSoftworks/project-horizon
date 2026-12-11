@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -82,6 +82,28 @@ The **window replace** strategy (for example "re-send the last 8 weeks every day
 | Future-dated history | Blocking | Invoice dated next month |
 
 The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
+
+### 2.3 File upload
+
+A file upload (CSV or XLSX) is the first source that runs this pipeline. The code is in `horizon.modules.ingestion`.
+
+1. **URL.** The API records an upload and returns a pre-signed PUT URL for `uploads/{upload_id}/source.<ext>`. The URL is good for 15 minutes and for one exact size, content type and tag. It is also write-once (`If-None-Match: *`). The tenant sends the file straight to the lake, so the bytes never pass through the API.
+2. **Inspect.** A workflow on the `horizon-ingest` task queue checks the file:
+   - the real size against the declared size;
+   - the type from the file's own bytes, not its name;
+   - the header row.
+
+   It records the file's SHA-256 and the header. If a check fails, it rejects the upload with a reason code. While the URL still works, a file that hasn't arrived yet is waited for. Once the URL has expired, the upload is rejected as not received.
+3. **Map.** A tenant's column mapping is saved per dataset and *header signature*, the set of the file's column names. The next file with the same columns reuses it. A mapping says, for each canonical column, which source column or constant it comes from. It also says how the file writes dates and decimals, because Brazilian exports use `dd/mm/yyyy` and `1.234,56`.
+4. **Stage.** A second workflow reads the file, which must still match its SHA-256. It never evaluates XLSX formulas. It conforms the file to the dataset's contract and writes it to `raw/{dataset}/ingest_date=…/batch={batch_id}/`.
+   - The batch keeps the mapping it used and links to the original file. The file is never rewritten, and it follows the `uploads` retention (§6).
+   - An upload has at most one batch, so starting ingestion again changes nothing.
+   - Asking again for another dataset or mapping is refused.
+   - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
+
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch staging. For now the tenant uploads the file again; a way to resume is tracked separately.
+
+Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Validate, Commit and Load (steps 3–5 of §2) follow in later work.
 
 ## 3. Lake layout
 

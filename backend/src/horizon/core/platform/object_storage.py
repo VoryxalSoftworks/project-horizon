@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import IO, TYPE_CHECKING
 from urllib.parse import urlencode
@@ -34,6 +36,23 @@ class BucketState(StrEnum):
     MISSING = "missing"
 
 
+# SigV4 query signatures last at most seven days; S3 refuses a longer expiry.
+_MAX_PRESIGN = timedelta(days=7)
+
+
+@dataclass(frozen=True, slots=True)
+class PresignedPut:
+    """A URL that lets its holder PUT one object, once, without credentials of their own.
+
+    The request must carry exactly `headers`: the store refuses another size, content type or tag, and a second
+    PUT to the same key (`If-None-Match: *`), so the object, once written, stays as it was sent.
+    """
+
+    url: str
+    headers: Mapping[str, str]
+    expires_at: datetime
+
+
 class ObjectNotFound(Exception):
     """No object at the key. The message names the bucket only: keys hold tenant ids."""
 
@@ -59,6 +78,9 @@ class ObjectStorage:
             # reject the trailing checksums boto3 sends by default. TLS and the store's MD5 checks still apply.
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",
+            # Pre-signed URLs must be SigV4: botocore's default for them can be SigV2, which signs no headers, so
+            # the size, type and write-once conditions of `presign_put` would not hold.
+            signature_version="s3v4",
         )
         return cls(_client(settings, config), _bucket(settings), object_tags=settings.object_tags)
 
@@ -92,6 +114,31 @@ class ObjectStorage:
         if self._object_tags:
             extra["Tagging"] = urlencode(tags)
         await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
+
+    def presign_put(
+        self, key: str, *, content_type: str, content_length: int, tags: Mapping[str, str], expires: timedelta
+    ) -> PresignedPut:
+        """A write-once URL for one object of exactly `content_length` bytes, signed with this runtime's
+        credentials: the holder can do nothing those credentials can't, and nothing but this one PUT.
+
+        Signing is local (no request). Where object tags are off, no tag is signed or sent. The write-once
+        condition needs the store to honour `If-None-Match` on PUT: S3 and MinIO do (tested); OCI's S3 API is
+        to be checked with the sandbox (#91). Callers that need the file unchanged also record its checksum.
+        """
+        if not timedelta(seconds=1) <= expires <= _MAX_PRESIGN:
+            raise ValueError("expires must be between one second and seven days")
+        params: dict[str, object] = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "ContentType": content_type,
+            "ContentLength": content_length,
+            "IfNoneMatch": "*",
+        }
+        headers = {"Content-Type": content_type, "Content-Length": str(content_length), "If-None-Match": "*"}
+        if self._object_tags:
+            params["Tagging"] = headers["x-amz-tagging"] = urlencode(tags)
+        url = self._client.generate_presigned_url("put_object", Params=params, ExpiresIn=int(expires.total_seconds()))
+        return PresignedPut(url=url, headers=headers, expires_at=datetime.now(UTC) + expires)
 
     async def get(self, key: str) -> memoryview:
         """The object's bytes. Raises `ObjectNotFound` when there is none and the caller may list the prefix;

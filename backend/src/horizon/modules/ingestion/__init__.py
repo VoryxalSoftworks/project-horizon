@@ -1,1 +1,1 @@
-"""The ingestion module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The ingestion module. Other modules import only `horizon.modules.ingestion.api`."""

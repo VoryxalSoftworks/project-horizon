@@ -1,7 +1,7 @@
 import asyncio
 import io
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import pyarrow as pa
 import pytest
@@ -18,7 +18,7 @@ from horizon.core.lake import (
     TenantLake,
     file_key,
 )
-from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 TENANT = TenantContext(uuid.UUID("0190a0a0-0000-7000-8000-000000000001"))
@@ -181,3 +181,47 @@ def test_another_tenants_lake_does_not_see_the_objects() -> None:
 
     with pytest.raises(InvalidLakePath):  # no parts under their own prefix
         asyncio.run(theirs.read_table(theirs.layout.features(ID, ID)))
+
+
+class SigningStorage(MemoryStorage):
+    def __init__(self) -> None:
+        super().__init__()
+        self.signed: list[tuple[str, int, dict[str, str]]] = []
+
+    def presign_put(
+        self, key: str, *, content_type: str, content_length: int, tags, expires: timedelta
+    ) -> PresignedPut:  # type: ignore[override]
+        self.signed.append((key, content_length, dict(tags)))
+        return PresignedPut(url=f"https://store/{key}", headers={}, expires_at=datetime.now(UTC) + expires)
+
+
+def test_an_upload_url_names_one_file_in_the_tenants_uploads() -> None:
+    storage = SigningStorage()
+
+    key, _ = TenantLake(storage, TENANT).presign_upload(
+        ID, "sales.csv", content_type="text/csv", size=10, expires=timedelta(minutes=5)
+    )
+
+    assert key == f"tenant={TENANT.tenant_id}/uploads/{ID}/sales.csv"
+    assert storage.signed == [(key, 10, {CLASS_TAG: "uploads"})]
+
+
+@pytest.mark.parametrize("name", ["../raw/x.parquet", "a/b.csv", ".."])
+def test_an_upload_url_cannot_leave_its_prefix(name: str) -> None:
+    storage = SigningStorage()
+
+    with pytest.raises(InvalidLakePath):
+        TenantLake(storage, TENANT).presign_upload(
+            ID, name, content_type="text/csv", size=1, expires=timedelta(minutes=5)
+        )
+    assert storage.signed == []
+
+
+def test_a_finished_table_is_known_before_any_rewrite() -> None:
+    lake = TenantLake(MemoryStorage(), TENANT)
+    prefix = lake.layout.raw("demand_history", date(2026, 1, 5), ID)
+    table = arrow_schema(CONTRACTS["demand_history"]).empty_table()
+
+    assert asyncio.run(lake.has_table(prefix)) is False
+    asyncio.run(lake.write_table(prefix, table))
+    assert asyncio.run(lake.has_table(prefix)) is True

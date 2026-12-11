@@ -20,13 +20,17 @@ from typing import Any, Protocol
 
 from temporalio.worker import Worker
 
+from horizon.core.database import create_database_engine
 from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
+from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.worker")
 
@@ -36,14 +40,28 @@ _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORI
 
 
 @dataclass(frozen=True)
+class Resources:
+    """What activities that touch tenant data get from the worker: the database as `worker_rt`, through the
+    unit of work, and the lake with the worker's credentials."""
+
+    unit_of_work: UnitOfWork
+    storage: ObjectStorage
+
+
+@dataclass(frozen=True)
 class Registration:
     workflows: Sequence[type]
-    activities: Sequence[Callable[..., Any]]
+    activities: Sequence[Callable[..., Any]] = ()
+    # Activities built around the worker's resources; a queue without them opens no database or lake client.
+    activity_factories: Sequence[Callable[[Resources], Sequence[Callable[..., Any]]]] = ()
 
 
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(workflows=[SampleWorkflow], activities=[greet]),
+    ingestion.INGEST_TASK_QUEUE: Registration(
+        workflows=ingestion.WORKFLOWS, activity_factories=[ingestion.worker_activities]
+    ),
 }
 
 
@@ -94,23 +112,34 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
         raise SettingsError(_NO_GRANTS)
     await grants.check_key()  # a missing or forbidden grant key stops the worker here, not in every activity
     client = await connect(settings)
-    # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
-    with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:
-        worker = Worker(
-            client,
-            task_queue=task_queue,
-            workflows=registration.workflows,
-            activities=registration.activities,
-            activity_executor=executor,
-            interceptors=[TenantGrantInterceptor(grants)],
-            graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
-            max_concurrent_activities=settings.worker_max_concurrent_activities,
-            max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
-        )
-        stop = asyncio.Event()
-        _stop_on_signals(stop)
-        logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
-        await serve(worker, stop)
+    activities = list(registration.activities)
+    resources: Resources | None = None
+    if registration.activity_factories:
+        resources = Resources(UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings))
+        for factory in registration.activity_factories:
+            activities.extend(factory(resources))
+    try:
+        # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
+        with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:
+            worker = Worker(
+                client,
+                task_queue=task_queue,
+                workflows=registration.workflows,
+                activities=activities,
+                activity_executor=executor,
+                interceptors=[TenantGrantInterceptor(grants)],
+                graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
+                max_concurrent_activities=settings.worker_max_concurrent_activities,
+                max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
+            )
+            stop = asyncio.Event()
+            _stop_on_signals(stop)
+            logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
+            await serve(worker, stop)
+    finally:
+        if resources is not None:
+            await resources.unit_of_work.engine.dispose()
+            resources.storage.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
