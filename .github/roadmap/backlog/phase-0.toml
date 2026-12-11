@@ -114,7 +114,7 @@ area = "frontend"
 title = "frontend: web app scaffold and toolchain"
 outcome = "The web app builds, lints and tests from the pnpm workspace, and CI checks it on every PR."
 acceptance = [
-  "TypeScript + React + Vite app under `frontend/web` (docs/01-architecture/10-frontend.md)",
+  "TypeScript + React + Vite app under `apps/web` (docs/01-architecture/10-frontend.md)",
   "ESLint, Prettier, type-check and unit tests (Vitest) in CI",
   "Dev server proxies the local API",
 ]

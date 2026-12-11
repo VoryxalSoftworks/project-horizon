@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,17 @@ def test_layout_matches_repository_structure() -> None:
     assert "apps/web" in dirs and "backend/src/horizon/modules/audit" in dirs  # the parser sees the tree
     missing = [d for d in dirs if not (ROOT / d).is_dir()]
     assert not missing, f"documented but missing: {missing}"
+
+
+def test_web_scaffold_backlog_path_matches_layout() -> None:
+    # Issue #153: the backlog item for the web scaffold names the path the layout documents.
+    backlog = read(".github/roadmap/backlog/phase-0.toml")
+    item = next(it for it in tomllib.loads(backlog)["issue"] if it["key"] == "p0-web-scaffold")
+    paths = re.findall(r"`([^`]+)`", " ".join(item["acceptance"]))
+    assert "apps/web" in paths and "apps/web" in documented_dirs()
+    files = (ROOT / ".github/roadmap/backlog").glob("*.toml")
+    stale = [p.name for p in files if "frontend/web" in p.read_text(encoding="utf-8")]
+    assert not stale, f"backlog files still say frontend/web: {stale}"
 
 
 # -- Workspaces ---------------------------------------------------------------------------------------
