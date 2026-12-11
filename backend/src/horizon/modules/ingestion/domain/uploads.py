@@ -1,0 +1,131 @@
+"""Uploads and batches: what a tenant may send, and the states a file and its batch go through.
+
+An upload is one file the tenant sends straight to the lake (`uploads/{upload_id}/source.<ext>`) with a
+pre-signed URL. The worker inspects it (real size, file type from its bytes, checksum, header), and a
+successful ingestion stages it as one batch of a canonical dataset in `raw/`. One upload has at most one
+batch, so starting ingestion again changes nothing (02-data-platform §2).
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass
+from datetime import date, datetime
+from enum import StrEnum
+from uuid import UUID
+
+from horizon.modules.ingestion.domain.errors import UnsupportedFile
+
+MAX_FILENAME = 255
+MAX_ROWS = 2_000_000  # data rows per file; larger extracts come through connectors or the Bridge Agent
+SNIFF_BYTES = 8192
+
+
+class FileFormat(StrEnum):
+    CSV = "csv"
+    XLSX = "xlsx"
+
+
+CONTENT_TYPES = {
+    "text/csv": FileFormat.CSV,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": FileFormat.XLSX,
+}
+CONTENT_TYPE_OF = {fmt: content_type for content_type, fmt in CONTENT_TYPES.items()}
+
+
+class UploadStatus(StrEnum):
+    AWAITING_FILE = "awaiting_file"  # URL issued; the file may not have arrived
+    INSPECTED = "inspected"  # the file is there, of its declared type, with a usable header
+    REJECTED = "rejected"  # see `rejection`
+
+
+class BatchStatus(StrEnum):
+    STAGING = "staging"
+    STAGED = "staged"  # the canonical table is in raw/
+    FAILED = "failed"  # see `problems`; the tenant fixes the file and uploads it again
+
+
+class Rejection(StrEnum):
+    """Why an upload was rejected. Stable codes, shown to the tenant; never a value from the file."""
+
+    NOT_RECEIVED = "not_received"
+    SIZE_MISMATCH = "size_mismatch"
+    TYPE_MISMATCH = "type_mismatch"
+    UNREADABLE = "unreadable"
+    INVALID_HEADER = "invalid_header"
+    TOO_MANY_ROWS = "too_many_rows"
+    CHANGED = "changed"  # the stored file is no longer the one inspected
+
+
+def format_of(content_type: str) -> FileFormat:
+    try:
+        return CONTENT_TYPES[content_type]
+    except KeyError:
+        raise UnsupportedFile("uploads accept CSV (text/csv) and XLSX files only") from None
+
+
+def stored_name(fmt: FileFormat) -> str:
+    """The object's name in the lake. Never the tenant's file name, which is kept as data only."""
+    return f"source.{fmt.value}"
+
+
+def check_upload(filename: str, size: int, max_bytes: int) -> str:
+    """The file name to record, after checking it and the declared size."""
+    name = filename.strip()
+    if not name or len(name) > MAX_FILENAME or any(unicodedata.category(ch).startswith("C") for ch in name):
+        raise UnsupportedFile(f"a file name is 1 to {MAX_FILENAME} printable characters")
+    if size <= 0:
+        raise UnsupportedFile("the file is empty")
+    if size > max_bytes:
+        raise UnsupportedFile(f"files are limited to {max_bytes // (1024 * 1024)} MB")
+    return name
+
+
+def sniff(head: bytes) -> FileFormat | None:
+    """The file's type from its first bytes, whatever its name or declared type: XLSX is a ZIP package; CSV is
+    text without NUL bytes. None for anything else."""
+    if head.startswith(b"PK\x03\x04"):
+        return FileFormat.XLSX
+    if not head or b"\x00" in head:
+        return None
+    for encoding in ("utf-8", "cp1252"):
+        try:
+            head.decode(encoding)
+        except UnicodeDecodeError as error:
+            if encoding == "utf-8" and error.start >= len(head) - 3:  # a character cut at the sniff boundary
+                return FileFormat.CSV
+            continue
+        return FileFormat.CSV
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Upload:
+    id: UUID
+    filename: str
+    file_format: FileFormat
+    size: int
+    key: str
+    status: UploadStatus
+    sha256: str | None
+    header: tuple[str, ...] | None
+    header_signature: str | None
+    rejection: Rejection | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    id: UUID
+    upload_id: UUID
+    dataset: str
+    contract_version: int
+    mapping_id: UUID
+    mapping_version: int
+    status: BatchStatus
+    ingest_date: date
+    raw_prefix: str | None
+    rows: int | None
+    problems: tuple[dict[str, object], ...]
+    created_at: datetime
+    finished_at: datetime | None

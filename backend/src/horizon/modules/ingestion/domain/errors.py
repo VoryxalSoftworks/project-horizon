@@ -1,0 +1,83 @@
+"""Typed errors of the ingestion module. Raise them instead of returning error codes.
+
+Messages name columns, rules and counts, never a value from the tenant's file: errors reach logs and workflow
+histories, and a value can be personal or commercial data.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from horizon.core.errors import HorizonError
+
+
+class IngestionError(HorizonError):
+    """Base of every ingestion error; subclasses set a stable `code`."""
+
+    code = "ingestion_error"
+
+
+class UnsupportedFile(IngestionError):
+    """Not a file type, size or name that uploads accept."""
+
+    code = "unsupported_file"
+
+
+class InvalidHeader(IngestionError):
+    """The file's first row is not a usable header: empty, duplicate or overlong column names."""
+
+    code = "invalid_header"
+
+
+class InvalidMapping(IngestionError):
+    """A column mapping that does not fit its dataset's contract or the file's header."""
+
+    code = "invalid_mapping"
+
+
+class UploadNotFound(IngestionError):
+    code = "upload_not_found"
+
+
+class UploadNotReady(IngestionError):
+    """The upload is not inspected yet, or was rejected."""
+
+    code = "upload_not_ready"
+
+
+class MappingNotFound(IngestionError):
+    """No mapping with that id, or none saved for this dataset and header."""
+
+    code = "mapping_not_found"
+
+
+class BatchNotFound(IngestionError):
+    code = "batch_not_found"
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """Rows of one column that break one rule while mapping to the contract. Row numbers count data rows from
+    0, after the header."""
+
+    rule: str  # "type": the text is not a value of the column's type; "required": a required column is empty
+    column: str
+    rows: int
+    first_rows: tuple[int, ...]  # up to 10
+
+    def as_dict(self) -> dict[str, object]:
+        return {"rule": self.rule, "column": self.column, "rows": self.rows, "first_rows": list(self.first_rows)}
+
+
+class ConformFailed(IngestionError):
+    """Rows that cannot be stored in the canonical schema. Carries counts and row numbers, never values."""
+
+    code = "conform_failed"
+
+    def __init__(self, problems: Sequence[Problem]) -> None:
+        self.problems = tuple(problems)
+        super().__init__(self.summary())
+
+    def summary(self) -> str:
+        return "; ".join(f"{p.column}: {p.rows} row(s) {p.rule}" for p in self.problems)
