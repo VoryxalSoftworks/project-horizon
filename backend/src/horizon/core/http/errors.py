@@ -69,6 +69,14 @@ class IdentityUnavailable(HorizonError):
     title = "Identity provider unavailable"
 
 
+class RequestTooLarge(HorizonError):
+    """The request body is over the API's limit. Files never come through the API: they go to the lake by URL."""
+
+    code = "request_too_large"
+    status = 413
+    title = "Request body too large"
+
+
 class InvalidCursor(HorizonError):
     """A cursor that was tampered with, is malformed, or belongs to another query (other filter or order)."""
 

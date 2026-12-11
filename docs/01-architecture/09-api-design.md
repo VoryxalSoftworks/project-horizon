@@ -114,6 +114,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
+| `request_too_large` | 413 | Request body too large | `core.http.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -158,13 +159,13 @@ One Lua script checks and spends both buckets atomically with the server's clock
 
 The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
-1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`.
+1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`; a replay returns the same URL, so after the expiry ask for a new upload.
 2. The client sends the file to the URL with one `PUT` (no API bottleneck).
 3. `POST /v1/uploads/{id}:complete` → `202`; a workflow inspects the file (size, type from its bytes, checksum, header). `GET /v1/uploads/{id}` returns the status, the rejection code and the header.
 4. `GET` / `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's column mapping for the file's columns.
 5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values).
 
-Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
+Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

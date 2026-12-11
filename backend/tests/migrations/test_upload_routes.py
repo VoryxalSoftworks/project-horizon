@@ -357,3 +357,21 @@ def test_without_temporal_starting_work_is_unavailable_and_reading_still_works(
     assert (complete.status_code, complete.json()["code"]) == (503, "workflows_unavailable")
     assert (ingest.status_code, ingest.json()["code"]) == (503, "workflows_unavailable")
     assert read.status_code == 200
+
+
+def test_saving_the_same_mapping_again_makes_no_version(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> list[httpx.Response]:
+        acme = await new_tenant(tenants, "acme")
+        upload = await uploaded(api, acme, sd2)
+        path = f"/v1/uploads/{upload['id']}/mappings/demand_history"
+        same, other = mapping_body(SD2_MAPPING), mapping_body(SD2_MAPPING)
+        other["columns"] = {**other["columns"], "value": "D2_PRCVEN"}
+        huge = {**same, "constants": {f"c{n}": "x" for n in range(65)}}
+        return [await api.http.put(path, json=body, headers=api.caller(acme)) for body in (same, same, other, huge)]
+
+    first, again, changed, huge = with_api(scenario)
+    assert (first.json()["version"], again.json()["version"], changed.json()["version"]) == (1, 1, 2)
+    assert again.json() == first.json()  # a retried PUT is the same PUT
+    assert (huge.status_code, huge.json()["code"]) == (422, "validation_failed")

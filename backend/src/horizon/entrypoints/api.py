@@ -8,6 +8,7 @@ module is imported, so an invalid configuration stops the process before it serv
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
@@ -21,6 +22,7 @@ from horizon.core.cache import TenantCache
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
+from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
@@ -29,6 +31,7 @@ from horizon.core.readiness import (
     FAILED,
     NOT_CONFIGURED,
     OK,
+    UNAVAILABLE,
     CheckOutcome,
     ReadinessCheck,
     dependency_checks,
@@ -40,6 +43,8 @@ from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.ingestion import api as ingestion
+
+logger = logging.getLogger("horizon.api")
 
 
 @asynccontextmanager
@@ -114,11 +119,18 @@ async def _tenant_workflows(settings: Settings) -> TenantWorkflows | None:
     return TenantWorkflows(await connect(settings, lazy=True), grants)
 
 
-def _workflows_check(workflows: TenantWorkflows | None) -> ReadinessCheck:
+def _workflows_check(workflows: TenantWorkflows | None, *, timeout: float) -> ReadinessCheck:
+    """Temporal's state, shown but never gating: only the routes that start work need it, and they answer 503
+    on their own. If it counted, a Temporal outage would take every API pod out of rotation."""
+
     async def check() -> CheckOutcome:
         if workflows is None:
             return NOT_CONFIGURED
-        await workflows.client.service_client.check_health()
+        try:
+            await asyncio.wait_for(workflows.client.service_client.check_health(), timeout)
+        except Exception as exc:  # any failure means the same here: work cannot be started now
+            logger.warning("temporal is not reachable", extra={"error": type(exc).__name__})
+            return UNAVAILABLE
         return OK
 
     return check
@@ -182,7 +194,8 @@ def create_app(
                 app.state.readiness_checks = {
                     **checks,
                     "identity": _identity_check(token_verifier),
-                    "workflows": _workflows_check(tenant_workflows),
+                    # within the probe's own timeout, which would count as not ready
+                    "workflows": _workflows_check(tenant_workflows, timeout=settings.readiness_timeout_seconds / 2),
                 }
                 app.state.token_verifier = token_verifier
                 app.state.unit_of_work = unit_of_work
@@ -203,6 +216,7 @@ def create_app(
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     app.add_middleware(RateLimitHeadersMiddleware)
+    app.add_middleware(BodyLimitMiddleware)  # before anything reads the body; inside the request context
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
     app.include_router(ingestion.router)

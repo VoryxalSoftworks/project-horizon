@@ -31,6 +31,7 @@ from horizon.modules.ingestion.domain.uploads import Batch, Upload
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 
 MB = 1024 * 1024
+MAX_COLUMNS = 64  # entries of a mapping: more than any dataset has
 WRITERS = (TENANT_ADMIN, PLANNING_ADMIN)
 
 router = api_router(tags=["ingestion"])
@@ -96,8 +97,10 @@ class OptionsIn(_Model):
 
 
 class MappingIn(_Model):
-    columns: dict[Dataset, Name] = Field(description="Canonical column → the file's column")
-    constants: dict[Dataset, Name] = Field(default_factory=dict, description="Canonical column → a value for every row")
+    columns: dict[Dataset, Name] = Field(max_length=MAX_COLUMNS, description="Canonical column → the file's column")
+    constants: dict[Dataset, Name] = Field(
+        default_factory=dict, max_length=MAX_COLUMNS, description="Canonical column → a value for every row"
+    )
     options: OptionsIn = Field(default_factory=OptionsIn)
 
 
@@ -245,8 +248,8 @@ async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, da
 async def save_mapping(
     upload_id: UUID, dataset: Dataset, body: MappingIn, identity: Identity, database: Database
 ) -> MappingOut:
-    """Save the mapping for this file's columns; the next file with the same columns reuses it. Saving again
-    replaces it at the next version."""
+    """Save the mapping for this file's columns; the next file with the same columns reuses it. Another mapping
+    replaces it at the next version; the same one again changes nothing."""
     mapping = ColumnMapping(
         dataset=dataset,
         columns=body.columns,
