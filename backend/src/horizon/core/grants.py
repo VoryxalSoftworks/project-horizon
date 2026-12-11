@@ -20,8 +20,13 @@ to the API's identity only, and the payload codec keeps grants out of readable h
 
 Verifying needs the key service (the MAC key never leaves it). Each worker remembers the grants it has
 verified (bounded, successes only, for `CACHE_TTL` so a disabled key takes effect), and concurrent checks of
-one grant share one call: a workflow costs about one key service call per worker, not one per activity. The
-workflow id, type and expiry are still checked every time.
+one grant share one call: a workflow costs about one key service call per worker per hour, not one per
+activity. The workflow id, type and expiry are still checked every time. Activities reach any worker, so each
+worker remembers every active workflow's grant: `CACHE_SIZE` entries of about 200 bytes (a digest and a time)
+cover 100 000 active workflows in about 20 MB; past that, the oldest are checked with the key service again.
+
+Each verification is a `grants.verify` span: outcome, the failed check (a fixed reason, never a value) and
+whether the key service was asked, so rejections and key service load show without logging grants.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import re
 import time
 import uuid
@@ -37,6 +43,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
+
+from opentelemetry import trace
 
 from horizon.core.errors import HorizonError
 from horizon.core.platform.key_service import KeyService, key_service_from_settings
@@ -51,10 +59,11 @@ MAX_TTL = timedelta(days=7)
 MIN_TTL = timedelta(minutes=1)
 CACHE_TTL = timedelta(hours=1)  # a verified grant is checked with the key service again after this
 CLOCK_SKEW = timedelta(seconds=60)  # between the issuing and the verifying host
-CACHE_SIZE = 10_000
+CACHE_SIZE = 100_000
 _DOMAIN = b"horizon/tenant-grant/v1\n"
 _WORKFLOW_ID = re.compile(r"t-[0-9a-f-]{36}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9._-]{1,128}")
 _MAC_BYTES = 32
+_tracer = trace.get_tracer(__name__)
 
 
 class GrantRejected(HorizonError):
@@ -95,8 +104,9 @@ class TenantGrants:
         self._key_ref = key_ref
         self._clock = clock
         self._cache_size = cache_size
-        self._verified: OrderedDict[tuple[bytes, str], float] = OrderedDict()  # entry → when it was verified
-        self._checking: dict[tuple[bytes, str], asyncio.Future[None]] = {}  # checks in flight
+        # Keyed by a digest of the whole grant (message and MAC), so one entry never stands for another grant.
+        self._verified: OrderedDict[bytes, float] = OrderedDict()  # digest → when it was verified
+        self._checking: dict[bytes, asyncio.Future[None]] = {}  # checks in flight
 
     async def issue(self, context: TenantContext, workflow_id: str, ttl: timedelta = DEFAULT_TTL) -> TenantGrant:
         """A grant for `context`'s tenant, valid for the workflow `workflow_id` during `ttl`."""
@@ -135,6 +145,18 @@ class TenantGrants:
         `KeyServiceError` when the key service cannot answer, which is worth retrying. The cheap checks run
         first, so a wrong grant never costs a key service call.
         """
+        with _tracer.start_as_current_span("grants.verify") as span:
+            try:
+                context = await self._verify(grant, workflow_id, workflow_type, span)
+            except GrantRejected as exc:
+                span.set_attributes({"grants.outcome": "rejected", "grants.reason": str(exc)})
+                raise
+            span.set_attribute("grants.outcome", "accepted")
+            return context
+
+    async def _verify(
+        self, grant: object, workflow_id: str | None, workflow_type: str | None, span: trace.Span
+    ) -> TenantContext:
         if not isinstance(grant, TenantGrant) or not _well_formed(grant):
             raise GrantRejected("not a tenant grant")
         if grant.version != GRANT_VERSION:
@@ -151,15 +173,16 @@ class TenantGrants:
             raise GrantRejected("the grant's validity is out of bounds")
         if now >= grant.expires_at:
             raise GrantRejected("the grant has expired")
-        await self._check_mac(grant)
+        span.set_attribute("grants.key_service", await self._check_mac(grant))
         return TenantContext(uuid.UUID(grant.tenant_id))
 
-    async def _check_mac(self, grant: TenantGrant) -> None:
-        entry = (grant.message(), grant.mac)
+    async def _check_mac(self, grant: TenantGrant) -> bool:
+        """Whether this call waited on the key service (False: the grant was remembered)."""
+        entry = hashlib.sha256(grant.message() + b"\0" + grant.mac.encode()).digest()
         verified_at = self._verified.get(entry)
         if verified_at is not None and self._clock() - verified_at < CACHE_TTL.total_seconds():
             self._verified.move_to_end(entry)
-            return
+            return False
         # Single flight: a fan-out of activities on a new grant makes one key service call, not one each. The
         # call is its own task, shielded, so a cancelled activity never cancels the others' check.
         checking = self._checking.get(entry)
@@ -168,8 +191,9 @@ class TenantGrants:
             self._checking[entry] = checking
             checking.add_done_callback(lambda done: self._settle(entry, done))
         await asyncio.shield(checking)
+        return True
 
-    def _settle(self, entry: tuple[bytes, str], done: asyncio.Future[None]) -> None:
+    def _settle(self, entry: bytes, done: asyncio.Future[None]) -> None:
         del self._checking[entry]
         if done.cancelled() or done.exception() is not None:
             return  # failures are never remembered

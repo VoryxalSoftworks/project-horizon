@@ -8,6 +8,7 @@ import uuid
 from dataclasses import replace
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from horizon.core.grants import (
     CLOCK_SKEW,
@@ -287,3 +288,40 @@ def test_the_worker_can_check_its_key_at_start() -> None:
     asyncio.run(grants().check_key())  # a reachable key: no error, whatever the probe's MAC
     with pytest.raises(KeyServiceError):
         asyncio.run(TenantGrants(Down(), "grants").check_key())
+
+
+def test_each_verification_is_a_span_without_values(spans: InMemorySpanExporter) -> None:
+    service = grants()
+    grant = issue(service)
+    verify(service, grant)
+    verify(service, grant)
+    with pytest.raises(GrantRejected):
+        verify(service, grant, f"t-{TENANT.tenant_id}:sample:other")
+
+    finished = [span for span in spans.get_finished_spans() if span.name == "grants.verify"]
+    assert [dict(span.attributes or {}) for span in finished] == [
+        {"grants.key_service": True, "grants.outcome": "accepted"},
+        {"grants.key_service": False, "grants.outcome": "accepted"},
+        {"grants.outcome": "rejected", "grants.reason": "the grant is for another workflow"},
+    ]
+
+
+def test_a_remembered_grant_costs_about_200_bytes() -> None:
+    import tracemalloc
+
+    service = grants()
+    workflows = [f"t-{TENANT.tenant_id}:sample:run-{n}" for n in range(2_000)]
+
+    async def remember_all() -> int:  # one event loop: thousands of asyncio.run calls are slow on Windows
+        issued = [await service.issue(TENANT, workflow) for workflow in workflows]
+        tracemalloc.start()
+        for grant in issued:
+            await service.verify(grant, workflow_id=grant.workflow_id)
+        snapshot = tracemalloc.take_snapshot().filter_traces([tracemalloc.Filter(True, "*horizon*core*grants.py")])
+        tracemalloc.stop()
+        return sum(stat.size for stat in snapshot.statistics("filename"))  # what grants.py still holds: the cache
+
+    kept = asyncio.run(remember_all())
+
+    assert len(service._verified) == 2_000
+    assert kept / 2_000 < 300  # CACHE_SIZE = 100 000 stays within about 20-30 MB per worker

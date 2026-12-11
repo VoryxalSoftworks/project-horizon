@@ -5,8 +5,10 @@
   exact workflow id it starts. Before every activity the worker's interceptor (interceptor.py) verifies it
   and binds the `TenantContext`; activities read `current_tenant()`, never the input's tenant id.
 - Workflow ids name the tenant first, `t-<tenant>:<kind>:<key>`, and the `TenantId` search attribute holds
-  it, so a tenant's workflows can be listed and never collide with another tenant's. An id runs once
-  (reject-duplicate policy), so a grant, bound to its id, drives one execution only.
+  it, so a tenant's workflows can be listed and never collide with another tenant's. An honest start of an id
+  runs once (reject-duplicate policy). Continue-as-new keeps the id, so the grant carries over; a child
+  workflow has its own id and so needs its own grant, which only the API can issue: tenant workflows start
+  no child workflows yet.
 - Activities get a start-to-close timeout and the default retry policy unless they have a reason not to.
 """
 
