@@ -1,8 +1,12 @@
-"""Envelope encryption: the `KeyService` port and the adapter the settings select (13-hosting-substrates §3).
+"""Envelope encryption and message authentication: the `KeyService` port and the adapter the settings select
+(13-hosting-substrates §3).
 
 A data key encrypts data in the process; the key service only wraps and unwraps data keys under a key it
 holds, so the wrapping key never leaves it. `key_ref` names the wrapping key (a tenant's key, or the
 environment's) and is bound to the wrapped key: a data key unwraps only under the reference it was made for.
+
+It also authenticates short messages (HMAC-SHA-256) under a MAC key it holds; signed tenant grants use it
+(horizon.core.grants).
 
 Adapters, selected by `HORIZON_KEY_SERVICE`:
 - `local`: AES-256-GCM with a key from the settings, for the local environments only (local_keys.py).
@@ -36,6 +40,15 @@ class KeyService(Protocol):
 
     async def decrypt_data_key(self, key_ref: str, wrapped: bytes) -> bytes:
         """The plaintext of a data key wrapped under `key_ref`. Raises `KeyServiceError` otherwise."""
+        ...
+
+    async def sign(self, key_ref: str, message: bytes) -> bytes:
+        """The HMAC-SHA-256 of `message` (at most 4 KiB) under the MAC key `key_ref`."""
+        ...
+
+    async def verify(self, key_ref: str, message: bytes, mac: bytes) -> bool:
+        """Whether `mac` authenticates `message` under `key_ref`. False for a wrong MAC; raises
+        `KeyServiceError` only when the key service cannot answer, so the caller may retry."""
         ...
 
 

@@ -21,14 +21,18 @@ from typing import Any, Protocol
 from temporalio.worker import Worker
 
 from horizon.core.db_roles import WORKER
+from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
+from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleWorkflow, greet
 
 logger = logging.getLogger("horizon.worker")
 
 DEFAULT_TASK_QUEUE = "horizon-default"
+# Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
+_NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,9 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = REGISTRY[task_queue]
+    grants = tenant_grants_from_settings(settings)
+    if grants is None:  # checked in main too; kept here for callers that skip it
+        raise SettingsError(_NO_GRANTS)
     client = await connect(settings)
     # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
     with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:
@@ -94,6 +101,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             workflows=registration.workflows,
             activities=registration.activities,
             activity_executor=executor,
+            interceptors=[TenantGrantInterceptor(grants)],
             graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
             max_concurrent_activities=settings.worker_max_concurrent_activities,
             max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
@@ -112,6 +120,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=WORKER)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the worker needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
+        if tenant_grants_from_settings(settings) is None:
+            raise SettingsError(_NO_GRANTS)
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
