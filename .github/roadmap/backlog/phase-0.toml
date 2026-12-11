@@ -720,6 +720,50 @@ acceptance = [
 ]
 prereqs = ["p0-upload"]
 
+# #192
+[[issue]]
+key = "p0-tenant-idp-org"
+milestone = "m0-core"
+area = "security"
+title = "security: create the Keycloak organization when a tenant is created"
+outcome = "Creating a tenant also creates its Keycloak organization, with the tenant id in the organization's `tenant_id` attribute, so its users can sign in. The access token carries that attribute, and the API takes the request's tenant from it (`horizon.core.http.access_tokens`, #11)."
+acceptance = [
+  "Tenant provisioning creates the organization (alias from the tenant slug, attribute `tenant_id`) through an identity-provisioning adapter. It is the only code that calls Keycloak's admin API (ADR-0011).",
+  "It is idempotent and recoverable. A failure between the tenant row and the organization leaves a state that a retry completes, never a tenant without an organization or an organization of another tenant.",
+  "The adapter's credentials are a dedicated service account. It holds only the realm-management roles it needs (organizations and users), not realm admin.",
+  "An integration test against the local Keycloak creates a tenant, invites a user, signs in, and the API binds that tenant.",
+]
+prereqs = ["p0-keycloak"]
+
+# #193
+[[issue]]
+key = "p0-tenant-choice-at-login"
+milestone = "m0-core"
+area = "security"
+title = "security: choose the tenant at sign-in for users of several organizations"
+outcome = "A user who belongs to several tenants (several Keycloak organizations) chooses one at sign-in. Each access token then names exactly one tenant. Today such a user gets no tenant claim, and the API refuses the token (`401`, #11 D2)."
+acceptance = [
+  "The login asks a user in several organizations to choose one (Keycloak's `organization` scope). A user in one organization is not asked.",
+  "The token names only the chosen organization. The API keeps refusing a token with zero or several.",
+  "The web app can switch tenant by signing in again for another organization, without a new password prompt within the SSO session.",
+  "Integration tests against the local Keycloak: choose, switch, and refuse a token naming two.",
+]
+prereqs = ["p0-keycloak"]
+
+# #195
+[[issue]]
+key = "p0-access-revocation"
+milestone = "m0-core"
+area = "security"
+title = "security: revoke access within 5 minutes when a user is deactivated"
+outcome = "Deactivating a user, or removing them from a tenant, ends their API access within 5 minutes, as 08-multi-tenancy-and-security §2 requires. Access tokens are verified locally and live 5 minutes. A refresh must therefore fail as soon as the user is deactivated, and outstanding sessions must end."
+acceptance = [
+  "Deactivating a user or removing their organization membership revokes their sessions and refresh tokens at once.",
+  "A test shows that the last access token issued before deactivation is refused once it expires (at most 5 minutes), and that no new one can be obtained.",
+  "The event is audited.",
+]
+prereqs = ["p0-keycloak"]
+
 # =========================================================================== M0.5 App shell and first screens
 
 [[issue]]
@@ -800,6 +844,22 @@ acceptance = [
 ]
 prereqs = ["p0-data-ui", "p0-admin-ui", "p1-forecast-ui"]
 
+
+# #194
+[[issue]]
+key = "p0-mfa-all-local"
+milestone = "m0-app"
+area = "security"
+title = "security: MFA for every local account"
+outcome = "Every local account uses a second factor, as 08-multi-tenancy-and-security §2 requires: TOTP or WebAuthn. Users federated from a customer IdP rely on that IdP's MFA. #11 requires it only for tenant admins and offers it to everyone else, because enrolling every user needs e-mail and an enrolment screen."
+acceptance = [
+  "The realm requires OTP or WebAuthn for every local account at first sign-in, with enrolment on that sign-in.",
+  "Users federated through a customer IdP are not asked again (`acr` / IdP claim).",
+  "Recovery codes or an admin reset are documented, and the reset is audited.",
+  "Keycloak sends e-mail through the environment's SMTP (Mailpit locally) for password reset and verification.",
+  "Integration tests against the local Keycloak cover a local user, a federated user and a reset.",
+]
+prereqs = ["p0-keycloak", "p0-design-system"]
 
 # =========================================================================== M0.6 Sandbox foundation
 
