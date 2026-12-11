@@ -1,0 +1,108 @@
+"""The upload workflows: inspect a received file, then stage it as a canonical batch (02-data-platform §2).
+
+Both run on the `horizon-ingest` task queue, so the pods that parse tenants' files can be isolated from
+the rest (08-multi-tenancy-and-security §8). Each workflow id names the upload (`t-<tenant>:<kind>:<upload>`)
+and is never reused, so one upload is inspected once and staged once. Activities take the tenant from the
+verified grant (`current_tenant()`), never from the input.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+from uuid import UUID
+
+from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
+
+with workflow.unsafe.imports_passed_through():
+    from horizon.core.platform.object_storage import ObjectStorage
+    from horizon.core.tenancy import TenantContext, current_tenant
+    from horizon.core.unit_of_work import UnitOfWork
+    from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
+    from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
+    from horizon.modules.ingestion.domain.errors import IngestionError
+    from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL
+
+INGEST_TASK_QUEUE = "horizon-ingest"
+# Each is the workflow's type and the `kind` of its id: a grant names both, and activities check them.
+INSPECT_KIND = "upload-inspect"
+STAGE_KIND = "upload-stage"
+# Parsing and conforming the largest accepted file takes well under this; a stuck attempt is retried.
+STAGE_TIMEOUT = timedelta(minutes=15)
+# Inspection waits for a file that has not arrived while its URL still works (FileNotYetReceived), then
+# rejects it: retries without a count limit, bounded by the URL's lifetime plus one attempt.
+INSPECT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2), backoff_coefficient=2.0, maximum_interval=timedelta(seconds=30)
+)
+INSPECT_WINDOW = UPLOAD_URL_TTL + ACTIVITY_TIMEOUT
+
+
+@dataclass(frozen=True, kw_only=True)
+class UploadInput(TenantScoped):
+    upload_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class BatchInput(TenantScoped):
+    batch_id: str
+
+
+def _tenant() -> TenantContext:
+    context = current_tenant()  # bound by the worker's interceptor from the verified grant
+    if context is None:  # not an assert: `python -O` would drop it
+        raise ApplicationError("no tenant context: activities run behind TenantGrantInterceptor", non_retryable=True)
+    return context
+
+
+class IngestionActivities:
+    """The activities, holding the worker's database and lake clients."""
+
+    def __init__(self, unit_of_work: UnitOfWork, storage: ObjectStorage) -> None:
+        self._unit_of_work = unit_of_work
+        self._storage = storage
+
+    @activity.defn(name="ingestion.inspect")
+    async def inspect(self, arg: UploadInput) -> str:
+        try:
+            upload = await inspect_upload(self._unit_of_work, self._storage, _tenant(), UUID(arg.upload_id))
+        except IngestionError as error:
+            raise _final(error) from None
+        return upload.status.value
+
+    @activity.defn(name="ingestion.stage")
+    async def stage(self, arg: BatchInput) -> str:
+        try:
+            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id))
+        except IngestionError as error:
+            raise _final(error) from None
+        return batch.status.value
+
+
+def _final(error: IngestionError) -> ApplicationError:
+    """An ingestion error as a failure Temporal does not retry: no upload or batch of this tenant has that id,
+    and asking again cannot change it. The message carries the error's code, nothing from the file."""
+    return ApplicationError(str(error), type=error.code, non_retryable=True)
+
+
+@workflow.defn(name=INSPECT_KIND)
+class InspectUploadWorkflow:
+    @workflow.run
+    async def run(self, arg: UploadInput) -> str:
+        return await workflow.execute_activity_method(
+            IngestionActivities.inspect,
+            arg,
+            start_to_close_timeout=ACTIVITY_TIMEOUT,
+            schedule_to_close_timeout=INSPECT_WINDOW,
+            retry_policy=INSPECT_RETRY,
+        )
+
+
+@workflow.defn(name=STAGE_KIND)
+class StageBatchWorkflow:
+    @workflow.run
+    async def run(self, arg: BatchInput) -> str:
+        return await workflow.execute_activity_method(
+            IngestionActivities.stage, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+        )

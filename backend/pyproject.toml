@@ -19,6 +19,7 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic-settings>=2.6",
     "pyjwt[crypto]>=2.10",
+    "python-calamine>=0.10.0",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.36",
     "temporalio>=1.38",

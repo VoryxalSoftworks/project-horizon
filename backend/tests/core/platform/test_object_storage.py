@@ -1,8 +1,11 @@
 import asyncio
 import io
+from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from horizon.core.db_roles import API
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 
@@ -77,3 +80,56 @@ def test_only_the_runtimes_and_the_administrator_get_lake_credentials() -> None:
     assert admin is not None and admin.get_secret_value() == "horizon"
     api = load_settings().s3_access_key
     assert api is not None and api.get_secret_value() == "horizon-api"
+
+
+def signing_storage(monkeypatch: pytest.MonkeyPatch, *, object_tags: bool = True) -> ObjectStorage:
+    """The API's adapter as the settings build it. Signing is local: nothing is sent."""
+    monkeypatch.setenv("HORIZON_S3_OBJECT_TAGS", str(object_tags).lower())
+    return ObjectStorage.from_settings(load_settings(local_database_role=API))
+
+
+def test_presign_put_signs_the_key_size_type_tags_and_write_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    storage = signing_storage(monkeypatch)
+
+    put = storage.presign_put(
+        "tenant=x/uploads/u/sales.csv",
+        content_type="text/csv",
+        content_length=42,
+        tags={"horizon-class": "uploads"},
+        expires=timedelta(minutes=15),
+    )
+
+    url = urlsplit(put.url)
+    query = parse_qs(url.query)
+    assert url.path == "/horizon-lake-local/tenant%3Dx/uploads/u/sales.csv"
+    assert query["X-Amz-Expires"] == ["900"]
+    assert set(query["X-Amz-SignedHeaders"][0].split(";")) == {
+        "content-length",
+        "content-type",
+        "host",
+        "if-none-match",
+        "x-amz-tagging",
+    }
+    assert put.headers == {
+        "Content-Type": "text/csv",
+        "Content-Length": "42",
+        "If-None-Match": "*",
+        "x-amz-tagging": "horizon-class=uploads",
+    }
+
+
+def test_presign_put_sends_no_tags_where_the_store_has_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    put = signing_storage(monkeypatch, object_tags=False).presign_put(
+        "k", content_type="text/csv", content_length=1, tags={"horizon-class": "uploads"}, expires=timedelta(minutes=1)
+    )
+
+    assert "x-amz-tagging" not in put.headers
+    assert "x-amz-tagging" not in put.url
+
+
+@pytest.mark.parametrize("seconds", [0, 7 * 24 * 3600 + 1])
+def test_presign_put_refuses_an_expiry_outside_what_s3_allows(monkeypatch: pytest.MonkeyPatch, seconds: int) -> None:
+    with pytest.raises(ValueError, match="expires"):
+        signing_storage(monkeypatch).presign_put(
+            "k", content_type="text/csv", content_length=1, tags={}, expires=timedelta(seconds=seconds)
+        )

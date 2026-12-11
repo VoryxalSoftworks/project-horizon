@@ -1,0 +1,274 @@
+"""The ingestion tables (migration 20261211_1900_ingestion) and their reads and writes. Every function runs
+inside a tenant transaction (horizon.core.unit_of_work): RLS keeps each call to the bound tenant's rows."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import date
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    Date,
+    DateTime,
+    Integer,
+    MetaData,
+    RowMapping,
+    Table,
+    Text,
+    Uuid,
+    func,
+    select,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from horizon.core.ids import uuid7
+from horizon.modules.ingestion.domain.uploads import (
+    Batch,
+    BatchStatus,
+    FileFormat,
+    Rejection,
+    Upload,
+    UploadStatus,
+)
+
+metadata = MetaData(schema="ingestion")
+
+uploads = Table(
+    "uploads",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("filename", Text, nullable=False),
+    Column("file_format", Text, nullable=False),
+    Column("size", BigInteger, nullable=False),
+    Column("object_key", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("sha256", Text),
+    Column("header", JSONB),
+    Column("header_signature", Text),
+    Column("rejection", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+column_mappings = Table(
+    "column_mappings",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("dataset", Text, nullable=False),
+    Column("header_signature", Text, nullable=False),
+    Column("mapping", JSONB, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+batches = Table(
+    "batches",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("upload_id", Uuid, nullable=False),
+    Column("dataset", Text, nullable=False),
+    Column("contract_version", Integer, nullable=False),
+    Column("mapping_id", Uuid, nullable=False),
+    Column("mapping_version", Integer, nullable=False),
+    Column("mapping", JSONB, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("ingest_date", Date, nullable=False),
+    Column("raw_prefix", Text),
+    Column("rows", BigInteger),
+    Column("problems", JSONB, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+)
+
+
+# ---- uploads ---------------------------------------------------------------------------------------------- #
+
+
+async def insert_upload(
+    conn: AsyncConnection, tenant_id: UUID, upload_id: UUID, *, filename: str, fmt: FileFormat, size: int, key: str
+) -> None:
+    await conn.execute(
+        insert(uploads).values(
+            tenant_id=tenant_id, id=upload_id, filename=filename, file_format=fmt.value, size=size, object_key=key
+        )
+    )
+
+
+async def read_upload(conn: AsyncConnection, upload_id: UUID) -> Upload | None:
+    row = (await conn.execute(select(uploads).where(uploads.c.id == upload_id))).mappings().first()
+    return None if row is None else _upload(row)
+
+
+async def mark_inspected(
+    conn: AsyncConnection, upload_id: UUID, *, sha256: str, header: Sequence[str], header_signature: str
+) -> None:
+    await conn.execute(
+        update(uploads)
+        .where(uploads.c.id == upload_id)
+        .values(
+            status=UploadStatus.INSPECTED.value,
+            sha256=sha256,
+            header=list(header),
+            header_signature=header_signature,
+            updated_at=func.now(),
+        )
+    )
+
+
+async def mark_rejected(conn: AsyncConnection, upload_id: UUID, rejection: Rejection) -> None:
+    await conn.execute(
+        update(uploads)
+        .where(uploads.c.id == upload_id)
+        .values(status=UploadStatus.REJECTED.value, rejection=rejection.value, updated_at=func.now())
+    )
+
+
+def _upload(row: RowMapping) -> Upload:
+    return Upload(
+        id=row["id"],
+        filename=row["filename"],
+        file_format=FileFormat(row["file_format"]),
+        size=row["size"],
+        key=row["object_key"],
+        status=UploadStatus(row["status"]),
+        sha256=row["sha256"],
+        header=None if row["header"] is None else tuple(row["header"]),
+        header_signature=row["header_signature"],
+        rejection=None if row["rejection"] is None else Rejection(row["rejection"]),
+        created_at=row["created_at"],
+    )
+
+
+# ---- column mappings -------------------------------------------------------------------------------------- #
+
+
+async def upsert_mapping(
+    conn: AsyncConnection, tenant_id: UUID, *, dataset: str, header_signature: str, mapping: Mapping[str, object]
+) -> tuple[UUID, int]:
+    """Save the tenant's mapping for this dataset and header: a new one at version 1, or the existing one
+    replaced at its next version. Returns its id and version."""
+    values = insert(column_mappings).values(
+        tenant_id=tenant_id, id=uuid7(), dataset=dataset, header_signature=header_signature, mapping=dict(mapping)
+    )
+    statement = values.on_conflict_do_update(
+        index_elements=["tenant_id", "dataset", "header_signature"],
+        set_={
+            "mapping": values.excluded.mapping,
+            "version": column_mappings.c.version + 1,
+            "updated_at": func.now(),
+        },
+    ).returning(column_mappings.c.id, column_mappings.c.version)
+    row = (await conn.execute(statement)).one()
+    return row.id, row.version
+
+
+async def read_mapping(conn: AsyncConnection, mapping_id: UUID) -> tuple[str, Mapping[str, object], int] | None:
+    """The mapping's dataset, content and version."""
+    row = (
+        await conn.execute(
+            select(column_mappings.c.dataset, column_mappings.c.mapping, column_mappings.c.version).where(
+                column_mappings.c.id == mapping_id
+            )
+        )
+    ).first()
+    return None if row is None else (row.dataset, row.mapping, row.version)
+
+
+async def find_mapping(
+    conn: AsyncConnection, *, dataset: str, header_signature: str
+) -> tuple[UUID, Mapping[str, object], int] | None:
+    """The tenant's saved mapping for this dataset and header: its id, content and version."""
+    row = (
+        await conn.execute(
+            select(column_mappings.c.id, column_mappings.c.mapping, column_mappings.c.version).where(
+                column_mappings.c.dataset == dataset, column_mappings.c.header_signature == header_signature
+            )
+        )
+    ).first()
+    return None if row is None else (row.id, row.mapping, row.version)
+
+
+# ---- batches ---------------------------------------------------------------------------------------------- #
+
+
+async def insert_batch(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    upload_id: UUID,
+    dataset: str,
+    contract_version: int,
+    mapping_id: UUID,
+    mapping_version: int,
+    mapping: Mapping[str, object],
+    ingest_date: date,
+) -> Batch:
+    """The upload's batch: a new one, or the one it already has. One upload, one batch."""
+    await conn.execute(
+        insert(batches)
+        .values(
+            tenant_id=tenant_id,
+            id=uuid7(),
+            upload_id=upload_id,
+            dataset=dataset,
+            contract_version=contract_version,
+            mapping_id=mapping_id,
+            mapping_version=mapping_version,
+            mapping=dict(mapping),
+            ingest_date=ingest_date,
+        )
+        .on_conflict_do_nothing(index_elements=["tenant_id", "upload_id"])
+    )
+    row = (await conn.execute(select(batches).where(batches.c.upload_id == upload_id))).mappings().one()
+    return _batch(row)
+
+
+async def read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch | None:
+    row = (await conn.execute(select(batches).where(batches.c.id == batch_id))).mappings().first()
+    return None if row is None else _batch(row)
+
+
+async def read_batch_mapping(conn: AsyncConnection, batch_id: UUID) -> Mapping[str, object]:
+    return (await conn.execute(select(batches.c.mapping).where(batches.c.id == batch_id))).scalar_one()  # type: ignore[no-any-return]
+
+
+async def mark_staged(conn: AsyncConnection, batch_id: UUID, *, raw_prefix: str, rows: int) -> None:
+    await conn.execute(
+        update(batches)
+        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
+        .values(status=BatchStatus.STAGED.value, raw_prefix=raw_prefix, rows=rows, finished_at=func.now())
+    )
+
+
+async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> None:
+    await conn.execute(
+        update(batches)
+        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
+        .values(status=BatchStatus.FAILED.value, problems=[dict(p) for p in problems], finished_at=func.now())
+    )
+
+
+def _batch(row: RowMapping) -> Batch:
+    return Batch(
+        id=row["id"],
+        upload_id=row["upload_id"],
+        dataset=row["dataset"],
+        contract_version=row["contract_version"],
+        mapping_id=row["mapping_id"],
+        mapping_version=row["mapping_version"],
+        status=BatchStatus(row["status"]),
+        ingest_date=row["ingest_date"],
+        raw_prefix=row["raw_prefix"],
+        rows=row["rows"],
+        problems=tuple(row["problems"]),
+        created_at=row["created_at"],
+        finished_at=row["finished_at"],
+    )

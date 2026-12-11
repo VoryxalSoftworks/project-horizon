@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 from typing import IO
 from uuid import UUID
@@ -28,7 +28,7 @@ from opentelemetry import trace
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectStorage, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -176,6 +176,12 @@ class TenantLake:
             span.set_attributes({"lake.parts": len(parts), "lake.rows": table.num_rows, "lake.bytes": written})
         return [file_key(prefix, str(part["name"])) for part in parts]
 
+    async def has_table(self, prefix: LakePrefix) -> bool:
+        """Whether a finished table (one with its manifest) is under `prefix`: a retried job checks this
+        instead of writing again."""
+        self._check(prefix.key)
+        return await self._storage.exists(prefix.key + MANIFEST)
+
     async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
         """The parts of the table under `prefix`, one at a time: memory holds about two parts, not the table.
 
@@ -216,6 +222,24 @@ class TenantLake:
         self._check(key)
         await self._storage.put(key, body, tags={CLASS_TAG: prefix.data_class.value}, content_type=content_type)
         return key
+
+    def presign_upload(
+        self, upload_id: UUID, name: str, *, content_type: str, size: int, expires: timedelta
+    ) -> tuple[str, PresignedPut]:
+        """A write-once URL for the tenant to send one file to `uploads/{upload_id}/{name}` directly, so the
+        bytes never pass through the API. Returns the key and the URL; the store refuses any other key, size or
+        content type, and a second write."""
+        prefix = self.layout.uploads(upload_id)
+        key = file_key(prefix, name)
+        self._check(key)
+        put = self._storage.presign_put(
+            key,
+            content_type=content_type,
+            content_length=size,
+            tags={CLASS_TAG: prefix.data_class.value},
+            expires=expires,
+        )
+        return key, put
 
     async def read_file(self, prefix: LakePrefix, name: str) -> bytes:
         key = file_key(prefix, name)

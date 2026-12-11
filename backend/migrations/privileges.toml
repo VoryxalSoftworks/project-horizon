@@ -12,6 +12,9 @@
 "catalog.hierarchy_levels" = ["SELECT"]
 "catalog.hierarchy_nodes" = ["SELECT"]
 "catalog.hierarchy_leaves" = ["SELECT"]
+"ingestion.uploads" = ["INSERT", "SELECT"]
+"ingestion.column_mappings" = ["INSERT", "SELECT", "UPDATE"]
+"ingestion.batches" = ["INSERT", "SELECT"]
 "platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
@@ -25,4 +28,7 @@
 "catalog.hierarchy_levels" = ["INSERT", "SELECT"]
 "catalog.hierarchy_nodes" = ["INSERT", "SELECT"]
 "catalog.hierarchy_leaves" = ["INSERT", "SELECT"]
+"ingestion.uploads" = ["SELECT", "UPDATE"]
+"ingestion.column_mappings" = ["SELECT"]
+"ingestion.batches" = ["SELECT", "UPDATE"]
 "tenancy.tenants" = ["SELECT"]
