@@ -7,10 +7,11 @@ UV := uv run --project backend
 WEB_PACKAGES := $(wildcard apps/*/package.json packages/*/package.json)
 PROFILE ?= default
 SEED ?= 42
+DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset seed module test lint fmt check api
+.PHONY: help setup up down reset seed bench module test lint fmt check api
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -32,6 +33,9 @@ reset: ## Stop the local stack and wipe its volumes
 
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite
+
+bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny)
+	$(UV) python -m horizon.benchmarks run $(DATASET)
 
 module: ## Create a backend module from the template (NAME=<snake_case name>)
 	$(UV) python tools/new_module.py $(NAME)

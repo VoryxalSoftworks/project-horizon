@@ -21,10 +21,17 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pyarrow-stubs>=20.0.0.20260819",
+    {include-group = "ml"},
     "import-linter>=2.1",
     "boto3-stubs[s3]>=1.35",
     {include-group = "synthetic"},
 ]
+# Forecasting engine (horizon.ml) and the benchmark harness.
+ml = [
+    "numpy>=2.5.5",
+    "polars>=2.2.0",
+]
+# The synthetic demand generator (horizon.synthetic).
 synthetic = [
     "numpy>=2.5.5",
     "pyarrow>=26.0.1",

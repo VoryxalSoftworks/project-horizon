@@ -37,6 +37,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   │   └── audit/
 │   │   ├── ml/                   # forecasting engine internals (models, backtest, selection)
 │   │   ├── synthetic/            # deterministic synthetic demand data (make seed, tests, benchmarks); never imported by production code
+│   │   ├── benchmarks/           # benchmark harness (make bench); never imported by production code
 │   │   ├── connectors/           # connector framework + per-ERP connectors
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
 │   ├── src/horizon_gateway/      # ingestion gateway for Bridge Agents: separate image; imports only horizon.core + ingestion contracts
@@ -64,7 +65,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
 ├── docs/                         # this documentation
 ├── .claude/                      # Claude Code: project settings, skills (/work, /handoff), subagents
-├── Makefile                      # task runner: `make help` lists setup, up, down, seed, module, test, lint, fmt, check, api
+├── Makefile                      # task runner: `make help` lists setup, up, down, seed, bench, module, test, lint, fmt, check, api
 ├── package.json, pnpm-workspace.yaml  # root pnpm workspace (apps/*, packages/*)
 ├── .pre-commit-config.yaml       # optional local hooks (ruff, format, gitleaks, end-of-file)
 ├── AGENTS.md, CLAUDE.md          # agent instructions (area CLAUDE.md files in backend/, infra/, docs/, tools/)
