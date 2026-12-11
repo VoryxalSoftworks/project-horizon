@@ -9,6 +9,7 @@ import pytest
 
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.entrypoints.worker import DEFAULT_TASK_QUEUE, REGISTRY, main, serve
+from horizon.modules.ingestion import api as ingestion
 
 
 def test_the_default_task_queue_runs_the_sample() -> None:
@@ -196,3 +197,10 @@ def test_the_worker_refuses_to_start_without_a_grant_key(
 
     assert main([]) == 2
     assert "HORIZON_GRANT_KEY" in capsys.readouterr().err
+
+
+def test_the_ingest_task_queue_runs_the_upload_workflows_with_resources() -> None:
+    registration = REGISTRY[ingestion.INGEST_TASK_QUEUE]
+
+    assert set(registration.workflows) == set(ingestion.WORKFLOWS)
+    assert registration.activities == () and registration.activity_factories == [ingestion.worker_activities]

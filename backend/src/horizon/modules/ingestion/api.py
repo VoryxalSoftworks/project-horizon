@@ -1,8 +1,115 @@
-"""Public interface of the ingestion module: service functions and DTOs.
+"""Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16).
 
-This is the only file other modules may import (repository-structure §2, enforced by import-linter).
-Every public function takes a `TenantContext` once tenancy exists and has a docstring that states its
-intent and invariants.
+This is the only file other modules and entrypoints may import (repository-structure §2). Every service
+takes a `TenantContext` from a verified credential (ADR-0016).
+
+The flow:
+1. `request_upload` returns a write-once pre-signed URL; the tenant PUTs the file straight to the lake.
+2. `complete_upload` starts inspection on the worker (real size, type from the bytes, checksum, header).
+3. `find_mapping` returns the mapping saved for the file's columns, if any; `save_mapping` saves one.
+4. `start_ingestion` stages the file as one batch of a canonical dataset in `raw/`, once per upload.
+5. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
+
+HTTP routes come with authenticated requests (#11); until then callers hold a `TenantContext` themselves.
 """
 
-__all__: list[str] = []
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol
+
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.ingestion.application.uploads import (
+    UPLOAD_URL_TTL,
+    SavedMapping,
+    UploadTicket,
+    WorkflowStarter,
+    complete_upload,
+    find_mapping,
+    get_batch,
+    get_upload,
+    request_upload,
+    save_mapping,
+    start_ingestion,
+)
+from horizon.modules.ingestion.domain.errors import (
+    BatchNotFound,
+    IngestionError,
+    InvalidHeader,
+    InvalidMapping,
+    MappingNotFound,
+    Problem,
+    UnsupportedFile,
+    UploadNotFound,
+    UploadNotReady,
+)
+from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
+from horizon.modules.ingestion.domain.uploads import (
+    Batch,
+    BatchStatus,
+    FileFormat,
+    Rejection,
+    Upload,
+    UploadStatus,
+)
+from horizon.modules.ingestion.workflows.starter import TemporalStarter
+from horizon.modules.ingestion.workflows.uploads import (
+    INGEST_TASK_QUEUE,
+    IngestionActivities,
+    InspectUploadWorkflow,
+    StageBatchWorkflow,
+)
+
+WORKFLOWS: Sequence[type] = (InspectUploadWorkflow, StageBatchWorkflow)
+
+
+class WorkerResources(Protocol):
+    """What the worker gives activities (horizon.entrypoints.worker.Resources)."""
+
+    @property
+    def unit_of_work(self) -> UnitOfWork: ...
+
+    @property
+    def storage(self) -> ObjectStorage: ...
+
+
+def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
+    activities = IngestionActivities(resources.unit_of_work, resources.storage)
+    return (activities.inspect, activities.stage)
+
+
+__all__ = [
+    "INGEST_TASK_QUEUE",
+    "UPLOAD_URL_TTL",
+    "WORKFLOWS",
+    "Batch",
+    "BatchNotFound",
+    "BatchStatus",
+    "ColumnMapping",
+    "FileFormat",
+    "IngestionError",
+    "InvalidHeader",
+    "InvalidMapping",
+    "MappingNotFound",
+    "MappingOptions",
+    "Problem",
+    "Rejection",
+    "SavedMapping",
+    "TemporalStarter",
+    "UnsupportedFile",
+    "Upload",
+    "UploadNotFound",
+    "UploadNotReady",
+    "UploadStatus",
+    "UploadTicket",
+    "WorkerResources",
+    "WorkflowStarter",
+    "complete_upload",
+    "find_mapping",
+    "get_batch",
+    "get_upload",
+    "request_upload",
+    "save_mapping",
+    "start_ingestion",
+    "worker_activities",
+]
