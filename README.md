@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | [Roadmap progress](docs/status/roadmap-progress.md) | % complete per phase and milestone |
-| [Dashboard](docs/status/index.html) | The same data with a progress bar per phase and milestone, plus the leaderboard. A static page: open the file, or the GitHub Pages site once a maintainer enables it ([work management §10](docs/03-engineering/work-management.md#10-roadmap-progress)) |
+| [Dashboard](docs/status/index.html) | The same data with a progress bar per phase and milestone, plus the leaderboard. A static page: open the file, or the GitHub Pages site once a maintainer enables it; on a private repository Pages needs a paid plan and makes the site public ([work management §10](docs/03-engineering/work-management.md#10-roadmap-progress)) |
 | [Contributor leaderboard](docs/status/leaderboard.md) | Verified work items per person, weighted by risk tier |
 
 ---
@@ -216,7 +216,7 @@ flowchart LR
 
 Work is tracked as GitHub issues generated from the roadmap in `.github/roadmap/`. Each issue's **Outcome** and **Acceptance criteria** are its spec.
 
-1. **Pick.** Choose a `status:ready` issue in the earliest open milestone. Comment `/claim`, then `/start`: workbot assigns it to you and holds it for 48 hours. Each `/update` comment resets the clock ([work management](docs/03-engineering/work-management.md)).
+1. **Pick.** Choose a `status:ready` issue in the earliest open milestone. Comment `/claim`: workbot assigns it to you and starts a 48-hour clock, which each `/update` comment resets. `/start` moves it to In Progress ([work management](docs/03-engineering/work-management.md)).
 2. **Plan.** Post the plan on the issue. The change's **risk tier** decides what comes next ([AI workflow §3](docs/03-engineering/ai-workflow.md#3-risk-tiers)):
    - **Tier 1** (docs, tests, a fix with a failing test): build right away.
    - **Tier 2** (a new endpoint, module, migration or dependency) and **Tier 3** (infra, security, tenancy, `.github/`, `tools/`, architecture docs): wait until a maintainer applies `plan:approved`. The `horizon/approval` check enforces it.
