@@ -64,6 +64,7 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --locked --no-dev
+      - run: uv run --no-sync python -m horizon.entrypoints.db_roles  # the roles `make up` creates locally
       - run: uv run --no-sync alembic upgrade head
       - run: uv run --no-sync alembic downgrade -1
       - run: uv run --no-sync alembic upgrade head
