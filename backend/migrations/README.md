@@ -25,16 +25,19 @@ from horizon.core.tenant_tables import tenant_isolation_statements
 def upgrade() -> None:
     op.create_table(
         "forecast_runs",
-        sa.Column("id", sa.Uuid, primary_key=True),
         sa.Column("tenant_id", sa.Uuid, nullable=False),
+        sa.Column("id", sa.Uuid, primary_key=True),
         ...,
     )
+    op.create_index("ix_forecast_runs_tenant_created", "forecast_runs", ["tenant_id", "created_at"])
     for statement in tenant_isolation_statements("forecast_runs"):
         op.execute(statement)
     op.execute('GRANT SELECT, INSERT, UPDATE ON forecast_runs TO "api_rt"')  # only what the runtime needs
 ```
 
-Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ, counting grants to PUBLIC, column grants and sequences (`USAGE` for a `serial` or identity column the runtime inserts into). A partitioned table needs the statements on the parent and on every partition, since a partition can be queried directly; the guard lists any partition without them. Materialized views and foreign tables cannot carry this policy, so the guard lists any with a `tenant_id`. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant.
+Every tenant table also needs an index led by `tenant_id` (not partial, not an expression), chosen for how the table is queried: the policy filters every query by `tenant_id`, and without such an index each query of each tenant reads the whole table. `tests/migrations` lists tables without one. On a table that already holds data, build it with `CREATE INDEX CONCURRENTLY` (see below).
+
+Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ, counting grants to PUBLIC, column grants and sequences (`USAGE` for a `serial` or identity column the runtime inserts into). A partitioned table needs the statements on the parent and on every partition, since a partition can be queried directly; the guard lists any partition without them. Materialized views and foreign tables cannot carry this policy, so the guard lists any with a `tenant_id`. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant. Runtimes set the tenant with `SET LOCAL` only (#9): a session-level `SET` survives the commit and would carry the tenant to the next request on a pooled connection. Runtime roles have no `TEMPORARY` privilege; a bulk load that needs temporary tables gets it granted when it arrives.
 
 ## Writing a migration
 

@@ -7,7 +7,8 @@ setting, or with the empty value it keeps after a `SET LOCAL` ends, no row match
 
 A module's migration calls `tenant_isolation_statements` for each tenant table it creates, then grants the DML
 its runtimes need (recorded in `backend/migrations/privileges.toml`). `UNISOLATED_TENANT_TABLES` finds tenant
-tables that miss any of this; the migration tests fail on it, and staging checks it nightly (§4.4).
+tables that miss any of this, and `TENANT_TABLES_WITHOUT_TENANT_INDEX` those RLS would scan in full; the
+migration tests fail on either, and staging checks them nightly (§4.4).
 """
 
 from __future__ import annotations
@@ -45,6 +46,24 @@ WHERE c.relkind IN ('r', 'p', 'm', 'f')
   )
 ORDER BY 1
 """  # noqa: S608 - module constants only
+
+
+# Tenant tables without a usable index led by `tenant_id`. The policy's condition is stable within a query, so
+# PostgreSQL can use such an index for it; without one, every query of every tenant reads the whole table.
+# A partial or expression index does not count. A partitioned table needs a partitioned index; its partitions
+# inherit it.
+TENANT_TABLES_WITHOUT_TENANT_INDEX = """
+SELECT n.nspname || '.' || c.relname AS name
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p')
+  AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+  AND EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+  AND NOT EXISTS (
+    SELECT FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+    WHERE i.indrelid = c.oid AND a.attname = 'tenant_id' AND i.indisvalid AND i.indpred IS NULL
+  )
+ORDER BY 1
+"""
 
 
 def tenant_isolation_statements(table: str, *, schema: str = "public") -> list[str]:

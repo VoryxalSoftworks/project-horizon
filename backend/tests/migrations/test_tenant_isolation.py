@@ -16,7 +16,13 @@ from alembic import command
 from alembic.config import Config
 
 from horizon.core.db_roles import API, OWNER, RUNTIME_GRANTS, RUNTIME_ROLES, WORKER
-from horizon.core.tenant_tables import TENANT_SETTING, UNISOLATED_TENANT_TABLES, tenant_isolation_statements
+from horizon.core.tenant_tables import (
+    CANONICAL_CONDITION,
+    TENANT_SETTING,
+    TENANT_TABLES_WITHOUT_TENANT_INDEX,
+    UNISOLATED_TENANT_TABLES,
+    tenant_isolation_statements,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -42,6 +48,26 @@ async def _rows(connect: Connect, role: str, database: str, query: str, *args: o
 
 def test_every_tenant_table_has_forced_rls(migrated: str, connect: Connect) -> None:
     assert asyncio.run(_rows(connect, OWNER, migrated, UNISOLATED_TENANT_TABLES)) == []
+
+
+def test_every_tenant_table_has_an_index_led_by_tenant_id(migrated: str, connect: Connect) -> None:
+    assert asyncio.run(_rows(connect, OWNER, migrated, TENANT_TABLES_WITHOUT_TENANT_INDEX)) == []
+
+
+def test_postgres_prints_the_policy_as_the_guard_expects(migrated: str, connect: Connect) -> None:
+    async def printed() -> str:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute("CREATE TABLE probe (tenant_id uuid NOT NULL)")
+            for statement in tenant_isolation_statements("probe"):
+                await owner.execute(statement)
+            return str(await owner.fetchval("SELECT pg_get_expr(polqual, polrelid) FROM pg_policy"))
+        finally:
+            await owner.close()
+
+    assert asyncio.run(printed()) == CANONICAL_CONDITION, (
+        "this PostgreSQL version prints the policy differently: update CANONICAL_CONDITION in tenant_tables.py"
+    )
 
 
 async def _grants(connect: Connect, database: str) -> dict[str, dict[str, set[str]]]:
@@ -232,3 +258,28 @@ def test_the_guard_catches_a_tenant_table_without_proper_isolation(migrated: str
         "public.snapshot",
         "public.widened",
     ]
+
+
+def test_the_index_guard_catches_tables_rls_would_scan_in_full(migrated: str, connect: Connect) -> None:
+    """RLS filters every query by `tenant_id`; without an index led by it, each query reads the whole table."""
+
+    async def scenario() -> list[str]:
+        owner = await connect(OWNER, migrated)
+        try:
+            for statement in (
+                "CREATE TABLE unindexed (tenant_id uuid NOT NULL, id uuid NOT NULL)",
+                "CREATE TABLE id_first (tenant_id uuid NOT NULL, id uuid PRIMARY KEY)",
+                "CREATE INDEX ON id_first (id, tenant_id)",  # tenant_id not first: no help
+                "CREATE TABLE partial (tenant_id uuid NOT NULL, id uuid NOT NULL)",
+                "CREATE INDEX ON partial (tenant_id) WHERE id IS NOT NULL",  # partial: not every query
+                "CREATE TABLE keyed (tenant_id uuid NOT NULL, id uuid NOT NULL, PRIMARY KEY (tenant_id, id))",
+                "CREATE TABLE by_date (tenant_id uuid NOT NULL, day date NOT NULL) PARTITION BY RANGE (day)",
+                "CREATE INDEX ON by_date (tenant_id, day)",  # partitions inherit it
+                "CREATE TABLE by_date_2026 PARTITION OF by_date FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+            ):
+                await owner.execute(statement)
+            return sorted(r["name"] for r in await owner.fetch(TENANT_TABLES_WITHOUT_TENANT_INDEX))
+        finally:
+            await owner.close()
+
+    assert asyncio.run(scenario()) == ["public.id_first", "public.partial", "public.unindexed"]
