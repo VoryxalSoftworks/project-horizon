@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset seed bench module test lint fmt check api
+.PHONY: help setup up down reset seed bench module test lint fmt check api web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -60,3 +60,6 @@ check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs f
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
+
+web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
+	pnpm --filter @horizon/web dev
