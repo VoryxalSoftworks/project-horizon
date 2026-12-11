@@ -49,3 +49,8 @@ variable "boot_volume_gbs" {
   type        = number
   default     = 50
 }
+
+variable "region" {
+  description = "The region of the environment: part of the lake bucket name, and the Object Storage service principal."
+  type        = string
+}

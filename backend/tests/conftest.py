@@ -3,6 +3,7 @@
 import os
 from collections.abc import Iterator
 from functools import cache
+from pathlib import Path
 
 import pytest
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -57,6 +58,26 @@ def spans() -> Iterator[InMemorySpanExporter]:
     exporter.clear()
     yield exporter
     exporter.clear()
+
+
+@pytest.fixture(scope="session")
+def local_lake() -> None:
+    """The lake bucket and one user per runtime on the local stack's MinIO, as `make up` creates them. Idempotent."""
+    import importlib.util
+
+    from horizon.core.db_roles import ADMIN
+    from horizon.core.settings import load_settings
+
+    path = Path(__file__).resolve().parents[2] / "tools/lake_local.py"
+    spec = importlib.util.spec_from_file_location("lake_local", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for name in list(os.environ):
+            if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
+                monkeypatch.delenv(name)
+        module.bootstrap(load_settings(local_database_role=ADMIN))
 
 
 @pytest.fixture(scope="session")

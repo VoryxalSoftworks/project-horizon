@@ -49,7 +49,7 @@ def test_not_ready_names_failed_and_timed_out_checks(monkeypatch: pytest.MonkeyP
 
 class FakeStorage(ObjectStorage):
     def __init__(self, state: BucketState | Exception) -> None:
-        self.bucket = "horizon-lake"
+        self.bucket = "horizon-lake-local"
         self._state = state
 
     async def bucket_state(self) -> BucketState:
@@ -90,7 +90,7 @@ class FakeS3Client:
     def __init__(self, error: ClientError | None) -> None:
         self.error = error
 
-    def head_bucket(self, Bucket: str) -> None:  # noqa: N803 - boto3's parameter name
+    def get_bucket_location(self, Bucket: str) -> None:  # noqa: N803 - boto3's parameter name
         if self.error:
             raise self.error
 
@@ -99,9 +99,9 @@ class FakeS3Client:
     ("code", "expected"),
     [(None, BucketState.PRESENT), ("404", BucketState.MISSING), ("NoSuchBucket", BucketState.MISSING)],
 )
-def test_bucket_state_maps_head_bucket_answers(code: str | None, expected: BucketState) -> None:
-    error = ClientError({"Error": {"Code": code}}, "HeadBucket") if code else None
-    storage = ObjectStorage(FakeS3Client(error), "horizon-lake")  # type: ignore[arg-type]
+def test_bucket_state_maps_bucket_location_answers(code: str | None, expected: BucketState) -> None:
+    error = ClientError({"Error": {"Code": code}}, "GetBucketLocation") if code else None
+    storage = ObjectStorage(FakeS3Client(error), "horizon-lake-local")  # type: ignore[arg-type]
 
     assert asyncio.run(storage.bucket_state()) is expected
 

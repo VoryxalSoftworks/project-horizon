@@ -12,7 +12,7 @@ output "object_storage_namespace" {
 }
 
 output "buckets" {
-  value = { for k, b in oci_objectstorage_bucket.this : k => b.name }
+  value = merge({ for k, b in oci_objectstorage_bucket.this : k => b.name }, { lake = oci_objectstorage_bucket.lake.name })
 }
 
 output "vault_id" {
@@ -21,4 +21,9 @@ output "vault_id" {
 
 output "envelope_key_id" {
   value = oci_kms_key.this.id
+}
+
+output "lake_groups" {
+  description = "The IAM group of each runtime's lake user. Its Customer Secret Key reaches the pods through External Secrets."
+  value       = { for runtime, group in oci_identity_group.lake : runtime => group.name }
 }

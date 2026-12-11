@@ -29,11 +29,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import API, LOCAL_DATABASE_ROLES, local_password
+from horizon.core.db_roles import ADMIN, API, LOCAL_DATABASE_ROLES, WORKER, local_password
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -50,9 +51,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "pg_host": "127.0.0.1",  # user and password: the process's own role (`load_settings(local_database_role=)`)
     "cache_url": "redis://127.0.0.1:6379/0",
     "s3_endpoint": "http://127.0.0.1:9900",
-    "s3_access_key": "horizon",
-    "s3_secret_key": "horizon-local",
-    "s3_bucket": "horizon-lake",
+    "s3_bucket": "horizon-lake-local",  # horizon-lake-{env}-{region} deployed (02-data-platform §3)
     "key_service": "local",
     "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
     # Caps for a laptop: the synthetic `large` profile fits in one run.
@@ -68,6 +67,20 @@ _LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"
 # Environments on the aws-managed substrate, whose Temporal is Temporal Cloud (13-hosting-substrates §3).
 _TEMPORAL_CLOUD = frozenset({"dev", "staging", "production"})
 _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
+
+# Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
+# its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
+LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
+LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker"}  # PostgreSQL role → lake user
+
+
+def local_lake_credentials(role: str) -> tuple[str, str] | None:
+    """The synthetic lake credentials of the local process acting as `role`: root for the administrator, which
+    sets the lake up, and None for a role that never touches the lake (the migrations)."""
+    if role == ADMIN:
+        return LOCAL_LAKE_ROOT
+    user = LOCAL_LAKE_USERS.get(role)
+    return (user, f"{user}-local") if user is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +130,11 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None  # None: the workload identity of the pod
     s3_secret_key: SecretStr | None = None
+    # Object tags carry each object's data class for the lifecycle rules. None: on, except on OCI's endpoint,
+    # whose S3 API has no object tags and whose lifecycle matches name patterns instead.
+    s3_object_tags: bool | None = None
+    # Connections of the process's one client. The worker runs up to worker_max_concurrent_activities at once.
+    s3_max_connections: int = Field(default=64, gt=0, le=1_000)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -155,6 +173,9 @@ class Settings(BaseSettings):
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
                 role = _local_database_role.get()
                 defaults |= {"pg_user": role, "pg_password": local_password(role)}
+                lake = local_lake_credentials(role)
+                if lake is not None:
+                    defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
                 if data.get("temporal_address") is not None:
                     del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
                 return {**defaults, **data}
@@ -222,6 +243,13 @@ class Settings(BaseSettings):
     @property
     def cache_configured(self) -> bool:
         return self.cache_url is not None
+
+    @property
+    def object_tags(self) -> bool:
+        if self.s3_object_tags is not None:
+            return self.s3_object_tags
+        host = urlsplit(self.s3_endpoint or "").hostname or ""
+        return not host.endswith(".oraclecloud.com")
 
     @property
     def object_storage_configured(self) -> bool:
