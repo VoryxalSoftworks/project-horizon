@@ -18,15 +18,33 @@ TENANT_SETTING = "app.tenant_id"
 _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _CONDITION = f"tenant_id = NULLIF(current_setting('{TENANT_SETTING}', true), '')::uuid"
 
-UNISOLATED_TENANT_TABLES = """
+# How PostgreSQL 16 prints `_CONDITION` back (pg_get_expr); the guard compares policies with it exactly.
+CANONICAL_CONDITION = "(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)"
+_SQL_CONDITION = CANONICAL_CONDITION.replace("'", "''")  # as a SQL string literal
+
+# Tenant relations without proper isolation. Proper: a table (or partition) with RLS enabled and forced, the
+# `tenant_isolation` policy for every command and every role with exactly `_CONDITION`, and no other permissive
+# policy that could widen it (restrictive ones only narrow). Materialized views and foreign tables with a
+# `tenant_id` are always listed: they cannot be isolated this way.
+UNISOLATED_TENANT_TABLES = f"""
 SELECT n.nspname || '.' || c.relname AS name
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind IN ('r', 'p')
+WHERE c.relkind IN ('r', 'p', 'm', 'f')
   AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
   AND EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
-  AND NOT (c.relrowsecurity AND c.relforcerowsecurity AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid))
+  AND NOT (
+    c.relkind IN ('r', 'p') AND c.relrowsecurity AND c.relforcerowsecurity
+    AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd = '*'
+                AND p.polroles = '{{0}}'
+                AND pg_get_expr(p.polqual, p.polrelid) = '{_SQL_CONDITION}'
+                AND pg_get_expr(p.polwithcheck, p.polrelid) = '{_SQL_CONDITION}')
+    AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive
+                    AND (coalesce(pg_get_expr(p.polqual, p.polrelid), '{_SQL_CONDITION}') <> '{_SQL_CONDITION}'
+                         OR coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '{_SQL_CONDITION}')
+                            <> '{_SQL_CONDITION}'))
+  )
 ORDER BY 1
-"""
+"""  # noqa: S608 - module constants only
 
 
 def tenant_isolation_statements(table: str, *, schema: str = "public") -> list[str]:

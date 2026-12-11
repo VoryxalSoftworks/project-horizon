@@ -118,3 +118,19 @@ def test_the_bootstrap_takes_over_a_history_made_before_the_roles(empty_database
 
     assert asyncio.run(scenario()) == OWNER
     command.upgrade(alembic_config(), "head")  # the owner can now write the history
+
+
+@pytest.mark.integration
+def test_concurrent_bootstraps_of_different_databases_do_not_race(empty_database: str) -> None:
+    """Roles are cluster-wide: bootstraps of two databases at once (parallel test sessions) must serialize."""
+    from horizon.core.db_roles import ADMIN, bootstrap_database, local_passwords
+    from horizon.core.settings import load_settings
+
+    other = load_settings(local_database_role=ADMIN)
+    horizon = other.model_copy(update={"pg_database": "horizon"})
+
+    async def together() -> None:
+        runs = [bootstrap_database(s, local_passwords()) for s in (other, horizon) * 4]
+        await asyncio.gather(*runs)
+
+    asyncio.run(together())

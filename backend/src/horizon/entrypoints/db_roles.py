@@ -12,8 +12,8 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
-from horizon.core.db_roles import ADMIN, bootstrap_database, local_passwords
-from horizon.core.settings import LOCAL_ENVIRONMENTS, SettingsError, load_settings
+from horizon.core.db_roles import ADMIN, bootstrap_database, ensure_local, local_passwords
+from horizon.core.settings import SettingsError, load_settings
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -23,13 +23,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
-    if settings.environment not in LOCAL_ENVIRONMENTS:
-        local = ", ".join(sorted(LOCAL_ENVIRONMENTS))
-        print(
-            f"the database roles are bootstrapped only in the local environments ({local}); "
-            f"{settings.environment!r} declares them in its infrastructure",
-            file=sys.stderr,
-        )
+    try:
+        ensure_local(settings)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
         return 2
     asyncio.run(bootstrap_database(settings, local_passwords()))
     print(f"database roles ready on {settings.pg_database!r}")

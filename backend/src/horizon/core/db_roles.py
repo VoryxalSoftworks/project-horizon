@@ -33,13 +33,19 @@ _OWNER_ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOB
 _RUNTIME_ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
 _ROLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _ROLE_QUOTED = f'"{OWNER}"'  # a constant, plain identifier
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
-# Built from module constants only, never from input.
-_TAKE_OVER_PUBLIC_TABLES = f"""DO $$ DECLARE t record; BEGIN
-  FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) <> '{OWNER}'
-  LOOP EXECUTE 'ALTER TABLE public.' || quote_ident(t.relname) || ' OWNER TO {_ROLE_QUOTED}'; END LOOP;
+# Built from module constants only, never from input. Only `public` existed before the roles.
+_TAKE_OVER_PUBLIC_OBJECTS = f"""DO $$ DECLARE t record; BEGIN
+  FOR t IN SELECT c.relname, CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW'
+                                            WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END AS kind
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
+             AND pg_get_userbyid(c.relowner) <> '{OWNER}'
+             -- a sequence owned by a column follows its table
+             AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i'))
+  LOOP EXECUTE 'ALTER ' || t.kind || ' public.' || quote_ident(t.relname) || ' OWNER TO {_ROLE_QUOTED}'; END LOOP;
 END $$"""  # noqa: S608 - module constants only
 
 
@@ -60,12 +66,11 @@ def _literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def bootstrap_statements(database: str, passwords: Mapping[str, str]) -> list[str]:
-    """SQL that creates or updates the roles and prepares `database`. Idempotent; run as an administrator."""
+def role_statements(passwords: Mapping[str, str]) -> list[str]:
+    """SQL that creates or updates the cluster-wide roles. Idempotent; run as an administrator."""
     missing = [role for role in (OWNER, *RUNTIME_ROLES) if role not in passwords]
     if missing:
         raise ValueError(f"no password for {', '.join(missing)}")
-    db, owner = _identifier(database), _identifier(OWNER)
     statements: list[str] = []
     for role, attributes in ((OWNER, _OWNER_ATTRIBUTES), *((r, _RUNTIME_ATTRIBUTES) for r in RUNTIME_ROLES)):
         assert _ROLE_NAME.fullmatch(role)
@@ -74,31 +79,87 @@ def bootstrap_statements(database: str, passwords: Mapping[str, str]) -> list[st
             f"THEN CREATE ROLE {_identifier(role)}; END IF; END $$"
         )
         statements.append(f"ALTER ROLE {_identifier(role)} WITH {attributes} PASSWORD {_literal(passwords[role])}")
-    for role in RUNTIME_ROLES:
-        statements.append(f"REVOKE {owner} FROM {_identifier(role)}")
-    statements += [
+    statements += [f"REVOKE {_identifier(OWNER)} FROM {_identifier(role)}" for role in RUNTIME_ROLES]
+    return statements
+
+
+def database_statements(database: str) -> list[str]:
+    """SQL that prepares one database for the roles; run connected to it, as an administrator."""
+    db, owner = _identifier(database), _identifier(OWNER)
+    return [
         f"REVOKE ALL ON DATABASE {db} FROM PUBLIC",
         f"GRANT CONNECT, CREATE, TEMPORARY ON DATABASE {db} TO {owner}",
         *(f"GRANT CONNECT ON DATABASE {db} TO {_identifier(role)}" for role in RUNTIME_ROLES),
         f"ALTER SCHEMA public OWNER TO {owner}",
         "REVOKE ALL ON SCHEMA public FROM PUBLIC",
         *(f"GRANT USAGE ON SCHEMA public TO {_identifier(role)}" for role in RUNTIME_ROLES),
-        # Tables made before the roles existed (an older local volume's `alembic_version`) pass to the owner.
-        _TAKE_OVER_PUBLIC_TABLES,
+        # Objects made before the roles existed (an older local volume's `alembic_version`) pass to the owner.
+        _TAKE_OVER_PUBLIC_OBJECTS,
     ]
-    return statements
+
+
+def bootstrap_statements(database: str, passwords: Mapping[str, str]) -> list[str]:
+    return role_statements(passwords) + database_statements(database)
+
+
+def ensure_local(settings: Settings) -> None:
+    """Refuse anything but a local environment on this machine: the bootstrap sets the public local passwords."""
+    from horizon.core.settings import LOCAL_ENVIRONMENTS
+
+    if settings.environment not in LOCAL_ENVIRONMENTS:
+        local = ", ".join(sorted(LOCAL_ENVIRONMENTS))
+        raise ValueError(
+            f"the database roles are bootstrapped only in the local environments ({local}); "
+            f"{settings.environment!r} declares them in its infrastructure"
+        )
+    if settings.pg_host not in _LOOPBACK:
+        raise ValueError(
+            f"the database roles are bootstrapped only on this machine ({', '.join(sorted(_LOOPBACK))}); "
+            "HORIZON_PG_HOST names another server"
+        )
 
 
 async def bootstrap_database(settings: Settings, passwords: Mapping[str, str]) -> None:
-    """Run `bootstrap_statements` on the configured database, as the configured (administrator) user, in one
-    transaction under an advisory lock, so concurrent runs (parallel test sessions) do not race."""
+    """Create or update the roles, then prepare the configured database, as the configured (administrator) user.
+
+    Roles are cluster-wide, so their statements run in the `postgres` database under an advisory lock that every
+    bootstrap shares (advisory locks are per database): bootstraps of different databases at once serialize.
+    """
     from horizon.core.database import database_url  # here: settings imports this module's role names
 
-    engine = create_async_engine(database_url(settings), poolclass=pool.NullPool)
-    try:
-        async with engine.begin() as connection:
-            await connection.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('horizon.db_roles'))")
-            for statement in bootstrap_statements(settings.pg_database, passwords):
-                await connection.exec_driver_sql(statement)
-    finally:
-        await engine.dispose()
+    ensure_local(settings)
+    url = database_url(settings)
+    for target, statements in (
+        (url.set(database="postgres"), role_statements(passwords)),
+        (url, database_statements(settings.pg_database)),
+    ):
+        engine = create_async_engine(target, poolclass=pool.NullPool)
+        try:
+            async with engine.begin() as connection:
+                await connection.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('horizon.db_roles'))")
+                for statement in statements:
+                    await connection.exec_driver_sql(statement)
+        finally:
+            await engine.dispose()
+
+
+# Every privilege a runtime role holds on a relation (table, view, sequence...) or a column, with grants to
+# PUBLIC counted for every role: `information_schema.role_table_grants` hides those, column and sequence grants.
+# Parameter $1: the role names. The migration tests compare it with `backend/migrations/privileges.toml`, and
+# staging checks it nightly (08-multi-tenancy-and-security §4.4).
+RUNTIME_GRANTS = """
+WITH runtime AS (SELECT oid, rolname FROM pg_roles WHERE rolname = ANY($1::text[])),
+acl AS (
+  SELECT n.nspname || '.' || c.relname AS object, a.grantee, a.privilege_type
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a
+  WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+  UNION ALL
+  SELECT n.nspname || '.' || c.relname || '(' || att.attname || ')', a.grantee, a.privilege_type
+  FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN LATERAL aclexplode(att.attacl) a
+  WHERE NOT att.attisdropped AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+)
+SELECT DISTINCT r.rolname AS role, acl.object, acl.privilege_type AS privilege
+FROM acl JOIN runtime r ON acl.grantee IN (r.oid, 0)
+ORDER BY 1, 2, 3
+"""

@@ -93,3 +93,19 @@ def test_an_unknown_role_is_refused() -> None:
 def test_the_bootstrap_refuses_deployed_environments(deployed: None, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 2
     assert "local" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("host", ["10.0.0.5", "db.internal.example", "horizon-pg.sandbox.svc"])
+def test_the_bootstrap_refuses_a_database_off_this_machine(
+    host: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import asyncio
+
+    from horizon.core.db_roles import bootstrap_database, local_passwords
+
+    monkeypatch.setenv("HORIZON_PG_HOST", host)  # local environment, but a remote server: never reset its roles
+
+    assert main([]) == 2
+    assert "127.0.0.1" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="127.0.0.1"):
+        asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))

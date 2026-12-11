@@ -15,7 +15,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 
-from horizon.core.db_roles import API, OWNER, RUNTIME_ROLES, WORKER
+from horizon.core.db_roles import API, OWNER, RUNTIME_GRANTS, RUNTIME_ROLES, WORKER
 from horizon.core.tenant_tables import TENANT_SETTING, UNISOLATED_TENANT_TABLES, tenant_isolation_statements
 
 pytestmark = pytest.mark.integration
@@ -44,24 +44,44 @@ def test_every_tenant_table_has_forced_rls(migrated: str, connect: Connect) -> N
     assert asyncio.run(_rows(connect, OWNER, migrated, UNISOLATED_TENANT_TABLES)) == []
 
 
+async def _grants(connect: Connect, database: str) -> dict[str, dict[str, set[str]]]:
+    connection = await connect(OWNER, database)
+    try:
+        rows = await connection.fetch(RUNTIME_GRANTS, list(RUNTIME_ROLES))
+    finally:
+        await connection.close()
+    grants: dict[str, dict[str, set[str]]] = {role: {} for role in RUNTIME_ROLES}
+    for row in rows:
+        grants[row["role"]].setdefault(row["object"], set()).add(row["privilege"])
+    return grants
+
+
 def test_runtime_grants_match_the_declared_matrix(migrated: str, connect: Connect) -> None:
     declared = tomllib.loads((BACKEND / "migrations" / "privileges.toml").read_text(encoding="utf-8"))
-    rows = asyncio.run(
-        _rows(
-            connect,
-            OWNER,
-            migrated,
-            """SELECT grantee, table_schema || '.' || table_name AS name, privilege_type
-               FROM information_schema.role_table_grants WHERE grantee = ANY($1::text[])""",
-            list(RUNTIME_ROLES),
-        )
-    )
-    actual: dict[str, dict[str, set[str]]] = {role: {} for role in RUNTIME_ROLES}
-    for row in rows:
-        actual[row["grantee"]].setdefault(row["name"], set()).add(row["privilege_type"])
+
+    actual = asyncio.run(_grants(connect, migrated))
 
     assert set(declared) == set(RUNTIME_ROLES), "privileges.toml lists every runtime role"
     assert actual == {role: {t: set(p) for t, p in declared[role].items()} for role in RUNTIME_ROLES}
+
+
+def test_the_grant_check_sees_public_column_and_sequence_grants(migrated: str, connect: Connect) -> None:
+    async def scenario() -> dict[str, dict[str, set[str]]]:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute("CREATE TABLE shared (id int, tenant_id uuid)")
+            await owner.execute("GRANT SELECT ON shared TO PUBLIC")  # reaches every runtime role
+            await owner.execute(f'GRANT UPDATE (id) ON shared TO "{WORKER}"')
+            await owner.execute("CREATE SEQUENCE counter")
+            await owner.execute(f'GRANT USAGE ON SEQUENCE counter TO "{API}"')
+        finally:
+            await owner.close()
+        return await _grants(connect, migrated)
+
+    grants = asyncio.run(scenario())
+
+    assert grants[API] == {"public.shared": {"SELECT"}, "public.counter": {"USAGE"}}
+    assert grants[WORKER] == {"public.shared": {"SELECT"}, "public.shared(id)": {"UPDATE"}}
 
 
 def test_runtime_roles_own_nothing_and_cannot_create(migrated: str, connect: Connect) -> None:
@@ -182,15 +202,33 @@ def test_a_runtime_cannot_get_around_rls(migrated: str, connect: Connect, statem
     asyncio.run(scenario())
 
 
-def test_the_guard_catches_a_tenant_table_without_rls(migrated: str, connect: Connect) -> None:
+def test_the_guard_catches_a_tenant_table_without_proper_isolation(migrated: str, connect: Connect) -> None:
     async def scenario() -> list[str]:
         owner = await connect(OWNER, migrated)
         try:
             await owner.execute("CREATE TABLE careless (tenant_id uuid NOT NULL)")
             await owner.execute("CREATE TABLE half (tenant_id uuid NOT NULL)")
             await owner.execute("ALTER TABLE half ENABLE ROW LEVEL SECURITY")  # enabled, not forced, no policy
+            await owner.execute("CREATE TABLE open (tenant_id uuid NOT NULL)")  # forced, but the policy lets all in
+            await owner.execute("ALTER TABLE open ENABLE ROW LEVEL SECURITY")
+            await owner.execute("ALTER TABLE open FORCE ROW LEVEL SECURITY")
+            await owner.execute("CREATE POLICY anything ON open USING (true)")
+            await owner.execute("CREATE TABLE widened (tenant_id uuid NOT NULL)")  # right policy plus a permissive one
+            for statement in tenant_isolation_statements("widened"):
+                await owner.execute(statement)
+            await owner.execute("CREATE POLICY also ON widened FOR SELECT USING (true)")
+            await owner.execute("CREATE TABLE sound (tenant_id uuid NOT NULL)")  # the helper's isolation: not flagged
+            for statement in tenant_isolation_statements("sound"):
+                await owner.execute(statement)
+            await owner.execute("CREATE MATERIALIZED VIEW snapshot AS SELECT tenant_id FROM sound")  # no RLS possible
             return sorted(r["name"] for r in await owner.fetch(UNISOLATED_TENANT_TABLES))
         finally:
             await owner.close()
 
-    assert asyncio.run(scenario()) == ["public.careless", "public.half"]
+    assert asyncio.run(scenario()) == [
+        "public.careless",
+        "public.half",
+        "public.open",
+        "public.snapshot",
+        "public.widened",
+    ]

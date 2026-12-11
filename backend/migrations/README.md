@@ -12,7 +12,7 @@ The same command runs everywhere; only the `HORIZON_PG_*` settings change ([env.
 
 ## Roles
 
-Migrations run as `horizon_owner`, the only role that owns schemas and runs DDL. The runtimes connect as `api_rt` and `worker_rt`: `NOBYPASSRLS`, owners of nothing, with only the privileges the migrations grant them ([08 §4.3](../../docs/01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials), [`horizon.core.db_roles`](../src/horizon/core/db_roles.py)). Roles belong to the cluster, so no migration creates them: `make up` (and the CI jobs) run `python -m horizon.entrypoints.db_roles` first, and deployed environments declare them in their infrastructure. Locally, env.py connects as `horizon_owner` with its local password; deployed, the migration job mounts only the owner's secret (#90).
+Migrations run as `horizon_owner`, the only role that owns schemas and runs DDL. The runtimes connect as `api_rt` and `worker_rt`: `NOBYPASSRLS`, owners of nothing, with only the privileges the migrations grant them ([08 §4.3](../../docs/01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials), [`horizon.core.db_roles`](../src/horizon/core/db_roles.py)). Roles belong to the cluster, so no migration creates them: `make up`, the CI `migrations` job and the test session fixture `database_roles` run `python -m horizon.entrypoints.db_roles` first; it refuses any environment but a local one and any server but this machine's. Deployed environments declare the roles in their infrastructure. On the local stack the runtime roles can still connect to the cluster's other databases (`keycloak`, `postgres`) through PostgreSQL's default `CONNECT` grant to PUBLIC, though they can create nothing there. Sandbox's one instance also holds `keycloak` and `temporal`, so revoking `CONNECT` from PUBLIC on those belongs with its managed roles ([#91](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/91)). Locally, env.py connects as `horizon_owner` with its local password; deployed, the migration job mounts only the owner's secret (#90).
 
 ## Tenant tables
 
@@ -34,7 +34,7 @@ def upgrade() -> None:
     op.execute('GRANT SELECT, INSERT, UPDATE ON forecast_runs TO "api_rt"')  # only what the runtime needs
 ```
 
-Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant.
+Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ, counting grants to PUBLIC, column grants and sequences (`USAGE` for a `serial` or identity column the runtime inserts into). A partitioned table needs the statements on the parent and on every partition, since a partition can be queried directly; the guard lists any partition without them. Materialized views and foreign tables cannot carry this policy, so the guard lists any with a `tenant_id`. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant.
 
 ## Writing a migration
 

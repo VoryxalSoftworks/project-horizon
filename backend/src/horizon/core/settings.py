@@ -41,10 +41,11 @@ ENV_PREFIX = "HORIZON_"
 SECRETS_DIR_VARIABLE = "HORIZON_SECRETS_DIR"
 KeyServiceName = Literal["local", "aws-kms"]
 
-# Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
-# 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
+# The PostgreSQL role whose local credentials this `load_settings` call fills in (`local_database_role`).
 _local_database_role: ContextVar[str] = ContextVar("local_database_role", default=API)
 
+# Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
+# 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
 _LOCAL_DEFAULTS: dict[str, str] = {
     "pg_host": "127.0.0.1",  # user and password: the process's own role (`load_settings(local_database_role=)`)
     "cache_url": "redis://127.0.0.1:6379/0",
