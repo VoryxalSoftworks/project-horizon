@@ -155,3 +155,58 @@ def test_a_malformed_local_key_is_rejected_without_echoing_it(monkeypatch: pytes
 
     assert "HORIZON_LOCAL_KEY" in str(error.value)
     assert too_short not in str(error.value)
+
+
+def test_local_macs_verify_and_bind_the_key_reference() -> None:
+    keys = LocalKeyService(KEY_A)
+    mac = asyncio.run(keys.sign("grants", b"message"))
+
+    assert len(mac) == 32
+    assert asyncio.run(keys.verify("grants", b"message", mac))
+    assert not asyncio.run(keys.verify("grants", b"messagE", mac))
+    assert not asyncio.run(keys.verify("other", b"message", mac))
+    assert not asyncio.run(LocalKeyService(KEY_B).verify("grants", b"message", mac))
+    assert not asyncio.run(keys.verify("grants", b"message", mac[:-1]))
+
+
+def test_the_local_mac_key_is_not_the_wrapping_key() -> None:
+    import hashlib
+    import hmac
+
+    keys = LocalKeyService(KEY_A)
+    raw = hmac.new(KEY_A, (6).to_bytes(2, "big") + b"grants" + b"message", hashlib.sha256).digest()
+
+    assert asyncio.run(keys.sign("grants", b"message")) != raw
+
+
+def test_local_macs_refuse_long_messages_like_kms() -> None:
+    keys = LocalKeyService(KEY_A)
+    with pytest.raises(KeyServiceError):
+        asyncio.run(keys.sign("grants", b"x" * 4097))
+    assert not asyncio.run(keys.verify("grants", b"x" * 4097, b"\0" * 32))
+
+
+def test_kms_macs_use_hmac_sha_256() -> None:
+    from horizon.core.platform.aws_kms import AwsKmsKeyService
+
+    client = _kms_client()
+    with Stubber(client) as stub:
+        stub.add_response(
+            "generate_mac",
+            {"Mac": b"m" * 32, "KeyId": "k", "MacAlgorithm": "HMAC_SHA_256"},
+            {"KeyId": "alias/grants", "Message": b"msg", "MacAlgorithm": "HMAC_SHA_256"},
+        )
+        stub.add_response(
+            "verify_mac",
+            {"KeyId": "k", "MacValid": True, "MacAlgorithm": "HMAC_SHA_256"},
+            {"KeyId": "alias/grants", "Message": b"msg", "Mac": b"m" * 32, "MacAlgorithm": "HMAC_SHA_256"},
+        )
+        stub.add_client_error("verify_mac", service_error_code="KMSInvalidMacException", http_status_code=400)
+        stub.add_client_error("verify_mac", service_error_code="ThrottlingException", http_status_code=400)
+        keys = AwsKmsKeyService(client)
+
+        assert asyncio.run(keys.sign("alias/grants", b"msg")) == b"m" * 32
+        assert asyncio.run(keys.verify("alias/grants", b"msg", b"m" * 32)) is True
+        assert asyncio.run(keys.verify("alias/grants", b"msg", b"x" * 32)) is False  # wrong MAC: a plain no
+        with pytest.raises(KeyServiceError):  # an outage is not a "no": the caller retries
+            asyncio.run(keys.verify("alias/grants", b"msg", b"m" * 32))

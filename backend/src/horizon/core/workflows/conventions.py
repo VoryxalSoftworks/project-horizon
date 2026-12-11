@@ -1,25 +1,37 @@
 """Conventions every workflow follows, applied in one place.
 
-- Every workflow input is a `TenantScoped` dataclass: the tenant travels with the work. Until signed tenant
-  grants (#82) replace it, the input carries the tenant id itself; activities never take it from elsewhere.
-  That id is an unverified claim, not a `TenantContext` (ADR-0016): no activity opens a tenant-scoped
-  database session or storage prefix from it. #82 adds the signed grant that activities verify first.
+- Every workflow and activity input is a `TenantScoped` dataclass carrying a signed tenant grant
+  (horizon.core.grants). `start_tenant_workflow` issues the grant from the starter's `TenantContext` for the
+  exact workflow id it starts. Before every activity the worker's interceptor (interceptor.py) verifies it
+  and binds the `TenantContext`; activities read `current_tenant()`, never the input's tenant id.
 - Workflow ids name the tenant first, `t-<tenant>:<kind>:<key>`, and the `TenantId` search attribute holds
-  it, so a tenant's workflows can be listed and never collide with another tenant's.
+  it, so a tenant's workflows can be listed and never collide with another tenant's. An honest start of an id
+  runs once (reject-duplicate policy). Continue-as-new keeps the id, so the grant carries over; a child
+  workflow has its own id and so needs its own grant, which only the API can issue: tenant workflows start
+  no child workflows yet.
 - Activities get a start-to-close timeout and the default retry policy unless they have a reason not to.
 """
 
 from __future__ import annotations
 
 import re
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
 from temporalio.client import Client, WorkflowHandle
-from temporalio.common import RetryPolicy, SearchAttributeKey, SearchAttributePair, TypedSearchAttributes
+from temporalio.common import (
+    RetryPolicy,
+    SearchAttributeKey,
+    SearchAttributePair,
+    TypedSearchAttributes,
+    WorkflowIDConflictPolicy,
+    WorkflowIDReusePolicy,
+)
+
+from horizon.core.grants import DEFAULT_TTL, TenantGrant, TenantGrants
+from horizon.core.tenancy import TenantContext
 
 # Must be registered (type Keyword) on every namespace: the Compose dev server registers it at start; sandbox's
 # server in #91 and Temporal Cloud's namespaces in #94 must too, or starting a workflow fails.
@@ -41,17 +53,19 @@ _KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 @dataclass(frozen=True, kw_only=True)
 class TenantScoped:
-    """Base of every workflow and activity input. `tenant_id` is not a `TenantContext`: see the module notes."""
+    """Base of every workflow and activity input: the signed grant of the workflow's tenant. Activities pass it
+    on unchanged; the interceptor verifies it before each one runs."""
 
-    tenant_id: str
+    grant: TenantGrant
 
     def __post_init__(self) -> None:
-        try:
-            canonical = str(uuid.UUID(self.tenant_id))
-        except (ValueError, TypeError, AttributeError):
-            raise ValueError("tenant_id must be a UUID") from None
-        if canonical != self.tenant_id:
-            raise ValueError("tenant_id must be a lowercase canonical UUID")
+        if not isinstance(self.grant, TenantGrant):
+            raise TypeError("grant must be a TenantGrant")
+
+    @property
+    def tenant_id(self) -> str:
+        """The grant's tenant id, for ids and log lines. A claim, not a `TenantContext`: see the module notes."""
+        return self.grant.tenant_id
 
 
 def workflow_id(tenant_id: str, kind: str, key: str) -> str:
@@ -64,18 +78,33 @@ def workflow_id(tenant_id: str, kind: str, key: str) -> str:
 
 async def start_tenant_workflow[Input: TenantScoped, Result](
     client: Client,
+    grants: TenantGrants,
+    context: TenantContext,
     run: Callable[[Any, Input], Awaitable[Result]],
-    arg: Input,
+    build: Callable[[TenantGrant], Input],
     *,
     kind: str,
     key: str,
     task_queue: str,
+    ttl: timedelta = DEFAULT_TTL,
 ) -> WorkflowHandle[Any, Result]:
-    """Start a workflow with the tenant in its id and search attributes."""
+    """Start a workflow for `context`'s tenant: its id and search attribute name the tenant, and `build` makes
+    the input around a grant issued for that id. `context` must come from a verified credential (ADR-0016).
+
+    `ttl` must cover the whole workflow: activities refuse an expired grant. An id that already ran is refused
+    (`WorkflowAlreadyStartedError`), so each start uses a new key.
+    """
+    tenant_id = str(context.tenant_id)
+    id_ = workflow_id(tenant_id, kind, key)
+    arg = build(await grants.issue(context, id_, ttl))
+    if arg.grant.workflow_id != id_:
+        raise ValueError("build must put the grant it is given in the input")
     return await client.start_workflow(
         run,
         arg,
-        id=workflow_id(arg.tenant_id, kind, key),
+        id=id_,
         task_queue=task_queue,
-        search_attributes=TypedSearchAttributes([SearchAttributePair(TENANT_ID, arg.tenant_id)]),
+        search_attributes=TypedSearchAttributes([SearchAttributePair(TENANT_ID, tenant_id)]),
+        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
     )

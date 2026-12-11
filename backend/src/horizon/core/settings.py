@@ -54,6 +54,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "s3_bucket": "horizon-lake-local",  # horizon-lake-{env}-{region} deployed (02-data-platform §3)
     "key_service": "local",
     "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
+    "grant_key": "local-tenant-grants",  # a name only: the local key service derives its MAC key itself
     # Caps for a laptop: the synthetic `large` profile fits in one run.
     "limits_series_per_run": "200000",
     "limits_run_concurrency": "1",
@@ -145,6 +146,9 @@ class Settings(BaseSettings):
     key_service: KeyServiceName | None = None
     local_key: SecretStr | None = None  # base64 of 32 bytes; `local` key service only
     kms_region: str | None = None  # None: the region of the pod's environment
+    # The MAC key of signed tenant grants (horizon.core.grants): a KMS HMAC_256 key's alias or ARN on AWS.
+    # None: not configured, and no tenant workflow starts or runs.
+    grant_key: str | None = None
 
     limits_series_per_run: int | None = Field(default=None, gt=0)
     limits_run_concurrency: int | None = Field(default=None, gt=0)

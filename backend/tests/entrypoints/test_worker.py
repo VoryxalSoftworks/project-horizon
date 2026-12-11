@@ -164,3 +164,35 @@ def test_a_failure_to_start_is_logged_as_json_and_exits_non_zero(
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     (failure,) = [line for line in lines if line["level"] == "error"]
     assert failure["message"] == "worker failed" and "ConnectionError" in failure["exception"]
+
+
+def test_the_worker_stops_at_start_when_its_grant_key_is_unusable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.grants import TenantGrants
+    from horizon.core.platform.key_service import KeyServiceError
+    from horizon.core.settings import load_settings
+
+    async def unusable(_self: TenantGrants) -> None:
+        raise KeyServiceError("AccessDeniedException")
+
+    async def unreachable(_settings: object) -> None:
+        raise AssertionError("connected before checking the grant key")
+
+    monkeypatch.setattr(TenantGrants, "check_key", unusable)
+    monkeypatch.setattr(worker_module, "connect", unreachable)
+
+    with pytest.raises(KeyServiceError):
+        asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+
+def test_the_worker_refuses_to_start_without_a_grant_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "staging")
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal.internal:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-staging")
+    monkeypatch.setenv("HORIZON_TEMPORAL_TLS_CERT", "cert")
+    monkeypatch.setenv("HORIZON_TEMPORAL_TLS_KEY", "key")
+
+    assert main([]) == 2
+    assert "HORIZON_GRANT_KEY" in capsys.readouterr().err

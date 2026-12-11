@@ -36,3 +36,15 @@ variable "app_max_nodes" {
   type    = number
   default = 4
 }
+
+variable "tenant_grant_issuers" {
+  description = "IAM role ARNs that may make tenant grant MACs: the api runtime's workload role."
+  type        = list(string)
+  default     = []
+}
+
+variable "tenant_grant_verifiers" {
+  description = "IAM role ARNs that may check tenant grant MACs: the worker runtime's workload role."
+  type        = list(string)
+  default     = []
+}
