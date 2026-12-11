@@ -29,8 +29,11 @@ Scale and failure:
 - The commands of one event-loop tick go to Valkey as one pipeline: a burst of requests costs one round trip
   and one connection, not one each (per-request calls exhausted the pool, and every request bypassed the
   cache exactly under load). A pipeline that fails or takes over `TIMEOUT` from its send is bypassed: the
-  values come from `load`, the span says so, and a warning is logged at most once per `WARN_EVERY`. A failed
-  `invalidate` leaves the old value for at most its TTL.
+  values come from `load`, the span says so, and a warning is logged at most once per `WARN_EVERY`. Giving up
+  never cancels the pipeline (redis-py drops a connection cancelled mid-command: a slow Valkey would then get a
+  storm of reconnections); it ends within the client's socket timeout. After `TRIP_AFTER` failed pipelines in
+  a row the cache is skipped for `OPEN_FOR` (no 50 ms wait per request while Valkey is down), then one pipeline
+  probes it. A failed `invalidate` leaves the old value for at most its TTL.
 - Disabled (`HORIZON_CACHE_ENABLED=false`, or no cache configured), every `get` loads and `invalidate` does
   nothing; callers behave the same either way.
 
@@ -61,6 +64,8 @@ DEFAULT_TTL = 60.0  # seconds
 MAX_TTL = 3600.0  # seconds; longer is refused
 MAX_VALUE = 256 * 1024  # bytes of envelope
 TIMEOUT = 0.05  # seconds Valkey has to answer a pipeline, from its send; then the requests load from the source
+TRIP_AFTER = 3  # failed pipelines in a row that open the breaker
+OPEN_FOR = 1.0  # seconds the cache is skipped once the breaker is open
 WAIT_LIMIT = 1.0  # seconds a request waits at most, whatever happens to its pipeline (a safety bound)
 WARN_EVERY = 60.0  # seconds between warnings about a failing cache
 GENERATION_TTL = 86_400  # seconds; a lost generation is replaced by a new one, which only orphans old values
@@ -117,6 +122,8 @@ class TenantCache:
         self._loading: dict[tuple[str, str, bytes], asyncio.Future[Any]] = {}
         self._warned_at: float | None = None
         self._queued: list[_Command] = []
+        self._failures = 0  # failed pipelines in a row
+        self._open_until = 0.0  # monotonic time until which the cache is skipped
         self._sending: set[asyncio.Task[None]] = set()
 
     @property
@@ -132,7 +139,7 @@ class TenantCache:
         span.set_attribute("cache.resource", resource.name)
         if self._client is None:
             return await load()
-        digest = hashlib.sha256("\x1f".join(parts).encode()).digest()
+        digest = hashlib.sha256(json.dumps(parts).encode()).digest()  # unambiguous: ("a,b",) is not ("a", "b")
         flight = (resource.name, tenant, digest)
         waiting = self._loading.get(flight)
         if waiting is not None:  # another request of this process is loading the same value
@@ -198,17 +205,19 @@ class TenantCache:
         return value
 
     def _wrap[T](self, resource: CachedResource[T], tenant: str, value: T) -> bytes:
-        payload = resource.type.dump_json(value)
-        return b'{"t":"' + tenant.encode() + b'","v":' + payload + b"}"
+        return _head(tenant) + resource.type.dump_json(value) + b"}"
 
     def _unwrap[T](self, resource: CachedResource[T], tenant: str, raw: bytes | str) -> T | object:
-        try:
-            envelope = json.loads(raw)
-            if not isinstance(envelope, dict) or envelope.get("t") != tenant:
+        """The value, parsed once (pydantic, in Rust); _MISS for another tenant's value or a corrupt one."""
+        data = raw.encode() if isinstance(raw, str) else raw
+        head = _head(tenant)
+        if not (data.startswith(head) and data.endswith(b"}")):
+            if _names_another_tenant(data, tenant):  # the slow path, only for a value this code did not write
                 logger.warning("cache value of another tenant ignored", extra={"resource": resource.name})
-                return _MISS
-            return resource.type.validate_python(envelope["v"])
-        except (ValueError, KeyError):  # an older shape of the value, or a corrupt one: load it again
+            return _MISS
+        try:
+            return resource.type.validate_json(data[len(head) : -1])
+        except ValueError:  # an older shape of the value, or a corrupt one: load it again
             return _MISS
 
     def _evalsha(self, name: str, keys: list[str], args: list[Any]) -> _Command:
@@ -218,6 +227,9 @@ class TenantCache:
     async def _run(self, command: _Command) -> Any:
         """The command's reply, sent with the other commands of this tick; None when its pipeline failed or was
         slower than TIMEOUT (then the caller bypasses the cache)."""
+        if time.monotonic() < self._open_until:  # Valkey is down: skip it without waiting
+            trace.get_current_span().set_attribute("cache.error", "breaker_open")
+            return None
         loop = asyncio.get_running_loop()
         command.reply = loop.create_future()
         self._queued.append(command)
@@ -237,21 +249,19 @@ class TenantCache:
         task.add_done_callback(self._sending.discard)
 
     async def _send(self, batch: list[_Command]) -> None:
-        assert self._client is not None
+        exchange = asyncio.ensure_future(self._exchange(batch))
         try:
             async with asyncio.timeout(TIMEOUT):  # from the send: Valkey's time, not the event loop's backlog
-                replies = await self._execute(batch)
-                if any(isinstance(reply, NoScriptError) for reply in replies):
-                    # A restarted or failed-over Valkey forgot the scripts. NOSCRIPT ran nothing: resending is safe.
-                    for source in (_READ, _STORE):
-                        await self._client.script_load(source)
-                    replies = await self._execute(batch)
+                replies = await asyncio.shield(exchange)  # not cancelled: that would drop its connection
         except (TimeoutError, RedisError, OSError) as exc:
+            exchange.add_done_callback(_retrieve)
+            self._failed()
             for command in batch:
                 if not command.reply.done():
                     command.reply.set_exception(exc)
                     command.reply.exception()  # retrieved: its waiter may have given up already
             return
+        self._failures, self._open_until = 0, 0.0
         for command, reply in zip(batch, replies, strict=True):
             if command.reply.done():
                 continue
@@ -260,6 +270,24 @@ class TenantCache:
                 command.reply.exception()
             else:
                 command.reply.set_result(reply)
+
+    async def _exchange(self, batch: list[_Command]) -> list[Any]:
+        """The batch's replies. A restarted or failed-over Valkey forgot the scripts: they are loaded again and
+        only the commands that got NOSCRIPT are resent (NOSCRIPT ran nothing, so resending is safe)."""
+        assert self._client is not None
+        replies = await self._execute(batch)
+        forgotten = [index for index, reply in enumerate(replies) if isinstance(reply, NoScriptError)]
+        if forgotten:
+            for source in (_READ, _STORE):
+                await self._client.script_load(source)
+            for index, reply in zip(forgotten, await self._execute([batch[i] for i in forgotten]), strict=True):
+                replies[index] = reply
+        return replies
+
+    def _failed(self) -> None:
+        self._failures += 1
+        if self._failures >= TRIP_AFTER:  # open; the first pipeline after OPEN_FOR probes Valkey
+            self._open_until = time.monotonic() + OPEN_FOR
 
     async def _execute(self, batch: list[_Command]) -> list[Any]:
         assert self._client is not None
@@ -279,6 +307,20 @@ class TenantCache:
 
 
 _MISS = object()
+_HEAD_START = b'{"t":"'  # the exact bytes `_wrap` writes
+
+
+def _names_another_tenant(data: bytes, tenant: str) -> bool:
+    try:
+        envelope = json.loads(data)
+    except ValueError:
+        return False
+    return isinstance(envelope, dict) and "t" in envelope and envelope["t"] != tenant
+
+
+def _head(tenant: str) -> bytes:
+    """The envelope up to the payload. Tenant ids are UUIDs: no character to escape."""
+    return _HEAD_START + tenant.encode() + b'","v":'
 
 
 @dataclass(eq=False)
@@ -306,3 +348,8 @@ def _prefix(tenant: str, resource: CachedResource[Any]) -> str:
 
 def _text(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
+
+
+def _retrieve(task: asyncio.Future[Any]) -> None:
+    if not task.cancelled():
+        task.exception()  # a late failure of a pipeline nobody waits for: not an unhandled-error warning

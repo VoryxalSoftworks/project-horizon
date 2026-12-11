@@ -346,3 +346,75 @@ def test_a_burst_is_served_from_the_cache_on_one_connection() -> None:
     loads, connections = run(scenario)
     assert loads == 0  # every one a hit: one request per connection used to exhaust the pool and bypass
     assert connections <= 2
+
+
+@pytest.mark.integration
+def test_key_parts_never_collide() -> None:
+    context = tenant()
+
+    async def scenario(cache: TenantCache, client: Redis) -> list[Any]:
+        return [
+            await cache.get(TEXT, context, *parts, load=Source(repr(parts)).load)
+            for parts in (("a", "b"), ("a\x1fb",), ('a", "b',), ("ab",), ())
+        ]
+
+    values = run(scenario)
+    assert len(set(values)) == len(values)  # each its own value, never another's
+
+
+@pytest.mark.integration
+def test_a_slow_cache_keeps_its_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_module, "TIMEOUT", 0.000_001)  # every pipeline is given up on...
+    monkeypatch.setattr(cache_module, "TRIP_AFTER", 10**6)  # ...and keeps being tried
+
+    async def scenario(cache: TenantCache, client: Redis) -> int:
+        async with valkey() as observer:
+            before = int((await observer.info("stats"))["total_connections_received"])
+            for _ in range(30):
+                await cache.get(THING, tenant(), "k", load=Source({"v": 1}).load)
+                await asyncio.sleep(0.02)  # the pipeline given up on still ends and returns its connection
+            return int((await observer.info("stats"))["total_connections_received"]) - before
+
+    assert run(scenario) <= 10  # cancelling dropped and reopened a connection per request: 30
+
+
+def test_a_cache_that_is_down_is_skipped_until_a_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_module, "OPEN_FOR", 0.3)
+
+    async def scenario() -> tuple[int, int, int, float]:
+        connections = 0
+        held: list[asyncio.StreamWriter] = []
+
+        async def silent(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal connections
+            connections += 1  # a connection: each pipeline sent to a Valkey that never answers needs a new one
+            held.append(writer)
+
+        server = await asyncio.start_server(silent, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        client = Redis.from_url(f"redis://127.0.0.1:{port}/0", socket_connect_timeout=0.2, socket_timeout=0.2)
+        try:
+            cache = TenantCache(client)
+            for _ in range(cache_module.TRIP_AFTER):  # each waits its 50 ms, then the breaker opens
+                await cache.get(THING, tenant(), "k", load=Source({"v": 1}).load)
+            await asyncio.sleep(0.05)
+            tripped = connections
+            started = time.monotonic()
+            for _ in range(50):
+                await cache.get(THING, tenant(), "k", load=Source({"v": 1}).load)
+            skipped_in = time.monotonic() - started
+            during = connections - tripped
+            await asyncio.sleep(0.35)  # the breaker lets one pipeline probe
+            await cache.get(THING, tenant(), "k", load=Source({"v": 1}).load)
+            await asyncio.sleep(0.05)
+            return tripped, during, connections - tripped - during, skipped_in
+        finally:
+            await client.aclose()
+            for writer in held:
+                writer.close()
+            server.close()
+
+    tripped, during, probes, skipped_in = asyncio.run(scenario())
+    assert tripped == cache_module.TRIP_AFTER
+    assert during == 0 and skipped_in < 0.05  # 50 requests, no Valkey call, no 50 ms wait each
+    assert probes == 1
