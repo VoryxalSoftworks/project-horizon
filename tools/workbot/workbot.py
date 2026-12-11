@@ -815,7 +815,7 @@ class Bot:
             try:
                 workflow_of[run_id] = self.gh.get(f"{self.gh.r}/actions/runs/{run_id}").get("path", "")
             except GitHubError:
-                workflow_of[run_id] = ""
+                return False  # unknown: count it, and don't cache the failure
         return workflow_of[run_id] == OWN_WORKFLOW
 
     def checks_green(self, sha: str) -> tuple[bool, str]:

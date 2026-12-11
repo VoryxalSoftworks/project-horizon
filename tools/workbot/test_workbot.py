@@ -184,6 +184,8 @@ class FakeGitHub(wb.GitHub):
                 return {"statuses": list(latest.values())}
             m = re.fullmatch(r"/actions/runs/(\d+)", path)
             if m:
+                if int(m.group(1)) not in self.actions_runs:
+                    raise wb.GitHubError(404, "Not Found")
                 return self.actions_runs[int(m.group(1))]
             m = re.fullmatch(r"/issues/(\d+)/events", path)
             if m:
@@ -656,3 +658,18 @@ def test_merged_pr_only_own_checks_is_no_checks(gh):
     add_check(gh, "sha43", "handle", workflow="workbot.yml", status="queued", conclusion=None)
     ok, why = make_bot(gh).verify_evidence(gh.issues[1])
     assert not ok and "no checks ran" in why
+
+
+@pytest.mark.parametrize("change", [
+    {"app": {"slug": "some-other-app"}},
+    {"details_url": "https://ci.example.com/job/1"},
+    {"details_url": f"https://github.com/{REPO}/actions/runs/999999/job/1"},  # run lookup fails
+])
+def test_merged_pr_counts_handle_check_it_cannot_prove_is_own(gh, change):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 44, [1])
+    add_check(gh, "sha44", "backend")
+    add_check(gh, "sha44", "handle", workflow="workbot.yml", status="in_progress", conclusion=None)
+    gh.check_runs["sha44"][-1].update(change)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "failing or pending: handle" in why
