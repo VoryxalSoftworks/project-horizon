@@ -14,7 +14,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import API, OWNER
+from horizon.core.db_roles import ADMIN, API, OWNER
 from horizon.core.ids import uuid7
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
@@ -122,6 +122,26 @@ def test_the_tenant_ends_with_the_transaction_on_a_pooled_connection(migrated: s
         return seen
 
     assert asyncio.run(scenario()) == ["", ""]
+
+
+def test_a_connection_the_server_closed_is_replaced_without_a_failure(migrated: str, connect: Connect) -> None:
+    """After a restart or failover the pool hands out a working connection, without a ping per checkout."""
+
+    async def scenario() -> list[UUID]:
+        async with unit_of_work() as work:
+            acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
+            async with work.engine.connect() as connection:  # the pool's only connection
+                pid = await connection.scalar(text("SELECT pg_backend_pid()"))
+            admin_connection = await connect(ADMIN, migrated)  # only a superuser may end another role's backend
+            try:
+                await admin_connection.execute("SELECT pg_terminate_backend($1)", pid)
+            finally:
+                await admin_connection.close()
+            await asyncio.sleep(0.2)  # the driver reads the server's goodbye
+            async with work.transaction(TenantContext(acme.id)) as connection:
+                return list((await connection.execute(select(tenants.c.id))).scalars())
+
+    assert len(asyncio.run(scenario())) == 1
 
 
 def test_every_connection_has_the_server_timeouts(migrated: str) -> None:
