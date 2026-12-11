@@ -27,9 +27,23 @@ Standards exist to make code easy to read for the next person. Tools enforce wha
 | Data frames | **Polars** for tabular work in workers and ML; pandas only where a library needs it, converted at the boundary |
 | Database | SQLAlchemy 2 Core for queries; every repository method takes a `TenantContext` |
 | Errors | Domain errors are typed exceptions mapped to Problem Details in `http/`; never return error codes |
-| Temporal | Workflows are deterministic: no I/O, no `datetime.now()`, no randomness in workflow code; activities are idempotent |
+| Temporal | Workflows are deterministic: no I/O, no `datetime.now()`, no randomness in workflow code; activities are idempotent. See [Workflows](#workflows-temporal) |
 | Numerics | Seeds explicit; float64 for planning values; decimal strings for money at API boundaries |
 | Docstrings | Required on public functions in `api.py`, explaining intent and invariants, not restating the code |
+
+### Workflows (Temporal)
+
+Long-running work is a Temporal workflow run by the `worker` role (`horizon.entrypoints.worker`). The conventions live in `horizon.core.workflows.conventions`, and `horizon.core.workflows.sample` shows them end to end.
+
+| Topic | Rule |
+|---|---|
+| Tenant | Every workflow and activity input subclasses `TenantScoped`, so the tenant travels with the work. An activity binds it to its log lines with `bind_tenant` and never takes it from anywhere else. Signed tenant grants (#82) replace the plain id |
+| Ids | Start workflows with `start_tenant_workflow`: it sets the id `t-<tenant>:<kind>:<key>` and the `TenantId` search attribute. `kind` is the workflow's name; `key` makes the run unique and idempotent (a repeated start with the same key is refused while one runs) |
+| Workflow code | Deterministic: no I/O, clocks, randomness or threads; use `workflow.now()` and activities. Import non-workflow modules inside `workflow.unsafe.imports_passed_through()` |
+| Activities | Idempotent, `async`, with `ACTIVITY_TIMEOUT` and `RETRY_POLICY` unless the activity has a reason for others. Errors that retrying cannot fix raise `ApplicationError(non_retryable=True)` |
+| Payloads | Small: ids and parameters. Data goes to object storage, and the payload carries its key |
+| Task queues | One per kind of workload (`horizon-default` for now); each queue's workflows and activities are listed in `REGISTRY` in `horizon.entrypoints.worker` |
+| Shutdown | SIGTERM stops polling and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` (30 s) to finish; Temporal retries any that don't |
 
 ## 3. TypeScript (web)
 
