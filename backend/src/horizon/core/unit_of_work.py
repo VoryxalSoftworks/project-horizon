@@ -15,14 +15,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from uuid import UUID
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext
-from horizon.core.tenant_tables import TENANT_SETTING
+from horizon.core.tenant_binding import bound_transaction
 
 
 class TenantContextMissing(HorizonError):
@@ -39,6 +37,7 @@ class UnitOfWork:
 
     @property
     def engine(self) -> AsyncEngine:
+        """The engine. A connection taken from it directly has no tenant, so RLS shows it no tenant row."""
         return self._engine
 
     @asynccontextmanager
@@ -46,13 +45,5 @@ class UnitOfWork:
         """A transaction that sees and writes only `context`'s rows. Commits on success, rolls back on error."""
         if not isinstance(context, TenantContext):
             raise TenantContextMissing("a tenant transaction needs a TenantContext")
-        async with _tenant_transaction(self._engine, context.tenant_id) as connection:
+        async with bound_transaction(self._engine, context.tenant_id) as connection:
             yield connection
-
-
-@asynccontextmanager
-async def _tenant_transaction(engine: AsyncEngine, tenant_id: UUID) -> AsyncIterator[AsyncConnection]:
-    async with engine.begin() as connection:
-        # is_local = true: SET LOCAL. Never a session-level SET, which survives the commit on a pooled connection.
-        await connection.execute(select(func.set_config(TENANT_SETTING, str(tenant_id), True)))
-        yield connection

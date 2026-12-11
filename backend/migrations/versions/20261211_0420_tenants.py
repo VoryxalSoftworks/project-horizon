@@ -43,4 +43,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP SCHEMA tenancy CASCADE")
+    op.execute("DROP TABLE tenancy.tenants")
+    op.execute("DROP SCHEMA tenancy")  # fails, rather than drop it too, if anything else is in the schema

@@ -33,6 +33,8 @@ def create_database_engine(settings: Settings) -> AsyncEngine:
         max_overflow=settings.pg_pool_max_overflow,
         pool_timeout=settings.pg_pool_timeout_seconds,
         pool_pre_ping=True,  # a connection the server or a failover closed is replaced, not handed out
+        # Sent as startup parameters: a transaction-mode PgBouncer in front would need them in its own
+        # configuration instead (ignore_startup_parameters), or as role defaults (ALTER ROLE ... SET).
         connect_args={
             "server_settings": {
                 "statement_timeout": str(settings.pg_statement_timeout_ms),

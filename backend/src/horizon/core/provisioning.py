@@ -5,7 +5,7 @@ context. This transaction binds the new id for one transaction, so the tenants t
 exactly that row, and it never builds a `TenantContext`.
 
 Only `horizon.modules.tenancy.application` may import this module: the import-linter contract
-`provisioning-only-in-tenancy` enforces it.
+`tenant-binding-guarded` enforces it for static imports under `src/horizon`.
 """
 
 from __future__ import annotations
@@ -16,11 +16,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.unit_of_work import UnitOfWork, _tenant_transaction
+from horizon.core.tenant_binding import bound_transaction
+from horizon.core.unit_of_work import UnitOfWork
 
 
 @asynccontextmanager
 async def provisioning_transaction(unit_of_work: UnitOfWork, new_tenant_id: UUID) -> AsyncIterator[AsyncConnection]:
     """A transaction bound to the tenant being created, `new_tenant_id`, and to nothing else."""
-    async with _tenant_transaction(unit_of_work.engine, new_tenant_id) as connection:
+    async with bound_transaction(unit_of_work.engine, new_tenant_id) as connection:
         yield connection
