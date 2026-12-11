@@ -174,6 +174,12 @@ class TenantLake:
             span.set_attributes({"lake.parts": len(parts), "lake.rows": table.num_rows, "lake.bytes": written})
         return [file_key(prefix, str(part["name"])) for part in parts]
 
+    async def has_table(self, prefix: LakePrefix) -> bool:
+        """Whether a finished table (one with its manifest) is under `prefix`: a retried job checks this
+        instead of writing again."""
+        self._check(prefix.key)
+        return await self._storage.exists(prefix.key + MANIFEST)
+
     async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
         """The parts of the table under `prefix`, one at a time: memory holds about two parts, not the table.
 

@@ -215,3 +215,13 @@ def test_an_upload_url_cannot_leave_its_prefix(name: str) -> None:
             ID, name, content_type="text/csv", size=1, expires=timedelta(minutes=5)
         )
     assert storage.signed == []
+
+
+def test_a_finished_table_is_known_before_any_rewrite() -> None:
+    lake = TenantLake(MemoryStorage(), TENANT)
+    prefix = lake.layout.raw("demand_history", date(2026, 1, 5), ID)
+    table = arrow_schema(CONTRACTS["demand_history"]).empty_table()
+
+    assert asyncio.run(lake.has_table(prefix)) is False
+    asyncio.run(lake.write_table(prefix, table))
+    assert asyncio.run(lake.has_table(prefix)) is True
