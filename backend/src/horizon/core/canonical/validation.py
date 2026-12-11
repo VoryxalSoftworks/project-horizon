@@ -87,6 +87,14 @@ def validate(
             found.add("not_allowed", column.name, _not_in(values, column.allowed))
         if column.code:
             found.add("bad_code", column.name, _bad_code(values))
+        if column.type == "float64":
+            found.add("not_finite", column.name, _known(pc.invert(pc.is_finite(values))))  # NaN is not a value
+        if column.type == "string" and not column.code:
+            found.add(
+                "empty_text",
+                column.name,
+                _known(pc.equal(pc.utf8_length(pc.utf8_trim_whitespace(values)), pa.scalar(0))),
+            )
         if column.minimum is not None or column.maximum is not None:
             found.add("out_of_range", column.name, _out_of_range(values, column.minimum, column.maximum))
     for earlier, later in contract.ordered:
@@ -99,7 +107,11 @@ def validate(
 
 
 def merge_reports(reports: Iterable[ValidationReport]) -> ValidationReport:
-    """One report for an upload validated in partitions."""
+    """One report for an upload validated in partitions.
+
+    Each partition must hold whole periods (all rows of a period in one partition): duplicates are found
+    within a partition only, and the grain includes the period, so no duplicate can then cross partitions.
+    """
     reports = list(reports)
     if not reports:
         raise ValueError("no reports to merge")
@@ -188,12 +200,13 @@ def _bad_code(values: Any) -> Any:  # noqa: ANN401
     return _known(pc.or_(too_short_or_long, padded))
 
 
-def _out_of_range(values: Any, minimum: int | None, maximum: int | None) -> Any:  # noqa: ANN401
-    mask = pa.array([False] * len(values))
-    if minimum is not None:
-        mask = pc.or_(mask, _known(pc.less(values, pa.scalar(minimum))))
+def _out_of_range(values: Any, minimum: float | None, maximum: float | None) -> Any:  # noqa: ANN401
+    masks = [_known(pc.less(values, pa.scalar(minimum)))] if minimum is not None else []
     if maximum is not None:
-        mask = pc.or_(mask, _known(pc.greater(values, pa.scalar(maximum))))
+        masks.append(_known(pc.greater(values, pa.scalar(maximum))))
+    mask = masks[0]
+    for other in masks[1:]:
+        mask = pc.or_(mask, other)
     return mask
 
 

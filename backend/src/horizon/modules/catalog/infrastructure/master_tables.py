@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
-from horizon.modules.catalog.domain.errors import InvalidAttributes
+from horizon.modules.catalog.domain.errors import InvalidAttributes, InvalidHierarchy
 
 BATCH_ROWS = 5_000  # rows per round of inserts: bounded memory and statement size for any upload
 
@@ -125,19 +125,26 @@ hierarchy_leaves = Table(
 
 def _batches(table: pa.Table) -> Iterator[list[dict[str, Any]]]:
     for batch in table.to_batches(max_chunksize=BATCH_ROWS):
-        yield batch.to_pylist()
+        if batch.num_rows:  # an empty executemany would run one INSERT without values
+            yield batch.to_pylist()
 
 
 def _attributes(value: object) -> dict[str, Any]:
     if value is None:
         return {}
     try:
-        parsed = json.loads(str(value))
-    except json.JSONDecodeError:
+        parsed = json.loads(str(value), parse_constant=_no_constant)
+    except (json.JSONDecodeError, ValueError):
         parsed = None
     if not isinstance(parsed, dict):
-        raise InvalidAttributes("attributes must be a JSON object")
+        raise InvalidAttributes("attributes must be a JSON object, without NaN or Infinity")
+    if "\\u0000" in json.dumps(parsed):
+        raise InvalidAttributes("attributes must not contain the NUL character")  # jsonb refuses it
     return parsed
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(name)
 
 
 async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table) -> int:
@@ -145,7 +152,8 @@ async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset:
     table, code = ENTITY_TABLES[dataset]
     columns = [c.name for c in CONTRACTS[dataset].columns if c.name != "attributes"]
     written = 0
-    for batch in _batches(rows):
+    # Every load writes codes in the same order, so two concurrent loads never wait on each other in a cycle.
+    for batch in _batches(rows.sort_by(code)):
         values = [
             {
                 "tenant_id": tenant_id,
@@ -174,13 +182,21 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
     table, code = ENTITY_TABLES[dataset]
     contract = CONTRACTS[dataset]
     names = [c.name for c in contract.columns]
-    result = await connection.execute(
+    schema = arrow_schema(contract)
+    result = await connection.stream(
         select(*(table.c[name] for name in names)).where(table.c.active).order_by(table.c[code])
     )
-    rows = [dict(row._mapping) for row in result]
-    for row in rows:
-        row["attributes"] = json.dumps(row["attributes"], sort_keys=True) if row["attributes"] else None
-    return pa.Table.from_pylist(rows, schema=arrow_schema(contract))
+    batches = []
+    async for part in result.partitions(BATCH_ROWS):  # a server-side cursor: Python holds one batch at a time
+        columns = [list(values) for values in zip(*part, strict=True)]
+        at = names.index("attributes")
+        columns[at] = [json.dumps(value, sort_keys=True) if value else None for value in columns[at]]
+        batches.append(
+            pa.RecordBatch.from_arrays(
+                [pa.array(c, f.type) for c, f in zip(columns, schema, strict=True)], schema=schema
+            )
+        )
+    return pa.Table.from_batches(batches, schema=schema)
 
 
 async def insert_hierarchy_version(
@@ -232,7 +248,7 @@ async def insert_hierarchy_version(
                 for row in node_rows[start : start + BATCH_ROWS]
             ],
         )
-    for batch in _batches(leaves):
+    for batch in _batches(leaves.sort_by("member_code")):
         await connection.execute(
             insert(hierarchy_leaves),
             [
@@ -245,7 +261,27 @@ async def insert_hierarchy_version(
                 for r in batch
             ],
         )
+    await _check_members(connection, dimension, version_id)
     return version
+
+
+MEMBER_TABLES = {"product": "items", "location": "locations", "customer": "customers", "channel": "channels"}
+
+
+async def _check_members(connection: AsyncConnection, dimension: str, version_id: UUID) -> None:
+    """Every leaf names an entity of the tenant; checked in the database, so it scales with the load."""
+    table, code = ENTITY_TABLES[MEMBER_TABLES[dimension]]
+    orphans = await connection.scalar(
+        select(func.count())
+        .select_from(hierarchy_leaves)
+        .outerjoin(
+            table,
+            (table.c.tenant_id == hierarchy_leaves.c.tenant_id) & (table.c[code] == hierarchy_leaves.c.member_code),
+        )
+        .where(hierarchy_leaves.c.version_id == version_id, table.c.id.is_(None))
+    )
+    if orphans:
+        raise InvalidHierarchy(f"{dimension}: {orphans} leaves name no known {MEMBER_TABLES[dimension]} code")
 
 
 async def read_hierarchy(

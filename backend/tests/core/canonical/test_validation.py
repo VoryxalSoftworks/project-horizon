@@ -165,3 +165,16 @@ def test_master_data_rules() -> None:
 def test_the_schema_names_the_contract_and_its_version() -> None:
     metadata = arrow_schema(DEMAND_HISTORY).metadata
     assert metadata == {b"horizon.contract": b"demand_history", b"horizon.contract_version": b"1"}
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
+def test_nan_and_infinity_are_never_a_recorded_value(number: float) -> None:
+    assert counts(demand({"quantity": number, "value": number})) == {
+        ("not_finite", "quantity"): 1,
+        ("not_finite", "value"): 1,
+    }
+
+
+def test_prices_are_not_negative_and_present_text_is_not_blank() -> None:
+    table = items({"unit_cost": -0.01, "unit_price": 0.0, "description": "  "})
+    assert validate(table, ITEMS).counts() == {("out_of_range", "unit_cost"): 1, ("empty_text", "description"): 1}

@@ -4,7 +4,7 @@ Every table is a tenant table: forced RLS, a key led by `tenant_id`, and foreign
 `tenant_id`, so no row can point at another tenant's row (foreign key checks bypass RLS).
 
 A hierarchy version is immutable: its levels, nodes and leaves are only inserted, and a reclassification is
-a new version. Entities are upserted and never deleted; a full load marks what it no longer sends inactive.
+a new version. Entities are upserted and never deleted.
 The worker (ingestion commits) writes; the API only reads until the master data API grants itself more.
 
 Revision ID: 8c4e1a7d2b90

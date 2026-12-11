@@ -7,12 +7,13 @@ from dataclasses import dataclass
 
 import pyarrow as pa
 import pyarrow.compute as pc
+from sqlalchemy.exc import DBAPIError
 
 from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES
 from horizon.core.canonical.validation import arrow_schema, validate
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.catalog.domain.errors import InvalidDataset
+from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataRejected
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
@@ -49,24 +50,35 @@ async def load_master_data(
         report = validate(table, CONTRACTS[name])
         if not report.ok:
             raise InvalidDataset(f"{name} does not pass its contract", report)
+    named = {value for name in present for value in datasets[name].column("hierarchy").unique().to_pylist()}
     split = {
         hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
         for hierarchy in HIERARCHIES
-        if present and pc.any(pc.equal(datasets["hierarchy_levels"].column("hierarchy"), pa.scalar(hierarchy))).as_py()
+        if hierarchy in named  # a hierarchy named in any of the three, so none of its rows is dropped unchecked
     }
     for hierarchy, tables in split.items():
-        check_hierarchy(hierarchy, *(tables[name].to_pylist() for name in HIERARCHY_DATASETS))
+        check_hierarchy(
+            hierarchy,
+            tables["hierarchy_levels"].to_pylist(),
+            tables["hierarchy_nodes"].to_pylist(),
+            _leaves_per_node(tables["hierarchy_leaves"]),
+        )
 
     rows: dict[str, int] = {}
     versions: dict[str, int] = {}
-    async with unit_of_work.transaction(context) as connection:
-        for name in ENTITY_TABLES:
-            if name in datasets:
-                rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
-        for hierarchy, tables in split.items():
-            versions[hierarchy] = await insert_hierarchy_version(
-                connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
-            )
+    try:
+        async with unit_of_work.transaction(context) as connection:
+            for name in ENTITY_TABLES:
+                if name in datasets:
+                    rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
+            for hierarchy, tables in split.items():
+                versions[hierarchy] = await insert_hierarchy_version(
+                    connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
+                )
+    except DBAPIError as error:
+        # The driver's message and DETAIL can quote the failing row, which is the tenant's data: keep the code.
+        orig = error.orig
+        raise MasterDataRejected(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)) from None
     return MasterDataLoad(rows, versions)
 
 
@@ -84,6 +96,11 @@ async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> 
     for name, tables in parts.items():
         result[name] = pa.concat_tables(tables) if tables else arrow_schema(CONTRACTS[name]).empty_table()
     return result
+
+
+def _leaves_per_node(leaves: pa.Table) -> dict[str, int]:
+    counts = leaves.group_by("node_code", use_threads=False).aggregate([("member_code", "count")])
+    return {str(row["node_code"]): int(row["member_code_count"]) for row in counts.to_pylist()}  # one row per node
 
 
 def _rows_of(table: pa.Table, hierarchy: str) -> pa.Table:

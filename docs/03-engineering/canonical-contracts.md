@@ -6,6 +6,7 @@ Every connector maps its source into these datasets, and everything after ingest
 
 - **Files** are Parquet. Their schema metadata names the contract: `horizon.contract` and `horizon.contract_version`.
 - **Columns** have exactly the listed names and types. A required column may not be null. An optional column may be left out, and is then all null. An unknown column is rejected, never dropped, so nothing is lost on the way in.
+- **Numbers** are finite: NaN and infinity are rejected, never read as a value. **Text** that is present is not empty or only whitespace; a missing value is null.
 - **Codes** (marked *code*) are 1 to 64 characters with no surrounding whitespace. Codes are the business keys. They never contain names or values.
 - **Validation reports** give the rule, the column, how many rows break it and the first 10 row numbers. They never give values, which are the tenant's data.
 
@@ -41,13 +42,14 @@ A missing period is never zero. A `missing` row with a quantity is rejected, and
 
 The `catalog` module stores the master datasets in the `catalog` schema (`catalog.api.load_master_data`, `read_master_data`).
 
-- **Entities** (items, locations, customers, channels) are upserted by code. An entity's `id` never changes. Entities are never deleted: a full load marks the records it no longer sends inactive.
-- **Hierarchies:** each load of a hierarchy is a new, immutable version, with its levels, nodes and leaves.
+- **Entities** (items, locations, customers, channels) are upserted by code. An entity's `id` never changes. Entities are never deleted. A load inserts new codes and updates the codes it sends; codes it leaves out stay as they are. `attributes` is stored as JSON (`jsonb`): keys come back sorted, and an empty object reads back as null.
+- **Hierarchies:** each load of a hierarchy is a new, immutable version, with its levels, nodes and leaves. Every leaf must name an entity the tenant has, in this load or an earlier one.
 - **Grants:**
   - the worker inserts and updates;
   - the API reads;
   - no runtime role can delete, or change a hierarchy version.
 - **Keys and foreign keys** include `tenant_id`, so no row can point at another tenant's row.
+- **Database errors** come back as `MasterDataRejected` with the SQLSTATE only, because the driver's message can quote the failing row.
 
 The facts go to the lake ([data platform §3](../01-architecture/02-data-platform.md#3-lake-layout)).
 
@@ -64,8 +66,8 @@ Business key: `item_code`, unique in an upload.
 | `item_code` | string | yes | The item's code in the source system (code) |
 | `description` | string | yes | Name or description |
 | `uom` | string | yes | Unit of measure of quantities, for example UN, CX, KG (code) |
-| `unit_cost` | float64 | no | Cost of one unit, in the tenant's currency |
-| `unit_price` | float64 | no | List price of one unit, in the tenant's currency |
+| `unit_cost` | float64 | no | Cost of one unit, in the tenant's currency (0 or more) |
+| `unit_price` | float64 | no | List price of one unit, in the tenant's currency (0 or more) |
 | `lifecycle_status` | string | yes | Whether the item is still sold: `active`, `discontinued` |
 | `launch_date` | date | no | First day the item is sold |
 | `end_date` | date | no | Last day the item is sold |

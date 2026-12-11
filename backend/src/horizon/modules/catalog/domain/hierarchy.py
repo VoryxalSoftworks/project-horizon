@@ -11,7 +11,10 @@ from horizon.modules.catalog.domain.errors import InvalidHierarchy
 Row = Mapping[str, object]
 
 
-def check_hierarchy(hierarchy: str, levels: Sequence[Row], nodes: Sequence[Row], leaves: Sequence[Row]) -> None:
+def check_hierarchy(
+    hierarchy: str, levels: Sequence[Row], nodes: Sequence[Row], leaves_per_node: Mapping[str, int]
+) -> None:
+    """`leaves_per_node` counts the leaves under each node code they name: one entry per node, not per leaf."""
     numbers = sorted(int(str(row["level"])) for row in levels)
     if numbers != list(range(1, len(numbers) + 1)) or len(numbers) < 2:
         raise InvalidHierarchy(f"{hierarchy}: levels must run from 1 without gaps, with at least one above the leaves")
@@ -28,6 +31,6 @@ def check_hierarchy(hierarchy: str, levels: Sequence[Row], nodes: Sequence[Row],
             broken += level_of.get(str(parent)) != level + 1
     if broken:
         raise InvalidHierarchy(f"{hierarchy}: {broken} nodes are not one level below their parent")
-    stray = sum(level_of.get(str(row["node_code"])) != 2 for row in leaves)
+    stray = sum(count for code, count in leaves_per_node.items() if level_of.get(code) != 2)
     if stray:
         raise InvalidHierarchy(f"{hierarchy}: {stray} leaves are not under a level-2 node")

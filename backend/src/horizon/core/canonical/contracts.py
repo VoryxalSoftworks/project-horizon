@@ -38,8 +38,8 @@ class Column:
     description: str
     allowed: tuple[str, ...] = ()  # a string column takes only these values
     code: bool = False  # a business code: 1 to 64 characters, no surrounding whitespace
-    minimum: int | None = None  # an int64 column's range, inclusive
-    maximum: int | None = None
+    minimum: float | None = None  # a numeric column's range, inclusive
+    maximum: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,8 +115,8 @@ ITEMS = DatasetContract(
         _code("item_code", "The item's code in the source system"),
         _text("description", "Name or description"),
         _code("uom", "Unit of measure of quantities, for example UN, CX, KG"),
-        Column("unit_cost", "float64", False, "Cost of one unit, in the tenant's currency"),
-        Column("unit_price", "float64", False, "List price of one unit, in the tenant's currency"),
+        Column("unit_cost", "float64", False, "Cost of one unit, in the tenant's currency", minimum=0),
+        Column("unit_price", "float64", False, "List price of one unit, in the tenant's currency", minimum=0),
         Column("lifecycle_status", "string", True, "Whether the item is still sold", ("active", "discontinued")),
         Column("launch_date", "date", False, "First day the item is sold"),
         Column("end_date", "date", False, "Last day the item is sold"),

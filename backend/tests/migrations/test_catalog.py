@@ -5,9 +5,11 @@ stack; run `make up` first, then `pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import asyncpg
 import pyarrow as pa
@@ -113,8 +115,10 @@ def test_the_api_cannot_write_master_data(migrated: str, synthetic: dict[str, pa
         async with unit_of_work(API) as work:
             await catalog.load_master_data(work, acme, {"channels": synthetic["channels"]})
 
-    with pytest.raises(Exception, match="permission denied"):
+    with pytest.raises(catalog.MasterDataRejected) as error:
         asyncio.run(scenario())
+    assert error.value.sqlstate == "42501"  # insufficient_privilege
+    assert "VAREJO" not in str(error.value) and error.value.__suppress_context__  # no row values travel along
 
 
 def test_a_dataset_that_breaks_its_contract_is_refused_before_writing(
@@ -148,3 +152,84 @@ def test_hierarchy_versions_cannot_be_changed(migrated: str, connect: Connect, s
 
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         asyncio.run(scenario())
+
+
+def test_attributes_round_trip_as_json(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    channels = synthetic["channels"]
+    values = ['{"b": [1, 2.5], "a": "x"}', None, "{}"][: channels.num_rows]
+    with_attributes = channels.append_column("attributes", pa.array(values, pa.string()))
+
+    async def scenario() -> pa.Table:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, {"channels": with_attributes})
+        async with unit_of_work(API) as work:
+            return (await catalog.read_master_data(work, acme))["channels"]
+
+    read = {row["channel_code"]: row["attributes"] for row in asyncio.run(scenario()).to_pylist()}
+    expected = {
+        code: (json.dumps(json.loads(v), sort_keys=True) if v and v != "{}" else None)
+        for code, v in zip(channels.column("channel_code").to_pylist(), values, strict=True)
+    }
+    assert read == expected
+
+
+@pytest.mark.parametrize("value", ['{"a": NaN}', '{"a": "\\u0000"}', "[1]"])
+def test_attributes_the_database_cannot_hold_are_refused_first(
+    migrated: str, synthetic: dict[str, pa.Table], value: str
+) -> None:
+    channels = synthetic["channels"].slice(0, 1)
+    bad = channels.append_column("attributes", pa.array([value], pa.string()))
+
+    async def scenario() -> None:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, {"channels": bad})
+
+    with pytest.raises(catalog.InvalidAttributes):
+        asyncio.run(scenario())
+
+
+def test_a_leaf_must_name_a_known_entity(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    leaves = synthetic["hierarchy_leaves"].to_pylist()
+    first = next(i for i, leaf in enumerate(leaves) if leaf["hierarchy"] == "product")
+    leaves[first] = {**leaves[first], "member_code": "GHOST"}
+    schema = synthetic["hierarchy_leaves"].schema
+    datasets = {**synthetic, "hierarchy_leaves": pa.Table.from_pylist(leaves, schema=schema)}
+
+    async def scenario() -> None:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, datasets)
+
+    with pytest.raises(catalog.InvalidHierarchy, match="1 leaves name no known items code"):
+        asyncio.run(scenario())
+
+
+def test_nodes_and_leaves_without_levels_are_refused_not_dropped(synthetic: dict[str, pa.Table]) -> None:
+    levels = synthetic["hierarchy_levels"]
+    without_customer = levels.filter(pc.not_equal(levels.column("hierarchy"), pa.scalar("customer")))
+
+    async def scenario() -> None:
+        work = UnitOfWork(None)  # type: ignore[arg-type]  # refused before any database access
+        await catalog.load_master_data(
+            work, TenantContext(uuid4()), {**synthetic, "hierarchy_levels": without_customer}
+        )
+
+    with pytest.raises(catalog.InvalidHierarchy, match="customer: levels"):
+        asyncio.run(scenario())
+
+
+def test_a_hierarchy_without_leaves_loads(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    leaves = synthetic["hierarchy_leaves"]
+    datasets = {
+        **synthetic,
+        "hierarchy_leaves": leaves.filter(pc.not_equal(leaves.column("hierarchy"), pa.scalar("channel"))),
+    }
+
+    async def scenario() -> catalog.MasterDataLoad:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            return await catalog.load_master_data(work, acme, datasets)
+
+    assert asyncio.run(scenario()).hierarchy_versions["channel"] == 1

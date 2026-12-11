@@ -10,6 +10,7 @@ from horizon.modules.catalog.domain.errors import (
     InvalidAttributes,
     InvalidDataset,
     InvalidHierarchy,
+    MasterDataRejected,
 )
 
 __all__: list[str] = [
@@ -18,6 +19,7 @@ __all__: list[str] = [
     "InvalidDataset",
     "InvalidHierarchy",
     "MasterDataLoad",
+    "MasterDataRejected",
     "load_master_data",
     "read_master_data",
 ]

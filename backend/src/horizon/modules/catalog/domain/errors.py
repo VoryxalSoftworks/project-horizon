@@ -29,3 +29,13 @@ class InvalidAttributes(CatalogError):
     """An `attributes` value is not a JSON object."""
 
     code = "invalid_attributes"
+
+
+class MasterDataRejected(CatalogError):
+    """The database refused a write. Only the SQLSTATE is kept: the driver's message can quote the row."""
+
+    code = "master_data_rejected"
+
+    def __init__(self, sqlstate: str | None) -> None:
+        super().__init__(f"the database refused the master data (SQLSTATE {sqlstate or 'unknown'})")
+        self.sqlstate = sqlstate

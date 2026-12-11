@@ -8,7 +8,7 @@ NODES = [
     {"level": 3, "node_code": "CAT", "parent_code": None},
     {"level": 2, "node_code": "BRAND", "parent_code": "CAT"},
 ]
-LEAVES = [{"member_code": "SKU1", "node_code": "BRAND"}]
+LEAVES = {"BRAND": 1}
 
 
 def test_a_well_formed_hierarchy_passes() -> None:
@@ -19,15 +19,15 @@ def test_a_well_formed_hierarchy_passes() -> None:
     ("levels", "nodes", "leaves", "message"),
     [
         ([{"level": 1}, {"level": 3}], NODES, LEAVES, "without gaps"),
-        ([{"level": 1}], [], [], "at least one above"),
+        ([{"level": 1}], [], {}, "at least one above"),
         (LEVELS, [{"level": 2, "node_code": "BRAND", "parent_code": None}], LEAVES, "one level below"),
         (LEVELS, [*NODES, {"level": 2, "node_code": "B2", "parent_code": "BRAND"}], LEAVES, "one level below"),
-        (LEVELS, NODES, [{"member_code": "SKU1", "node_code": "CAT"}], "level-2 node"),
-        (LEVELS, NODES, [{"member_code": "SKU1", "node_code": "NOPE"}], "level-2 node"),
+        (LEVELS, NODES, {"CAT": 1}, "level-2 node"),
+        (LEVELS, NODES, {"NOPE": 1}, "level-2 node"),
     ],
 )
 def test_a_broken_tree_is_refused_without_naming_codes(
-    levels: list[dict[str, object]], nodes: list[dict[str, object]], leaves: list[dict[str, object]], message: str
+    levels: list[dict[str, object]], nodes: list[dict[str, object]], leaves: dict[str, int], message: str
 ) -> None:
     with pytest.raises(api.InvalidHierarchy, match=message) as error:
         check_hierarchy("product", levels, nodes, leaves)
