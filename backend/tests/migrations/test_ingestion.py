@@ -16,11 +16,10 @@ import io
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -51,7 +50,6 @@ from horizon.modules.ingestion.infrastructure import parsing, tables
 from horizon.modules.ingestion.tests.xlsx import workbook
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND
 from horizon.modules.tenancy import api as tenancy
-from horizon.synthetic import resolve, write_dataset
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -72,14 +70,6 @@ SD2_MAPPING = ingestion.ColumnMapping(
     constants={"observation_state": "observed"},
     options=ingestion.MappingOptions(date_format="%Y%m%d"),
 )
-
-
-@pytest.fixture(scope="module")
-def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    """The synthetic Protheus sales extract (SD2), as a tenant would export it."""
-    out = tmp_path_factory.mktemp("synthetic")
-    write_dataset(resolve("tiny"), out)
-    return (Path(out) / "erp/SD2.csv").read_bytes()
 
 
 @dataclass
@@ -106,20 +96,6 @@ async def runtime(role: str) -> AsyncIterator[tuple[UnitOfWork, ObjectStorage]]:
     finally:
         await engine.dispose()
         storage.close()
-
-
-@pytest.fixture
-def tenants() -> Iterator[list[TenantContext]]:
-    """Tenants a test creates; their lake prefixes are emptied afterwards."""
-    created: list[TenantContext] = []
-    yield created
-    settings = load_settings(local_database_role=ADMIN)
-    admin = ObjectStorage.from_settings(settings)._client
-    for context in created:
-        root = f"tenant={context.tenant_id}/"
-        for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
-            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
-                admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])
 
 
 async def new_tenant(tenants: list[TenantContext], slug: str) -> TenantContext:

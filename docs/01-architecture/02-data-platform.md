@@ -103,7 +103,7 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
 
 A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch staging. For now the tenant uploads the file again; a way to resume is tracked separately.
 
-Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Validate, Commit and Load (steps 3–5 of §2) follow in later work.
+The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Validate, Commit and Load (steps 3–5 of §2) follow in later work.
 
 ## 3. Lake layout
 

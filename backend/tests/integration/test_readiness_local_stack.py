@@ -54,7 +54,13 @@ def test_readyz_against_local_stack(fresh_bucket: str, s3: S3Client) -> None:
         200,
         {
             "status": "ready",
-            "checks": {"database": "ok", "cache": "ok", "object_storage": "bucket_missing", "identity": "ok"},
+            "checks": {
+                "database": "ok",
+                "cache": "ok",
+                "object_storage": "bucket_missing",
+                "identity": "ok",
+                "workflows": "ok",
+            },
         },
     )
 
@@ -62,7 +68,10 @@ def test_readyz_against_local_stack(fresh_bucket: str, s3: S3Client) -> None:
 
     assert readyz() == (
         200,
-        {"status": "ready", "checks": {"database": "ok", "cache": "ok", "object_storage": "ok", "identity": "ok"}},
+        {
+            "status": "ready",
+            "checks": {"database": "ok", "cache": "ok", "object_storage": "ok", "identity": "ok", "workflows": "ok"},
+        },
     )
 
 
@@ -71,7 +80,10 @@ def test_the_api_is_ready_with_its_own_scoped_lake_user() -> None:
     # The API's lake user may not list the bucket; the probe needs only GetBucketLocation.
     assert readyz() == (
         200,
-        {"status": "ready", "checks": {"database": "ok", "cache": "ok", "object_storage": "ok", "identity": "ok"}},
+        {
+            "status": "ready",
+            "checks": {"database": "ok", "cache": "ok", "object_storage": "ok", "identity": "ok", "workflows": "ok"},
+        },
     )
 
 
@@ -82,4 +94,10 @@ def test_rejected_credentials_are_not_ready(monkeypatch: pytest.MonkeyPatch, fre
     status, body = readyz()
 
     assert status == 503
-    assert body["checks"] == {"database": "failed", "cache": "ok", "object_storage": "failed", "identity": "ok"}
+    assert body["checks"] == {
+        "database": "failed",
+        "cache": "ok",
+        "object_storage": "failed",
+        "identity": "ok",
+        "workflows": "ok",
+    }

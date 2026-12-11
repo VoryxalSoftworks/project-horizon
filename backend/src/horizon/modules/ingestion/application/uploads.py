@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
@@ -83,14 +85,30 @@ async def request_upload(
     Signed with the API's lake credentials, which may write `uploads/` and nothing else; the object is named
     `source.<ext>`, never after the tenant's file name.
     """
+    async with unit_of_work.transaction(context) as conn:
+        return await request_upload_in(
+            conn, storage, context, filename=filename, content_type=content_type, size=size, max_bytes=max_bytes
+        )
+
+
+async def request_upload_in(
+    connection: AsyncConnection,
+    storage: ObjectStorage,
+    context: TenantContext,
+    *,
+    filename: str,
+    content_type: str,
+    size: int,
+    max_bytes: int,
+) -> UploadTicket:
+    """`request_upload` in the caller's tenant transaction: an idempotent HTTP create records its key in it."""
     fmt = format_of(content_type)
     name = check_upload(filename, size, max_bytes)
     upload_id = uuid7()
     key, put = TenantLake(storage, context).presign_upload(
         upload_id, stored_name(fmt), content_type=CONTENT_TYPE_OF[fmt], size=size, expires=UPLOAD_URL_TTL
     )
-    async with unit_of_work.transaction(context) as conn:
-        await tables.insert_upload(conn, context.tenant_id, upload_id, filename=name, fmt=fmt, size=size, key=key)
+    await tables.insert_upload(connection, context.tenant_id, upload_id, filename=name, fmt=fmt, size=size, key=key)
     return UploadTicket(upload_id=upload_id, url=put.url, headers=put.headers, expires_at=put.expires_at)
 
 

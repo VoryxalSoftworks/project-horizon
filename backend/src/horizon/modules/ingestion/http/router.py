@@ -1,5 +1,281 @@
-"""HTTP routes of the ingestion module. Keep handlers thin."""
+"""HTTP routes of the ingestion module (issue #188). Keep handlers thin: they call the services in
+`application.uploads` with the caller's tenant and map results to the response models below.
 
-from fastapi import APIRouter
+- The tenant comes only from the verified access token (`Identity`); an id of another tenant's upload,
+  mapping or batch is not found (404), never forbidden, so nothing reveals that it exists.
+- Writing (asking for a URL, completing, saving a mapping, ingesting) needs `tenant-admin` or
+  `planning-admin`; reading needs any role of the tenant (08 §3, until the identity module's policy engine).
+- Responses carry statuses, codes, counts, row numbers and the tenant's own column names, never a value from
+  the file. The routes log nothing of their own.
+"""
 
-router = APIRouter(tags=["ingestion"])
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from horizon.core.http.conventions import api_router
+from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
+from horizon.core.http.identity import Identity
+from horizon.core.http.resources import Database, Lake, Workflows
+from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.modules.ingestion.application import uploads as service
+from horizon.modules.ingestion.domain.errors import MappingNotFound
+from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
+from horizon.modules.ingestion.domain.uploads import Batch, Upload
+from horizon.modules.ingestion.workflows.starter import TemporalStarter
+
+MB = 1024 * 1024
+WRITERS = (TENANT_ADMIN, PLANNING_ADMIN)
+
+router = api_router(tags=["ingestion"])
+
+Name = Annotated[str, StringConstraints(min_length=1, max_length=255)]
+Dataset = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+def _starter(workflows: Workflows) -> TemporalStarter:
+    return TemporalStarter(workflows.client, workflows.grants)
+
+
+Starter = Annotated[TemporalStarter, Depends(_starter)]
+
+
+# ---- models ----------------------------------------------------------------------------------------------- #
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class UploadRequest(_Model):
+    filename: Name = Field(description="The file's name, for the tenant's own reference; never a storage key")
+    content_type: Name = Field(description="text/csv or the XLSX media type")
+    size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
+
+
+class UploadTicketOut(_Model):
+    upload_id: UUID
+    url: str = Field(description="Send the file here with one PUT, before `expires_at`")
+    headers: dict[str, str] = Field(description="Send exactly these headers with the PUT")
+    expires_at: datetime
+
+
+class UploadOut(_Model):
+    id: UUID
+    filename: str
+    file_format: str
+    size: int
+    status: str
+    rejection: str | None = Field(description="Why the upload was rejected: a stable code")
+    header: list[str] | None = Field(description="The file's column names, once inspected")
+    created_at: datetime
+
+    @classmethod
+    def of(cls, upload: Upload) -> UploadOut:
+        return cls(
+            id=upload.id,
+            filename=upload.filename,
+            file_format=upload.file_format.value,
+            size=upload.size,
+            status=upload.status.value,
+            rejection=upload.rejection.value if upload.rejection is not None else None,
+            header=list(upload.header) if upload.header is not None else None,
+            created_at=upload.created_at,
+        )
+
+
+class OptionsIn(_Model):
+    date_format: Annotated[str, StringConstraints(max_length=32)] = "%Y-%m-%d"
+    decimal_separator: Annotated[str, StringConstraints(max_length=1)] = "."
+
+
+class MappingIn(_Model):
+    columns: dict[Dataset, Name] = Field(description="Canonical column → the file's column")
+    constants: dict[Dataset, Name] = Field(default_factory=dict, description="Canonical column → a value for every row")
+    options: OptionsIn = Field(default_factory=OptionsIn)
+
+
+class MappingOut(_Model):
+    id: UUID
+    version: int
+    dataset: str
+    columns: dict[str, str]
+    constants: dict[str, str]
+    options: OptionsIn
+
+    @classmethod
+    def of(cls, saved: service.SavedMapping) -> MappingOut:
+        mapping = saved.mapping
+        return cls(
+            id=saved.id,
+            version=saved.version,
+            dataset=mapping.dataset,
+            columns=dict(mapping.columns),
+            constants=dict(mapping.constants),
+            options=OptionsIn(**mapping.options.as_dict()),
+        )
+
+
+class IngestRequest(_Model):
+    dataset: Dataset
+    mapping_id: UUID | None = Field(default=None, description="Default: the mapping saved for the file's columns")
+
+
+class ProblemOut(BaseModel):
+    """A rule the file broke: counts and row numbers (from 0, after the header), never values."""
+
+    rule: str
+    column: str | None = None
+    reason: str | None = None
+    rows: int | None = None
+    first_rows: list[int] = Field(default_factory=list)
+
+
+class BatchOut(_Model):
+    id: UUID
+    upload_id: UUID
+    dataset: str
+    contract_version: int
+    mapping_id: UUID
+    mapping_version: int
+    status: str
+    ingest_date: date
+    rows: int | None
+    problems: list[ProblemOut]
+    created_at: datetime
+    finished_at: datetime | None
+
+    @classmethod
+    def of(cls, batch: Batch) -> BatchOut:
+        return cls(
+            id=batch.id,
+            upload_id=batch.upload_id,
+            dataset=batch.dataset,
+            contract_version=batch.contract_version,
+            mapping_id=batch.mapping_id,
+            mapping_version=batch.mapping_version,
+            status=batch.status.value,
+            ingest_date=batch.ingest_date,
+            rows=batch.rows,
+            problems=[ProblemOut.model_validate(problem) for problem in batch.problems],
+            created_at=batch.created_at,
+            finished_at=batch.finished_at,
+        )
+
+
+# ---- routes ----------------------------------------------------------------------------------------------- #
+
+
+@router.post(
+    "/uploads",
+    status_code=201,
+    response_model=UploadTicketOut,
+    dependencies=[Depends(require_roles(*WRITERS, action="upload files"))],
+)
+async def create_upload(
+    body: UploadRequest,
+    request: Request,
+    identity: Identity,
+    idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
+    database: Database,
+    lake: Lake,
+) -> Response:
+    """Record an upload and return a write-once URL for exactly `size` bytes; the file goes straight to the
+    lake, never through the API."""
+    max_bytes = request.app.state.settings.limits.upload_mb * MB
+    async with database.transaction(identity.tenant) as connection:
+
+        async def create() -> Response:
+            ticket = await service.request_upload_in(
+                connection,
+                lake,
+                identity.tenant,
+                filename=body.filename,
+                content_type=body.content_type,
+                size=body.size,
+                max_bytes=max_bytes,
+            )
+            out = UploadTicketOut(
+                upload_id=ticket.upload_id, url=ticket.url, headers=dict(ticket.headers), expires_at=ticket.expires_at
+            )
+            location = {"Location": f"/v1/uploads/{ticket.upload_id}"}
+            return JSONResponse(out.model_dump(mode="json"), status_code=201, headers=location)
+
+        return await idempotent.respond(connection, create)
+
+
+@router.post(
+    "/uploads/{upload_id}:complete",
+    status_code=202,
+    response_model=UploadOut,
+    dependencies=[
+        Depends(require_roles(*WRITERS, action="complete uploads")),
+        Depends(not_idempotent("safe to repeat: inspection starts once per upload")),
+    ],
+)
+async def complete_upload(upload_id: UUID, identity: Identity, database: Database, starter: Starter) -> UploadOut:
+    """The file is sent: inspect it (size, type from its bytes, checksum, header). Poll the upload for the result."""
+    return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
+
+
+@router.get("/uploads/{upload_id}", dependencies=[Depends(require_any_role(action="read uploads"))])
+async def read_upload(upload_id: UUID, identity: Identity, database: Database) -> UploadOut:
+    return UploadOut.of(await service.get_upload(database, identity.tenant, upload_id))
+
+
+@router.get("/uploads/{upload_id}/mappings/{dataset}", dependencies=[Depends(require_any_role(action="read mappings"))])
+async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, database: Database) -> MappingOut:
+    """The tenant's mapping saved for this file's columns and `dataset`."""
+    saved = await service.find_mapping(database, identity.tenant, upload_id, dataset)
+    if saved is None:
+        raise MappingNotFound("no mapping is saved for this dataset and these columns")
+    return MappingOut.of(saved)
+
+
+@router.put(
+    "/uploads/{upload_id}/mappings/{dataset}",
+    dependencies=[Depends(require_roles(*WRITERS, action="save mappings"))],
+)
+async def save_mapping(
+    upload_id: UUID, dataset: Dataset, body: MappingIn, identity: Identity, database: Database
+) -> MappingOut:
+    """Save the mapping for this file's columns; the next file with the same columns reuses it. Saving again
+    replaces it at the next version."""
+    mapping = ColumnMapping(
+        dataset=dataset,
+        columns=body.columns,
+        constants=body.constants,
+        options=MappingOptions(**body.options.model_dump()),
+    )
+    return MappingOut.of(await service.save_mapping(database, identity.tenant, upload_id, mapping))
+
+
+@router.post(
+    "/uploads/{upload_id}:ingest",
+    status_code=202,
+    response_model=BatchOut,
+    dependencies=[
+        Depends(require_roles(*WRITERS, action="ingest uploads")),
+        Depends(not_idempotent("safe to repeat: one batch per upload")),
+    ],
+)
+async def ingest_upload(
+    upload_id: UUID, body: IngestRequest, identity: Identity, database: Database, starter: Starter
+) -> BatchOut:
+    """Stage the inspected file as one batch of `dataset`. Asking again returns the same batch; asking for
+    another dataset or mapping is refused (409)."""
+    batch = await service.start_ingestion(
+        database, starter, identity.tenant, upload_id, dataset=body.dataset, mapping_id=body.mapping_id
+    )
+    return BatchOut.of(batch)
+
+
+@router.get("/batches/{batch_id}", dependencies=[Depends(require_any_role(action="read batches"))])
+async def read_batch(batch_id: UUID, identity: Identity, database: Database) -> BatchOut:
+    return BatchOut.of(await service.get_batch(database, identity.tenant, batch_id))

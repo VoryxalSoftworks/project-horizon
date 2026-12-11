@@ -33,7 +33,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
-├── /batches, /batches/{id}/dq-report
+├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
+├── /batches/{id}, /batches/{id}/dq-report
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -89,6 +90,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
+| `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
@@ -124,6 +126,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
+| `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 
 ### 3.4 Idempotency
 
@@ -153,13 +156,17 @@ One Lua script checks and spends both buckets atomically with the server's clock
 
 ## 4. Bulk data endpoints
 
-The ingestion API is built for volume:
+The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
-1. `POST /v1/imports` with entity, mode (`full` / `incremental` / `append`), window, format (`parquet`, `csv`, `jsonl`) → returns `import_id` and **pre-signed S3 multipart upload URLs**.
-2. The client uploads directly to S3 (no API bottleneck).
-3. `POST /v1/imports/{id}:complete` → starts the ingestion workflow → job.
+1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`.
+2. The client sends the file to the URL with one `PUT` (no API bottleneck).
+3. `POST /v1/uploads/{id}:complete` → `202`; a workflow inspects the file (size, type from its bytes, checksum, header). `GET /v1/uploads/{id}` returns the status, the rejection code and the header.
+4. `GET` / `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's column mapping for the file's columns.
+5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values).
 
-Small pushes (≤ 10,000 rows) can use `POST /v1/imports:inline` with a JSON body.
+Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
+
+Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
 ## 5. Events: WebSocket and webhooks
 

@@ -45,6 +45,22 @@ class Unauthenticated(HorizonError):
         self.challenge = challenge
 
 
+class Forbidden(HorizonError):
+    """The caller is known but its roles do not allow this action (08 §3). Says which action, never who may."""
+
+    code = "forbidden"
+    status = 403
+    title = "Forbidden"
+
+
+class WorkflowsUnavailable(HorizonError):
+    """The API cannot start background work here: Temporal or the tenant grant key is not configured."""
+
+    code = "workflows_unavailable"
+    status = 503
+    title = "Background work unavailable"
+
+
 class IdentityUnavailable(HorizonError):
     """The identity provider's keys could not be fetched, so no token can be verified; not the caller's fault."""
 

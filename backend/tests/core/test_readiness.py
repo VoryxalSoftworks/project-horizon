@@ -181,5 +181,6 @@ def test_deployed_environment_reports_unset_dependencies_as_not_configured(deplo
             "cache": "not_configured",
             "object_storage": "not_configured",
             "identity": "not_configured",
+            "workflows": "not_configured",
         },
     }
