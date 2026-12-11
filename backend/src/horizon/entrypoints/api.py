@@ -24,7 +24,6 @@ from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.readiness import (
-    FAILED,
     NOT_CONFIGURED,
     OK,
     CheckOutcome,
@@ -108,7 +107,11 @@ def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
             return NOT_CONFIGURED
         if not verifier.has_keys:
             await verifier.refresh()
-        return OK if verifier.has_keys else FAILED
+        if not verifier.has_keys:
+            # Raised, not returned as FAILED: `run_checks` applies the preview rule (unreachable is ready) to
+            # exceptions, as it does for the other dependencies.
+            raise ConnectionError("the identity provider published no signing keys")
+        return OK
 
     return check
 

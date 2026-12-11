@@ -1,15 +1,16 @@
 import asyncio
 import logging
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.platform.object_storage import BucketState, ObjectStorage
 from horizon.core.readiness import OK, CheckOutcome, ReadinessCheck, object_storage_check
 from horizon.core.settings import load_settings
-from horizon.entrypoints.api import create_app
+from horizon.entrypoints.api import _identity_check, create_app
 
 
 async def ok() -> CheckOutcome:
@@ -183,3 +184,32 @@ def test_deployed_environment_reports_unset_dependencies_as_not_configured(deplo
             "identity": "not_configured",
         },
     }
+
+
+class _KeylessVerifier:
+    """An identity provider that is unreachable: refreshing never yields signing keys."""
+
+    has_keys = False
+
+    async def refresh(self) -> None:
+        return None
+
+
+def keyless_identity_check() -> ReadinessCheck:
+    return _identity_check(cast("AccessTokenVerifier", _KeylessVerifier()))
+
+
+def test_preview_reports_an_identity_provider_without_keys_as_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "preview")
+
+    status, body = readyz({"identity": keyless_identity_check()}, monkeypatch)
+
+    assert status == 200
+    assert body == {"status": "ready", "checks": {"identity": "unavailable"}}
+
+
+def test_an_identity_provider_without_keys_fails_outside_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, body = readyz({"identity": keyless_identity_check()}, monkeypatch)
+
+    assert status == 503
+    assert body == {"status": "not_ready", "checks": {"identity": "failed"}}
