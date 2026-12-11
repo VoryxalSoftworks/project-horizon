@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset seed bench module test lint fmt check api web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check api web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -30,6 +30,9 @@ down: ## Stop the local stack and keep its data
 
 reset: ## Stop the local stack and wipe its volumes
 	$(COMPOSE) down -v --remove-orphans
+
+migrate: ## Apply the database migrations to the local stack (run `make up` first)
+	uv run --directory backend alembic upgrade head
 
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite
