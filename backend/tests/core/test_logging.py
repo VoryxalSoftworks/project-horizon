@@ -187,4 +187,4 @@ def test_log_line_carries_span_trace_id_and_tenant_id(
     assert work["trace_id"] == trace_id
     assert work["tenant_id"] == str(TENANT_ID)
     assert request_line(lines)["trace_id"] == trace_id
-    assert request_line(lines)["tenant_id"] is None  # written after the tenant context ended
+    assert "tenant_id" not in request_line(lines)  # written after the tenant context ended

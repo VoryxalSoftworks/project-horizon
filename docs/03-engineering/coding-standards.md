@@ -27,9 +27,23 @@ Standards exist to make code easy to read for the next person. Tools enforce wha
 | Data frames | **Polars** for tabular work in workers and ML; pandas only where a library needs it, converted at the boundary |
 | Database | SQLAlchemy 2 Core for queries; every repository method takes a `TenantContext` |
 | Errors | Domain errors are typed exceptions mapped to Problem Details in `http/`; never return error codes |
-| Temporal | Workflows are deterministic: no I/O, no `datetime.now()`, no randomness in workflow code; activities are idempotent |
+| Temporal | Workflows are deterministic: no I/O, no `datetime.now()`, no randomness in workflow code; activities are idempotent. See [Workflows](#workflows-temporal) |
 | Numerics | Seeds explicit; float64 for planning values; decimal strings for money at API boundaries |
 | Docstrings | Required on public functions in `api.py`, explaining intent and invariants, not restating the code |
+
+### Workflows (Temporal)
+
+Long-running work is a Temporal workflow run by the `worker` role (`horizon.entrypoints.worker`). The conventions live in `horizon.core.workflows.conventions`, and `horizon.core.workflows.sample` shows them end to end.
+
+| Topic | Rule |
+|---|---|
+| Tenant | Every workflow and activity input subclasses `TenantScoped`, so the tenant travels with the work. An activity binds it to its log lines with `bind_tenant` and never takes it from anywhere else. The plain id is an unverified claim, not a `TenantContext` ([ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md)): no activity opens a tenant-scoped database session or storage prefix from it. Signed tenant grants (#82) replace it, and activities verify them first |
+| Ids | Start workflows with `start_tenant_workflow`: it sets the id `t-<tenant>:<kind>:<key>` and the `TenantId` search attribute, which every namespace registers (type Keyword). `kind` is the workflow's name; `key` makes the run unique: a second start with the same key is refused while one runs, and allowed again after it ends. Work that must run once per key checks that in an activity |
+| Workflow code | Deterministic: no I/O, clocks, randomness or threads; use `workflow.now()` and activities. Import non-workflow modules inside `workflow.unsafe.imports_passed_through()` |
+| Activities | Idempotent, with `ACTIVITY_TIMEOUT` and `RETRY_POLICY` (ten attempts over about four minutes) unless the activity has a reason for others. `async` for I/O; CPU-heavy or blocking work (Polars, model fitting) is a plain `def` activity run on the worker's thread pool, or goes to Ray, never blocking code inside an `async` one, which stalls every activity and heartbeat on that worker. Errors that retrying cannot fix raise `ApplicationError(non_retryable=True)` |
+| Payloads | Small: ids and parameters. Data goes to object storage, and the payload carries its key |
+| Task queues | One per kind of workload (`horizon-default` for now); each queue's workflows and activities are listed in `REGISTRY` in `horizon.entrypoints.worker`. A process runs at most `HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES` and `_WORKFLOW_TASKS` (100 each) at once, sized to its pod; more load means more pods |
+| Shutdown | SIGTERM stops polling and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` (30 s) to finish; Temporal retries any that don't, so activities longer than that heartbeat and are idempotent. The pod's `terminationGracePeriodSeconds` must exceed the shutdown seconds (the worker chart, #90). A second signal exits at once |
 
 ## 3. TypeScript (web)
 

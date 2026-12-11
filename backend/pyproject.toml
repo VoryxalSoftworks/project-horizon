@@ -19,6 +19,7 @@ dependencies = [
     "pydantic-settings>=2.6",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.36",
+    "temporalio>=1.38",
     "uvicorn[standard]>=0.32",
 ]
 

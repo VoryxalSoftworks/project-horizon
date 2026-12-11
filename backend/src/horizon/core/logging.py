@@ -22,7 +22,8 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any, TextIO
@@ -35,6 +36,8 @@ from horizon.core.tenancy import current_tenant
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
+# The tenant whose work is running: set by `bind_tenant` (workflow activities). Absent from lines outside it.
+tenant_id_var: ContextVar[str | None] = ContextVar("tenant_id", default=None)
 
 REQUEST_ID_HEADER = "x-request-id"
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
@@ -64,7 +67,6 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
             "request_id": getattr(record, "request_id", None),
             "trace_id": getattr(record, "trace_id", None),
-            "tenant_id": getattr(record, "tenant_id", None),
             "environment": self._environment,
         }
         payload.update({k: v for k, v in vars(record).items() if k not in _RECORD_ATTRIBUTES and k not in payload})
@@ -90,12 +92,25 @@ class _ContextFilter(logging.Filter):
         ids = {
             "request_id": request_id_var.get(),
             "trace_id": format(span_context.trace_id, "032x") if span_context.is_valid else trace_id_var.get(),
-            "tenant_id": str(tenant.tenant_id) if tenant is not None else None,
+            "tenant_id": str(tenant.tenant_id) if tenant is not None else tenant_id_var.get(),
         }
         for name, value in ids.items():
             if value is not None:
                 setattr(record, name, value)
         return True
+
+
+@contextmanager
+def bind_tenant(tenant_id: str) -> Iterator[None]:
+    """Every line logged inside the block carries `tenant_id`.
+
+    Logs only: the id is an unverified claim (workflow inputs), not a `TenantContext`, so spans don't get it.
+    """
+    token = tenant_id_var.set(tenant_id)
+    try:
+        yield
+    finally:
+        tenant_id_var.reset(token)
 
 
 def configure_logging(*, level: str, environment: str, extra_handlers: Sequence[logging.Handler] = ()) -> None:

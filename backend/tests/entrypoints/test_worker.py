@@ -1,0 +1,166 @@
+"""The `worker` runtime role: registers the workflows of its task queue and shuts down gracefully."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+
+import pytest
+
+from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.entrypoints.worker import DEFAULT_TASK_QUEUE, REGISTRY, main, serve
+
+
+def test_the_default_task_queue_runs_the_sample() -> None:
+    registration = REGISTRY[DEFAULT_TASK_QUEUE]
+
+    assert SampleWorkflow in registration.workflows
+    assert greet in registration.activities
+
+
+@dataclass
+class _FakeWorker:
+    events: list[str] = field(default_factory=list)
+    _stopped: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def run(self) -> None:
+        self.events.append("running")
+        await self._stopped.wait()
+        self.events.append("drained")  # Temporal's run() returns once running activities finish
+
+    async def shutdown(self) -> None:
+        self.events.append("shutdown requested")
+        self._stopped.set()
+
+
+def test_a_stop_signal_drains_running_work_then_returns() -> None:
+    async def scenario() -> list[str]:
+        worker, stop = _FakeWorker(), asyncio.Event()
+        serving = asyncio.create_task(serve(worker, stop))
+        await asyncio.sleep(0)
+        stop.set()
+        await asyncio.wait_for(serving, timeout=2)
+        return worker.events
+
+    assert asyncio.run(scenario()) == ["running", "shutdown requested", "drained"]
+
+
+def test_a_worker_that_fails_stops_the_process() -> None:
+    class _Broken:
+        async def run(self) -> None:
+            raise RuntimeError("lost the server")
+
+        async def shutdown(self) -> None:
+            raise AssertionError("not reached")
+
+    with pytest.raises(RuntimeError, match="lost the server"):
+        asyncio.run(serve(_Broken(), asyncio.Event()))
+
+
+def test_the_worker_refuses_to_start_without_temporal_settings(
+    deployed: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([]) != 0
+    assert "HORIZON_TEMPORAL_ADDRESS" in capsys.readouterr().err
+
+
+def test_an_unknown_task_queue_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--task-queue", "nope"])
+
+
+def test_every_registered_input_is_tenant_scoped() -> None:
+    import inspect
+    import typing
+
+    from horizon.core.workflows.conventions import TenantScoped
+
+    def first_parameter(function: object) -> type:
+        hints = typing.get_type_hints(function)
+        name = next(iter(inspect.signature(function).parameters))  # type: ignore[arg-type]
+        return hints[name]  # type: ignore[no-any-return]
+
+    for queue, registration in REGISTRY.items():
+        for workflow_class in registration.workflows:
+            run = next(m for m in vars(workflow_class).values() if hasattr(m, "__temporal_workflow_run"))
+            assert issubclass(first_parameter_after_self(run), TenantScoped), (queue, workflow_class)
+        for activity in registration.activities:
+            assert issubclass(first_parameter(activity), TenantScoped), (queue, activity)
+
+
+def first_parameter_after_self(method: object) -> type:
+    import inspect
+    import typing
+
+    hints = typing.get_type_hints(method)
+    name = list(inspect.signature(method).parameters)[1]  # type: ignore[arg-type]
+    return hints[name]  # type: ignore[no-any-return]
+
+
+def test_the_first_signal_stops_gracefully_and_the_second_gets_its_default_back() -> None:
+    import signal
+
+    from horizon.entrypoints.worker import _stop_on_signals
+
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+
+    async def scenario() -> object:
+        stop = asyncio.Event()
+        _stop_on_signals(stop)
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.wait_for(stop.wait(), timeout=2)
+        return signal.getsignal(signal.SIGINT)
+
+    try:
+        assert asyncio.run(scenario()) is signal.default_int_handler
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def test_the_worker_takes_its_concurrency_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.settings import load_settings
+
+    monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES", "7")
+    monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_WORKFLOW_TASKS", "3")
+    built: dict[str, object] = {}
+
+    async def fake_connect(_settings: object) -> str:
+        return "client"
+
+    class _Built:
+        def __init__(self, client: object, **kwargs: object) -> None:
+            built.update(kwargs, client=client)
+
+    async def no_serve(_worker: object, _stop: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "connect", fake_connect)
+    monkeypatch.setattr(worker_module, "Worker", _Built)
+    monkeypatch.setattr(worker_module, "serve", no_serve)
+
+    asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+    assert built["max_concurrent_activities"] == 7
+    assert built["max_concurrent_workflow_tasks"] == 3
+    assert built["activity_executor"]._max_workers == 7  # type: ignore[attr-defined]  # one thread per slot
+    assert built["task_queue"] == DEFAULT_TASK_QUEUE
+
+
+def test_a_failure_to_start_is_logged_as_json_and_exits_non_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    import horizon.entrypoints.worker as worker_module
+
+    async def unreachable(_settings: object, _queue: str) -> None:
+        raise ConnectionError("temporal unreachable")
+
+    monkeypatch.setattr(worker_module, "run_worker", unreachable)
+
+    assert main([]) == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    (failure,) = [line for line in lines if line["level"] == "error"]
+    assert failure["message"] == "worker failed" and "ConnectionError" in failure["exception"]

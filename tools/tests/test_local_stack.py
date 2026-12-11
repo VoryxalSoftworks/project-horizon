@@ -257,7 +257,7 @@ def test_memory_budget_documented() -> None:
 
 CI = ".github/workflows/ci.yml"
 INTEGRATION_JOB = "integration"
-INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio"}
+INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal"}
 COVERAGE_MARKER = "<!-- horizon:coverage -->"
 
 
