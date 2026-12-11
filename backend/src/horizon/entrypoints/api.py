@@ -13,9 +13,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 
 from horizon import __version__
 from horizon.core.database import create_database_engine
+from horizon.core.http.problems import install_problem_handlers
+from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.readiness import ReadinessCheck, dependency_checks, run_checks
 from horizon.core.settings import Settings, load_settings
@@ -36,6 +39,27 @@ async def _unit_of_work(settings: Settings) -> AsyncIterator[UnitOfWork | None]:
         await engine.dispose()
 
 
+@asynccontextmanager
+async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]:
+    """The rate limiter over the process's cache client; None without a cache (then nothing is limited)."""
+    if settings.cache_url is None:
+        yield None
+        return
+    # Short socket timeouts: the limiter gives up after 50 ms anyway (fail open), and a dead cache must not
+    # hold connections. The readiness probe has its own client.
+    cache = Redis.from_url(
+        settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
+    )
+    try:
+        yield RateLimiter(
+            cache,
+            user_per_minute=settings.rate_limit_user_per_minute,
+            tenant_per_minute=settings.rate_limit_tenant_per_minute,
+        )
+    finally:
+        await cache.aclose()
+
+
 def create_app(
     settings: Settings | None = None, *, readiness_checks: Mapping[str, ReadinessCheck] | None = None
 ) -> FastAPI:
@@ -53,9 +77,14 @@ def create_app(
                 app.state.readiness_checks = readiness_checks
                 yield
                 return
-            async with dependency_checks(settings) as checks, _unit_of_work(settings) as unit_of_work:
+            async with (
+                dependency_checks(settings) as checks,
+                _unit_of_work(settings) as unit_of_work,
+                _rate_limiter(settings) as rate_limiter,
+            ):
                 app.state.readiness_checks = checks
                 app.state.unit_of_work = unit_of_work
+                app.state.rate_limiter = rate_limiter
                 yield
         finally:
             # Send buffered telemetry on shutdown; off the event loop, since an export can wait on the network.
@@ -65,6 +94,9 @@ def create_app(
     app.state.settings = settings
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
+    app.state.rate_limiter = None  # set by the lifespan when the cache is configured
+    install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
+    app.add_middleware(RateLimitHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
 

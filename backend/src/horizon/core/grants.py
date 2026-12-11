@@ -70,6 +70,8 @@ class GrantRejected(HorizonError):
     """The grant is not valid for this workflow now. The message names the check, never a value."""
 
     code = "tenant_grant_rejected"
+    status = 403
+    title = "Tenant grant rejected"
 
 
 @dataclass(frozen=True, kw_only=True)

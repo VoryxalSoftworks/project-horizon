@@ -1,0 +1,91 @@
+"""Errors as Problem Details (09-api-design §3.3): every error response is application/problem+json with a
+stable code and the request id, and echoes nothing the caller sent."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi.testclient import TestClient
+from http_support import conventions_app
+from pydantic import BaseModel
+
+from horizon.core.errors import HorizonError
+from horizon.modules.tenancy.domain.errors import TenantSlugTaken
+
+
+class Body(BaseModel):
+    name: str
+    size: int
+
+
+def client() -> TestClient:
+    app = conventions_app()
+
+    @app.get("/conflict")
+    async def conflict() -> None:
+        raise TenantSlugTaken("another tenant already has this slug")
+
+    @app.get("/fault")
+    async def fault() -> None:
+        raise HorizonError("connection pool exhausted on db-7")
+
+    @app.get("/bug")
+    async def bug() -> None:
+        raise RuntimeError("boom")
+
+    @app.post("/things")
+    async def things(body: Body) -> Body:
+        return body
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_a_horizon_error_is_a_problem_document() -> None:
+    response = client().get("/conflict?secret=1", headers={"x-request-id": "req-1"})
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json() == {
+        "type": "https://docs.horizon.app/errors/tenant-slug-taken",
+        "title": "Slug already taken",
+        "status": 409,
+        "detail": "another tenant already has this slug",
+        "instance": "/conflict",  # never the query string
+        "code": "tenant_slug_taken",
+        "correlation_id": "req-1",
+    }
+
+
+def test_a_fault_answers_with_its_title_only() -> None:
+    body = client().get("/fault").json()
+
+    assert (body["status"], body["code"], body["detail"]) == (500, "internal_error", "Internal error")
+    assert "db-7" not in str(body)
+
+
+def test_an_unhandled_exception_is_a_problem_document_too() -> None:
+    response = client().get("/bug")
+
+    assert response.status_code == 500
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "internal_error"
+
+
+def test_a_validation_failure_names_fields_never_values() -> None:
+    secret = f"cnpj-{uuid.uuid4()}"
+    response = client().post("/things", json={"name": 7, "size": secret})
+
+    body = response.json()
+    assert response.status_code == 422 and body["code"] == "validation_failed"
+    assert body["errors"] == [
+        {"location": ["body", "name"], "type": "string_type"},
+        {"location": ["body", "size"], "type": "int_parsing"},
+    ]
+    assert secret not in response.text
+
+
+def test_unknown_routes_and_methods_have_codes() -> None:
+    assert client().get("/nowhere").json()["code"] == "not_found"
+    response = client().delete("/conflict")
+    assert (response.status_code, response.json()["code"]) == (405, "method_not_allowed")
+    assert response.headers["allow"] == "GET"

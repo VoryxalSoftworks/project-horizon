@@ -199,12 +199,22 @@ class RequestContextMiddleware:
 
 
 async def _send_internal_error(send: Send, request_id: str) -> None:
-    body = json.dumps({"detail": "Internal Server Error", "request_id": request_id}).encode()
+    # The problem document of horizon.core.http.problems, written here: this middleware sits outside the app.
+    body = json.dumps(
+        {
+            "type": "https://docs.horizon.app/errors/internal-error",
+            "title": "Internal error",
+            "status": 500,
+            "detail": "Internal error",
+            "code": "internal_error",
+            "correlation_id": request_id,
+        }
+    ).encode()
     await send(
         {
             "type": "http.response.start",
             "status": 500,
-            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+            "headers": [(b"content-type", b"application/problem+json"), (b"content-length", str(len(body)).encode())],
         }
     )
     await send({"type": "http.response.body", "body": body})

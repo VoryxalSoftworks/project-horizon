@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     pg_idle_in_transaction_timeout_ms: int = Field(default=60_000, gt=0)
 
     cache_url: SecretStr | None = None
+    # API rate limits (horizon.core.http.rate_limits, 09-api-design §3.7): requests a minute per user and per tenant.
+    rate_limit_user_per_minute: int = Field(default=600, gt=0)
+    rate_limit_tenant_per_minute: int = Field(default=6_000, gt=0)
 
     s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint

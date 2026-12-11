@@ -28,6 +28,8 @@ class InvalidGrain(HorizonError):
     """A declared grain names keys the dataset does not have, leaves out a required one, or has no bucket."""
 
     code = "invalid_grain"
+    status = 422
+    title = "Invalid grain"
 
 
 @dataclass(frozen=True, slots=True)

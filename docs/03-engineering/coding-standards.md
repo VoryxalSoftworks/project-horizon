@@ -26,7 +26,8 @@ Standards exist to make code easy to read for the next person. Tools enforce wha
 | Async | FastAPI handlers are `async`; blocking work goes to workers or `run_in_threadpool`. No blocking database driver in async code. |
 | Data frames | **Polars** for tabular work in workers and ML; pandas only where a library needs it, converted at the boundary |
 | Database | SQLAlchemy 2 Core for queries; every repository method takes a `TenantContext` |
-| Errors | Domain errors are typed exceptions mapped to Problem Details in `http/`; never return error codes |
+| Errors | Domain errors are typed `HorizonError` subclasses with a stable `code`, an HTTP `status` and a `title`; never return error codes. `horizon.core.http.problems` turns every error into Problem Details. A new code goes in the table of [09 §3.3](../01-architecture/09-api-design.md#33-errors) in the same PR (a test compares them) |
+| HTTP | A module's router is `api_router()` (`horizon.core.http.conventions`): `/v1`, the caller's identity, rate limits. A `POST` declares `Depends(idempotency)` and runs its create through `IdempotentRequest.respond` inside the create's transaction, or declares `Depends(not_idempotent("reason"))`. A `GET` that lists takes `page_params` and answers a `CursorPage` built with `paginate`. An expensive route declares `openapi_extra=cost(n)`. `test_the_api_follows_the_conventions` fails a route that misses any of this |
 | Temporal | Workflows are deterministic: no I/O, no `datetime.now()`, no randomness in workflow code; activities are idempotent. See [Workflows](#workflows-temporal) |
 | Numerics | Seeds explicit; float64 for planning values; decimal strings for money at API boundaries |
 | Docstrings | Required on public functions in `api.py`, explaining intent and invariants, not restating the code |
