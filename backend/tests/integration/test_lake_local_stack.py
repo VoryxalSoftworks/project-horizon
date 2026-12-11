@@ -119,6 +119,7 @@ def test_the_bucket_is_versioned_encrypted_and_has_the_retention_rules(bucket: s
         assert rules[f"class-{data_class}"]["Expiration"]["Days"] == spec["delete_after_days"]
     every = rules["every-object"]
     assert every["NoncurrentVersionExpiration"]["NoncurrentDays"] == RETENTION["noncurrent_version_after_days"]
+    assert every["Expiration"] == {"ExpiredObjectDeleteMarker": True}
 
 
 def test_synthetic_demand_history_round_trips_through_raw(bucket: str, tenant: str, tmp_path: Path) -> None:

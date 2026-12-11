@@ -6,8 +6,19 @@ from datetime import date
 import pyarrow as pa
 import pytest
 
-from horizon.core.lake import CLASS_TAG, DataClass, InvalidLakePath, LakeLayout, TenantLake, file_key
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.canonical.validation import arrow_schema
+from horizon.core.lake import (
+    CLASS_TAG,
+    MANIFEST,
+    DataClass,
+    InvalidLakePath,
+    LakeLayout,
+    LakePrefix,
+    TenantLake,
+    file_key,
+)
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.tenancy import TenantContext
 
 TENANT = TenantContext(uuid.UUID("0190a0a0-0000-7000-8000-000000000001"))
@@ -58,6 +69,8 @@ class MemoryStorage(ObjectStorage):
         self.objects[key] = (body.read(), dict(tags))
 
     async def get(self, key: str) -> bytes:
+        if key not in self.objects:
+            raise ObjectNotFound("memory")
         return self.objects[key][0]
 
     async def keys(self, prefix: str) -> list[str]:
@@ -82,7 +95,57 @@ def test_tables_split_into_parts_and_read_back(monkeypatch: pytest.MonkeyPatch) 
 
     assert [k.rsplit("/", 1)[1] for k in keys] == ["part-00000.parquet", "part-00001.parquet", "part-00002.parquet"]
     assert all(storage.objects[k][1] == {CLASS_TAG: "features"} for k in keys)
+    assert storage.objects[prefix.key + MANIFEST][1] == {CLASS_TAG: "features"}
     assert asyncio.run(lake.read_table(prefix)).equals(table)
+
+
+def test_a_table_prefix_is_written_once() -> None:
+    lake = TenantLake(MemoryStorage(), TENANT)
+    prefix = lake.layout.features(ID, ID)
+    asyncio.run(lake.write_table(prefix, pa.table({"n": [1]})))
+
+    with pytest.raises(InvalidLakePath):
+        asyncio.run(lake.write_table(prefix, pa.table({"n": [2]})))
+
+
+def test_readers_never_see_an_unfinished_write_or_stray_files() -> None:
+    storage = MemoryStorage()
+    lake = TenantLake(storage, TENANT)
+    done, unfinished = lake.layout.features(ID, ID), lake.layout.features(ID, uuid.uuid4())
+    asyncio.run(lake.write_table(done, pa.table({"n": [1, 2]})))
+    storage.objects[done.key + "part-00009.parquet"] = storage.objects[done.key + "part-00000.parquet"]  # stray
+    storage.objects[unfinished.key + "part-00000.parquet"] = storage.objects[done.key + "part-00000.parquet"]
+
+    assert asyncio.run(lake.read_table(done)).num_rows == 2
+    with pytest.raises(InvalidLakePath):
+        asyncio.run(lake.read_table(unfinished))
+
+
+def test_a_dataset_prefix_checks_the_contract_version_and_columns() -> None:
+    lake = TenantLake(MemoryStorage(), TENANT)
+    prefix = lake.layout.raw("demand_history", date(2026, 12, 11), ID)
+    schema = arrow_schema(CONTRACTS["demand_history"])
+    old_version = schema.with_metadata({**schema.metadata, b"horizon.contract_version": b"0"})
+    missing_column = schema.remove(0)
+
+    for wrong in (old_version, missing_column):
+        with pytest.raises(InvalidLakePath):
+            asyncio.run(lake.write_table(prefix, wrong.empty_table()))
+    assert asyncio.run(lake.write_table(prefix, schema.empty_table()))  # an empty table is one schema-only part
+
+
+@pytest.mark.parametrize(
+    ("key", "data_class"),
+    [
+        (f"tenant={TENANT.tenant_id}/raw/x/", DataClass.EXPORTS),  # the tag would expire raw data in 7 days
+        ("tenant=other/raw/x/", DataClass.RAW),
+        (f"tenant={TENANT.tenant_id}/raw/../exports/", DataClass.RAW),
+        (f"tenant={TENANT.tenant_id}/raw/x", DataClass.RAW),
+    ],
+)
+def test_a_prefix_must_match_its_data_class(key: str, data_class: DataClass) -> None:
+    with pytest.raises(InvalidLakePath):
+        LakePrefix(key, data_class)
 
 
 def test_another_tenants_lake_does_not_see_the_objects() -> None:

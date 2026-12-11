@@ -11,7 +11,9 @@ Each object carries the tag `horizon-class` with its data class. Lifecycle rules
 from __future__ import annotations
 
 import io
+import json
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -22,16 +24,18 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from horizon.core.canonical.contracts import CONTRACTS
-from horizon.core.canonical.validation import CONTRACT_KEY
+from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
-PART_ROWS = 1_000_000  # rows per Parquet file: one part is what a writer or reader holds in memory
+PART_ROWS = 1_000_000  # rows per Parquet file: a writer, and a reader of `read_parts`, holds one part
+MANIFEST = "_manifest.json"
 ROW_GROUP_ROWS = 131_072  # rows per row group: readers can skip groups by their statistics
 PARQUET = "application/vnd.apache.parquet"
 _FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_PREFIX = re.compile(r"tenant=[0-9a-f-]{36}/([a-z_]+)/(?:[^/]+/)*")
 
 
 class DataClass(StrEnum):
@@ -58,6 +62,12 @@ class LakePrefix:
     key: str
     data_class: DataClass
     dataset: str | None = None
+
+    def __post_init__(self) -> None:
+        # The tag decides retention: a prefix whose class disagrees with its key would expire the wrong data.
+        match = _PREFIX.fullmatch(self.key)
+        if match is None or match.group(1) != self.data_class.value or ".." in self.key.split("/"):
+            raise InvalidLakePath("a lake prefix is tenant={id}/<its data class>/.../")
 
 
 class LakeLayout:
@@ -107,23 +117,30 @@ def file_key(prefix: LakePrefix, name: str) -> str:
 
 
 class TenantLake:
-    """Reads and writes one tenant's lake. Every key is checked to stay under the tenant's prefix."""
+    """Reads and writes one tenant's lake. Every key is checked to stay under the tenant's prefix.
+
+    Table prefixes are write-once (batch, snapshot and run ids are new each time), and a write ends with a
+    manifest listing its parts. Readers read only what a manifest lists, so they never see a write in progress,
+    a failed write or a stray file.
+    """
 
     def __init__(self, storage: ObjectStorage, context: TenantContext) -> None:
         self._storage = storage
         self.layout = LakeLayout(context)
 
     async def write_table(self, prefix: LakePrefix, table: pa.Table) -> list[str]:
-        """Write `table` as Parquet parts of at most `PART_ROWS` rows; returns their keys.
+        """Write `table` as Parquet parts of at most `PART_ROWS` rows, then the manifest; returns the part keys.
 
-        A dataset prefix takes only a table in that dataset's canonical schema (its metadata names the
-        contract), so a reader always knows the contract and version of what it reads.
+        A dataset prefix takes only a table in that dataset's canonical schema, contract name and version
+        included, so a reader always knows what it reads.
         """
         self._check(prefix.key)
-        if prefix.dataset is not None:
-            named = (table.schema.metadata or {}).get(CONTRACT_KEY)
-            if named != prefix.dataset.encode():
-                raise InvalidLakePath("the table's schema does not name the prefix's canonical dataset")
+        if prefix.dataset is not None and not table.schema.equals(
+            arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True
+        ):
+            raise InvalidLakePath("the table is not in the canonical schema of the prefix's dataset")
+        if await self._storage.keys(prefix.key):
+            raise InvalidLakePath("a lake table prefix is written once")
         keys = []
         for number, start in enumerate(range(0, max(table.num_rows, 1), PART_ROWS)):
             buffer = io.BytesIO()
@@ -132,16 +149,27 @@ class TenantLake:
             key = file_key(prefix, f"part-{number:05d}.parquet")
             await self._storage.put(key, buffer, tags={CLASS_TAG: prefix.data_class.value}, content_type=PARQUET)
             keys.append(key)
+        manifest = {"parts": [key.removeprefix(prefix.key) for key in keys], "rows": table.num_rows}
+        body = io.BytesIO(json.dumps(manifest).encode())
+        await self._storage.put(
+            prefix.key + MANIFEST, body, tags={CLASS_TAG: prefix.data_class.value}, content_type="application/json"
+        )
         return keys
 
-    async def read_table(self, prefix: LakePrefix) -> pa.Table:
-        """Every Parquet part under `prefix`, in key order, as one table."""
+    async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
+        """The parts of the table under `prefix`, one at a time: memory holds one part, not the table."""
         self._check(prefix.key)
-        keys = [key for key in await self._storage.keys(prefix.key) if key.endswith(".parquet")]
-        tables = [pq.read_table(io.BytesIO(await self._storage.get(key))) for key in keys]
-        if not tables:
-            raise InvalidLakePath("no Parquet files under the prefix")
-        return pa.concat_tables(tables)
+        try:
+            manifest = json.loads(await self._storage.get(prefix.key + MANIFEST))
+        except ObjectNotFound:
+            raise InvalidLakePath("no complete table under the prefix") from None
+        for name in manifest["parts"]:
+            data = await self._storage.get(file_key(prefix, name))
+            yield pq.read_table(pa.BufferReader(data))
+
+    async def read_table(self, prefix: LakePrefix) -> pa.Table:
+        """The whole table under `prefix`; for tables that fit in memory. Large ones: `read_parts`."""
+        return pa.concat_tables([part async for part in self.read_parts(prefix)])
 
     async def write_file(self, prefix: LakePrefix, name: str, body: IO[bytes], content_type: str) -> str:
         """Store one file as it is (an upload, an export); returns its key."""

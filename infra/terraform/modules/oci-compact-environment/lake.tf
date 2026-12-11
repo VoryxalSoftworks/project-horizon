@@ -5,8 +5,9 @@
 # Differences from S3, both from the OCI S3 API:
 # - No object tags: the lifecycle matches `tenant=*/<class>/*` name patterns, and the runtimes run with
 #   HORIZON_S3_OBJECT_TAGS=false.
-# - Listing cannot be limited to a prefix: the worker may list the whole lake bucket (names only). Reading and
-#   writing objects stay limited to the tenant prefixes by `target.object.name`.
+# - Listing cannot be limited to a prefix: the worker may list the whole lake bucket (names only).
+# - Name patterns take `*` only at the start or end: `tenant=*/raw/*` is written `/*/raw/*/`, "contains /raw/".
+#   horizon.core.lake never puts a data class name deeper in a key, so the two match the same keys.
 #
 # Each runtime authenticates as its own IAM user with a Customer Secret Key (the S3 API takes no instance or
 # workload principal). Keys are created outside Terraform, so none lands in the state, and reach the pods through
@@ -33,7 +34,7 @@ locals {
     for runtime in local.lake_runtimes : runtime => flatten([
       for statement in local.lake_policy[runtime].Statement : [
         for resource in statement.Resource : {
-          pattern = trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/")
+          pattern = "/*/${split("/", trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/"))[1]}/*/"
           permissions = distinct(flatten([
             for action in statement.Action : lookup(local.lake_object_permissions, action, [])
           ]))
@@ -89,7 +90,7 @@ resource "oci_objectstorage_object_lifecycle_policy" "lake" {
       time_amount = rules.value.delete_after_days
       time_unit   = "DAYS"
       object_name_filter {
-        inclusion_patterns = ["tenant=*/${rules.key}/*"]
+        inclusion_patterns = ["tenant=*/${rules.key}/*"] # lifecycle patterns take `*` anywhere
       }
     }
   }
@@ -171,14 +172,13 @@ resource "oci_identity_policy" "lake" {
   statements = concat(
     [
       "Allow group id ${oci_identity_group.lake[each.key].id} to read buckets in compartment id ${var.compartment_ocid} where target.bucket.name = '${local.lake_bucket}'",
-      "Allow group id ${oci_identity_group.lake[each.key].id} to use keys in compartment id ${var.compartment_ocid} where target.key.id = '${oci_kms_key.this.id}'",
     ],
     local.lake_lists[each.key] ? [
       "Allow group id ${oci_identity_group.lake[each.key].id} to inspect objects in compartment id ${var.compartment_ocid} where target.bucket.name = '${local.lake_bucket}'",
     ] : [],
     [
       for grant in local.lake_statements[each.key] :
-      "Allow group id ${oci_identity_group.lake[each.key].id} to manage objects in compartment id ${var.compartment_ocid} where all {target.bucket.name = '${local.lake_bucket}', target.object.name = '${grant.pattern}', any {${join(", ", [for p in grant.permissions : "request.permission = '${p}'"])}}}"
+      "Allow group id ${oci_identity_group.lake[each.key].id} to manage objects in compartment id ${var.compartment_ocid} where all {target.bucket.name = '${local.lake_bucket}', target.object.name = ${grant.pattern}, any {${join(", ", [for p in grant.permissions : "request.permission = '${p}'"])}}}"
       if length(grant.permissions) > 0
     ],
   )

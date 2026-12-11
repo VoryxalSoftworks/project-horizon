@@ -49,8 +49,16 @@ class ObjectStorage:
     @classmethod
     def from_settings(cls, settings: Settings) -> ObjectStorage:
         """For data: retries with backoff, and timeouts long enough for a 16 MiB part."""
-        config = Config(connect_timeout=5, read_timeout=60, retries={"mode": "standard", "max_attempts": 5})
-        return cls(_client(settings, config), _bucket(settings), object_tags=settings.s3_object_tags)
+        config = Config(
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"mode": "standard", "max_attempts": 5},
+            # Checksums only where the API requires them: other stores that speak the S3 API (OCI, older MinIO)
+            # reject the trailing checksums boto3 sends by default. TLS and the store's MD5 checks still apply.
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        )
+        return cls(_client(settings, config), _bucket(settings), object_tags=settings.object_tags)
 
     @classmethod
     def for_probe(cls, settings: Settings) -> ObjectStorage:
@@ -84,7 +92,8 @@ class ObjectStorage:
         await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
 
     async def get(self, key: str) -> bytes:
-        """The object's bytes. Raises `ObjectNotFound` when there is none."""
+        """The object's bytes. Raises `ObjectNotFound` when there is none and the caller may list the prefix;
+        a caller that may not list gets the store's AccessDenied (S3 hides whether the key exists)."""
         buffer = io.BytesIO()
         try:
             await asyncio.to_thread(self._client.download_fileobj, self.bucket, key, buffer, Config=_TRANSFER)

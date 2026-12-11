@@ -61,6 +61,7 @@ def lifecycle(*, minio: bool) -> dict[str, Any]:
         "Status": "Enabled",
         "Filter": {"Prefix": ""},
         "NoncurrentVersionExpiration": {"NoncurrentDays": spec["noncurrent_version_after_days"]},
+        "Expiration": {"ExpiredObjectDeleteMarker": True},  # a delete marker left alone once its versions expire
     }
     if not minio:
         every["AbortIncompleteMultipartUpload"] = {
@@ -80,7 +81,9 @@ def bootstrap(settings: Settings) -> None:
     if not settings.is_local or endpoint.hostname not in _LOOPBACK or settings.s3_bucket is None:
         raise SystemExit("the local lake is created only on this machine's MinIO, in a local environment")
     bucket = settings.s3_bucket
-    root_user, root_secret = local_lake_credentials(ADMIN)
+    root = local_lake_credentials(ADMIN)
+    assert root is not None
+    root_user, root_secret = root
     s3 = boto3.client(
         "s3",
         endpoint_url=settings.s3_endpoint,
@@ -108,7 +111,9 @@ def bootstrap(settings: Settings) -> None:
     )
     for runtime, role in RUNTIMES.items():
         name = f"horizon-lake-{runtime}"
-        user, secret = local_lake_credentials(role)
+        credentials = local_lake_credentials(role)
+        assert credentials is not None
+        user, secret = credentials
         admin.policy_add(name, policy=policy(runtime, bucket))
         admin.user_add(user, secret)
         try:
