@@ -140,6 +140,8 @@ class MasterData:
     location_codes: npt.NDArray[np.object_]
     customer_codes: npt.NDArray[np.object_]
     channel_codes: npt.NDArray[np.object_]
+    # True for the first series of each item × location: the block holding it writes the pair's inventory.
+    pair_owner: npt.NDArray[np.bool_]
 
 
 def master_rng(seed: int) -> np.random.Generator:
@@ -177,6 +179,8 @@ def build_master_data(series: int, n_periods: int, seed: int) -> MasterData:
     combo = ((index % per_item) * stride + offsets[item]) % combos
     location, rest = np.divmod(combo, n_customers * n_channels)
     customer, channel = np.divmod(rest, n_channels)
+    pair_owner = np.zeros(series, dtype=np.bool_)
+    pair_owner[np.unique(item * n_locations + location, return_index=True)[1]] = True
     return MasterData(
         items=items,
         locations=locations,
@@ -191,6 +195,7 @@ def build_master_data(series: int, n_periods: int, seed: int) -> MasterData:
         location_codes=np.array(locations.codes, dtype=object),
         customer_codes=np.array(customers.codes, dtype=object),
         channel_codes=np.array([c[0] for c in CHANNELS], dtype=object),
+        pair_owner=pair_owner,
     )
 
 

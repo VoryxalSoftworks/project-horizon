@@ -14,6 +14,7 @@ import pyarrow as pa
 
 from horizon.synthetic.demand import CENSORED, INACTIVE, MISSING, Block
 from horizon.synthetic.hierarchies import CHANNELS, LEVELS, MasterData
+from horizon.synthetic.inventory import Inventory
 from horizon.synthetic.periods import Calendar
 
 # One row of demand_history is one period of one series at this grain.
@@ -36,6 +37,21 @@ DEMAND_SCHEMA = typed_schema(
         pa.field("quantity", pa.int64()),
         pa.field("value", pa.float64()),
         pa.field("observation_state", pa.string()),
+    ]
+)
+
+
+# One row of inventory_snapshot is the opening balance of an item at a location in one period.
+INVENTORY_GRAIN = ("snapshot_date", "item_code", "location_code")
+INVENTORY_SCHEMA = typed_schema(
+    [
+        pa.field("snapshot_date", pa.date32()),
+        pa.field("item_code", pa.string()),
+        pa.field("location_code", pa.string()),
+        pa.field("on_hand", pa.int64()),
+        pa.field("in_transit", pa.int64()),
+        pa.field("allocated", pa.int64()),
+        pa.field("blocked", pa.int64()),
     ]
 )
 
@@ -135,3 +151,18 @@ def demand_table(block: Block, master: MasterData, calendar: Calendar) -> pa.Tab
     columns["value"] = pa.array(value, pa.float64())
     columns["observation_state"] = pa.array(labels.astype(object), pa.string())
     return pa.Table.from_pydict(columns, schema=DEMAND_SCHEMA)
+
+
+def inventory_table(inventory: Inventory, master: MasterData, calendar: Calendar) -> pa.Table:
+    """One row per active item × location × period, pairs in series order, periods in time order."""
+    keep = inventory.active.ravel()
+    periods = len(calendar.starts)
+    starts = np.array(calendar.starts, dtype="datetime64[D]")
+    columns: dict[str, pa.Array[Any]] = {
+        "snapshot_date": pa.array(np.tile(starts, inventory.item.size)[keep]),
+        "item_code": pa.array(np.repeat(master.item_codes[inventory.item], periods)[keep], pa.string()),
+        "location_code": pa.array(np.repeat(master.location_codes[inventory.location], periods)[keep], pa.string()),
+    }
+    for name in ("on_hand", "in_transit", "allocated", "blocked"):
+        columns[name] = pa.array(getattr(inventory, name).ravel()[keep], pa.int64())
+    return pa.Table.from_pydict(columns, schema=INVENTORY_SCHEMA)

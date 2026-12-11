@@ -14,6 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from horizon.synthetic.hierarchies import MasterData
+from horizon.synthetic.inventory import stockout_schedule
 from horizon.synthetic.periods import MONTHS_PER_YEAR, WEEKS_PER_YEAR, Calendar
 from horizon.synthetic.profiles import RNG_BLOCK, Profile
 
@@ -28,7 +29,6 @@ STATES = ("inactive", "observed", "recorded_zero", "missing", "censored")
 INACTIVE, OBSERVED, RECORDED_ZERO, MISSING, CENSORED = range(5)
 
 _PROMOTED_SERIES = 0.5
-_STOCKOUT_SERIES = 0.3
 _GAP_RATE = 0.01  # periods missing from the extract
 
 
@@ -78,7 +78,6 @@ def generate_block(block: int, profile: Profile, master: MasterData, calendar: C
     occurrence_sparse = rng.uniform(0.15, 0.6, n)
     dispersion_low = rng.uniform(10.0, 40.0, n)  # gamma shape: high shape, low variance
     dispersion_high = rng.uniform(0.4, 1.2, n)
-    stockout_rate = np.where(rng.random(n) < _STOCKOUT_SERIES, rng.uniform(0.01, 0.04, n), 0.0)
 
     sparse = (demand_class == INTERMITTENT) | (demand_class == LUMPY)
     occurrence = np.where(sparse, occurrence_sparse, 1.0)
@@ -108,19 +107,13 @@ def generate_block(block: int, profile: Profile, master: MasterData, calendar: C
     occurs = rng.random(shape) < occurrence[:, None]
     true_demand = np.where(occurs, size, 0)
 
-    # Stockouts of 1 to 3 periods censor what the ERP records.
-    stockout_start = rng.random(shape) < stockout_rate[:, None]
-    second = rng.random(shape) < 0.5
-    third = rng.random(shape) < 0.5
-    stockout = stockout_start.copy()
-    carried = np.zeros(shape, dtype=np.bool_)
-    carried[:, 1:] = stockout_start[:, :-1] & second[:, 1:]
-    stockout |= carried
-    stockout[:, 1:] |= carried[:, :-1] & third[:, 1:]
+    # Stockouts belong to the item at the location (inventory.py) and censor what the ERP records; each
+    # series sells its own share of its demand while out of stock.
+    items = master.series_item[first : first + n]
+    stockout = stockout_schedule(profile.seed, items, master.series_location[first : first + n], periods=periods)
     sold_share = rng.uniform(0.0, 0.6, shape)
     gap = rng.random(shape) < _GAP_RATE
 
-    items = master.series_item[first : first + n]
     period = np.arange(periods)[None, :]
     active = (period >= master.items.launch_index[items][:, None]) & (period < master.items.end_index[items][:, None])
 
