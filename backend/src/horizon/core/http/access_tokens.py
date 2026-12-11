@@ -16,8 +16,15 @@ tenant. A token is accepted only when:
 Keys are verified locally: no call to the identity provider per request. The JWKS is cached in memory. A token
 signed with a key not in the cache (the provider rotated its keys) refreshes it, once for all requests waiting
 on it, and at most once per `REFRESH_EVERY`, so a flood of tokens with made-up key ids cannot flood the
-provider. When the provider is down, the cached keys keep serving; with none yet, requests answer
-`503 identity_unavailable`, not 401, since the caller did nothing wrong.
+provider. Keys older than `MAX_KEY_AGE` are refreshed in the background, so a key the provider withdrew (a
+leaked one) stops being trusted within that time. When the provider is down, the cached keys keep serving; with
+none yet, requests answer `503 identity_unavailable`, not 401, since the caller did nothing wrong. A failed
+fetch is logged as a warning, at most once per `WARN_EVERY`.
+
+Verifying an RS256 signature costs about 0.1 ms of CPU, and a browser sends the same token with every request
+for its 5 minutes. Accepted tokens are therefore remembered (by their SHA-256, never the token) for at most
+`REMEMBER` and never past their `exp`, up to `REMEMBERED` tokens; a change of the key set forgets them all.
+Refused tokens are not remembered.
 
 Every refusal is `401 unauthenticated` with `WWW-Authenticate: Bearer error="invalid_token"`. Why it was
 refused goes to the request's span (`auth.reason`), never to the response, and the token is never logged.
@@ -26,8 +33,11 @@ refused goes to the request's span (`auth.reason`), never to the response, and t
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -43,9 +53,15 @@ from horizon.core.tenancy import TenantContext
 ALGORITHMS = ("RS256",)
 LEEWAY = 30  # seconds of clock skew between the provider and the API
 REFRESH_EVERY = 30.0  # seconds between JWKS fetches caused by unknown key ids
+MAX_KEY_AGE = 600.0  # seconds before cached keys are refreshed in the background (withdrawn keys drop out)
+REMEMBER = 60.0  # seconds an accepted token is remembered, at most (and never past its exp)
+REMEMBERED = 20_000  # accepted tokens remembered per process (about 300 B each)
+WARN_EVERY = 60.0  # seconds between warnings about failed JWKS fetches
 MAX_TOKEN = 8 * 1024  # bytes; a Keycloak access token is about 1.5 KiB
 TENANT_CLAIM = "tenant_organizations"
 INVALID_TOKEN = 'Bearer error="invalid_token"'  # noqa: S105 - an RFC 6750 challenge, not a secret
+
+logger = logging.getLogger("horizon.access_tokens")
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +91,10 @@ class AccessTokenVerifier:
         self._jwks_url = jwks_url
         self._keys: dict[str, PyJWK] = {}
         self._fetched_at: float | None = None  # monotonic time of the last fetch attempt
+        self._loaded_at: float | None = None  # monotonic time of the last successful fetch
         self._refreshing: asyncio.Task[None] | None = None
+        self._remembered: OrderedDict[bytes, tuple[Caller, float]] = OrderedDict()  # digest → caller, until (epoch)
+        self._warned_at: float | None = None
 
     async def verify(self, authorization: str | None) -> Caller:
         """The caller of a request with this `Authorization` header. `Unauthenticated` unless it carries an
@@ -99,6 +118,15 @@ class AccessTokenVerifier:
             raise _Rejected("not_bearer")
         if len(token) > MAX_TOKEN:
             raise _Rejected("too_large")
+        self._refresh_if_stale()
+        digest = hashlib.sha256(token.encode()).digest()
+        remembered = self._remembered.get(digest)
+        if remembered is not None:
+            caller, until = remembered
+            if time.time() < until:
+                self._remembered.move_to_end(digest)
+                return caller
+            del self._remembered[digest]
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError:
@@ -129,7 +157,24 @@ class AccessTokenVerifier:
             raise _Rejected("invalid") from None
         if claims.get("typ") != "Bearer":
             raise _Rejected("not_an_access_token")
-        return Caller(_tenant(claims), _subject(claims), self._roles(claims))
+        caller = Caller(_tenant(claims), _subject(claims), self._roles(claims))
+        self._remember(digest, caller, float(claims["exp"]))
+        return caller
+
+    def _remember(self, digest: bytes, caller: Caller, expires: float) -> None:
+        self._remembered[digest] = (caller, min(expires, time.time() + REMEMBER))
+        if len(self._remembered) > REMEMBERED:
+            self._remembered.popitem(last=False)  # the least recently used
+
+    def _refresh_if_stale(self) -> None:
+        """Start a background refresh when the keys are older than MAX_KEY_AGE; requests do not wait for it."""
+        now = time.monotonic()
+        if self._loaded_at is None or now - self._loaded_at < MAX_KEY_AGE:
+            return
+        if self._fetched_at is not None and now - self._fetched_at < REFRESH_EVERY:
+            return  # a fetch just ran (and failed, or is running): do not retry on every request
+        if self._refreshing is None or self._refreshing.done():
+            self._refreshing = asyncio.create_task(self._fetch())
 
     def _roles(self, claims: Mapping[str, Any]) -> frozenset[str]:
         """The API's client roles; none when the token carries none."""
@@ -163,23 +208,50 @@ class AccessTokenVerifier:
     async def _fetch(self) -> None:
         self._fetched_at = time.monotonic()
         try:
-            if self._jwks_url is None:
-                discovery = await self._http.get(f"{self.issuer}/.well-known/openid-configuration")
-                self._jwks_url = str(discovery.raise_for_status().json()["jwks_uri"])
-            document = (await self._http.get(self._jwks_url)).raise_for_status().json()
-            keys: dict[str, PyJWK] = {}
-            for entry in document.get("keys", []):
-                if entry.get("use", "sig") != "sig" or entry.get("alg", "RS256") not in ALGORITHMS:
-                    continue  # encryption keys, other algorithms
-                try:
-                    keys[str(entry["kid"])] = PyJWK(entry)
-                except (jwt.PyJWKError, KeyError):
-                    continue
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            trace.get_current_span().set_attribute("auth.jwks_error", type(exc).__name__)
+            keys = await self._download()
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self._warn(type(exc).__name__)
             return
-        if keys:
-            self._keys = keys
+        if not keys:
+            self._warn("no_signing_keys")
+            return
+        if keys.keys() != self._keys.keys():
+            self._remembered.clear()  # a withdrawn key must not live on through remembered tokens
+        self._keys = keys
+        self._loaded_at = time.monotonic()
+
+    async def _download(self) -> dict[str, PyJWK]:
+        if self._jwks_url is None:
+            discovery = (await self._http.get(f"{self.issuer}/.well-known/openid-configuration")).raise_for_status()
+            metadata = discovery.json()
+            if metadata["issuer"] != self.issuer:  # OIDC Discovery §4.3: the document must name this issuer
+                raise ValueError("the discovery document names another issuer")
+            jwks_url = str(metadata["jwks_uri"])
+            if self.issuer.startswith("https://") and not jwks_url.startswith("https://"):
+                raise ValueError("the JWKS of an https issuer must be fetched over https")
+            self._jwks_url = jwks_url
+        document = (await self._http.get(self._jwks_url)).raise_for_status().json()
+        keys: dict[str, PyJWK] = {}
+        for entry in document["keys"]:
+            if not isinstance(entry, dict) or entry.get("use", "sig") != "sig":
+                continue  # encryption keys
+            if entry.get("alg", "RS256") not in ALGORITHMS or not isinstance(entry.get("kid"), str):
+                continue
+            try:
+                keys[entry["kid"]] = PyJWK(entry)
+            except jwt.PyJWKError:
+                continue
+        return keys
+
+    def _warn(self, reason: str) -> None:
+        trace.get_current_span().set_attribute("auth.jwks_error", reason)
+        now = time.monotonic()
+        if self._warned_at is None or now - self._warned_at >= WARN_EVERY:
+            self._warned_at = now
+            logger.warning(
+                "identity provider keys not fetched",
+                extra={"reason": reason, "keys_cached": len(self._keys)},
+            )
 
     @property
     def has_keys(self) -> bool:

@@ -71,6 +71,7 @@ class Admin:
         headers = {"Authorization": f"Bearer {token.json()['access_token']}"}
         self._root = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms", headers=headers, timeout=30)
         self._http = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms/{REALM}", headers=headers, timeout=10)
+        self._created: list[str] = []  # admin API paths of what the tests made, deleted on close
 
     def ensure_realm(self) -> None:
         """Import the realm file unless the realm exists: Compose imports it on start (`--import-realm`); CI's
@@ -97,7 +98,9 @@ class Admin:
                 "domains": [{"name": f"{alias}.example.test"}],
             },
         ).raise_for_status()
-        return response.headers["location"].rsplit("/", 1)[1]
+        organization = response.headers["location"].rsplit("/", 1)[1]
+        self._created.append(f"/organizations/{organization}")
+        return organization
 
     def user(
         self, *organizations: str, roles: tuple[str, ...] = ("viewer",), tenant_id: uuid.UUID | None = None
@@ -117,6 +120,7 @@ class Admin:
             },
         ).raise_for_status()
         user_id = response.headers["location"].rsplit("/", 1)[1]
+        self._created.append(f"/users/{user_id}")
         for organization in organizations:
             self._http.post(f"/organizations/{organization}/members", json=user_id).raise_for_status()
         api = self._http.get("/clients", params={"clientId": "horizon-api"}).raise_for_status().json()[0]["id"]
@@ -130,6 +134,9 @@ class Admin:
         return self.user(self.organization(tenant), roles=roles, tenant_id=tenant)
 
     def close(self) -> None:
+        """Delete what the tests made, so the local realm does not grow with every run."""
+        for path in reversed(self._created):
+            self._http.delete(path)
         self._http.close()
         self._root.close()
 

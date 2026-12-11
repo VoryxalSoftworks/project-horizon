@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
+from horizon.core.http import access_tokens
 from horizon.core.http.access_tokens import REFRESH_EVERY, AccessTokenVerifier, Caller
 from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import IdentityUnavailable, Unauthenticated
@@ -38,6 +39,8 @@ class Provider:
         self.keys: dict[str, rsa.RSAPrivateKey] = {}
         self.fetches = 0
         self.down = False
+        self.discovery: dict[str, Any] = {"issuer": ISSUER, "jwks_uri": f"{ISSUER}/protocol/openid-connect/certs"}
+        self.jwks_override: Any = None
         self.rotate()
 
     def rotate(self) -> str:
@@ -50,8 +53,10 @@ class Provider:
         if self.down:
             return httpx.Response(503)
         if request.url.path.endswith("/.well-known/openid-configuration"):
-            return httpx.Response(200, json={"jwks_uri": f"{ISSUER}/protocol/openid-connect/certs"})
+            return httpx.Response(200, json=self.discovery)
         self.fetches += 1
+        if self.jwks_override is not None:
+            return httpx.Response(200, json=self.jwks_override)
         keys = [
             {**json.loads(RSAAlgorithm.to_jwk(key.public_key())), "kid": kid, "use": "sig", "alg": "RS256"}
             for kid, key in self.keys.items()
@@ -325,3 +330,111 @@ def test_the_api_answers_503_when_no_key_could_be_fetched() -> None:
 
     response = asyncio.run(scenario())
     assert (response.status_code, response.json()["code"]) == (503, "identity_unavailable")
+
+
+def _run_with(provider: Provider, scenario: Callable[[AccessTokenVerifier], Any]) -> Any:
+    async def run() -> Any:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)) as http:
+            return await scenario(AccessTokenVerifier(issuer=ISSUER, audience=AUDIENCE, http=http))
+
+    return asyncio.run(run())
+
+
+def test_a_withdrawn_key_stops_being_trusted() -> None:
+    provider = Provider()
+    leaked = provider.current
+    token = bearer(provider.token())
+
+    async def scenario(verifier: AccessTokenVerifier) -> object:
+        await verifier.verify(token)  # trusted, and remembered
+        provider.rotate()
+        del provider.keys[leaked]  # the provider withdraws the leaked key
+        verifier._loaded_at = time.monotonic() - access_tokens.MAX_KEY_AGE
+        verifier._fetched_at = time.monotonic() - access_tokens.REFRESH_EVERY
+        await verifier.verify(bearer(provider.token()))  # starts the background refresh, does not wait for it
+        assert verifier._refreshing is not None
+        await verifier._refreshing
+        try:
+            return await verifier.verify(token)
+        except Unauthenticated as exc:
+            return exc
+
+    assert isinstance(_run_with(provider, scenario), Unauthenticated)
+
+
+def test_an_accepted_token_is_verified_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = Provider()
+    token = bearer(provider.token())
+    decoded: list[str] = []
+    real_decode = jwt.decode
+
+    def counting_decode(*args: Any, **kwargs: Any) -> Any:
+        decoded.append("x")
+        return real_decode(*args, **kwargs)
+
+    monkeypatch.setattr(access_tokens.jwt, "decode", counting_decode)
+
+    callers = verify_with(provider, *[token] * 100)
+
+    assert len({id(caller) for caller in callers}) == 1 and isinstance(callers[0], Caller)
+    assert len(decoded) == 1
+
+
+def test_a_remembered_token_is_forgotten_at_its_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = Provider()
+    token = bearer(provider.token(exp=int(time.time()) + 2))
+    decoded: list[str] = []
+    real_decode = jwt.decode
+
+    def counting_decode(*args: Any, **kwargs: Any) -> Any:
+        decoded.append("x")
+        return real_decode(*args, **kwargs)
+
+    monkeypatch.setattr(access_tokens.jwt, "decode", counting_decode)
+
+    async def scenario(verifier: AccessTokenVerifier) -> None:
+        await verifier.verify(token)
+        await verifier.verify(token)  # remembered
+        later = time.time() + 5
+        monkeypatch.setattr(access_tokens.time, "time", lambda: later)  # past its exp: verified again
+        await verifier.verify(token)
+
+    _run_with(provider, scenario)
+    assert len(decoded) == 2
+
+
+def test_remembered_tokens_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = Provider()
+    monkeypatch.setattr(access_tokens, "REMEMBERED", 3)
+
+    async def scenario(verifier: AccessTokenVerifier) -> int:
+        for n in range(10):
+            await verifier.verify(bearer(provider.token(sub=f"user-{n}")))
+        return len(verifier._remembered)
+
+    assert _run_with(provider, scenario) == 3
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["another issuer", "a plain http jwks", "a list", "no keys member", "keys of another shape", "no signing key"],
+)
+def test_a_bad_key_document_is_unavailable_not_a_fault(fault: str, caplog: pytest.LogCaptureFixture) -> None:
+    provider = Provider()
+    https_issuer = {"issuer": ISSUER}
+    provider.discovery = {
+        "another issuer": {**https_issuer, "issuer": "https://other.example.test/realms/horizon", "jwks_uri": "x"},
+        "a plain http jwks": {**https_issuer, "jwks_uri": "http://id.example.test/certs"},
+    }.get(fault, provider.discovery)
+    provider.jwks_override = {
+        "a list": [1, 2],
+        "no keys member": {"other": []},
+        "keys of another shape": {"keys": ["k", 3, None]},
+        "no signing key": {"keys": [{"kid": "e1", "kty": "RSA", "use": "enc", "n": "AQAB", "e": "AQAB"}]},
+    }.get(fault)
+
+    outcomes = verify_with(provider, *[bearer(provider.token())] * 3)
+
+    assert all(isinstance(outcome, IdentityUnavailable) for outcome in outcomes)
+    warnings = [record for record in caplog.records if record.name == "horizon.access_tokens"]
+    assert len(warnings) == 1  # rate-limited, however many requests fail
