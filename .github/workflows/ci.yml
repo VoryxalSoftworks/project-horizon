@@ -36,6 +36,38 @@ jobs:
       - run: uv run pytest
         working-directory: backend
 
+  migrations:
+    # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
+    # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: horizon
+          POSTGRES_PASSWORD: horizon
+          POSTGRES_DB: horizon
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U horizon -d horizon"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      HORIZON_ENVIRONMENT: ci  # the connection settings default to the local stack's, as above
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+      - run: uv sync --locked --no-dev
+      - run: uv run --no-sync alembic upgrade head
+      - run: uv run --no-sync alembic downgrade -1
+      - run: uv run --no-sync alembic upgrade head
+
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
     runs-on: ubuntu-latest

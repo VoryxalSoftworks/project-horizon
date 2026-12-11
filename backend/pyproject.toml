@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.16",
     "asyncpg>=0.30",
     "boto3>=1.35",
     "fastapi>=0.115",
@@ -44,6 +45,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/horizon"]
 exclude = ["src/horizon/modules/*/tests"]
+
+# Database migrations (backend/migrations/README.md). Run `alembic` from backend/, or `make migrate`.
+[tool.alembic]
+script_location = "%(here)s/migrations"
+# Revision files sort by creation time: 20261210_1430_<slug>.py.
+file_template = "%%(year)d%%(month).2d%%(day).2d_%%(hour).2d%%(minute).2d_%%(slug)s"
 
 [tool.ruff]
 line-length = 120

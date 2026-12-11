@@ -1,3 +1,23 @@
 # backend/migrations
 
-Alembic database migrations. The framework arrives with [#72](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/72).
+Alembic migrations for the PostgreSQL system of record. Alembic reads its configuration from `[tool.alembic]` in [`backend/pyproject.toml`](../pyproject.toml), so run it from `backend/`.
+
+The same command runs everywhere; only the `HORIZON_PG_*` settings change ([env.py](env.py)):
+
+| Where | How |
+|---|---|
+| Locally | `make up`, then `make migrate` (`uv run --directory backend alembic upgrade head`). The settings default to the local stack. |
+| CI | The `migrations` job in [`ci.yml`](../../.github/workflows/ci.yml) upgrades an empty database to head, downgrades one step and upgrades again. |
+| Deployed | A pre-deploy job runs `alembic upgrade head` before the new pods start. A deployed environment must set `HORIZON_PG_HOST`, `HORIZON_PG_USER` and `HORIZON_PG_PASSWORD`, or the command stops. |
+
+## Writing a migration
+
+1. `uv run --directory backend alembic revision -m "<what changes>"` writes `versions/<YYYYMMDD_HHMM>_<slug>.py`.
+2. Write `upgrade()` and a `downgrade()` that undoes it. Follow the [expand / contract rule](../../docs/03-engineering/coding-standards.md#migrations-expand--contract): the previous app version must keep working on the new schema.
+3. Check the round trip locally: `alembic upgrade head`, `alembic downgrade -1`, `alembic upgrade head`. `pytest -m integration` does the same on a throwaway database.
+
+Each revision runs in its own transaction. For a statement that cannot run in one, such as `CREATE INDEX CONCURRENTLY`, wrap it in `with op.get_context().autocommit_block():`.
+
+The revisions form one line. If two branches each add one, the second to merge changes its `down_revision` to the other's revision; `tests/migrations` fails while there are two heads.
+
+`alembic upgrade head --sql` prints the SQL without connecting, for review.

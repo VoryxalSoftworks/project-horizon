@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-10 |
 
 Standards exist to make code easy to read for the next person. Tools enforce what they can; reviews handle the rest.
 
@@ -48,6 +48,20 @@ Standards exist to make code easy to read for the next person. Tools enforce wha
 - PostgreSQL: snake_case, plural table names, `id` (UUID v7 or ULID) primary keys, `tenant_id` first column on tenant tables, `created_at` / `updated_at` with time zones, explicit foreign keys and indexes.
 - ClickHouse: `ORDER BY` starting with `tenant_id`; `LowCardinality` for enums; parameterised queries only.
 - Migrations are reviewed for locking behaviour (no long `ACCESS EXCLUSIVE` locks on large tables; use `CREATE INDEX CONCURRENTLY`).
+
+### Migrations: expand / contract
+
+Every schema change is an Alembic revision in `backend/migrations` ([how to write one](../../backend/migrations/README.md)). A deploy runs the migrations first, then replaces the pods, so for a while the **previous** app version runs against the **new** schema. Every migration must therefore work with both versions.
+
+A change that would break the previous version is split across releases:
+
+1. **Expand.** Add the new shape next to the old one: a new table, a nullable or defaulted column, an index built concurrently. The code in the same release writes both shapes and still reads the old one.
+2. **Migrate.** Move the data: the next release reads the new shape, and a backfill job (in batches, outside the migration when the table is large) copies the rest.
+3. **Contract.** In a later release, once no running version reads the old shape, drop it.
+
+Never in a single release: drop or rename a table or column the previous version uses, add `NOT NULL` to an existing column without a default, or change a column's type in place.
+
+Each revision has a working `downgrade()`, and CI checks that the latest one reverses (upgrade, downgrade one step, upgrade). Downgrades are for development and for a failed deploy before the contract step. Production is forward-only: a bad migration is fixed by a new one ([data platform §5](../01-architecture/02-data-platform.md#5-postgresql)).
 
 ## 5. Go (Bridge Agent)
 

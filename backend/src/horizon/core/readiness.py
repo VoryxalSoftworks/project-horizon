@@ -18,9 +18,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 
 from redis.asyncio import Redis
-from sqlalchemy import URL, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from horizon.core.database import database_url
 from horizon.core.platform.object_storage import BucketState, ObjectStorage
 from horizon.core.settings import Settings
 
@@ -114,16 +115,9 @@ async def not_configured() -> CheckOutcome:
 
 
 def create_database_engine(settings: Settings) -> AsyncEngine:
-    assert settings.pg_password is not None, "only called when the database is configured"
-    url = URL.create(
-        "postgresql+asyncpg",
-        username=settings.pg_user,
-        password=settings.pg_password.get_secret_value(),
-        host=settings.pg_host,
-        port=settings.pg_port,
-        database=settings.pg_database,
+    return create_async_engine(
+        database_url(settings), pool_pre_ping=True, connect_args={"timeout": settings.readiness_timeout_seconds}
     )
-    return create_async_engine(url, pool_pre_ping=True, connect_args={"timeout": settings.readiness_timeout_seconds})
 
 
 @asynccontextmanager
