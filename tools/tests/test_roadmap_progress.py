@@ -16,8 +16,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "governance"))
 
+import leaderboard  # noqa: E402
 import roadmap_progress as rp  # noqa: E402
 import sync_roadmap  # noqa: E402
+from _common import workbot  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "roadmap_progress"
 AS_OF = "2026-12-11T06:00:00Z"
@@ -32,7 +34,10 @@ def fixture_issues() -> list[dict]:
 def fixture_data(as_of: str = AS_OF) -> dict:
     phases, milestones, items = sync_roadmap.load(FIXTURES)
     by_key = rp.index_issues(fixture_issues())
-    return rp.build(phases, milestones, items, by_key, repository="owner/repo", as_of=as_of)
+    data = rp.build(phases, milestones, items, by_key, repository="owner/repo", as_of=as_of)
+    # No contribution details offline: verified items have no owner, so the leaderboard is empty.
+    data["contributors"] = leaderboard.contributors(fixture_issues(), {}, [], workbot.Config.load(), as_of=as_of)
+    return data
 
 
 class FakeGitHub:
@@ -146,7 +151,9 @@ def test_writes_single_data_file(tmp_path: Path) -> None:
     out.mkdir()
     (out / "index.html").write_text((STATUS_DIR / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
     rp.write(out, fixture_data())
-    assert sorted(p.name for p in out.iterdir()) == ["index.html", "roadmap-progress.json", "roadmap-progress.md"]
+    assert sorted(p.name for p in out.iterdir()) == [
+        "index.html", "leaderboard.md", "roadmap-progress.json", "roadmap-progress.md"
+    ]
     assert [p.name for p in out.glob("*.json")] == ["roadmap-progress.json"]
     assert json.loads((out / "roadmap-progress.json").read_text(encoding="utf-8")) == fixture_data()
 
@@ -239,9 +246,16 @@ def test_dashboard_has_no_external_references() -> None:
         assert call not in page, call
 
 
+def test_data_file_carries_contributors() -> None:
+    data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
+    assert data["schema"] == 2
+    assert set(data["contributors"]) == {"window_days", "all_time", "last_30_days"}
+    assert data["contributors"]["window_days"] == 30
+
+
 def test_committed_files_are_consistent() -> None:
     data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
-    assert data["schema"] == 1
+    assert data["schema"] == 2
     assert (STATUS_DIR / "roadmap-progress.md").read_text(encoding="utf-8") == rp.render_markdown(data)
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
     assert rp.embed(page, data) == page

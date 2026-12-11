@@ -1,30 +1,30 @@
 {
-  "schema": 1,
-  "as_of": "2026-12-11T14:36:38Z",
+  "schema": 2,
+  "as_of": "2026-12-11T15:28:45Z",
   "repository": "VoryxalSoftworks/forecasting-saas-project",
   "totals": {
-    "done": 14,
+    "done": 15,
     "in_review": 0,
     "in_progress": 1,
-    "ready": 10,
+    "ready": 9,
     "blocked": 119,
     "untracked": 0,
     "total": 144,
-    "percent": 9.7
+    "percent": 10.4
   },
   "phases": [
     {
       "key": "phase-0",
       "title": "Phase 0 — Foundations",
       "counts": {
-        "done": 14,
+        "done": 15,
         "in_review": 0,
         "in_progress": 1,
-        "ready": 10,
+        "ready": 9,
         "blocked": 30,
         "untracked": 0,
         "total": 55,
-        "percent": 25.5
+        "percent": 27.3
       },
       "milestones": [
         {
@@ -47,14 +47,14 @@
           "title": "M0.2 Data foundation",
           "due": "2027-01-29",
           "counts": {
-            "done": 4,
+            "done": 5,
             "in_review": 0,
             "in_progress": 1,
-            "ready": 2,
+            "ready": 1,
             "blocked": 3,
             "untracked": 0,
             "total": 10,
-            "percent": 40.0
+            "percent": 50.0
           }
         },
         {
@@ -593,7 +593,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "data",
-      "bucket": "in_progress"
+      "bucket": "done"
     },
     {
       "key": "p0-temporal",
@@ -611,7 +611,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "in_progress"
     },
     {
       "key": "p0-upload",
@@ -1766,5 +1766,60 @@
       "bucket": "blocked"
     }
   ],
-  "not_planned": []
+  "not_planned": [],
+  "contributors": {
+    "window_days": 30,
+    "all_time": [
+      {
+        "login": "v-macrev",
+        "score": 31,
+        "items": 11,
+        "by_tier": [
+          1,
+          0,
+          10
+        ],
+        "merged_prs": 11,
+        "reviews": 0
+      },
+      {
+        "login": "g-brrzzn",
+        "score": 25,
+        "items": 9,
+        "by_tier": [
+          0,
+          2,
+          7
+        ],
+        "merged_prs": 9,
+        "reviews": 0
+      }
+    ],
+    "last_30_days": [
+      {
+        "login": "v-macrev",
+        "score": 31,
+        "items": 11,
+        "by_tier": [
+          1,
+          0,
+          10
+        ],
+        "merged_prs": 11,
+        "reviews": 0
+      },
+      {
+        "login": "g-brrzzn",
+        "score": 25,
+        "items": 9,
+        "by_tier": [
+          0,
+          2,
+          7
+        ],
+        "merged_prs": 9,
+        "reviews": 0
+      }
+    ]
+  }
 }

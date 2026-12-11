@@ -192,13 +192,14 @@ The organisation is on GitHub Free and the repository is private. These controls
 
 ## 10. Roadmap progress
 
-How far the roadmap is, per phase and milestone, without counting issues by hand. You can read it in three places, all from one data file:
+How far the roadmap is, per phase and milestone, and who finished the work, without counting issues by hand. You can read it in four places, all from one data file:
 
 | File | What it is |
 |---|---|
 | [`docs/status/roadmap-progress.json`](../status/roadmap-progress.json) | The data. The other two are rendered from it alone. |
 | [`docs/status/roadmap-progress.md`](../status/roadmap-progress.md) | The report: a table per phase and per milestone |
-| [`docs/status/index.html`](../status/index.html) | The dashboard: a progress bar per phase and milestone. It has no build step and makes no network requests: the JSON is inlined, so it opens from disk too. |
+| [`docs/status/index.html`](../status/index.html) | The dashboard: a progress bar per phase and milestone, and the leaderboard. It has no build step and makes no network requests: the JSON is inlined, so it opens from disk too. |
+| [`docs/status/leaderboard.md`](../status/leaderboard.md) | The contributor leaderboard (below) |
 
 `tools/governance/roadmap_progress.py` reads `.github/roadmap/` and every `kind:work` issue. It matches each issue to its backlog item by the `roadmap:<key>` marker and puts the item in one bucket:
 
@@ -218,6 +219,21 @@ py tools/governance/roadmap_progress.py
 ```
 
 The **`roadmap-progress` workflow** runs it daily and on demand (*Actions → roadmap-progress → Run workflow*). When the result differs from `main`, it force-updates the branch `bot/roadmap-progress` and opens or updates one PR. It never pushes to `main`. The PR links no work item, so workbot blocks it until a maintainer applies `governance:no-issue`. Then the maintainer merges it.
+
+### Contributor leaderboard
+
+The same run fills `contributors` in the data file (`tools/governance/leaderboard.py`). It credits people for finished, checked work rather than volume:
+
+- **Score.** Each `kind:work` issue closed as completed with `evidence:verified` scores its tier for its owner: Tier 1 = 1, Tier 2 = 2, Tier 3 = 3. Work items without a roadmap entry count too.
+- **Owner.** The `owner` on workbot's latest claim card (§3). With no card, the author of the merged PR that closes the issue. With neither, for example an item a maintainer accepted directly, the item is not credited and the script prints a warning.
+- **Tier.** Computed as the `horizon/approval` check does it ([AI workflow §3](ai-workflow.md#3-risk-tiers)): the tier of the files the merged closing PR changed, raised to 3 for `area:security` and `area:infra`. With no merged PR, the area rule alone.
+- **Shown, not scored.** Merged PRs authored, and PRs reviewed (one per PR; your own PRs and pending reviews don't count).
+- **Windows.** All time, and the last 30 days, by issue closed time, PR merge time and review time.
+- **Who appears.** People only, by GitHub login: bots (`github-actions`, `dependabot`, any `[bot]` login) are left out.
+
+Commits are authored by the operator even when an agent wrote the code (AGENTS.md rule 8), so agent-built work counts for the person who ran the agent.
+
+Offline runs (`--issues FILE`, used by the tests) read no contributions unless `--contributions FILE` is also given, and then write an empty leaderboard: point `--out` elsewhere so the committed board is not overwritten. If an issue has more than 100 comments or a PR more than 100 reviews, the script reads the first page and prints a warning.
 
 ### Operator steps
 
