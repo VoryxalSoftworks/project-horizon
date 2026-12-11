@@ -1,18 +1,23 @@
 import json
 import logging
 import re
+import uuid
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 from starlette.datastructures import Headers
 
 from horizon.core.logging import UNMATCHED_PATH, _request_id, _trace_id
 from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext, use_tenant
 from horizon.entrypoints.api import create_app
 
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
+TENANT_ID = uuid.UUID("7d1f0c4e-0000-4000-8000-000000000002")
 TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 
@@ -31,6 +36,12 @@ def app() -> FastAPI:
     @app.get("/work")
     async def work() -> dict[str, str]:
         logging.getLogger("horizon.modules.example").info("work done", extra={"series_count": 3})
+        return {"status": "done"}
+
+    @app.get("/tenant-work")
+    async def tenant_work() -> dict[str, str]:
+        with use_tenant(TenantContext(TENANT_ID)):
+            logging.getLogger("horizon.modules.example").info("tenant work done")
         return {"status": "done"}
 
     return app
@@ -161,3 +172,19 @@ def test_ids_with_a_trailing_newline_are_replaced() -> None:
 
     assert _request_id(headers) != "req-1\n"
     assert _trace_id(headers) != "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def test_log_line_carries_span_trace_id_and_tenant_id(
+    app: FastAPI, capsys: pytest.CaptureFixture[str], spans: InMemorySpanExporter
+) -> None:
+    with TestClient(app) as client:
+        client.get("/tenant-work")
+
+    lines = log_lines(capsys)
+    server = next(span for span in spans.get_finished_spans() if span.kind is SpanKind.SERVER)
+    trace_id = format(server.context.trace_id, "032x")
+    work = next(line for line in lines if line["message"] == "tenant work done")
+    assert work["trace_id"] == trace_id
+    assert work["tenant_id"] == str(TENANT_ID)
+    assert request_line(lines)["trace_id"] == trace_id
+    assert request_line(lines)["tenant_id"] is None  # written after the tenant context ended

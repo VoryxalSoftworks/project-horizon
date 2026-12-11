@@ -17,6 +17,7 @@ from horizon import __version__
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.readiness import ReadinessCheck, dependency_checks, run_checks
 from horizon.core.settings import Settings, load_settings
+from horizon.core.telemetry import configure_telemetry, instrument_app
 
 
 def create_app(
@@ -25,7 +26,9 @@ def create_app(
     """Build the API. `readiness_checks` replaces the real dependency checks (tests only)."""
     settings = settings or load_settings()
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
-    configure_logging(level=settings.log_level, environment=settings.environment)
+    telemetry = configure_telemetry(settings, role="api")
+    log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
+    configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -41,6 +44,7 @@ def create_app(
     app.state.settings = settings
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.add_middleware(RequestContextMiddleware)
+    instrument_app(app, telemetry)  # outermost: the server span covers every middleware
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
