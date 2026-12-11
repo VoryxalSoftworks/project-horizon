@@ -137,6 +137,28 @@ def test_module_boundaries_checked_by_check_py_and_ci() -> None:
     assert "[tool.importlinter]" in read("backend/pyproject.toml")
 
 
+def test_ci_runs_web_checks() -> None:
+    # #75: every PR installs the pnpm workspace from its lock file, then lints (ESLint + Prettier),
+    # type-checks, tests (Vitest) and builds the web app.
+    match = re.search(r"^  web:\n(.*?)(?=^  \S|\Z)", read(".github/workflows/ci.yml"), re.M | re.S)
+    assert match, "ci.yml has no `web` job"
+    job = match.group(1)
+    assert "pnpm/action-setup" in job and "actions/setup-node" in job
+    steps = ["pnpm install --frozen-lockfile", "run lint", "run typecheck", "run test", "run build"]
+    positions = [job.find(step) for step in steps]
+    assert all(p >= 0 for p in positions), dict(zip(steps, positions, strict=True))
+    assert positions == sorted(positions), "install, lint, typecheck, test and build run in that order"
+
+
+def test_web_app_scripts_match_check_py() -> None:
+    # The scripts `tools/check.py web` runs exist in the web app, so local checks equal CI.
+    scripts = json.loads(read("apps/web/package.json"))["scripts"]
+    for _, cmd, _, _ in check.CHECKS["web"]:
+        assert cmd[-1] in scripts, f"apps/web/package.json has no `{cmd[-1]}` script"
+    assert "eslint" in scripts["lint"] and "prettier --check" in scripts["lint"]
+    assert scripts["test"].startswith("vitest run")
+
+
 def test_check_py_area_list_documented() -> None:
     doc = check.__doc__ or ""
     for area in check.CHECKS:

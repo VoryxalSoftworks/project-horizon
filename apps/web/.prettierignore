@@ -1,0 +1,4 @@
+dist
+coverage
+# Markdown follows the repository's documentation style (CONTRIBUTING), not Prettier.
+*.md
