@@ -37,10 +37,14 @@ class UnreadableFile(IngestionError):
     """The bytes are not a readable file of the type they claim to be."""
 
     code = "unreadable_file"
+    status = 422
+    title = "Unreadable file"
 
 
 class TooManyRows(IngestionError):
     code = "too_many_rows"
+    status = 422
+    title = "Too many rows"
 
 
 def read_header(data: bytes, fmt: FileFormat) -> tuple[str, ...]:

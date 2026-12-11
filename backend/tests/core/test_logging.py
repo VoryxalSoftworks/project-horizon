@@ -118,7 +118,16 @@ def test_unhandled_error_is_logged_with_ids_and_returns_generic_500(
         response = client.get("/boom")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Internal Server Error", "request_id": response.headers["x-request-id"]}
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json() == {
+        "type": "https://docs.horizon.app/errors/internal-error",
+        "title": "Internal error",
+        "status": 500,
+        "detail": "Internal error",
+        "instance": "/boom",
+        "code": "internal_error",
+        "correlation_id": response.headers["x-request-id"],
+    }
     assert "internal detail" not in response.text
     lines = log_lines(capsys)
     error = next(line for line in lines if line["level"] == "error")

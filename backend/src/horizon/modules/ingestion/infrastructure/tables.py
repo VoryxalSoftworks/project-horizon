@@ -1,4 +1,4 @@
-"""The ingestion tables (migration 20261211_1800_ingestion) and their reads and writes. Every function runs
+"""The ingestion tables (migration 20261211_1900_ingestion) and their reads and writes. Every function runs
 inside a tenant transaction (horizon.core.unit_of_work): RLS keeps each call to the bound tenant's rows."""
 
 from __future__ import annotations

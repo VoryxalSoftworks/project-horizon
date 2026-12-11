@@ -16,50 +16,68 @@ class IngestionError(HorizonError):
     """Base of every ingestion error; subclasses set a stable `code`."""
 
     code = "ingestion_error"
+    status = 400
+    title = "Ingestion request rejected"
 
 
 class UnsupportedFile(IngestionError):
     """Not a file type, size or name that uploads accept."""
 
     code = "unsupported_file"
+    status = 422
+    title = "Unsupported file"
 
 
 class InvalidHeader(IngestionError):
     """The file's first row is not a usable header: empty, duplicate or overlong column names."""
 
     code = "invalid_header"
+    status = 422
+    title = "Invalid header"
 
 
 class InvalidMapping(IngestionError):
     """A column mapping that does not fit its dataset's contract or the file's header."""
 
     code = "invalid_mapping"
+    status = 422
+    title = "Invalid mapping"
 
 
 class UploadNotFound(IngestionError):
     code = "upload_not_found"
+    status = 404
+    title = "Upload not found"
 
 
 class UploadNotReady(IngestionError):
     """The upload is not inspected yet, or was rejected."""
 
     code = "upload_not_ready"
+    status = 409
+    title = "Upload not ready"
 
 
 class MappingNotFound(IngestionError):
     """No mapping with that id, or none saved for this dataset and header."""
 
     code = "mapping_not_found"
+    status = 404
+    title = "Mapping not found"
 
 
 class BatchNotFound(IngestionError):
     code = "batch_not_found"
+    status = 404
+    title = "Batch not found"
 
 
 class AlreadyIngested(IngestionError):
     """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
 
     code = "already_ingested"
+    status = 409
+    title = "Upload already ingested"
 
 
 class FileNotYetReceived(Exception):  # noqa: N818 - a condition to wait for, not a failure
@@ -85,6 +103,8 @@ class ConformFailed(IngestionError):
     """Rows that cannot be stored in the canonical schema. Carries counts and row numbers, never values."""
 
     code = "conform_failed"
+    status = 422
+    title = "File does not fit the dataset"
 
     def __init__(self, problems: Sequence[Problem]) -> None:
         self.problems = tuple(problems)

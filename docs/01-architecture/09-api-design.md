@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -55,7 +55,9 @@ Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that ar
 
 ### 3.1 Pagination
 
-Cursor-based: `?limit=100&cursor=…`; response includes `next_cursor`. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables).
+Cursor-based: `?limit=100&cursor=…`; the response is `{items, next_cursor}`, with `next_cursor` null on the last page. Default limit 100, maximum 1,000. Offset pagination is not offered (unstable under concurrent writes and slow on large tables).
+
+Pages are keyset pages over a unique, non-null key, backed by an index that leads with `tenant_id` (`horizon.core.http.pagination`). The cursor is opaque: it holds the last row's key and a digest of the query (endpoint, filter, order). It is not signed, since RLS limits it to the caller's tenant whatever it holds; a malformed cursor, or one from another query, is `400 invalid_cursor`. A `GET` that lists answers a `CursorPage`, and a test fails a route that returns a bare list.
 
 ### 3.2 Filtering and sorting
 
@@ -77,9 +79,56 @@ Cursor-based: `?limit=100&cursor=…`; response includes `next_cursor`. Default 
 }
 ```
 
+Every error response is `application/problem+json` (`horizon.core.http.problems`). `correlation_id` is the request id (`X-Request-ID`), also in logs and traces. `instance` is the path without its query. Nothing the caller sent is echoed: `422 validation_failed` adds `errors`, a list of `{location, type}` (the field path and the error type, never the value), and a `5xx` answers with its title only, its message staying in the logs.
+
+`code` is stable: clients branch on it, so a code is never renamed or reused. Each one is a `HorizonError` subclass with its status and title, and a test fails while this table and the code differ:
+
+| Code | Status | Title | Defined in |
+|---|---|---|---|
+| `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
+| `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
+| `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
+| `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
+| `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
+| `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
+| `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
+| `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
+| `internal_error` | 500 | Internal error | `core.errors` |
+| `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
+| `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
+| `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
+| `invalid_grain` | 422 | Invalid grain | `core.canonical.contracts` |
+| `invalid_header` | 422 | Invalid header | `modules.ingestion.domain.errors` |
+| `invalid_hierarchy` | 422 | Invalid hierarchy | `modules.catalog.domain.errors` |
+| `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
+| `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
+| `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
+| `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
+| `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
+| `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
+| `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
+| `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
+| `not_found` | 404 | Not found | `core.http.errors` |
+| `rate_limited` | 429 | Too many requests | `core.http.errors` |
+| `request_rejected` | 400 | Request rejected | `core.http.errors` |
+| `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
+| `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
+| `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
+| `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
+| `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
+| `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
+| `unauthenticated` | 401 | Authentication required | `core.http.errors` |
+| `unreadable_file` | 422 | Unreadable file | `modules.ingestion.infrastructure.parsing` |
+| `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
+| `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
+| `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
+| `validation_failed` | 422 | Request validation failed | `core.http.errors` |
+
 ### 3.4 Idempotency
 
-All `POST` endpoints that create resources or trigger jobs accept `Idempotency-Key`. Keys are stored for 24 h per tenant; a retry with the same key and body returns the original response; the same key with a different body returns `422`.
+All `POST` endpoints that create resources or trigger jobs accept `Idempotency-Key` (1 to 255 visible ASCII characters). Keys are stored for 24 h per tenant; a retry with the same key and request returns the original response (status, body, `Location`) with `Idempotent-Replayed: true`; the same key with another method, path, query, content type, body or user returns `422 idempotency_key_reused`. Without the header a `POST` runs each time.
+
+Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key; a scheduled job removes them, per tenant ([#186](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/186)). Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither.
 
 ### 3.5 Concurrency control
 
@@ -97,7 +146,9 @@ Clients poll `/jobs/{id}` or, better, subscribe to WebSocket / webhook events. J
 
 ### 3.7 Rate limits
 
-Per API key / user token bucket. Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft). Defaults: 600 requests / minute per user, 1,200 per API key, lower for expensive endpoints (`grid:query` 120 / minute, exports 10 / minute).
+Token buckets in Valkey, per user and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user and 6,000 per tenant (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API; 1,200 per API key when API keys arrive. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
+
+One Lua script checks and spends both buckets atomically with the server's clock; the keys share a hash tag per tenant, so it holds on a cluster. The checks of one event-loop tick go to Valkey as one pipeline, so a burst costs one round trip and one connection, not one per request (2,000 concurrent checks: about 100 ms, one connection, measured on the local stack). When Valkey does not answer a pipeline within 100 ms, counted from the send, its requests pass (fail open): the limits protect capacity, not isolation, and a cache outage must not stop the API. Counting from the send, not from the request's arrival, keeps a busy API (event-loop lag) from turning the limits off under load. The scripts run by `EVALSHA`: one round trip, and a Valkey that forgot the script after a restart gets it once more. The span records it, and a warning is logged at most every 10 seconds. Every `/v1` route is built with `api_router`, which applies the caller's identity and the limits.
 
 ## 4. Bulk data endpoints
 

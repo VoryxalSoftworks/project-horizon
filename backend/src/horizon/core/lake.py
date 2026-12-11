@@ -56,6 +56,8 @@ class InvalidLakePath(HorizonError):
     """A lake key would leave its prefix or name something that is not a canonical dataset."""
 
     code = "invalid_lake_path"
+    status = 500
+    title = "Invalid lake path"
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,8 +11,8 @@ Every table is a tenant table: forced RLS, a key led by `tenant_id`, and foreign
   The batch keeps the mapping it used, as it was, so a later edit of the mapping does not change its meaning.
 
 Revision ID: 5d7e9a1c3b20
-Revises: 8c4e1a7d2b90
-Create Date: 2026-12-11 18:00:00
+Revises: 5d2f8a91c3e4
+Create Date: 2026-12-11 19:00:00
 """
 
 from collections.abc import Sequence
@@ -22,7 +22,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5d7e9a1c3b20"
-down_revision: str | Sequence[str] | None = "8c4e1a7d2b90"
+down_revision: str | Sequence[str] | None = "5d2f8a91c3e4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

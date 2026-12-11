@@ -15,6 +15,7 @@
 "ingestion.uploads" = ["INSERT", "SELECT"]
 "ingestion.column_mappings" = ["INSERT", "SELECT", "UPDATE"]
 "ingestion.batches" = ["INSERT", "SELECT"]
+"platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
 [worker_rt]
