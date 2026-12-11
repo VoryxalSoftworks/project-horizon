@@ -21,6 +21,8 @@ import re
 import secrets
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any, TextIO
@@ -30,6 +32,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
+# The tenant whose work is running: set by `bind_tenant` (workflow activities). Absent from lines outside it.
+tenant_id_var: ContextVar[str | None] = ContextVar("tenant_id", default=None)
 
 REQUEST_ID_HEADER = "x-request-id"
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
@@ -81,7 +85,20 @@ class _ContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.request_id = request_id_var.get()
         record.trace_id = trace_id_var.get()
+        tenant_id = tenant_id_var.get()
+        if tenant_id is not None:
+            record.tenant_id = tenant_id
         return True
+
+
+@contextmanager
+def bind_tenant(tenant_id: str) -> Iterator[None]:
+    """Every line logged inside the block carries `tenant_id`."""
+    token = tenant_id_var.set(tenant_id)
+    try:
+        yield
+    finally:
+        tenant_id_var.reset(token)
 
 
 def configure_logging(*, level: str, environment: str) -> None:
