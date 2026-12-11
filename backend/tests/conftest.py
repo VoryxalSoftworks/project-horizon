@@ -57,3 +57,14 @@ def spans() -> Iterator[InMemorySpanExporter]:
     exporter.clear()
     yield exporter
     exporter.clear()
+
+
+@pytest.fixture(scope="session")
+def database_roles() -> None:
+    """The database roles on the local stack's `horizon` database, as `make up` creates them. Idempotent."""
+    import asyncio
+
+    from horizon.core.db_roles import ADMIN, bootstrap_database, local_passwords
+    from horizon.core.settings import load_settings
+
+    asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))

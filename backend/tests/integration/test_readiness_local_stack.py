@@ -12,7 +12,7 @@ from mypy_boto3_s3 import S3Client
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("database_roles")]  # API role
 
 
 @pytest.fixture

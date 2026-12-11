@@ -25,12 +25,15 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from horizon.core.db_roles import API, LOCAL_DATABASE_ROLES, local_password
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -40,10 +43,10 @@ KeyServiceName = Literal["local", "aws-kms"]
 
 # Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
 # 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
+_local_database_role: ContextVar[str] = ContextVar("local_database_role", default=API)
+
 _LOCAL_DEFAULTS: dict[str, str] = {
-    "pg_host": "127.0.0.1",
-    "pg_user": "horizon",
-    "pg_password": "horizon",
+    "pg_host": "127.0.0.1",  # user and password: the process's own role (`load_settings(local_database_role=)`)
     "cache_url": "redis://127.0.0.1:6379/0",
     "s3_endpoint": "http://127.0.0.1:9900",
     "s3_access_key": "horizon",
@@ -139,6 +142,8 @@ class Settings(BaseSettings):
                 defaults = dict(_LOCAL_DEFAULTS)
                 if environment == "local":
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
+                role = _local_database_role.get()
+                defaults |= {"pg_user": role, "pg_password": local_password(role)}
                 if data.get("temporal_address") is not None:
                     del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
                 return {**defaults, **data}
@@ -230,8 +235,23 @@ class Settings(BaseSettings):
         return Limits(*(getattr(self, name) for name in _LIMITS))
 
 
-def load_settings() -> Settings:
-    """Read and validate the settings from the environment, or raise `SettingsError`."""
+def load_settings(*, local_database_role: str = API) -> Settings:
+    """Read and validate the settings from the environment, or raise `SettingsError`.
+
+    `local_database_role` is the PostgreSQL role (`horizon.core.db_roles`) whose local credentials fill in
+    `pg_user` and `pg_password` in the local environments: each process connects as its own role. Deployed,
+    each pod gets its role's credentials from its own secret, and this has no effect.
+    """
+    if local_database_role not in LOCAL_DATABASE_ROLES:
+        raise ValueError(f"unknown database role {local_database_role!r}")
+    token = _local_database_role.set(local_database_role)
+    try:
+        return _load()
+    finally:
+        _local_database_role.reset(token)
+
+
+def _load() -> Settings:
     secrets_dir = os.environ.get(SECRETS_DIR_VARIABLE)
     if secrets_dir is not None and not Path(secrets_dir).is_dir():
         raise SettingsError(f"invalid configuration: {SECRETS_DIR_VARIABLE} is not a directory")
