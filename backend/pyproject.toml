@@ -4,7 +4,12 @@ version = "0.1.0"
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
 dependencies = [
+    "asyncpg>=0.30",
+    "boto3>=1.35",
     "fastapi>=0.115",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "sqlalchemy[asyncio]>=2.0.36",
     "uvicorn[standard]>=0.32",
 ]
 
@@ -17,6 +22,8 @@ dev = [
     "mypy>=1.13",
     "pyarrow-stubs>=20.0.0.20260819",
     {include-group = "ml"},
+    "import-linter>=2.1",
+    "boto3-stubs[s3]>=1.35",
     {include-group = "synthetic"},
 ]
 # Forecasting engine (horizon.ml) and the benchmark harness.
@@ -36,6 +43,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/horizon"]
+exclude = ["src/horizon/modules/*/tests"]
 
 [tool.ruff]
 line-length = 120
@@ -48,6 +56,50 @@ ignore = ["S101"]
 [tool.mypy]
 strict = true
 mypy_path = "src"
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# Module tests live next to their module (repository-structure §2).
+testpaths = ["tests", "src/horizon/modules"]
+# Integration tests need the local stack (`make up`); run them with `pytest -m integration`.
+addopts = "-m 'not integration'"
+markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
+
+# Module boundaries from docs/03-engineering/repository-structure.md §2, checked by `lint-imports`.
+[tool.importlinter]
+root_packages = ["horizon"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "modules-through-api"
+name = "Modules import each other only through api.py (rule 1)"
+type = "independence"
+modules = ["horizon.modules.*"]
+ignore_imports = ["horizon.modules.** -> horizon.modules.*.api"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "pure-domain"
+name = "domain/ imports no infrastructure, http, workflows or framework (rule 2)"
+type = "forbidden"
+source_modules = ["horizon.modules.*.domain"]
+forbidden_modules = [
+    "horizon.modules.*.infrastructure",
+    "horizon.modules.*.http",
+    "horizon.modules.*.workflows",
+    "fastapi",
+    "starlette",
+    "pydantic",
+    "sqlalchemy",
+    "asyncpg",
+    "redis",
+    "boto3",
+    "botocore",
+]
+
+[[tool.importlinter.contracts]]
+id = "core-imports-no-module"
+name = "core/ imports no module (rule 3)"
+type = "forbidden"
+source_modules = ["horizon.core"]
+forbidden_modules = ["horizon.modules"]

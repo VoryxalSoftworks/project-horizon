@@ -42,6 +42,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   └── entrypoints/          # api.py, worker.py, ml.py, copilot.py
 │   ├── src/horizon_gateway/      # ingestion gateway for Bridge Agents: separate image; imports only horizon.core + ingestion contracts
 │   ├── migrations/               # Alembic
+│   ├── templates/module/         # the §2 module layout that `make module` copies
 │   └── tests/
 ├── packages/
 │   ├── api-client-ts/            # generated TypeScript client
@@ -64,7 +65,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
 ├── docs/                         # this documentation
 ├── .claude/                      # Claude Code: project settings, skills (/work, /handoff), subagents
-├── Makefile                      # task runner: `make help` lists setup, up, down, seed, test, lint, fmt, check, api
+├── Makefile                      # task runner: `make help` lists setup, up, down, seed, bench, module, test, lint, fmt, check, api
 ├── package.json, pnpm-workspace.yaml  # root pnpm workspace (apps/*, packages/*)
 ├── .pre-commit-config.yaml       # optional local hooks (ruff, format, gitleaks, end-of-file)
 ├── AGENTS.md, CLAUDE.md          # agent instructions (area CLAUDE.md files in backend/, infra/, docs/, tools/)
@@ -87,12 +88,16 @@ Every module under `backend/src/horizon/modules/<name>/` follows the same shape:
 └── tests/
 ```
 
+Create a module with `make module NAME=<snake_case name>` (or `uv run --project backend python tools/new_module.py <name>`). It copies [`backend/templates/module/`](../../backend/templates/module/) and fills in the name. It also fills one of today's placeholder packages, whose `__init__.py` holds only a docstring, and refuses to overwrite a module that has code. Module tests in `tests/` run with the rest of the backend tests.
+
 Rules, enforced by `import-linter` in CI:
 
 1. `modules.X` may import `modules.Y.api` only.
-2. `domain/` imports nothing from `infrastructure/`, `http/` or any framework.
+2. `domain/` imports nothing from `infrastructure/`, `http/`, `workflows/` or any framework (FastAPI, Starlette, Pydantic, SQLAlchemy, database and cloud clients), directly or through another package.
 3. `core/` imports no module.
 4. `ml-research/` is never imported by `backend/`.
+
+Rules 1–3 are contracts in `[tool.importlinter]` of [`backend/pyproject.toml`](../../backend/pyproject.toml). `lint-imports` checks them in the CI `backend` job, in `tools/check.py backend` and in `make lint`. Rule 4 holds by construction: `ml-research/` is not a package on the backend's import path.
 
 ## 3. Ownership
 

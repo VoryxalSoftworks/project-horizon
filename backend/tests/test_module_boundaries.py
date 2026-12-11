@@ -1,0 +1,132 @@
+"""Module boundaries (repository-structure §2) are enforced by the import-linter contracts in pyproject.toml.
+
+Each test copies `src/horizon` to a temporary directory, adds modules from the template and, where it
+tests a rule, one import that breaks it, then runs `lint-imports` with the real contracts on the copy.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+ROOT = BACKEND.parent
+CONTRACTS = BACKEND / "pyproject.toml"
+sys.path.insert(0, str(ROOT / "tools"))
+
+import new_module  # noqa: E402
+
+
+def lint_imports(src: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - argv is the test interpreter and paths it built
+        [
+            sys.executable,
+            "-c",
+            "from importlinter.cli import lint_imports_command; lint_imports_command()",
+            "--config",
+            str(CONTRACTS),
+            "--no-cache",
+        ],
+        cwd=src.parent,
+        env={**os.environ, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.fixture
+def src(tmp_path: Path) -> Path:
+    """A copy of src/ with two modules generated from the template: catalog and forecasting."""
+    copy = tmp_path / "src"
+    shutil.copytree(BACKEND / "src", copy, ignore=shutil.ignore_patterns("__pycache__"))
+    for module in ("catalog", "forecasting"):
+        new_module.create_module(module, copy / "horizon/modules")
+    return copy
+
+
+def add(src: Path, relative: str, code: str) -> None:
+    path = src / "horizon" / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code, encoding="utf-8")
+
+
+def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> None:
+    assert result.returncode != 0, result.stdout
+    assert f"{contract} BROKEN" in result.stdout, result.stdout
+
+
+def test_repository_keeps_every_contract() -> None:
+    result = lint_imports(BACKEND / "src")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 kept, 0 broken" in result.stdout
+
+
+def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:
+    module_dir = src / "horizon/modules/forecasting"
+    for part in ("api.py", "events.py", "domain", "application", "infrastructure", "http", "workflows", "tests"):
+        assert (module_dir / part).exists(), part
+
+    result = lint_imports(src)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    own_tests = subprocess.run(  # noqa: S603 - argv is the test interpreter and paths it built
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            str(src),
+            str(module_dir / "tests"),
+        ],
+        cwd=src,
+        env={**os.environ, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert own_tests.returncode == 0, own_tests.stdout + own_tests.stderr
+
+
+def test_importing_another_modules_api_is_allowed(src: Path) -> None:
+    add(src, "modules/forecasting/application/use_case.py", "from horizon.modules.catalog import api\n")
+
+    assert lint_imports(src).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["horizon.modules.catalog.domain.errors", "horizon.modules.catalog.infrastructure", "horizon.modules.catalog"],
+)
+def test_cross_module_internal_import_is_rejected(src: Path, target: str) -> None:
+    add(src, "modules/forecasting/application/use_case.py", f"import {target}\n")
+
+    assert_broken(lint_imports(src), "Modules import each other only through api.py (rule 1)")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from horizon.modules.forecasting import infrastructure",
+        "from horizon.modules.forecasting.http import router",
+        "import fastapi",
+        "import sqlalchemy",
+        "from horizon.core import readiness",  # reaches sqlalchemy, redis and boto3 indirectly
+    ],
+)
+def test_domain_importing_infrastructure_or_framework_is_rejected(src: Path, statement: str) -> None:
+    add(src, "modules/forecasting/domain/model.py", f"{statement}\n")
+
+    assert_broken(lint_imports(src), "domain/ imports no infrastructure, http, workflows or framework (rule 2)")
+
+
+def test_core_importing_a_module_is_rejected(src: Path) -> None:
+    add(src, "core/uses_a_module.py", "from horizon.modules.catalog import api\n")
+
+    assert_broken(lint_imports(src), "core/ imports no module (rule 3)")

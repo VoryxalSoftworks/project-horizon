@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset seed bench test lint fmt check api
+.PHONY: help setup up down reset seed bench module test lint fmt check api
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -37,15 +37,19 @@ seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|lar
 bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny)
 	$(UV) python -m horizon.benchmarks run $(DATASET)
 
+module: ## Create a backend module from the template (NAME=<snake_case name>)
+	$(UV) python tools/new_module.py $(NAME)
+
 # --directory backend: pytest, ruff and mypy read their settings from backend/pyproject.toml.
 test: ## Run the backend and tools tests
 	uv run --directory backend pytest -q
 	$(UV) python -m pytest -q tools
 
-lint: ## Lint, format-check and type-check the backend
+lint: ## Lint, format-check, type-check and check module boundaries in the backend
 	uv run --directory backend ruff check .
 	uv run --directory backend ruff format --check .
 	uv run --directory backend mypy src
+	uv run --directory backend lint-imports
 
 fmt: ## Format the backend and apply safe lint fixes
 	uv run --directory backend ruff format .

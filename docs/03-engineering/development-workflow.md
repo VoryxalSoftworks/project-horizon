@@ -57,10 +57,11 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 |---|---|---|
 | `uv sync --project backend --all-groups --locked` | `make setup` | Backend dependencies from `backend/uv.lock`; web dependencies too, once the pnpm workspace has a package |
 | `uv run --project backend tools/check.py [area]` | `make check [AREA=…]` | Every check, or one area: backend, tools, web, infra, docs |
-| — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check and types · format and safe fixes |
+| — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check, types and module boundaries · format and safe fixes |
+| `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
 
-`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
+`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy, the import-linter contracts and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
 
 Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyproject.toml`, `backend/uv.lock`). TypeScript uses the root pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`). Optional pre-commit hooks are described in [CONTRIBUTING](../../CONTRIBUTING.md#optional-pre-commit).
 
@@ -74,7 +75,7 @@ Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyprojec
 | `docker compose -f infra/docker/compose.yaml down` | `make down` | Stop the stack and keep its data |
 | `docker compose -f infra/docker/compose.yaml down -v --remove-orphans` | `make reset` | Stop the stack and wipe its volumes |
 
-Ports bind to `127.0.0.1` only. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
+Ports bind to `127.0.0.1` only, and the backend's defaults use `127.0.0.1` rather than `localhost`, which can try IPv6 first and stall. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
 
 Memory: the limit is the most a service may use. Idle use was measured with `docker stats` right after `make up`, on Docker Desktop (Windows 11, x86_64, a 4-CPU and 6 GB VM).
 
@@ -92,6 +93,22 @@ Memory: the limit is the most a service may use. Idle use was measured with `doc
 The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a browser. On Docker Desktop, give the VM at least 6 GB. `tools/tests/test_local_stack.py` keeps this table, the limits (at most 6 GiB in total) and the pinned versions in step with the compose file.
 
 **Changing a version.** Images are pinned by tag and multi-arch digest; change both together (`docker buildx imagetools inspect <image>:<tag>` prints the digest). The compose file is the source of truth: the sandbox data services ([#91](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/91)) and the CI service containers ([#76](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/76)) must use the same versions. The test compares every image they reference with this file, so it will fail on drift once they land; today neither exists yet. MinIO no longer publishes images upstream, so the stack uses Chainguard's build. Its free tier has floating tags only, so the digest is the pin and a hand-maintained `horizon.version` label records the MinIO release. When bumping, or when an old digest can no longer be pulled, re-pin to the current `latest-dev` digest and set the label from `docker run --rm cgr.dev/chainguard/minio:latest-dev@<digest> --version`. The Temporal dev server's `horizon.temporal-server` label records the server version it embeds; sandbox's `temporalio/server` tag must equal it.
+
+### Backend settings, logs and probes
+
+Every backend process reads its configuration from `HORIZON_*` environment variables (`horizon.core.settings`) and checks it at startup: an invalid value stops the process with an error that names the variable but never shows its value. In the local environments (`HORIZON_ENVIRONMENT` set to `local`, the default, `ci`, or `preview`, the throwaway CI cluster), the connection settings default to the local stack, using the same variables as `compose.yaml` (`HORIZON_PG_USER`, `HORIZON_PG_PASSWORD`, `HORIZON_S3_ACCESS_KEY`, `HORIZON_S3_SECRET_KEY`). Deployed environments never fall back to them. A dependency whose settings are not set there (`HORIZON_PG_HOST`, `HORIZON_PG_USER` and `HORIZON_PG_PASSWORD` together; `HORIZON_CACHE_URL`; `HORIZON_S3_BUCKET`) is "not configured", and a partly configured database stops startup.
+
+Logs are one JSON object per line on stdout, uvicorn's included. Each line carries `request_id` and `trace_id`. A valid inbound `X-Request-ID` is kept and echoed in the response, otherwise one is generated; the trace id comes from a W3C `traceparent` header when there is one. Each request writes one `request` line with its method, route template, status and duration.
+
+`/healthz` answers while the process is up. `/readyz` checks PostgreSQL, Valkey and the `HORIZON_S3_BUCKET` bucket (default `horizon-lake`) at once, and answers 503 naming the checks that failed or timed out. Three placeholder answers keep an environment that lacks a dependency deployable; each still answers 200:
+
+| Answer | When |
+|---|---|
+| `bucket_missing` | Local environments: the object store answers, but nothing has created the bucket yet. Deployed, a missing bucket is a 503. |
+| `unavailable` | `preview` only: the kind cluster runs the API alone, so a dependency that fails or times out is expected. In `local` and `ci` it is a 503. |
+| `not_configured` | Deployed environments whose infra does not set that dependency's settings yet. Once they are set, the check is real. |
+
+Integration tests (`@pytest.mark.integration`) use the running local stack and are left out of the default run. Run them after `make up`: `uv run --directory backend pytest -m integration`.
 
 ### Synthetic data
 

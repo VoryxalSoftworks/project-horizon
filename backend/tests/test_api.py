@@ -1,16 +1,18 @@
+import pytest
 from fastapi.testclient import TestClient
 
-from horizon.entrypoints.api import app
-
-client = TestClient(app)
-
-
-def test_health_and_readiness() -> None:
-    assert client.get("/healthz").json() == {"status": "ok"}
-    assert client.get("/readyz").json() == {"status": "ready"}
+from horizon.core.settings import load_settings
+from horizon.entrypoints.api import create_app
 
 
-def test_version_reports_build_identity(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_liveness() -> None:
+    with TestClient(create_app(load_settings(), readiness_checks={})) as client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+
+
+def test_version_reports_build_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_COMMIT", "abc123")
-    monkeypatch.setenv("HORIZON_ENVIRONMENT", "staging")
-    assert client.get("/version").json() == {"version": "0.1.0", "commit": "abc123", "environment": "staging"}
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "ci")
+
+    with TestClient(create_app(load_settings(), readiness_checks={})) as client:
+        assert client.get("/version").json() == {"version": "0.1.0", "commit": "abc123", "environment": "ci"}

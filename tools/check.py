@@ -43,6 +43,7 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
         ("ruff", ["uv", "run", "ruff", "check", "-q", "."], BACKEND, always),
         ("format", ["uv", "run", "ruff", "format", "--check", "-q", "."], BACKEND, always),
         ("mypy", ["uv", "run", "mypy", "--no-error-summary", "src"], BACKEND, always),
+        ("import-linter", ["uv", "run", "lint-imports", "--no-cache"], BACKEND, always),
         ("pytest", ["uv", "run", "pytest", "-q", "-x", "--no-header"], BACKEND, always),
     ],
     "tools": [
