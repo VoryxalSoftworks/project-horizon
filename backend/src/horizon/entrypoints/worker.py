@@ -92,6 +92,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
+    await grants.check_key()  # a missing or forbidden grant key stops the worker here, not in every activity
     client = await connect(settings)
     # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
     with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:

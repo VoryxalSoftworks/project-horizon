@@ -26,6 +26,8 @@ _MAX_MESSAGE = 4096  # as KMS GenerateMac, so the local adapter refuses what the
 
 def _mac_input(key_ref: str, message: bytes) -> bytes:
     ref = key_ref.encode()
+    if len(ref) > 256:
+        raise KeyServiceError("a key reference is at most 256 bytes")
     return len(ref).to_bytes(2, "big") + ref + message  # the key reference is bound, length-prefixed
 
 

@@ -9,17 +9,24 @@ worker's interceptor (horizon.core.workflows.interceptor) checks the grant and o
 What a grant cannot do:
 - Change tenant: the MAC covers every field, under a key the grant does not name (settings), behind a domain
   prefix that no other message signed by the key service uses.
-- Drive another workflow: it names the one workflow id it was issued for, and that id names the tenant.
-- Run twice: tenant workflows start with a reject-duplicate id policy, so one id is one execution.
+- Drive another workflow: it names the one workflow id it was issued for; that id names the tenant and the
+  workflow type (`t-<tenant>:<kind>:<key>`, `kind` = the type), and activities check both.
 - Live for ever: it expires, at most `MAX_TTL` after issue.
 
+What it does not stop on its own: a principal allowed to start workflows in the namespace who copies a grant
+from a workflow's history can start that same workflow id again (the reject-duplicate policy is the honest
+starter's, not the server's) with other input, until the grant expires. Start rights in the namespace belong
+to the API's identity only, and the payload codec keeps grants out of readable history (08 §4.2).
+
 Verifying needs the key service (the MAC key never leaves it). Each worker remembers the grants it has
-verified (bounded, successes only), so a workflow costs one key service call per worker, not one per activity;
-the workflow id and the expiry are still checked every time.
+verified (bounded, successes only, for `CACHE_TTL` so a disabled key takes effect), and concurrent checks of
+one grant share one call: a workflow costs about one key service call per worker, not one per activity. The
+workflow id, type and expiry are still checked every time.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
@@ -41,6 +48,8 @@ if TYPE_CHECKING:
 GRANT_VERSION = 1
 DEFAULT_TTL = timedelta(hours=24)
 MAX_TTL = timedelta(days=7)
+MIN_TTL = timedelta(minutes=1)
+CACHE_TTL = timedelta(hours=1)  # a verified grant is checked with the key service again after this
 CLOCK_SKEW = timedelta(seconds=60)  # between the issuing and the verifying host
 CACHE_SIZE = 10_000
 _DOMAIN = b"horizon/tenant-grant/v1\n"
@@ -86,12 +95,13 @@ class TenantGrants:
         self._key_ref = key_ref
         self._clock = clock
         self._cache_size = cache_size
-        self._verified: OrderedDict[tuple[bytes, str], None] = OrderedDict()
+        self._verified: OrderedDict[tuple[bytes, str], float] = OrderedDict()  # entry → when it was verified
+        self._checking: dict[tuple[bytes, str], asyncio.Future[None]] = {}  # checks in flight
 
     async def issue(self, context: TenantContext, workflow_id: str, ttl: timedelta = DEFAULT_TTL) -> TenantGrant:
         """A grant for `context`'s tenant, valid for the workflow `workflow_id` during `ttl`."""
-        if not timedelta(0) < ttl <= MAX_TTL:
-            raise ValueError("a grant lives more than 0 and at most MAX_TTL")
+        if not MIN_TTL <= ttl <= MAX_TTL:
+            raise ValueError("a grant lives between MIN_TTL and MAX_TTL")
         tenant_id = str(context.tenant_id)
         if not _names_tenant(workflow_id, tenant_id):
             raise ValueError("a grant's workflow id names its tenant (horizon.core.workflows.conventions)")
@@ -105,13 +115,23 @@ class TenantGrants:
             mac="",
         )
         mac = await self._keys.sign(self._key_ref, unsigned.message())
+        if len(mac) != _MAC_BYTES:
+            raise ValueError("the key service's MAC is not HMAC-SHA-256")
         return replace(unsigned, mac=base64.b64encode(mac).decode())
 
-    async def verify(self, grant: object, *, workflow_id: str | None) -> TenantContext:
-        """The tenant context of a valid grant for the running workflow `workflow_id`.
+    async def check_key(self) -> None:
+        """Ask the key service about the grant key once, so a missing, disabled or forbidden key stops a worker
+        at start instead of failing every activity. Raises `KeyServiceError`."""
+        await self._keys.verify(self._key_ref, _DOMAIN + b"probe", bytes(_MAC_BYTES))
+
+    async def verify(
+        self, grant: object, *, workflow_id: str | None, workflow_type: str | None = None
+    ) -> TenantContext:
+        """The tenant context of a valid grant for the running workflow `workflow_id` of type `workflow_type`.
 
         Raises `GrantRejected` for anything else: another type, another version, another workflow, a workflow
-        id of another tenant, an expired grant, one issued in the future or for too long, a wrong MAC. Raises
+        id of another tenant or another workflow type, an expired grant, one issued in the future or for too
+        long, a wrong MAC. Raises
         `KeyServiceError` when the key service cannot answer, which is worth retrying. The cheap checks run
         first, so a wrong grant never costs a key service call.
         """
@@ -123,6 +143,8 @@ class TenantGrants:
             raise GrantRejected("the grant is for another workflow")
         if not _names_tenant(grant.workflow_id, grant.tenant_id):
             raise GrantRejected("the workflow id names another tenant")
+        if workflow_type is not None and grant.workflow_id.split(":")[1] != workflow_type:
+            raise GrantRejected("the grant is for another workflow type")
         now = self._clock()
         skew = CLOCK_SKEW.total_seconds()
         if grant.issued_at > now + skew or grant.expires_at - grant.issued_at > MAX_TTL.total_seconds():
@@ -134,18 +156,35 @@ class TenantGrants:
 
     async def _check_mac(self, grant: TenantGrant) -> None:
         entry = (grant.message(), grant.mac)
-        if entry in self._verified:
+        verified_at = self._verified.get(entry)
+        if verified_at is not None and self._clock() - verified_at < CACHE_TTL.total_seconds():
             self._verified.move_to_end(entry)
             return
+        # Single flight: a fan-out of activities on a new grant makes one key service call, not one each. The
+        # call is its own task, shielded, so a cancelled activity never cancels the others' check.
+        checking = self._checking.get(entry)
+        if checking is None:
+            checking = asyncio.ensure_future(self._ask_key_service(grant))
+            self._checking[entry] = checking
+            checking.add_done_callback(lambda done: self._settle(entry, done))
+        await asyncio.shield(checking)
+
+    def _settle(self, entry: tuple[bytes, str], done: asyncio.Future[None]) -> None:
+        del self._checking[entry]
+        if done.cancelled() or done.exception() is not None:
+            return  # failures are never remembered
+        self._verified[entry] = self._clock()
+        self._verified.move_to_end(entry)
+        if len(self._verified) > self._cache_size:
+            self._verified.popitem(last=False)
+
+    async def _ask_key_service(self, grant: TenantGrant) -> None:
         try:
             mac = base64.b64decode(grant.mac, validate=True)
         except (binascii.Error, ValueError):
             raise GrantRejected("the grant's MAC is not valid") from None
         if len(mac) != _MAC_BYTES or not await self._keys.verify(self._key_ref, grant.message(), mac):
             raise GrantRejected("the grant's MAC is not valid")
-        self._verified[entry] = None
-        if len(self._verified) > self._cache_size:
-            self._verified.popitem(last=False)
 
 
 def tenant_grants_from_settings(settings: Settings) -> TenantGrants | None:

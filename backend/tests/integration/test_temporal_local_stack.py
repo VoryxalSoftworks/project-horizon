@@ -150,3 +150,17 @@ def test_a_workflow_id_runs_once() -> None:
             await start()
 
     with_worker(scenario)
+
+
+def test_a_grant_for_another_workflow_type_fails() -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(client: Client, queue: str) -> ApplicationError:
+        # A grant issued for an `export` workflow, used to drive the `sample` workflow under that same id.
+        id_ = workflow_id(str(context.tenant_id), "export", uuid.uuid4().hex)
+        grant = await local_grants().issue(context, id_)
+        with pytest.raises(WorkflowFailureError) as failed:
+            await _start_raw(client, queue, SampleInput(grant=grant, subject="x"), id_)
+        return rejection(failed.value)
+
+    assert with_worker(scenario).type == REJECTED

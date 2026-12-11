@@ -46,7 +46,9 @@ class _VerifyGrant(ActivityInboundInterceptor):
         try:
             if not isinstance(arg, TenantScoped):
                 raise GrantRejected("an activity takes a TenantScoped input")
-            context = await self._grants.verify(arg.grant, workflow_id=info.workflow_id)
+            context = await self._grants.verify(
+                arg.grant, workflow_id=info.workflow_id, workflow_type=info.workflow_type
+            )
         except GrantRejected as exc:
             # The reason names the failed check; the grant's values (tenant, ids) stay out of logs and errors.
             logger.warning("tenant grant rejected", extra={"activity": info.activity_type, "reason": str(exc)})

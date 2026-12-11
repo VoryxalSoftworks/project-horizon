@@ -212,3 +212,78 @@ def test_grants_need_a_key_service_and_a_grant_key(monkeypatch: pytest.MonkeyPat
     monkeypatch.delenv("HORIZON_GRANT_KEY")
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "staging")
     assert tenant_grants_from_settings(load_settings()) is None  # deployed, nothing configured: fails closed
+
+
+def test_a_grant_is_bound_to_the_workflow_type_its_id_names() -> None:
+    service = grants()
+    grant = issue(service)  # kind "sample"
+
+    assert asyncio.run(service.verify(grant, workflow_id=WORKFLOW, workflow_type="sample")) == TENANT
+    with pytest.raises(GrantRejected, match="workflow type"):
+        asyncio.run(service.verify(grant, workflow_id=WORKFLOW, workflow_type="export"))
+
+
+def test_concurrent_checks_of_a_new_grant_share_one_key_service_call() -> None:
+    class Slow(CountingKeys):
+        async def verify(self, key_ref: str, message: bytes, mac: bytes) -> bool:
+            await asyncio.sleep(0.01)
+            return await super().verify(key_ref, message, mac)
+
+    keys = Slow()
+    service = grants(keys)
+    grant = issue(service)
+
+    async def fan_out() -> list[TenantContext]:
+        return list(await asyncio.gather(*(service.verify(grant, workflow_id=WORKFLOW) for _ in range(50))))
+
+    assert asyncio.run(fan_out()) == [TENANT] * 50
+    assert keys.verifications == 1
+
+
+def test_a_cancelled_check_does_not_cancel_the_others() -> None:
+    class Slow(CountingKeys):
+        async def verify(self, key_ref: str, message: bytes, mac: bytes) -> bool:
+            await asyncio.sleep(0.02)
+            return await super().verify(key_ref, message, mac)
+
+    service = grants(Slow())
+    grant = issue(service)
+
+    async def scenario() -> TenantContext:
+        first = asyncio.ensure_future(service.verify(grant, workflow_id=WORKFLOW))
+        second = asyncio.ensure_future(service.verify(grant, workflow_id=WORKFLOW))
+        await asyncio.sleep(0)
+        first.cancel()
+        return await second
+
+    assert asyncio.run(scenario()) == TENANT
+
+
+def test_a_remembered_grant_is_checked_again_after_an_hour() -> None:
+    keys = CountingKeys()
+    now = [NOW]
+    service = TenantGrants(keys, "grants", clock=lambda: now[0])
+    grant = issue(service)
+    verify(service, grant)
+
+    now[0] += 3600  # the key could have been disabled since
+    verify(service, grant)
+
+    assert keys.verifications == 2
+
+
+def test_a_grant_lives_at_least_a_minute() -> None:
+    from datetime import timedelta
+
+    with pytest.raises(ValueError):
+        asyncio.run(grants().issue(TENANT, WORKFLOW, timedelta(seconds=30)))
+
+
+def test_the_worker_can_check_its_key_at_start() -> None:
+    class Down(CountingKeys):
+        async def verify(self, key_ref: str, message: bytes, mac: bytes) -> bool:
+            raise KeyServiceError("AccessDeniedException")
+
+    asyncio.run(grants().check_key())  # a reachable key: no error, whatever the probe's MAC
+    with pytest.raises(KeyServiceError):
+        asyncio.run(TenantGrants(Down(), "grants").check_key())

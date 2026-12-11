@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 
 from temporalio import activity, workflow
+from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from horizon.core.tenancy import current_tenant
@@ -33,7 +34,8 @@ class SampleResult:
 @activity.defn(name="sample.greet")
 async def greet(arg: SampleInput) -> SampleResult:
     context = current_tenant()  # bound by the interceptor from the verified grant
-    assert context is not None, "activities run only behind TenantGrantInterceptor"
+    if context is None:  # not an assert: `python -O` would drop it
+        raise ApplicationError("no tenant context: activities run behind TenantGrantInterceptor", non_retryable=True)
     logger.info("greeting", extra={"subject_length": len(arg.subject)})  # never the value itself
     return SampleResult(tenant_id=str(context.tenant_id), greeting=f"hello, {arg.subject}")
 

@@ -100,7 +100,7 @@ def test_the_input_must_carry_the_issued_grant() -> None:
 
 def run_activity(arg: object, *, workflow: str, grants: TenantGrants = GRANTS) -> Any:  # noqa: ANN401
     environment = ActivityEnvironment()
-    environment.info = replace(environment.info, workflow_id=workflow)
+    environment.info = replace(environment.info, workflow_id=workflow, workflow_type="sample")
 
     class _Next:
         async def execute_activity(self, input: ExecuteActivityInput) -> Any:  # noqa: ANN401
@@ -179,7 +179,7 @@ def test_concurrent_activities_keep_their_own_tenant() -> None:
             workflow = f"t-{context.tenant_id}:sample:run-1"
             arg = SampleInput(grant=await GRANTS.issue(context, workflow), subject="x")
             environment = ActivityEnvironment()
-            environment.info = replace(environment.info, workflow_id=workflow)
+            environment.info = replace(environment.info, workflow_id=workflow, workflow_type="sample")
 
             class _Next:
                 async def execute_activity(self, input: ExecuteActivityInput) -> Any:  # noqa: ANN401
