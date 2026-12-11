@@ -53,7 +53,11 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "limits_run_concurrency": "1",
     "limits_tenants": "10",
     "limits_upload_mb": "50",
+    "temporal_address": "127.0.0.1:7233",  # the Compose dev server
+    "temporal_namespace": "default",
 }
+# Environments on the aws-managed substrate, whose Temporal is Temporal Cloud (13-hosting-substrates §3).
+_TEMPORAL_CLOUD = frozenset({"dev", "staging", "production"})
 _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
 
 
@@ -107,11 +111,25 @@ class Settings(BaseSettings):
     limits_tenants: int | None = Field(default=None, gt=0)
     limits_upload_mb: int | None = Field(default=None, gt=0)
 
+    # Temporal (horizon.core.temporal). No address: not configured. Certificate and key (PEM) only for mTLS,
+    # as Temporal Cloud needs; they usually come as files from the secrets directory.
+    temporal_address: str | None = None
+    temporal_namespace: str | None = None
+    temporal_tls_cert: SecretStr | None = None
+    temporal_tls_key: SecretStr | None = None
+    worker_shutdown_seconds: float = Field(default=30.0, gt=0, le=600)  # running activities get this long
+    # Work one worker process runs at once; sized to the pod's CPU and memory, and scaled out with more pods.
+    worker_max_concurrent_activities: int = Field(default=100, gt=0, le=10_000)
+    worker_max_concurrent_workflow_tasks: int = Field(default=100, gt=0, le=10_000)
+
     @model_validator(mode="before")
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
         if isinstance(data, dict) and str(data.get("environment", "local")) in LOCAL_ENVIRONMENTS:
-            return {**_LOCAL_DEFAULTS, **data}
+            defaults = dict(_LOCAL_DEFAULTS)
+            if data.get("temporal_address") is not None:
+                del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
+            return {**defaults, **data}
         return data
 
     @field_validator("local_key")
@@ -125,6 +143,18 @@ class Settings(BaseSettings):
             if len(decoded) != 32:
                 raise ValueError("must be the base64 of 32 bytes")
         return value
+
+    @model_validator(mode="after")
+    def _temporal_complete(self) -> Settings:
+        if (self.temporal_tls_cert is None) != (self.temporal_tls_key is None):
+            raise ValueError(f"set both {ENV_PREFIX}TEMPORAL_TLS_CERT and {ENV_PREFIX}TEMPORAL_TLS_KEY, or neither")
+        if self.temporal_address is not None and self.temporal_namespace is None:
+            raise ValueError(f"{ENV_PREFIX}TEMPORAL_ADDRESS needs {ENV_PREFIX}TEMPORAL_NAMESPACE")
+        if self.temporal_address is not None and self.environment in _TEMPORAL_CLOUD and self.temporal_tls_cert is None:
+            raise ValueError(
+                f"{self.environment} reaches Temporal Cloud over mTLS; set {ENV_PREFIX}TEMPORAL_TLS_CERT and _KEY"
+            )
+        return self
 
     @model_validator(mode="after")
     def _key_service_fits_the_environment(self) -> Settings:
@@ -159,6 +189,10 @@ class Settings(BaseSettings):
     @property
     def object_storage_configured(self) -> bool:
         return self.s3_bucket is not None
+
+    @property
+    def temporal_configured(self) -> bool:
+        return self.temporal_address is not None
 
     @property
     def local_key_bytes(self) -> bytes:

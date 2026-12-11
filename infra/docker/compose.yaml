@@ -102,6 +102,7 @@ services:
       - --ip=0.0.0.0
       - --ui-ip=0.0.0.0
       - --db-filename=/home/temporal/temporal.db
+      - --search-attribute=TenantId=Keyword # workflows are listed by tenant (coding-standards "Workflows")
     ports:
       - "127.0.0.1:7233:7233" # gRPC
       - "127.0.0.1:8233:8233" # web UI

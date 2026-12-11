@@ -118,6 +118,13 @@ jobs:
         options: >-
           --health-cmd "wget -qO /dev/null http://127.0.0.1:9000/minio/health/live"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      temporal:
+        image: temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
+        command: server start-dev --ip=0.0.0.0 --ui-ip=0.0.0.0 --db-filename=/home/temporal/temporal.db --search-attribute=TenantId=Keyword
+        ports: ["7233:7233", "8233:8233"]
+        options: >-
+          --health-cmd "temporal operator cluster health --address 127.0.0.1:7233"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     defaults:
       run:
         working-directory: backend

@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `integration` (unit and integration tests against PostgreSQL, ClickHouse, Valkey and MinIO service containers, with the backend coverage posted on the PR), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `integration` (unit and integration tests against PostgreSQL, ClickHouse, Valkey, MinIO and Temporal service containers, with the backend coverage posted on the PR), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|
@@ -87,7 +87,7 @@ Memory: the limit is the most a service may use. Idle use was measured with `doc
 | `clickhouse` | `clickhouse/clickhouse-server:26.8.61.11` | HTTP `localhost:8123`, native `localhost:9000` | 2 GiB | 129 MiB |
 | `valkey` | `valkey/valkey:9.2.2-alpine` | `localhost:6379` (cache only, no persistence) | 256 MiB | 11 MiB |
 | `minio` | `cgr.dev/chainguard/minio` (MinIO `RELEASE.2026-12-07T00-10-36Z`) | S3 API `http://localhost:9900`, console `http://localhost:9901` | 512 MiB | 63 MiB |
-| `temporal` | `temporalio/temporal:1.10.2` (dev server, Temporal Server 1.32.3) | gRPC `localhost:7233`, UI `http://localhost:8233` | 512 MiB | 70 MiB |
+| `temporal` | `temporalio/temporal:1.10.2` (dev server, Temporal Server 1.32.3, `TenantId` search attribute registered) | gRPC `localhost:7233`, UI `http://localhost:8233`; `make worker` runs a worker against it | 512 MiB | 70 MiB |
 | `keycloak` | `quay.io/keycloak/keycloak:26.8.2` | `http://localhost:8080` | 1 GiB | 576 MiB |
 | `mailpit` | `axllent/mailpit:v1.34.1` | SMTP `localhost:1025`, UI `http://localhost:8025` | 128 MiB | 12 MiB |
 | **Total** | | | **4.9 GiB** | **0.95 GiB** |
@@ -106,6 +106,7 @@ Secrets reach a deployed pod as a Kubernetes Secret, synced by External Secrets 
 |---|---|---|
 | `HORIZON_KEY_SERVICE` (envelope encryption, `horizon.core.platform.key_service`) | `local`: AES-256-GCM with `HORIZON_LOCAL_KEY`, a fixed development key | `aws-kms` (region `HORIZON_KMS_REGION`), or unset (not configured). `local` is refused. The OCI Vault adapter is [#166](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/166) |
 | `HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB` | 200 000, 1, 10, 50 | Required by the API: the chart renders them from `limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without each one. Roles that enforce no cap (the migration job) don't need them |
+| `HORIZON_TEMPORAL_ADDRESS`, `HORIZON_TEMPORAL_NAMESPACE`; `HORIZON_TEMPORAL_TLS_CERT` and `_KEY` (PEM, both or neither) | `127.0.0.1:7233`, `default`, no TLS (the Compose dev server) | `sandbox`: the in-cluster server, namespace `horizon-sandbox`, no TLS. `dev`, `staging`, `production`: Temporal Cloud `<namespace>.<account>.tmprl.cloud:7233` with mTLS, the certificate and key mounted from External Secrets. `dev`, `staging` and `production` refuse to start without the certificate and key, which are read at start: a rotated certificate takes effect when the pods restart. Unset: not configured, and the worker refuses to start. Every namespace registers the `TenantId` search attribute (Keyword): Compose does it locally, #91 on sandbox, #94 on Temporal Cloud |
 
 Provider SDKs (`boto3`, `botocore`, `oci`) are imported only in `horizon.core.platform`; the `lint-imports` contract "Provider SDKs only in horizon.core.platform" fails CI otherwise.
 
