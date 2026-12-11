@@ -37,13 +37,13 @@ Long-running work is a Temporal workflow run by the `worker` role (`horizon.entr
 
 | Topic | Rule |
 |---|---|
-| Tenant | Every workflow and activity input subclasses `TenantScoped`, so the tenant travels with the work. An activity binds it to its log lines with `bind_tenant` and never takes it from anywhere else. Signed tenant grants (#82) replace the plain id |
-| Ids | Start workflows with `start_tenant_workflow`: it sets the id `t-<tenant>:<kind>:<key>` and the `TenantId` search attribute. `kind` is the workflow's name; `key` makes the run unique and idempotent (a repeated start with the same key is refused while one runs) |
+| Tenant | Every workflow and activity input subclasses `TenantScoped`, so the tenant travels with the work. An activity binds it to its log lines with `bind_tenant` and never takes it from anywhere else. The plain id is an unverified claim, not a `TenantContext` ([ADR-0016](../02-adr/0016-tenant-context-and-least-privilege-credentials.md)): no activity opens a tenant-scoped database session or storage prefix from it. Signed tenant grants (#82) replace it, and activities verify them first |
+| Ids | Start workflows with `start_tenant_workflow`: it sets the id `t-<tenant>:<kind>:<key>` and the `TenantId` search attribute, which every namespace registers (type Keyword). `kind` is the workflow's name; `key` makes the run unique: a second start with the same key is refused while one runs, and allowed again after it ends. Work that must run once per key checks that in an activity |
 | Workflow code | Deterministic: no I/O, clocks, randomness or threads; use `workflow.now()` and activities. Import non-workflow modules inside `workflow.unsafe.imports_passed_through()` |
 | Activities | Idempotent, `async`, with `ACTIVITY_TIMEOUT` and `RETRY_POLICY` unless the activity has a reason for others. Errors that retrying cannot fix raise `ApplicationError(non_retryable=True)` |
 | Payloads | Small: ids and parameters. Data goes to object storage, and the payload carries its key |
 | Task queues | One per kind of workload (`horizon-default` for now); each queue's workflows and activities are listed in `REGISTRY` in `horizon.entrypoints.worker` |
-| Shutdown | SIGTERM stops polling and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` (30 s) to finish; Temporal retries any that don't |
+| Shutdown | SIGTERM stops polling and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` (30 s) to finish; Temporal retries any that don't, so activities longer than that heartbeat and are idempotent. The pod's `terminationGracePeriodSeconds` must exceed the shutdown seconds (the worker chart, #90). A second signal exits at once |
 
 ## 3. TypeScript (web)
 

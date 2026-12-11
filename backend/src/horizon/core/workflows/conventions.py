@@ -2,6 +2,8 @@
 
 - Every workflow input is a `TenantScoped` dataclass: the tenant travels with the work. Until signed tenant
   grants (#82) replace it, the input carries the tenant id itself; activities never take it from elsewhere.
+  That id is an unverified claim, not a `TenantContext` (ADR-0016): no activity opens a tenant-scoped
+  database session or storage prefix from it. #82 adds the signed grant that activities verify first.
 - Workflow ids name the tenant first, `t-<tenant>:<kind>:<key>`, and the `TenantId` search attribute holds
   it, so a tenant's workflows can be listed and never collide with another tenant's.
 - Activities get a start-to-close timeout and the default retry policy unless they have a reason not to.
@@ -19,7 +21,9 @@ from typing import Any
 from temporalio.client import Client, WorkflowHandle
 from temporalio.common import RetryPolicy, SearchAttributeKey, SearchAttributePair, TypedSearchAttributes
 
-TENANT_ID = SearchAttributeKey.for_keyword("TenantId")  # registered on every Temporal namespace
+# Must be registered (type Keyword) on every namespace: the Compose dev server registers it at start; sandbox's
+# server in #91 and Temporal Cloud's namespaces in #94 must too, or starting a workflow fails.
+TENANT_ID = SearchAttributeKey.for_keyword("TenantId")
 
 ACTIVITY_TIMEOUT = timedelta(minutes=5)
 RETRY_POLICY = RetryPolicy(
@@ -35,7 +39,7 @@ _KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 @dataclass(frozen=True, kw_only=True)
 class TenantScoped:
-    """Base of every workflow and activity input."""
+    """Base of every workflow and activity input. `tenant_id` is not a `TenantContext`: see the module notes."""
 
     tenant_id: str
 

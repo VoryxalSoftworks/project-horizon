@@ -56,6 +56,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
 }
+# Environments on the aws-managed substrate, whose Temporal is Temporal Cloud (13-hosting-substrates §3).
+_TEMPORAL_CLOUD = frozenset({"dev", "staging", "production"})
 _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
 
 
@@ -121,7 +123,10 @@ class Settings(BaseSettings):
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
         if isinstance(data, dict) and str(data.get("environment", "local")) in LOCAL_ENVIRONMENTS:
-            return {**_LOCAL_DEFAULTS, **data}
+            defaults = dict(_LOCAL_DEFAULTS)
+            if data.get("temporal_address") is not None:
+                del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
+            return {**defaults, **data}
         return data
 
     @field_validator("local_key")
@@ -142,6 +147,10 @@ class Settings(BaseSettings):
             raise ValueError(f"set both {ENV_PREFIX}TEMPORAL_TLS_CERT and {ENV_PREFIX}TEMPORAL_TLS_KEY, or neither")
         if self.temporal_address is not None and self.temporal_namespace is None:
             raise ValueError(f"{ENV_PREFIX}TEMPORAL_ADDRESS needs {ENV_PREFIX}TEMPORAL_NAMESPACE")
+        if self.temporal_address is not None and self.environment in _TEMPORAL_CLOUD and self.temporal_tls_cert is None:
+            raise ValueError(
+                f"{self.environment} reaches Temporal Cloud over mTLS; set {ENV_PREFIX}TEMPORAL_TLS_CERT and _KEY"
+            )
         return self
 
     @model_validator(mode="after")

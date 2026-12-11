@@ -67,3 +67,52 @@ def test_the_worker_refuses_to_start_without_temporal_settings(
 def test_an_unknown_task_queue_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main(["--task-queue", "nope"])
+
+
+def test_every_registered_input_is_tenant_scoped() -> None:
+    import inspect
+    import typing
+
+    from horizon.core.workflows.conventions import TenantScoped
+
+    def first_parameter(function: object) -> type:
+        hints = typing.get_type_hints(function)
+        name = next(iter(inspect.signature(function).parameters))  # type: ignore[arg-type]
+        return hints[name]  # type: ignore[no-any-return]
+
+    for queue, registration in REGISTRY.items():
+        for workflow_class in registration.workflows:
+            run = next(m for m in vars(workflow_class).values() if hasattr(m, "__temporal_workflow_run"))
+            assert issubclass(first_parameter_after_self(run), TenantScoped), (queue, workflow_class)
+        for activity in registration.activities:
+            assert issubclass(first_parameter(activity), TenantScoped), (queue, activity)
+
+
+def first_parameter_after_self(method: object) -> type:
+    import inspect
+    import typing
+
+    hints = typing.get_type_hints(method)
+    name = list(inspect.signature(method).parameters)[1]  # type: ignore[arg-type]
+    return hints[name]  # type: ignore[no-any-return]
+
+
+def test_the_first_signal_stops_gracefully_and_the_second_gets_its_default_back() -> None:
+    import signal
+
+    from horizon.entrypoints.worker import _stop_on_signals
+
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+
+    async def scenario() -> object:
+        stop = asyncio.Event()
+        _stop_on_signals(stop)
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.wait_for(stop.wait(), timeout=2)
+        return signal.getsignal(signal.SIGINT)
+
+    try:
+        assert asyncio.run(scenario()) is signal.default_int_handler
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)

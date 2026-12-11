@@ -85,3 +85,28 @@ def test_logs_outside_a_tenant_scope_carry_no_tenant(capsys: pytest.CaptureFixtu
 
     (line,) = _json_lines(capsys.readouterr().out)
     assert "tenant_id" not in line
+
+
+def test_the_tenant_is_gone_after_the_activity(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", environment="test")
+    asyncio.run(ActivityEnvironment().run(greet, SampleInput(tenant_id=TENANT, subject="world")))
+    logging.getLogger("horizon.test").info("after the activity")
+
+    last = _json_lines(capsys.readouterr().out)[-1]
+    assert last["message"] == "after the activity"
+    assert "tenant_id" not in last
+
+
+def test_concurrent_activities_keep_their_own_tenant(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", environment="test")
+    tenants = [str(uuid.uuid4()) for _ in range(8)]
+
+    async def all_at_once() -> list[str]:
+        runs = (ActivityEnvironment().run(greet, SampleInput(tenant_id=t, subject=t[:4])) for t in tenants)
+        return list(await asyncio.gather(*runs))
+
+    results = asyncio.run(all_at_once())
+
+    assert results == [f"hello, {t[:4]}" for t in tenants]
+    logged = [line["tenant_id"] for line in _json_lines(capsys.readouterr().out)]
+    assert sorted(logged) == sorted(tenants)  # one line per activity, each with its own tenant

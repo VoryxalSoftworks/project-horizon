@@ -1,5 +1,6 @@
 """Temporal connection settings: dev server locally, in-cluster on sandbox, Temporal Cloud with mTLS."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ def test_local_defaults_point_at_the_dev_server() -> None:
 
 
 def test_sandbox_reaches_the_in_cluster_server_without_tls(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
     monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal-frontend.temporal.svc:7233")
     monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-sandbox")
 
@@ -72,3 +74,50 @@ def test_a_deployed_environment_without_temporal_is_not_configured(deployed: Non
     assert not settings.temporal_configured
     with pytest.raises(SettingsError, match="HORIZON_TEMPORAL_ADDRESS"):
         temporal_target(settings)
+
+
+def test_temporal_cloud_environments_refuse_plaintext(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "horizon-staging.a1b2c.tmprl.cloud:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-staging.a1b2c")
+
+    with pytest.raises(SettingsError, match="HORIZON_TEMPORAL_TLS_CERT"):
+        load_settings()
+
+
+def test_another_local_server_needs_its_namespace_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal.other:7233")
+
+    with pytest.raises(SettingsError, match="HORIZON_TEMPORAL_NAMESPACE"):
+        load_settings()
+
+
+@pytest.mark.parametrize("mtls", [False, True])
+def test_connect_passes_the_target_to_the_client(
+    deployed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mtls: bool
+) -> None:
+    from temporalio.client import Client
+
+    from horizon.core.temporal import connect
+
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "dev" if mtls else "sandbox")
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal.example:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-x")
+    if mtls:
+        (tmp_path / "HORIZON_TEMPORAL_TLS_CERT").write_text(CERT, encoding="utf-8")
+        (tmp_path / "HORIZON_TEMPORAL_TLS_KEY").write_text(KEY, encoding="utf-8")
+        monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    async def fake_connect(address: str, **kwargs: object) -> str:
+        calls.append((address, kwargs))
+        return "client"
+
+    monkeypatch.setattr(Client, "connect", fake_connect)
+
+    assert asyncio.run(connect(load_settings())) == "client"
+    ((address, kwargs),) = calls
+    assert (address, kwargs["namespace"]) == ("temporal.example:7233", "horizon-x")
+    if mtls:
+        assert kwargs["tls"] == temporal_target(load_settings()).tls
+    else:
+        assert kwargs["tls"] is False

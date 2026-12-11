@@ -62,12 +62,23 @@ async def serve(worker: _Runnable, stop: asyncio.Event) -> None:
 
 
 def _stop_on_signals(stop: asyncio.Event) -> None:
+    """The first SIGTERM or SIGINT starts the graceful stop; a second one gets the default behaviour back,
+    so Ctrl+C twice exits without waiting for the drain."""
     loop = asyncio.get_running_loop()
+
+    def first(sig: signal.Signals) -> None:
+        stop.set()
+        try:
+            loop.remove_signal_handler(sig)
+        except NotImplementedError:
+            pass
+        signal.signal(sig, signal.SIG_DFL if sig is signal.SIGTERM else signal.default_int_handler)
+
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
-            loop.add_signal_handler(sig, stop.set)
+            loop.add_signal_handler(sig, first, sig)
         except NotImplementedError:  # Windows event loops
-            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
+            signal.signal(sig, lambda signum, _frame: loop.call_soon_threadsafe(first, signal.Signals(signum)))
 
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
