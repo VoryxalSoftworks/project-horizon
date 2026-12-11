@@ -2,15 +2,27 @@
 
 > **Horizon** is the working codename for Voryxal Softworks' B2B SaaS for demand forecasting, inventory optimization and S&OP. The name is a placeholder; it lives in this README, [`docs/glossary.md`](docs/glossary.md) and the UI copy, so changing it later is cheap.
 
+[![CI](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/ci.yml)
+[![Quickstart](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/quickstart.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/quickstart.yml)
+[![Roadmap progress](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/roadmap-progress.yml/badge.svg)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/roadmap-progress.yml)
+
+**Status:** Phase 0, Foundations. M0.1 Local foundation is done; the current milestone is **M0.2 Data foundation**. Live numbers, regenerated daily from the roadmap and the work items:
+
+| | |
+|---|---|
+| [Roadmap progress](docs/status/roadmap-progress.md) | % complete per phase and milestone |
+| [Dashboard](docs/status/index.html) | The same data with a progress bar per phase and milestone, plus the leaderboard. A static page: open the file, or the GitHub Pages site once a maintainer enables it; on a private repository Pages needs a paid plan and makes the site public ([work management §10](docs/03-engineering/work-management.md#10-roadmap-progress)) |
+| [Contributor leaderboard](docs/status/leaderboard.md) | Verified work items per person, weighted by risk tier |
+
 ---
 
 ## Quickstart
 
 ### What runs today
 
-| Runs today | Arrives with M0.1 Local foundation |
+| Runs today | Arrives next |
 |---|---|
-| Backend skeleton (FastAPI, `/healthz`), the shared check command, the root `make` task runner and pnpm workspace, the API image, the local stack in Docker Compose (`make up`), the synthetic demand generator (`make seed`), the forecasting benchmark harness (`make bench`), the web app scaffold (`make web`), CI and the contribution tooling (workbot, roadmap sync) | Database migrations ([#72](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/72)), the platform-contract adapters ([#64](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/64)), OpenTelemetry ([#74](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/74)) and integration tests in CI ([#76](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/76)) |
+| Backend skeleton (FastAPI, `/healthz`) with settings, logging, errors and a module template (`make module`); database migrations (`make migrate`); the platform-contract adapters; Temporal workflows and a worker (`make worker`); OpenTelemetry to a local Grafana; the local stack in Docker Compose (`make up`); the synthetic demand generator (`make seed`); the forecasting benchmark harness (`make bench`); the web app scaffold (`make web`); the shared check command and the root `make` task runner; the API image; CI with integration tests against real services; the contribution tooling (workbot, roadmap sync, roadmap progress and leaderboard) | The rest of **M0.2 Data foundation**: the data platform that ingestion, forecasting and planning build on. The [roadmap progress report](docs/status/roadmap-progress.md) lists what is done and what is left, milestone by milestone |
 
 You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
@@ -31,18 +43,35 @@ With GNU make installed, `make help` lists the shortcuts for the same actions (`
 Horizon never needs real data. This is the whole loop:
 
 ```bash
-make up      # PostgreSQL, ClickHouse, Valkey, MinIO, Temporal, Keycloak, Mailpit (Docker Compose)
+make up      # the local stack (below), its database roles and the lake bucket
 make seed    # synthetic demand data, about 20 000 series (PROFILE=tiny for 200 series in seconds)
 make api
 ```
 
 For the web app, run `make web` next to `make api` and open <http://127.0.0.1:5173>; it needs Node 24 and pnpm ([apps/web](apps/web/README.md)).
 
-`make up` needs Docker; `make down` stops the stack and `make reset` wipes its data. Ports, credentials and memory use (about 1 GiB idle, at most 4.9 GiB) are in [Development workflow §5](docs/03-engineering/development-workflow.md#local-stack). `make seed` writes a deterministic dataset to the git-ignored `data/synthetic/` (without make: `uv run --project backend python -m horizon.synthetic --out data/synthetic`); once ingestion lands, it also loads that data into a demo tenant.
+`make seed` writes a deterministic dataset to the git-ignored `data/synthetic/` (without make: `uv run --project backend python -m horizon.synthetic --out data/synthetic`); once ingestion lands, it also loads that data into a demo tenant.
+
+### Local stack
+
+`make up` needs Docker. It starts these services, waits until each one is healthy, then creates the database roles and the lake bucket. Every port binds to `127.0.0.1` only.
+
+| Service | Role | Address |
+|---|---|---|
+| PostgreSQL 16 | System of record | `localhost:5432` |
+| ClickHouse | Analytical serving store | HTTP <http://localhost:8123>, native `localhost:9000` |
+| Valkey | Cache | `localhost:6379` |
+| MinIO | S3-API object storage (the lake) | S3 API <http://localhost:9900>, console <http://localhost:9901> |
+| Temporal (dev server) | Workflows; `make worker` runs a worker | gRPC `localhost:7233`, UI <http://localhost:8233> |
+| Keycloak | Identity (OIDC) | <http://localhost:8080> |
+| Mailpit | SMTP sink: no mail leaves the machine | SMTP `localhost:1025`, UI <http://localhost:8025> |
+| Grafana LGTM | Traces, logs and metrics from the API and workers | Grafana <http://localhost:3000>, OTLP `localhost:4317` (gRPC) and `localhost:4318` (HTTP) |
+
+`make down` stops the stack and keeps its data; `make reset` wipes it. Then run `make migrate` to apply the database migrations. Credentials (local-only defaults), versions and memory use (limits total 5.9 GiB, about 1.7 GiB idle, so a 16 GB laptop is enough) are in [Development workflow §5](docs/03-engineering/development-workflow.md#local-stack).
 
 ### First workflow to try
 
-Pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [CONTRIBUTING](CONTRIBUTING.md). With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
+Pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [Contributing](#contributing) below. With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
 
 The rest of this README describes the **target** product and architecture. The [roadmap](docs/00-product/roadmap.md) says what is built when.
 
@@ -163,6 +192,39 @@ flowchart LR
 ```
 
 **Main choices:** one Python modular monolith with several deployable roles (planning, inventory and approvals stay together), plus a small ingestion gateway that is the only thing customer agents can reach; PostgreSQL as the system of record; a Parquet lake on S3 as the source of truth for facts, with ClickHouse as a serving store that can be rebuilt from it; Temporal for every long-running process; Ray for ML work spread across many machines; probabilistic forecasts chosen per series by backtesting; planner adjustments stored as an event-sourced log, which makes Forecast Value Added (FVA) measurement come almost for free. [The overview](docs/01-architecture/00-overview.md) explains each choice.
+
+### Tech stack
+
+| Layer | Choice |
+|---|---|
+| Backend | Python 3.12, FastAPI modular monolith with several deployable roles, uv |
+| System of record | PostgreSQL 16 with forced row-level security per tenant |
+| Analytics | ClickHouse, rebuildable from the lake |
+| Lake | Parquet on S3-API object storage |
+| Workflows | Temporal |
+| ML compute | Ray, one isolated cluster per forecast run |
+| Identity | Keycloak (OIDC) |
+| Cache | Valkey (Redis protocol) |
+| Frontend | React and TypeScript, pnpm workspace |
+| AI copilot | Claude with a semantic layer |
+| Telemetry | OpenTelemetry (OTLP) |
+| Infrastructure | Kubernetes, Helm, Terraform; `sandbox` on OCI Always Free, production on AWS `sa-east-1` |
+
+---
+
+## Contributing
+
+Work is tracked as GitHub issues generated from the roadmap in `.github/roadmap/`. Each issue's **Outcome** and **Acceptance criteria** are its spec.
+
+1. **Pick.** Choose a `status:ready` issue in the earliest open milestone. Comment `/claim`: workbot assigns it to you and starts a 48-hour clock, which each `/update` comment resets. `/start` moves it to In Progress ([work management](docs/03-engineering/work-management.md)).
+2. **Plan.** Post the plan on the issue. The change's **risk tier** decides what comes next ([AI workflow §3](docs/03-engineering/ai-workflow.md#3-risk-tiers)):
+   - **Tier 1** (docs, tests, a fix with a failing test): build right away.
+   - **Tier 2** (a new endpoint, module, migration or dependency) and **Tier 3** (infra, security, tenancy, `.github/`, `tools/`, architecture docs): wait until a maintainer applies `plan:approved`. The `horizon/approval` check enforces it.
+3. **Build.** One issue, one branch (`feat/<n>-<slug>`), one PR with `Closes #n`. For each criterion, write the failing test, then the code. Use Conventional Commits.
+4. **Check.** `uv run --project backend tools/check.py` runs every check and prints only what fails. CI runs the same checks plus integration tests against the local stack's services.
+5. **Merge.** People merge, approve plans and apply infrastructure. When the PR merges, workbot verifies the evidence and unblocks the issues that depend on this one.
+
+With Claude Code, `/work <n>` runs this loop and `/handoff` pauses it. The [AI contribution workflow](docs/03-engineering/ai-workflow.md) describes the roles and rules for agents. The full rules are in [CONTRIBUTING](CONTRIBUTING.md); the [documentation map](#documentation-map) above shows where the architecture and engineering docs live.
 
 ---
 
