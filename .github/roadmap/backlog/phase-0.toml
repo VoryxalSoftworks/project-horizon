@@ -430,6 +430,20 @@ acceptance = [
 ]
 prereqs = ["p0-local-stack", "p0-tenancy"]
 
+# #202
+[[issue]]
+key = "p0-identity-readiness-preview"
+milestone = "m0-core"
+area = "platform"
+title = "platform: identity readiness check ignores the preview cluster's unreachable rule"
+outcome = "In the preview cluster the API becomes ready when Keycloak is unreachable, as it already does for the database, cache and object storage, so the CI `preview` job deploys again."
+acceptance = [
+  "With `unreachable_is_ready` (preview), an identity provider without signing keys makes the `identity` check answer `unavailable`, and `/readyz` answers 200",
+  "Outside preview, the same case still answers `failed` and `/readyz` answers 503",
+  "The CI `preview` job passes",
+]
+prereqs = ["p0-keycloak"]
+
 [[issue]]
 key = "p0-rbac"
 milestone = "m0-core"
