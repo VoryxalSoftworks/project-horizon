@@ -1,0 +1,45 @@
+# Fixture roadmap for tools/tests/test_roadmap_progress.py: two phases, three milestones.
+
+[[phase]]
+key = "phase-0"
+title = "Phase 0 — Foundations"
+owner = "owner-a"
+owner_team = "team"
+goal = "Fixture phase."
+
+[[phase]]
+key = "phase-1"
+title = "Phase 1 — MVP"
+owner = "owner-b"
+owner_team = "team"
+goal = "Fixture phase."
+
+[[milestone]]
+key = "m0-a"
+phase = "phase-0"
+title = "M0.1 First"
+due = "2027-01-08"
+owner = "owner-a"
+owner_team = "team"
+goal = "Fixture milestone."
+exit = ["p0-done is done."]
+
+[[milestone]]
+key = "m0-b"
+phase = "phase-0"
+title = "M0.2 Second"
+due = "2027-02-08"
+owner = "owner-a"
+owner_team = "team"
+goal = "Fixture milestone."
+exit = []
+
+[[milestone]]
+key = "m1-a"
+phase = "phase-1"
+title = "M1.1 Empty"
+due = "2027-06-08"
+owner = "owner-b"
+owner_team = "team"
+goal = "Fixture milestone with no work items."
+exit = []

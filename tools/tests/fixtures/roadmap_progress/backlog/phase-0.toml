@@ -1,0 +1,81 @@
+# Fixture backlog: one item per counting rule.
+
+[[issue]]
+key = "p0-done"
+milestone = "m0-a"
+area = "platform"
+title = "platform: p0-done"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-closed-unverified"
+milestone = "m0-a"
+area = "platform"
+title = "platform: p0-closed-unverified"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-review"
+milestone = "m0-a"
+area = "platform"
+title = "platform: p0-review"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-progress"
+milestone = "m0-a"
+area = "platform"
+title = "platform: p0-progress"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-claimed"
+milestone = "m0-a"
+area = "platform"
+title = "platform: p0-claimed"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-ready"
+milestone = "m0-b"
+area = "platform"
+title = "platform: p0-ready"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-blocked"
+milestone = "m0-b"
+area = "platform"
+title = "platform: p0-blocked"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-dropped"
+milestone = "m0-b"
+area = "platform"
+title = "platform: p0-dropped"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-no-issue"
+milestone = "m0-b"
+area = "platform"
+title = "platform: p0-no-issue"
+outcome = "Fixture."
+acceptance = ["Fixture."]
+
+[[issue]]
+key = "p0-no-label"
+milestone = "m0-b"
+area = "platform"
+title = "platform: p0-no-label"
+outcome = "Fixture."
+acceptance = ["Fixture."]

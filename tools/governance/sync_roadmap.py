@@ -22,6 +22,7 @@ someone has claimed (claimed, in progress, in review) unless they are also named
 from __future__ import annotations
 
 import argparse
+import pathlib
 import re
 import time
 import tomllib
@@ -45,10 +46,10 @@ EVIDENCE_TEXT = {
 # --------------------------------------------------------------------------- loading
 
 
-def load() -> tuple[list[dict], list[dict], list[dict]]:
-    roadmap = tomllib.loads((ROADMAP_DIR / "roadmap.toml").read_text(encoding="utf-8"))
+def load(roadmap_dir: pathlib.Path = ROADMAP_DIR) -> tuple[list[dict], list[dict], list[dict]]:
+    roadmap = tomllib.loads((roadmap_dir / "roadmap.toml").read_text(encoding="utf-8"))
     items: list[dict] = []
-    for path in sorted((ROADMAP_DIR / "backlog").glob("phase-*.toml")):
+    for path in sorted((roadmap_dir / "backlog").glob("phase-*.toml")):
         items += tomllib.loads(path.read_text(encoding="utf-8")).get("issue", [])
     return roadmap["phase"], roadmap["milestone"], items
 

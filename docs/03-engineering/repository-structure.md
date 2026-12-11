@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [ADR-0002](../02-adr/0002-modular-monolith.md) · [Coding standards](coding-standards.md) |
 
 Horizon is a **monorepo**. Everything that ships together lives together: backend, frontend, Bridge Agent, infrastructure, docs. This document is the target layout. Directories are created as the code arrives.
@@ -62,8 +62,8 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   └── openapi.yaml              # committed contract, diffed in CI
 ├── tools/
 │   ├── workbot/                  # claims, dependencies, evidence and deployment gates (GitHub Actions)
-│   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog
-├── docs/                         # this documentation
+│   └── governance/               # applies teams, labels, environments, rulesets and the roadmap backlog; reports roadmap progress
+├── docs/                         # this documentation; docs/status/ holds the generated roadmap progress report and dashboard
 ├── .claude/                      # Claude Code: project settings, skills (/work, /handoff), subagents
 ├── Makefile                      # task runner: `make help` lists setup, up, down, seed, bench, module, test, lint, fmt, check, api
 ├── package.json, pnpm-workspace.yaml  # root pnpm workspace (apps/*, packages/*)
