@@ -52,6 +52,17 @@ To re-plan, edit the files in a PR, then run `sync_roadmap.py --dry-run`, and af
   - **Prerequisites**: `#numbers` of work items that must be done first. Workbot mirrors them into GitHub's native *blocked by* links.
   - **Completion evidence**: what proves it is done (§5).
 
+### Every work item is on the roadmap
+
+Every `kind:work` issue has a backlog entry and sits in the milestone that entry names. The progress report, the milestone pages and `/work`'s picker only see work that is mapped. Workbot enforces this: it refuses `/claim` on a work item without a `<!-- roadmap:<key> -->` marker or without a milestone, and says what is missing.
+
+A new work item gets onto the roadmap in one of two ways:
+
+- **Planned work.** Add the entry to `backlog/phase-N.toml`: a new key, the milestone, the area, the outcome, the acceptance criteria and the prerequisites as keys. After merge, `sync_roadmap.py` creates the issue with its marker and milestone.
+- **An issue filed by hand**, such as an out-of-scope finding or a follow-up from a review. File it with the *Work item* form, put it in its milestone, and append `<!-- roadmap:<key> -->` to its body at once. Then add the matching entry to the backlog, in the PR that found it or in a PR of its own. Add the marker before the next sync, or the sync will create a duplicate issue.
+
+To pick the milestone, choose the one whose goal the item serves and whose prerequisites it shares. A follow-up usually joins the milestone of the work it hardens, or a later one, rather than reopening a milestone that is done. Keys are never reused.
+
 ### Status
 
 Each open work item has exactly one status label, kept by workbot:

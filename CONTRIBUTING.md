@@ -10,7 +10,7 @@ The full rules are in [Work management](docs/03-engineering/work-management.md);
 2. Comment `/claim`. You are now the single owner; the claim card on the issue shows your deadline.
 3. Comment `/start` when you begin.
 
-No suitable issue? Open one with the **Work item** form (outcome, acceptance criteria, prerequisites, completion evidence) and ask a maintainer to prioritise it.
+No suitable issue? Open one with the **Work item** form (outcome, acceptance criteria, prerequisites, completion evidence) and ask a maintainer to prioritise it. Every work item must be on the roadmap: a backlog entry and the milestone it belongs to ([work management §2](docs/03-engineering/work-management.md#every-work-item-is-on-the-roadmap)). Workbot refuses to claim an item that isn't.
 
 ## 2. Keep it alive: the 48-hour rule
 
