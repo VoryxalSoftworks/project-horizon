@@ -134,6 +134,95 @@ acceptance = [
 prereqs = ["p0-local-stack", "p0-migrations"]
 
 
+# #153
+[[issue]]
+key = "p0-web-path"
+milestone = "m0-local"
+area = "frontend"
+title = "frontend: align the web app path in p0-web-scaffold with the repository layout (apps/web)"
+outcome = "The web app's path is the same in the backlog, its issue and the architecture docs, so the web scaffold lands where the repository layout says."
+acceptance = [
+  "`.github/roadmap/backlog/phase-0.toml` item `p0-web-scaffold` says `apps/web`, matching docs/03-engineering/repository-structure.md §1 and docs/01-architecture/10-frontend.md",
+  "Issue #75 shows the same path after the roadmap sync",
+]
+prereqs = []
+
+# #155
+[[issue]]
+key = "p0-workbot-evidence-race"
+milestone = "m0-local"
+area = "platform"
+title = "platform: workbot merged-pr evidence races its own handle run"
+outcome = "Workbot never reopens an issue because of its own in-flight run: `merged-pr` evidence ignores workbot's `handle` check, which is still running for the very merge it is evaluating."
+acceptance = [
+  "`merged-pr` evidence ignores workbot's own check runs (the `handle` job) on the PR head commit, or waits for them to finish",
+  "A test in `tools/workbot/test_workbot.py` reproduces the race: the head commit has a pending `handle` run and every other check is green, and evidence is verified",
+]
+prereqs = []
+
+# #176
+[[issue]]
+key = "p0-roadmap-progress"
+milestone = "m0-local"
+area = "platform"
+title = "platform: roadmap progress report and live dashboard"
+outcome = "Anyone can see how far the roadmap is, per phase and milestone, in the repository and on a live page, without counting issues by hand."
+acceptance = [
+  "A script under `tools/` reads `.github/roadmap/roadmap.toml`, the backlog files and each work item's GitHub state, and writes one data file (`docs/status/roadmap-progress.json`)",
+  "`docs/status/roadmap-progress.md` is generated from that data: per phase and per milestone, the counts done / in review / in progress / ready / blocked and % complete, where done = closed with `evidence:verified`",
+  "A static dashboard page (`docs/status/index.html`, no build step and no external calls) renders the same data with a progress bar per phase and per milestone",
+  "A scheduled workflow (daily, plus manual dispatch) regenerates the files and opens or updates one PR when they change; it never pushes to `main`",
+  "Tests cover the counting rules with fixture roadmap and issue data, with no network access",
+  "Publishing the dashboard on GitHub Pages is documented as an operator step (a repository setting, AGENTS.md rule 6)",
+]
+prereqs = []
+
+# #177
+[[issue]]
+key = "p0-leaderboard"
+milestone = "m0-local"
+area = "platform"
+title = "platform: contributor leaderboard from verified work items"
+outcome = "A contributor leaderboard credits people for finished, verified work, so contribution is visible and rewards outcomes over volume."
+acceptance = [
+  "Each person's score is their work items closed with `evidence:verified` (the owner from the workbot claim card), weighted by tier: Tier 1 = 1, Tier 2 = 2, Tier 3 = 3. Merged PRs authored and PR reviews given are shown beside the score but don't count toward it",
+  "The table is written to `docs/status/leaderboard.md` and added to the dashboard page and data file from the roadmap progress report, with all time and last 30 days",
+  "Bots (workbot, github-actions, dependabot) are excluded; people appear by GitHub login only, with no emails or other personal data",
+  "The same scheduled workflow as the progress report regenerates it",
+  "Tests cover scoring, tier weights, the time windows and bot exclusion with fixture data, with no network access",
+]
+prereqs = ["p0-roadmap-progress"]
+
+# #178
+[[issue]]
+key = "p0-readme"
+milestone = "m0-local"
+area = "platform"
+title = "platform: README overview, status, local stack and contributing"
+outcome = "The README tells a newcomer what Horizon is, where the project stands, how to run the full local stack and how to pick up work, and it keeps the quickstart within five commands."
+acceptance = [
+  "Project overview: what Horizon is in a few sentences, the architecture at a glance in one Mermaid diagram, and the tech stack",
+  "Status and progress: CI badges, the current milestone, and links to the roadmap progress report, the dashboard and the leaderboard",
+  "Local stack: the services `make up` starts, with their URLs and ports (Grafana, Temporal UI, Keycloak, Mailpit, MinIO console, databases), linking to development-workflow §5 rather than repeating the memory table",
+  "Contributing: how work is picked up (`/work`, tiers, `plan:approved`) and where the architecture and engineering docs live",
+  "The existing README tests in `tools/tests/test_repo.py` still pass: it opens with the quickstart, which is at most five commands and run verbatim by the quickstart workflow; links and anchors pass the docs check",
+]
+prereqs = ["p0-roadmap-progress", "p0-leaderboard"]
+
+# #191
+[[issue]]
+key = "p0-roadmap-mapping"
+milestone = "m0-local"
+area = "platform"
+title = "platform: every work item on the roadmap and in a milestone"
+outcome = "Every work item is on the roadmap and in the milestone it belongs to. Today issues filed by hand have no backlog entry, no `roadmap:` marker and often no milestone: 14 at the time of writing. So the progress report, the milestone pages and `/work`'s picker don't see them."
+acceptance = [
+  "The rule is written where contributors and agents read it: AGENTS.md, ai-workflow, work-management §2, CONTRIBUTING and the `/work` skill. A new work item is added to `.github/roadmap/backlog/phase-N.toml` with a key and a milestone, in the same PR that first needs it or in its own, and synced.",
+  "Workbot refuses `/claim` on a `kind:work` issue that has no `roadmap:` marker or no milestone, and says how to fix it. It has a test.",
+  "Every existing `kind:work` issue without a backlog entry or milestone gets one: #153, #155, #158, #159, #166, #171, #176, #177, #178, #184, #185, #186, #188, #189, and this issue.",
+]
+prereqs = []
+
 # =========================================================================== M0.2 Data foundation
 
 [[issue]]
@@ -387,6 +476,39 @@ acceptance = [
 prereqs = ["p0-forecast-export", "p0-ci-integration"]
 
 
+# #158
+[[issue]]
+key = "p0-synthetic-inventory"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: inventory snapshots in the synthetic dataset"
+outcome = "The synthetic dataset includes inventory snapshots consistent with its demand, so stockout detection in cleansing (04-forecasting-engine §4: zero stock on hand during a period of lower-than-expected sales) can be built and tested on synthetic data, including from the ERP-style extract, where stockouts are not flagged."
+acceptance = [
+  "Stockouts are drawn per item × location (one stockout affects every customer and channel of that item at that location), still deterministic and independent of the chunk size",
+  "`canonical/inventory_snapshot` (CSV and Parquet) at period × item × location with on hand, in transit, allocated and blocked quantities (01-domain-model §2.2)",
+  "On hand is zero in every censored period and positive in periods without a stockout",
+  "ERP-style stock extract (`erp/SB2.csv`, Protheus column names) mapped in development-workflow",
+  "Truth file and manifest cover the new files; the pinned tiny hashes are updated with the reason in the PR",
+  "A test shows that flagging \"on hand = 0 and recorded < expected\" recovers the censored periods of the truth file with high recall",
+]
+prereqs = ["p0-synthetic-data"]
+
+# #159
+[[issue]]
+key = "p0-benchmark-m5"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "forecasting: public benchmark dataset (M5 subset) in object storage"
+outcome = "The benchmark suite also measures models on a public retail dataset (an M5 subset), loaded from object storage, so results are comparable with published work and not only with the synthetic data."
+acceptance = [
+  "Licence of the chosen public dataset checked for storage in a project bucket and for use in benchmarks; the result recorded in the manifest entry (`license`)",
+  "A subset (for example one M5 store or department, weekly) in object storage, with a frozen split and a pinned SHA-256 in `benchmarks/datasets.toml`",
+  "The harness loads `source = \"object-storage\"` entries through the platform contract (`horizon.core.platform`, ADR-0017), locally from the Compose MinIO and in sandbox from its bucket; no provider SDK imported elsewhere",
+  "A checksum mismatch stops the run, as for synthetic datasets",
+  "Documented: how to place the dataset in the local bucket and run it",
+]
+prereqs = ["p1-benchmarks"]
+
 # =========================================================================== M0.4 Core platform
 
 [[issue]]
@@ -523,6 +645,80 @@ acceptance = [
 ]
 prereqs = ["p0-clickhouse", "p0-upload", "p0-cache", "p0-forecast-export", "p0-rbac"]
 
+
+# #184
+[[issue]]
+key = "p0-grant-single-run"
+milestone = "m0-core"
+area = "security"
+title = "security: bind a tenant grant to one workflow execution"
+outcome = "A tenant grant drives one workflow execution only. Today a principal allowed to start workflows in the namespace can copy a grant from a workflow's history and start the same workflow id again with other input until the grant expires (at most 7 days). The id policies of `start_tenant_workflow` bind honest starters, not the Temporal server. Found in the security review of #82 and shown on the dev server."
+acceptance = [
+  "An activity runs only in the first execution its grant was used for, for example through an atomic record of the grant's first run id. The design covers continue-as-new, reset and retries, and is recorded (08 §4.1, or an ADR if it changes ADR-0016).",
+  "A second execution started with a copied grant (with `ALLOW_DUPLICATE`, `TERMINATE_EXISTING`, or after the retention window) fails closed, with a non-retryable `TenantGrantRejected`. An integration test on the Temporal dev server proves it.",
+  "The cost per activity stays bounded: no database round trip per activity once a run is known to a worker.",
+]
+prereqs = ["p0-tenant-grants"]
+
+# #185
+[[issue]]
+key = "p0-temporal-payload-codec"
+milestone = "m0-core"
+area = "security"
+title = "security: tenant-keyed payload codec for Temporal"
+outcome = "Workflow payloads, tenant grants included, are encrypted with a tenant-keyed codec, so Temporal (Temporal Cloud included) stores only ciphertext (ADR-0006, 08 §4.2 and §6). Today payloads are plain JSON, and a grant can be read from a workflow's history."
+acceptance = [
+  "A payload codec in `horizon.core.workflows` encrypts payloads with the tenant's data key through the `KeyService` port, on the client and on the worker.",
+  "A payload decrypted with another tenant's key fails, as 08 §4.2 states. A cross-tenant test proves it.",
+  "The codec's key service cost per workflow is measured and bounded (data keys cached per tenant).",
+  "How an operator reads history (a codec server, or none) is decided and recorded.",
+]
+prereqs = ["p0-tenant-grants"]
+
+# #186
+[[issue]]
+key = "p0-idempotency-purge"
+milestone = "m0-core"
+area = "platform"
+title = "platform: purge expired idempotency keys"
+outcome = "Expired idempotency keys are removed, so `platform.idempotency_keys` stays bounded by about one day of keyed POSTs (09-api-design §3.4). Without removal, the table grows with every keyed request for ever. Expired keys are already ignored and taken over; nothing removes them."
+acceptance = [
+  "A Temporal schedule removes keys older than 24 hours. It runs per tenant: the table has forced RLS and the worker runs with `NOBYPASSRLS`. It deletes in bounded batches, using the `(tenant_id, created_at)` index, so no long transaction or lock holds the table.",
+  "The worker role gets only `SELECT, DELETE` on the table; `privileges.toml` and the migration agree.",
+  "An integration test shows that expired keys are removed for every tenant, that live keys stay, and that a key taken over during the purge is kept.",
+  "The job's duration and rows removed are visible (span or metric), with no tenant data in them.",
+]
+prereqs = ["p0-api-conventions"]
+
+# #188
+[[issue]]
+key = "p0-upload-routes"
+milestone = "m0-core"
+area = "integrations"
+title = "integrations: upload HTTP routes"
+outcome = "Authenticated tenants can upload files over HTTP. #16 added the upload services in `horizon.modules.ingestion.api`, but no routes, because the API has no verified tenant context yet (ADR-0016). Once #11 provides one, the routes call those services. The file still goes straight to the lake with the pre-signed URL, never through the API."
+acceptance = [
+  "`POST /v1/uploads` returns the upload id, the pre-signed URL, the headers to send and the expiry. `POST /v1/uploads/{id}/complete` starts inspection. `GET /v1/uploads/{id}` returns the status, the rejection code and the header.",
+  "`GET` and `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's mapping for the upload's columns. `POST /v1/uploads/{id}/ingest` starts ingestion. `GET /v1/batches/{id}` returns the status, the row count and the problems.",
+  "Ingestion errors map to API errors (09-api-design §3), and no response or log carries a value from the file.",
+  "Routes take the tenant only from the authenticated request. A cross-tenant test proves that another tenant's upload, mapping or batch returns 404.",
+]
+prereqs = ["p0-keycloak", "p0-upload"]
+
+# #189
+[[issue]]
+key = "p0-upload-resume"
+milestone = "m0-core"
+area = "integrations"
+title = "integrations: resume an upload workflow that ran out of retries"
+outcome = "An upload whose workflow ran out of retries can be resumed. #16 starts each upload's inspect and stage workflows under an id that is never reused (reject-duplicate). If an activity uses up its 10 attempts, for example while the store or the database is down for several minutes, the upload stays `awaiting_file` or its batch stays `staging`. Calling `complete_upload` or `start_ingestion` again can't restart it, so today the tenant must upload the file again. Found in the review of #16."
+acceptance = [
+  "When an upload's inspect workflow or its batch's stage workflow has ended without recording a result, asking again resumes it once. Two concurrent requests still run it only once. The design fits the grant and workflow-id conventions (`horizon.core.workflows.conventions`).",
+  "A finished result is never redone: an inspected upload, or a staged or failed batch, stays as it is.",
+  "An integration test on the local stack fails the activity until its retries run out, then resumes it to the right result.",
+  "02-data-platform §2.3 no longer lists this limit.",
+]
+prereqs = ["p0-upload"]
 
 # =========================================================================== M0.5 App shell and first screens
 
@@ -775,3 +971,33 @@ acceptance = [
 prereqs = ["p0-sandbox-e2e", "p0-observability", "p0-cross-tenant"]
 evidence = "acceptance"
 evidence_details = "The milestone owner runs the scenario on sandbox, links the trace and audit export, then a maintainer comments /accept."
+
+# #166
+[[issue]]
+key = "p0-oci-vault-keys"
+milestone = "m0-sandbox"
+area = "platform"
+title = "platform: OCI Vault adapter for the key service"
+outcome = "The `oci-compact` substrate has a `KeyService` adapter, so envelope encryption works on `sandbox` as on `aws-managed` (13-hosting-substrates-and-sandbox §3, ADR-0017)."
+acceptance = [
+  "An `oci-vault` adapter of the `KeyService` port in `horizon.core.platform`, selected by `HORIZON_KEY_SERVICE`, wraps and unwraps data keys with the sandbox's per-environment key",
+  "The way the adapter reaches OCI Vault is decided and recorded:\n  - (a) the OCI Python SDK in the image. Measured on #64: about 250 MB installed and 17 extra packages in an image that every environment runs;\n  - (b) another way that keeps the key in Vault and adds no SDK.\n\n  If the decision changes §3 of hosting substrates, the doc or an ADR records it.",
+  "Tests without network, as for the `aws-kms` adapter",
+  "The import-linter contract from #64 still confines the provider SDK to `horizon.core.platform`",
+]
+prereqs = ["p0-platform-contract", "p0-sandbox-secrets"]
+
+# #171
+[[issue]]
+key = "p0-worker-telemetry"
+milestone = "m0-sandbox"
+area = "operations"
+title = "operations: Temporal worker metrics and trace propagation"
+outcome = "Temporal workers export the SDK's metrics and continue traces across workflows and activities through the same OTLP pipeline as the API, so workers can be scaled on queue backlog and a slow run can be followed from the request that started it."
+acceptance = [
+  "The worker's Temporal runtime exports SDK metrics through OTLP: task slots used and available, schedule-to-start latency, activity and workflow task failures, and sticky cache size, labelled by task queue and namespace",
+  "A tracing interceptor carries the trace from the starter to the workflow and its activities. Activity spans carry `tenant.id` from the `TenantScoped` input",
+  "Documented: which metric drives the worker's autoscaling (schedule-to-start latency or slot use), and its threshold",
+  "Tests without network: the interceptor propagates the trace context, and the runtime is built with the OTLP exporter from settings",
+]
+prereqs = ["p0-temporal", "p0-otel-local"]
