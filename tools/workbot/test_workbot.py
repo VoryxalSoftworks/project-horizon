@@ -329,6 +329,7 @@ def test_claim_refused_without_a_roadmap_marker_or_milestone(gh, roadmap, milest
     assert "refs/claims/issue-1" not in gh.refs
     reply = gh.comments_[1][-1]["body"]
     assert "not on the roadmap" in reply and missing in reply and ".github/roadmap/backlog/" in reply
+    assert "no a " not in reply
 
 
 def test_claim_allowed_once_mapped(gh):

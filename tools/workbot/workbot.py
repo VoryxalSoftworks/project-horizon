@@ -381,9 +381,9 @@ def roadmap_gaps(issue: dict) -> list[str]:
     """What a work item lacks to be on the roadmap: its backlog entry's marker, its milestone, or both."""
     gaps = []
     if not roadmap_key_of(issue):
-        gaps.append("a backlog entry (the `<!-- roadmap:<key> -->` marker in the body)")
+        gaps.append("backlog entry (the `<!-- roadmap:<key> -->` marker in the body)")
     if not issue.get("milestone"):
-        gaps.append("a milestone")
+        gaps.append("milestone")
     return gaps
 
 
