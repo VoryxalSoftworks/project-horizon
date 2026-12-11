@@ -5,6 +5,9 @@
 | `local`, `ci` | Compose dev server | `127.0.0.1:7233`, namespace `default`, plaintext |
 | `sandbox` | Self-hosted chart in the cluster | in-cluster address, namespace `horizon-sandbox`, plaintext |
 | `dev`, `staging`, `production` | Temporal Cloud | `<namespace>.<account>.tmprl.cloud:7233`, mTLS |
+
+Connect once per process and share the client: it is safe for concurrent use and multiplexes one gRPC
+connection. The certificate and key are read at start, so a rotated certificate takes effect on restart.
 """
 
 from __future__ import annotations

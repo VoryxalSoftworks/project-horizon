@@ -116,3 +116,51 @@ def test_the_first_signal_stops_gracefully_and_the_second_gets_its_default_back(
     finally:
         for sig, handler in saved.items():
             signal.signal(sig, handler)
+
+
+def test_the_worker_takes_its_concurrency_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.settings import load_settings
+
+    monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES", "7")
+    monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_WORKFLOW_TASKS", "3")
+    built: dict[str, object] = {}
+
+    async def fake_connect(_settings: object) -> str:
+        return "client"
+
+    class _Built:
+        def __init__(self, client: object, **kwargs: object) -> None:
+            built.update(kwargs, client=client)
+
+    async def no_serve(_worker: object, _stop: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "connect", fake_connect)
+    monkeypatch.setattr(worker_module, "Worker", _Built)
+    monkeypatch.setattr(worker_module, "serve", no_serve)
+
+    asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+    assert built["max_concurrent_activities"] == 7
+    assert built["max_concurrent_workflow_tasks"] == 3
+    assert built["activity_executor"]._max_workers == 7  # type: ignore[attr-defined]  # one thread per slot
+    assert built["task_queue"] == DEFAULT_TASK_QUEUE
+
+
+def test_a_failure_to_start_is_logged_as_json_and_exits_non_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    import horizon.entrypoints.worker as worker_module
+
+    async def unreachable(_settings: object, _queue: str) -> None:
+        raise ConnectionError("temporal unreachable")
+
+    monkeypatch.setattr(worker_module, "run_worker", unreachable)
+
+    assert main([]) == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    (failure,) = [line for line in lines if line["level"] == "error"]
+    assert failure["message"] == "worker failed" and "ConnectionError" in failure["exception"]

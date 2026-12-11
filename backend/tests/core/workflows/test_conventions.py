@@ -110,3 +110,15 @@ def test_concurrent_activities_keep_their_own_tenant(capsys: pytest.CaptureFixtu
     assert results == [f"hello, {t[:4]}" for t in tenants]
     logged = [line["tenant_id"] for line in _json_lines(capsys.readouterr().out)]
     assert sorted(logged) == sorted(tenants)  # one line per activity, each with its own tenant
+
+
+def test_the_retry_policy_rides_out_a_failover() -> None:
+    from horizon.core.workflows.conventions import RETRY_POLICY
+
+    assert RETRY_POLICY.maximum_interval is not None and RETRY_POLICY.maximum_attempts > 1
+    delay, waited = RETRY_POLICY.initial_interval, 0.0
+    for _ in range(RETRY_POLICY.maximum_attempts - 1):
+        waited += delay.total_seconds()
+        delay = min(delay * RETRY_POLICY.backoff_coefficient, RETRY_POLICY.maximum_interval)
+
+    assert waited >= 180  # a database or Temporal failover takes up to a minute or two

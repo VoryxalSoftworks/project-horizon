@@ -26,11 +26,13 @@ from temporalio.common import RetryPolicy, SearchAttributeKey, SearchAttributePa
 TENANT_ID = SearchAttributeKey.for_keyword("TenantId")
 
 ACTIVITY_TIMEOUT = timedelta(minutes=5)
+# Ten attempts over about four minutes: enough to ride out a database or Temporal failover, bounded so a broken
+# dependency fails the workflow instead of retrying forever. Errors that retrying cannot fix are non-retryable.
 RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=1),
-    maximum_attempts=5,
+    maximum_attempts=10,
 )
 
 _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")

@@ -13,6 +13,7 @@ import logging
 import signal
 import sys
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol
@@ -84,17 +85,22 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = REGISTRY[task_queue]
     client = await connect(settings)
-    worker = Worker(
-        client,
-        task_queue=task_queue,
-        workflows=registration.workflows,
-        activities=registration.activities,
-        graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
-    )
-    stop = asyncio.Event()
-    _stop_on_signals(stop)
-    logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
-    await serve(worker, stop)
+    # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
+    with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:
+        worker = Worker(
+            client,
+            task_queue=task_queue,
+            workflows=registration.workflows,
+            activities=registration.activities,
+            activity_executor=executor,
+            graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
+            max_concurrent_activities=settings.worker_max_concurrent_activities,
+            max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
+        )
+        stop = asyncio.Event()
+        _stop_on_signals(stop)
+        logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
+        await serve(worker, stop)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -109,7 +115,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
     configure_logging(level=settings.log_level, environment=settings.environment)
-    asyncio.run(run_worker(settings, args.task_queue))
+    try:
+        asyncio.run(run_worker(settings, args.task_queue))
+    except Exception:  # unreachable server, failed worker: one JSON line, then the orchestrator restarts the pod
+        logger.exception("worker failed")
+        return 1
     return 0
 
 

@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     temporal_tls_cert: SecretStr | None = None
     temporal_tls_key: SecretStr | None = None
     worker_shutdown_seconds: float = Field(default=30.0, gt=0, le=600)  # running activities get this long
+    # Work one worker process runs at once; sized to the pod's CPU and memory, and scaled out with more pods.
+    worker_max_concurrent_activities: int = Field(default=100, gt=0, le=10_000)
+    worker_max_concurrent_workflow_tasks: int = Field(default=100, gt=0, le=10_000)
 
     @model_validator(mode="before")
     @classmethod
