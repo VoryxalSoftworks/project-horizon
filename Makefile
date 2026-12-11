@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check api web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check api worker web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -63,6 +63,9 @@ check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs f
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
+
+worker: ## Run a Temporal worker against the local stack (run `make up` first); Ctrl+C stops it gracefully
+	$(UV) python -m horizon.entrypoints.worker
 
 web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
 	pnpm --filter @horizon/web dev
