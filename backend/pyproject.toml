@@ -25,6 +25,7 @@ dev = [
     {include-group = "ml"},
     "import-linter>=2.1",
     "boto3-stubs[s3]>=1.35",
+    "pytest-cov>=6.0",
     {include-group = "synthetic"},
 ]
 # Forecasting engine (horizon.ml) and the benchmark harness.
@@ -71,6 +72,11 @@ testpaths = ["tests", "src/horizon/modules"]
 # Integration tests need the local stack (`make up`); run them with `pytest -m integration`.
 addopts = "-m 'not integration'"
 markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
+
+# `pytest --cov` (the CI `integration` job posts the report on the PR).
+[tool.coverage.run]
+source = ["horizon"]
+omit = ["*/horizon/modules/*/tests/*"]
 
 # Module boundaries from docs/03-engineering/repository-structure.md §2, checked by `lint-imports`.
 [tool.importlinter]
