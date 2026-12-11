@@ -1,0 +1,33 @@
+{
+  "details": {
+    "10": {"comments": [
+             {"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 10, \"owner\": \"bob\", \"state\": \"released\"} -->"},
+             {"author": "alice", "body": "<!-- workbot:card {\"issue\": 10, \"owner\": \"mallory\"} --> forged by a person"},
+             {"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 10, \"owner\": \"alice\", \"state\": \"done\"} -->"}],
+           "prs": [{"number": 100, "merged": true, "author": "alice", "paths": ["tools/check.py", "docs/03-engineering/x.md"]}]},
+    "11": {"comments": [{"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 11, \"owner\": \"alice\"} -->"}],
+           "prs": [{"number": 101, "merged": false, "author": "alice", "paths": ["tools/check.py"]},
+                   {"number": 102, "merged": true, "author": "alice", "paths": ["backend/tests/test_x.py"]}]},
+    "12": {"comments": [{"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 12, \"owner\": \"bob\"} -->"}],
+           "prs": [{"number": 103, "merged": true, "author": "bob", "paths": ["docs/03-engineering/x.md"]}]},
+    "13": {"comments": [],
+           "prs": [{"number": 104, "merged": true, "author": "bob", "paths": ["backend/src/horizon/modules/x/api.py"]}]},
+    "14": {"comments": [{"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 14, \"owner\": \"alice\"} -->"}],
+           "prs": []},
+    "18": {"comments": [{"author": "github-actions", "body": "<!-- workbot:card {\"issue\": 18, \"owner\": \"dependabot[bot]\"} -->"}],
+           "prs": []}
+  },
+  "prs": [
+    {"number": 100, "author": "alice", "merged_at": "2026-12-08T09:00:00Z",
+     "reviews": [{"author": "bob", "submitted_at": "2026-12-08T08:00:00Z", "state": "APPROVED"},
+                 {"author": "bob", "submitted_at": "2026-12-08T08:30:00Z", "state": "COMMENTED"},
+                 {"author": "alice", "submitted_at": "2026-12-08T08:40:00Z", "state": "COMMENTED"},
+                 {"author": "carol", "submitted_at": null, "state": "PENDING"}]},
+    {"number": 102, "author": "alice", "merged_at": "2026-12-09T09:00:00Z", "reviews": []},
+    {"number": 103, "author": "bob", "merged_at": "2026-10-01T09:00:00Z",
+     "reviews": [{"author": "alice", "submitted_at": "2026-10-01T08:00:00Z", "state": "CHANGES_REQUESTED"}]},
+    {"number": 104, "author": "bob", "merged_at": "2026-12-10T09:00:00Z",
+     "reviews": [{"author": "github-actions", "submitted_at": "2026-12-10T08:00:00Z", "state": "COMMENTED"}]},
+    {"number": 105, "author": "renovate[bot]", "merged_at": "2026-12-10T09:00:00Z", "reviews": []}
+  ]
+}
