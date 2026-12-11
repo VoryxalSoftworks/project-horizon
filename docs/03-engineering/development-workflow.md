@@ -95,20 +95,21 @@ The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a b
 
 ### Synthetic data
 
-`make seed` (or `uv run --project backend python -m horizon.synthetic`, `--help` for every option) writes a deterministic dataset to `data/synthetic/`. The generator (`backend/src/horizon/synthetic/`) produces realistic demand (trend, yearly seasonality, Brazilian national holidays, Black Friday and year-end peaks, promotions, smooth, erratic, intermittent and lumpy series, stockouts) so the whole stack, including forecasting, can be exercised on a laptop. It reads no input and uses no network. Its libraries (`numpy`, `pyarrow`) are in the backend's `synthetic` dependency group, part of `dev`, so the API image does not ship them; production code never imports the package (a test checks it).
+`make seed` (or `uv run --project backend python -m horizon.synthetic`, `--help` for every option) writes a deterministic dataset to `data/synthetic/`. The generator (`backend/src/horizon/synthetic/`) produces realistic demand (trend, yearly seasonality, Brazilian national holidays, Black Friday and year-end peaks, promotions, smooth, erratic, intermittent and lumpy series, stockouts of an item at a location with the matching inventory) so the whole stack, including forecasting, can be exercised on a laptop. It reads no input and uses no network. Its libraries (`numpy`, `pyarrow`) are in the backend's `synthetic` dependency group, part of `dev`, so the API image does not ship them; production code never imports the package (a test checks it).
 
 | Profile | Series × history | Time | Disk |
 |---|---|---|---|
 | `tiny` | 200 × 2 years | < 1 s | ~3 MB |
-| `default` | 20 000 × 3 years | ~7 s | ~400 MB |
-| `large` | 200 000 × 3 years | ~70 s | ~4 GB |
+| `default` | 20 000 × 3 years | ~9 s | ~630 MB |
+| `large` | 200 000 × 3 years | ~100 s | ~6.3 GB |
 
-Measured on a laptop (Windows, Python 3.14). Memory stays around 60 MB at any size: series are generated in chunks and streamed to disk. `--series`, `--years`, `--bucket week|month` and `--seed` override a profile; sizes are capped at 200 000 series and 10 years.
+Measured on a laptop (Windows, Python 3.14). Memory stays around 50 to 60 MB at any size: series are generated in chunks and streamed to disk. `--series`, `--years`, `--bucket week|month` and `--seed` override a profile; sizes are capped at 200 000 series and 10 years.
 
 | Output | What it holds |
 |---|---|
 | `canonical/` | The upload format, CSV and Parquet: `items`, `locations`, `customers`, `channels`, `hierarchy_levels`, `hierarchy_nodes` (product hierarchy with 8 levels, location 4, customer 3, channel 2) and `demand_history` at item × location × customer × channel × period. A missing period has no row; `observation_state` is `observed` (recorded zeros included) or `censored` ([domain model §4.1](../01-architecture/01-domain-model.md#41-grain-and-observation-states)). Provisional until the canonical data model item fixes the format. |
-| `erp/` | A Protheus-style extract, one CSV per entity (`SB1`, `SM0`, `SA1`, `SD2`): missing periods have no row, recorded zeros have a zero row, stockout periods carry the censored quantity |
+| `canonical/inventory_snapshot` | Opening stock balance of every active item × location in every period (CSV and Parquet): `on_hand`, `in_transit`, `allocated`, `blocked` ([domain model §2.2](../01-architecture/01-domain-model.md)). A stockout belongs to the item at the location: every customer and channel of the pair is censored in the same periods, and `on_hand` is 0 exactly then, so the stockout rule of [forecasting engine §4](../01-architecture/04-forecasting-engine.md#4-cleansing) can be tested. Provisional like the other canonical files |
+| `erp/` | A Protheus-style extract, one CSV per entity (`SB1`, `SM0`, `SA1`, `SD2`, `SB2`): missing periods have no row, recorded zeros have a zero row, stockout periods carry the censored quantity, `SB2` holds one stock balance per branch, product and period |
 | `truth/truth.parquet` | Every series-period with its true demand, state (`inactive`, `observed`, `recorded_zero`, `missing`, `censored`), demand class, promotion and holiday flags: the answer key for data quality and forecasting tests |
 | `manifest.json` | Profile, seed, grain, row counts and a SHA-256 per file. Written last: a directory without it is incomplete |
 
@@ -123,6 +124,8 @@ The ERP extract maps to the canonical files as follows. The upload workflow ([#1
 | `SD2` · `D2_FILIAL`, `D2_COD`, `D2_CLIENTE`, `D2_XCANAL` | `demand_history` · `location_code`, `item_code`, `customer_code`, `channel_code` | `D2_XCANAL` is a custom field: Protheus has no standard channel column |
 | `SD2` · `D2_EMISSAO` | `demand_history` · `period_start` | `YYYYMMDD` text, the start of the period |
 | `SD2` · `D2_QUANT`, `D2_TOTAL` | `demand_history` · `quantity`, `value` | A period with no `SD2` row is `missing`, not zero |
+| `SB2` · `B2_FILIAL`, `B2_COD`, `B2_XDATA` | `inventory_snapshot` · `location_code`, `item_code`, `snapshot_date` | `B2_LOCAL` is always `01`. `SB2` holds the current balance only, so a history is one extract per period; `B2_XDATA` (custom) dates it |
+| `SB2` · `B2_QATU`, `B2_SALPEDI`, `B2_RESERVA`, `B2_XBLOQ` | `inventory_snapshot` · `on_hand`, `in_transit`, `allocated`, `blocked` | `B2_XBLOQ` is a custom field for stock on quality hold |
 
 The same profile and seed give byte-identical files; the chunk size changes memory use, not the output. A non-empty output directory is refused unless `--overwrite` (which `make seed` passes), and even then only if the generator created it (it holds a `.horizon-synthetic` marker); only the generator's own files are replaced, and sub-directories that are symbolic links are refused.
 
@@ -131,7 +134,7 @@ The same profile and seed give byte-identical files; the chunk size changes memo
 Every model change is measured on the same datasets with the same metrics ([testing strategy §5](testing-strategy.md#5-ml-evaluation-gates)). `make bench` (or `uv run --project backend python -m horizon.benchmarks run synthetic-default`) scores every registered model on one dataset of the manifest and writes the result. The harness (`backend/src/horizon/benchmarks/`) is a development tool like the generator; the metrics and models it scores live in `horizon.ml`. Their libraries (`numpy`, `polars`) are in the backend's `ml` dependency group, part of `dev`, so the API image does not ship them:
 
 ```bash
-make bench                          # synthetic-default: 20 000 series, about 10 s and 400 MB the first time
+make bench                          # synthetic-default: 20 000 series, about 12 s and 630 MB the first time
 make bench DATASET=synthetic-tiny   # the CI sample: 200 series, about 1 s
 uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
 ```
