@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from horizon import __version__
+from horizon.core.cache import TenantCache
 from horizon.core.database import create_database_engine
 from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.problems import install_problem_handlers
@@ -71,6 +72,22 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
 
 
 @asynccontextmanager
+async def _tenant_cache(settings: Settings) -> AsyncIterator[TenantCache]:
+    """The tenant cache over its own client; a pass-through without a cache or with the cache disabled."""
+    if settings.cache_url is None or not settings.cache_enabled:
+        yield TenantCache(None)
+        return
+    # Short socket timeouts and a bounded pool: the cache gives up after 50 ms anyway and loads from the source.
+    cache = Redis.from_url(
+        settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
+    )
+    try:
+        yield TenantCache(cache)
+    finally:
+        await cache.aclose()
+
+
+@asynccontextmanager
 async def _token_verifier(settings: Settings) -> AsyncIterator[AccessTokenVerifier | None]:
     """The access token verifier, with the issuer's keys fetched once at start (a failure is retried on demand
     and shows in readiness); None without an issuer."""
@@ -118,7 +135,9 @@ def create_app(
                 _unit_of_work(settings) as unit_of_work,
                 _rate_limiter(settings) as rate_limiter,
                 _token_verifier(settings) as token_verifier,
+                _tenant_cache(settings) as tenant_cache,
             ):
+                app.state.tenant_cache = tenant_cache
                 app.state.readiness_checks = {**checks, "identity": _identity_check(token_verifier)}
                 app.state.token_verifier = token_verifier
                 app.state.unit_of_work = unit_of_work
@@ -134,6 +153,7 @@ def create_app(
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
+    app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     app.add_middleware(RateLimitHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)
