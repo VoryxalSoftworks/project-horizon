@@ -133,6 +133,8 @@ class Settings(BaseSettings):
     # Object tags carry each object's data class for the lifecycle rules. None: on, except on OCI's endpoint,
     # whose S3 API has no object tags and whose lifecycle matches name patterns instead.
     s3_object_tags: bool | None = None
+    # Connections of the process's one client. The worker runs up to worker_max_concurrent_activities at once.
+    s3_max_connections: int = Field(default=64, gt=0, le=1_000)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 

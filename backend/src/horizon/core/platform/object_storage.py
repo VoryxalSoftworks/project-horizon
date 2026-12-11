@@ -53,6 +53,8 @@ class ObjectStorage:
             connect_timeout=5,
             read_timeout=60,
             retries={"mode": "standard", "max_attempts": 5},
+            # One client per process, shared by every concurrent task; each transfer opens up to four connections.
+            max_pool_connections=settings.s3_max_connections,
             # Checksums only where the API requires them: other stores that speak the S3 API (OCI, older MinIO)
             # reject the trailing checksums boto3 sends by default. TLS and the store's MD5 checks still apply.
             request_checksum_calculation="when_required",
@@ -91,7 +93,7 @@ class ObjectStorage:
             extra["Tagging"] = urlencode(tags)
         await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str) -> memoryview:
         """The object's bytes. Raises `ObjectNotFound` when there is none and the caller may list the prefix;
         a caller that may not list gets the store's AccessDenied (S3 hides whether the key exists)."""
         buffer = io.BytesIO()
@@ -101,20 +103,13 @@ class ObjectStorage:
             if str(exc.response.get("Error", {}).get("Code")) in _MISSING_OBJECT_CODES:
                 raise ObjectNotFound(f"no such object in bucket {self.bucket}") from None
             raise
-        return buffer.getvalue()
+        return buffer.getbuffer()  # the downloaded bytes themselves: no second copy
 
-    async def keys(self, prefix: str) -> list[str]:
-        """Every key under `prefix`, in key order, a page of 1,000 at a time."""
-
-        def list_all() -> list[str]:
-            paginator = self._client.get_paginator("list_objects_v2")
-            return [
-                item["Key"]
-                for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix)
-                for item in page.get("Contents", [])
-            ]
-
-        return await asyncio.to_thread(list_all)
+    async def exists(self, key: str) -> bool:
+        """Whether an object is at `key`. A one-key listing, not HeadObject: S3 answers HeadObject on a missing
+        key with AccessDenied unless the caller may list the bucket, and a runtime may list only its prefixes."""
+        listing = await asyncio.to_thread(self._client.list_objects_v2, Bucket=self.bucket, Prefix=key, MaxKeys=1)
+        return any(item["Key"] == key for item in listing.get("Contents", []))
 
     def close(self) -> None:
         self._client.close()

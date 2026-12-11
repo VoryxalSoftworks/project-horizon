@@ -10,6 +10,7 @@ Each object carries the tag `horizon-class` with its data class. Lifecycle rules
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import re
@@ -22,16 +23,18 @@ from uuid import UUID
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from opentelemetry import trace
 
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
-from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
-PART_ROWS = 1_000_000  # rows per Parquet file: a writer, and a reader of `read_parts`, holds one part
+PART_ROWS = 1_000_000  # rows per Parquet file; writers and `read_parts` readers hold about two at a time
 MANIFEST = "_manifest.json"
+_tracer = trace.get_tracer(__name__)
 ROW_GROUP_ROWS = 131_072  # rows per row group: readers can skip groups by their statistics
 PARQUET = "application/vnd.apache.parquet"
 _FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -119,9 +122,14 @@ def file_key(prefix: LakePrefix, name: str) -> str:
 class TenantLake:
     """Reads and writes one tenant's lake. Every key is checked to stay under the tenant's prefix.
 
-    Table prefixes are write-once (batch, snapshot and run ids are new each time), and a write ends with a
-    manifest listing its parts. Readers read only what a manifest lists, so they never see a write in progress,
-    a failed write or a stray file.
+    A table write ends with a manifest listing its parts and their row counts; readers read only what a manifest
+    lists, so they never see a write in progress, a failed write or a stray file. A prefix with a manifest is
+    final. One without is an unfinished write, and writing it again replaces it: a retried job (Temporal retries
+    activities) writes the same part names over the same keys.
+
+    Parquet encoding and decoding run in threads (pyarrow releases the GIL), so a large table never blocks the
+    event loop, and the next part is encoded or downloaded while the current one moves: one part in flight on
+    each side, so memory stays at about two parts.
     """
 
     def __init__(self, storage: ObjectStorage, context: TenantContext) -> None:
@@ -139,40 +147,69 @@ class TenantLake:
             arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True
         ):
             raise InvalidLakePath("the table is not in the canonical schema of the prefix's dataset")
-        if await self._storage.keys(prefix.key):
-            raise InvalidLakePath("a lake table prefix is written once")
-        keys = []
-        for number, start in enumerate(range(0, max(table.num_rows, 1), PART_ROWS)):
-            buffer = io.BytesIO()
-            pq.write_table(table.slice(start, PART_ROWS), buffer, row_group_size=ROW_GROUP_ROWS, compression="zstd")
-            buffer.seek(0)
-            key = file_key(prefix, f"part-{number:05d}.parquet")
-            await self._storage.put(key, buffer, tags={CLASS_TAG: prefix.data_class.value}, content_type=PARQUET)
-            keys.append(key)
-        manifest = {"parts": [key.removeprefix(prefix.key) for key in keys], "rows": table.num_rows}
-        body = io.BytesIO(json.dumps(manifest).encode())
-        await self._storage.put(
-            prefix.key + MANIFEST, body, tags={CLASS_TAG: prefix.data_class.value}, content_type="application/json"
-        )
-        return keys
+        if await self._storage.exists(prefix.key + MANIFEST):
+            raise InvalidLakePath("a finished lake table is never rewritten")
+        tags = {CLASS_TAG: prefix.data_class.value}
+        starts = list(range(0, max(table.num_rows, 1), PART_ROWS))
+        parts: list[dict[str, object]] = []
+        written = 0
+        with _tracer.start_as_current_span("lake.write_table", attributes={"lake.data_class": tags[CLASS_TAG]}) as span:
+            pending = asyncio.ensure_future(asyncio.to_thread(_encode, table, starts[0]))
+            try:
+                for number in range(len(starts)):
+                    buffer, rows = await pending
+                    if number + 1 < len(starts):
+                        pending = asyncio.ensure_future(asyncio.to_thread(_encode, table, starts[number + 1]))
+                    name = f"part-{number:05d}.parquet"
+                    written += buffer.getbuffer().nbytes
+                    await self._storage.put(file_key(prefix, name), buffer, tags=tags, content_type=PARQUET)
+                    parts.append({"name": name, "rows": rows})
+            finally:
+                pending.cancel()
+            manifest = {"rows": table.num_rows, "parts": parts}
+            if prefix.dataset is not None:
+                manifest["contract"] = {"name": prefix.dataset, "version": CONTRACTS[prefix.dataset].version}
+            body = io.BytesIO(json.dumps(manifest).encode())
+            await self._storage.put(prefix.key + MANIFEST, body, tags=tags, content_type="application/json")
+            span.set_attributes({"lake.parts": len(parts), "lake.rows": table.num_rows, "lake.bytes": written})
+        return [file_key(prefix, str(part["name"])) for part in parts]
 
     async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
-        """The parts of the table under `prefix`, one at a time: memory holds one part, not the table."""
+        """The parts of the table under `prefix`, one at a time: memory holds about two parts, not the table.
+
+        Raises `InvalidLakePath` when the prefix holds no finished table, or a part's row count differs from the
+        manifest (a part replaced after the write).
+        """
         self._check(prefix.key)
+        if not await self._storage.exists(prefix.key + MANIFEST):
+            raise InvalidLakePath("no finished table under the prefix")
+        manifest = json.loads(bytes(await self._storage.get(prefix.key + MANIFEST)))
+        parts = [(file_key(prefix, str(part["name"])), int(part["rows"])) for part in manifest["parts"]]
+        if not parts:
+            return
+        # Not the current span: a generator suspends at each `yield`, in its consumer's context.
+        span = _tracer.start_span("lake.read_table", attributes={"lake.data_class": prefix.data_class.value})
+        pending = asyncio.ensure_future(self._storage.get(parts[0][0]))
         try:
-            manifest = json.loads(await self._storage.get(prefix.key + MANIFEST))
-        except ObjectNotFound:
-            raise InvalidLakePath("no complete table under the prefix") from None
-        for name in manifest["parts"]:
-            data = await self._storage.get(file_key(prefix, name))
-            yield pq.read_table(pa.BufferReader(data))
+            for number, (_, rows) in enumerate(parts):
+                data = await pending
+                if number + 1 < len(parts):
+                    pending = asyncio.ensure_future(self._storage.get(parts[number + 1][0]))
+                part = await asyncio.to_thread(_decode, data)
+                if part.num_rows != rows:
+                    raise InvalidLakePath("a lake part does not match its manifest")
+                yield part
+            span.set_attributes({"lake.parts": len(parts), "lake.rows": int(manifest["rows"])})
+        finally:
+            pending.cancel()
+            span.end()
 
     async def read_table(self, prefix: LakePrefix) -> pa.Table:
         """The whole table under `prefix`; for tables that fit in memory. Large ones: `read_parts`."""
         return pa.concat_tables([part async for part in self.read_parts(prefix)])
 
     async def write_file(self, prefix: LakePrefix, name: str, body: IO[bytes], content_type: str) -> str:
-        """Store one file as it is (an upload, an export); returns its key."""
+        """Store one file as it is (an upload, an export), streamed in parts; returns its key."""
         key = file_key(prefix, name)
         self._check(key)
         await self._storage.put(key, body, tags={CLASS_TAG: prefix.data_class.value}, content_type=content_type)
@@ -181,8 +218,20 @@ class TenantLake:
     async def read_file(self, prefix: LakePrefix, name: str) -> bytes:
         key = file_key(prefix, name)
         self._check(key)
-        return await self._storage.get(key)
+        return bytes(await self._storage.get(key))
 
     def _check(self, key: str) -> None:
         if not self.layout.contains(key):  # unreachable through the layout; a guard against a future misuse
             raise InvalidLakePath("a lake key left its tenant's prefix")
+
+
+def _encode(table: pa.Table, start: int) -> tuple[io.BytesIO, int]:
+    part = table.slice(start, PART_ROWS)
+    buffer = io.BytesIO()
+    pq.write_table(part, buffer, row_group_size=ROW_GROUP_ROWS, compression="zstd")
+    buffer.seek(0)
+    return buffer, part.num_rows
+
+
+def _decode(data: memoryview) -> pa.Table:
+    return pq.read_table(pa.BufferReader(pa.py_buffer(data)))
