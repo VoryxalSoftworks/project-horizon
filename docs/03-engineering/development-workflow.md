@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -77,7 +77,7 @@ Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyprojec
 | `docker compose -f infra/docker/compose.yaml down -v --remove-orphans` | `make reset` | Stop the stack and wipe its volumes |
 | `uv run --directory backend alembic upgrade head` | `make migrate` | Apply the database migrations ([backend/migrations](../../backend/migrations/README.md)); run it after `make up` and after pulling new migrations |
 
-Ports bind to `127.0.0.1` only, and the backend's defaults use `127.0.0.1` rather than `localhost`, which can try IPv6 first and stall. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
+Ports bind to `127.0.0.1` only, and the backend's defaults use `127.0.0.1` rather than `localhost`, which can try IPv6 first and stall. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak and Grafana admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
 
 Memory: the limit is the most a service may use. Idle use was measured with `docker stats` right after `make up`, on Docker Desktop (Windows 11, x86_64, a 4-CPU and 6 GB VM).
 
@@ -90,7 +90,8 @@ Memory: the limit is the most a service may use. Idle use was measured with `doc
 | `temporal` | `temporalio/temporal:1.10.2` (dev server, Temporal Server 1.32.3) | gRPC `localhost:7233`, UI `http://localhost:8233` | 512 MiB | 70 MiB |
 | `keycloak` | `quay.io/keycloak/keycloak:26.8.2` | `http://localhost:8080` | 1 GiB | 576 MiB |
 | `mailpit` | `axllent/mailpit:v1.34.1` | SMTP `localhost:1025`, UI `http://localhost:8025` | 128 MiB | 12 MiB |
-| **Total** | | | **4.9 GiB** | **0.95 GiB** |
+| `lgtm` | `grafana/otel-lgtm:0.42.0` (OpenTelemetry collector, Loki, Grafana, Tempo, Prometheus) | Grafana `http://localhost:3000`, OTLP gRPC `localhost:4317`, OTLP HTTP `http://localhost:4318` | 1 GiB | 760 MiB |
+| **Total** | | | **5.9 GiB** | **1.7 GiB** |
 
 The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a browser. On Docker Desktop, give the VM at least 6 GB. `tools/tests/test_local_stack.py` keeps this table, the limits (at most 6 GiB in total) and the pinned versions in step with the compose file.
 
@@ -105,11 +106,14 @@ Secrets reach a deployed pod as a Kubernetes Secret, synced by External Secrets 
 | Setting | Local default | Deployed |
 |---|---|---|
 | `HORIZON_KEY_SERVICE` (envelope encryption, `horizon.core.platform.key_service`) | `local`: AES-256-GCM with `HORIZON_LOCAL_KEY`, a fixed development key | `aws-kms` (region `HORIZON_KMS_REGION`), or unset (not configured). `local` is refused. The OCI Vault adapter is [#166](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/166) |
+| `HORIZON_OTLP_ENDPOINT` (OTLP/HTTP base URL for traces, metrics and logs, `horizon.core.telemetry`) | `http://127.0.0.1:4318`, the `lgtm` service, in `local` only; `ci` and `preview` export nothing. An empty value turns export off | The OpenTelemetry collector, once infra sets it ([#7](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/7)); unset, nothing is exported. Other standard `OTEL_EXPORTER_OTLP_*` variables, such as headers, still apply |
 | `HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB` | 200 000, 1, 10, 50 | Required by the API: the chart renders them from `limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without each one. Roles that enforce no cap (the migration job) don't need them |
 
 Provider SDKs (`boto3`, `botocore`, `oci`) are imported only in `horizon.core.platform`; the `lint-imports` contract "Provider SDKs only in horizon.core.platform" fails CI otherwise.
 
-Logs are one JSON object per line on stdout, uvicorn's included. Each line carries `request_id` and `trace_id`. A valid inbound `X-Request-ID` is kept and echoed in the response, otherwise one is generated; the trace id comes from a W3C `traceparent` header when there is one. Each request writes one `request` line with its method, route template, status and duration.
+Logs are one JSON object per line on stdout, uvicorn's included. Each line carries `request_id` and `trace_id`, and `tenant_id` inside a tenant context. A valid inbound `X-Request-ID` is kept and echoed in the response, otherwise one is generated. The trace id is the active OpenTelemetry span's, which continues a W3C `traceparent` header when there is one. Each request writes one `request` line with its method, route template, status and duration.
+
+**Telemetry.** Every process uses the OpenTelemetry SDK (`horizon.core.telemetry`): server spans and HTTP metrics for FastAPI, database spans for asyncpg (statement text, never its parameters) and client spans for httpx. Every span started inside a tenant context carries `tenant.id`. Traces, metrics and logs go over OTLP/HTTP to `HORIZON_OTLP_ENDPOINT`, the same contract as every environment. Locally, after `make up`, open Grafana at `http://localhost:3000` (`admin` / `admin`) and use Explore: Tempo for traces (service `horizon-api`), Loki for logs and Prometheus for metrics. Metrics arrive once a minute. Tests export nothing and read spans in memory.
 
 `/healthz` answers while the process is up. `/readyz` checks PostgreSQL, Valkey and the `HORIZON_S3_BUCKET` bucket (default `horizon-lake`) at once, and answers 503 naming the checks that failed or timed out. Three placeholder answers keep an environment that lacks a dependency deployable; each still answers 200:
 
