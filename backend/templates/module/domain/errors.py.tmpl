@@ -1,0 +1,9 @@
+"""Typed errors of the {{module}} module. Raise them instead of returning error codes."""
+
+from horizon.core.errors import HorizonError
+
+
+class {{Module}}Error(HorizonError):
+    """Base of every {{module}} error; subclasses set a stable `code`."""
+
+    code = "{{module}}_error"
