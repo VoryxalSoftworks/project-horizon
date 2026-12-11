@@ -127,6 +127,22 @@ jobs:
         options: >-
           --health-cmd "temporal operator cluster health --address 127.0.0.1:7233"
           --health-interval 5s --health-timeout 5s --health-retries 30
+      keycloak:
+        # Its embedded dev database, not PostgreSQL: service containers start before any step, so PostgreSQL has
+        # no `keycloak` database yet. No volume either (the checkout comes later): the tests import the realm file
+        # through the admin API when the realm is missing (backend/tests/core/http/keycloak_support.py).
+        image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+        command: start-dev --import-realm
+        env:
+          KC_HOSTNAME: http://127.0.0.1:8080
+          KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+          KC_BOOTSTRAP_ADMIN_USERNAME: admin
+          KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+          KC_HEALTH_ENABLED: "true"
+        ports: ["8080:8080"]
+        options: >-
+          --health-cmd "bash -c '</dev/tcp/127.0.0.1/8080'"
+          --health-interval 5s --health-timeout 5s --health-retries 60 --health-start-period 20s
     defaults:
       run:
         working-directory: backend

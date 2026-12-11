@@ -89,6 +89,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
+| `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |

@@ -122,10 +122,18 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
-    command: ["start-dev"]
+    # The realm is code (infra/keycloak): imported when absent. An existing realm is kept, so a changed realm file
+    # needs the realm deleted first (docs/03-engineering/development-workflow.md).
+    command: ["start-dev", "--import-realm"]
     depends_on:
       postgres: { condition: service_healthy }
+    volumes:
+      - ../keycloak/horizon-realm.json:/opt/keycloak/data/import/horizon-realm.json:ro
     environment:
+      # One issuer however a caller reaches Keycloak: tokens name it, the API checks it. Back-channel calls from
+      # other containers (keycloak:8080) keep their own host.
+      KC_HOSTNAME: http://127.0.0.1:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: ${HORIZON_PG_USER:-horizon}

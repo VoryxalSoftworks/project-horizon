@@ -1,34 +1,43 @@
-"""Who calls: the tenant and the user a request acts for.
+"""Who calls: the tenant, the user and the roles a request acts for.
 
-The auth layer (#11) validates the access token and puts a `RequestIdentity` on `request.state.identity`; the
-request middleware is one of the three places a `TenantContext` may be minted (ADR-0016). Everything else
-reads it through `request_identity`. Until the auth layer exists nothing sets it, so every `/v1` route answers
-`401 unauthenticated`: the API fails closed, and tests set an identity themselves.
+`request_identity` verifies the request's Bearer access token (`horizon.core.http.access_tokens`, one of the
+three places a `TenantContext` is minted, ADR-0016) and binds the tenant for the rest of the request. Without
+a verifier (no issuer configured) every `/v1` route answers `401 unauthenticated`: the API fails closed. Tests
+that do not exercise tokens set `request.state.identity` themselves; nothing in the application does.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
 
+from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.errors import Unauthenticated
-from horizon.core.tenancy import TenantContext
+from horizon.core.tenancy import TenantContext, use_tenant
 
 
 @dataclass(frozen=True, slots=True)
 class RequestIdentity:
     tenant: TenantContext
     user_id: str  # the identity provider's subject: an opaque id, never an e-mail or a name
+    roles: frozenset[str] = field(default_factory=frozenset)  # client roles of the API (08 §3)
 
 
-async def request_identity(request: Request) -> RequestIdentity:
-    """The caller's identity; `401 unauthenticated` without one."""
+async def request_identity(request: Request) -> AsyncIterator[RequestIdentity]:
+    """The caller's identity, bound as the request's tenant; `401 unauthenticated` without a valid token."""
     identity = getattr(request.state, "identity", None)
     if not isinstance(identity, RequestIdentity):
-        raise Unauthenticated("a valid access token is required")
-    return identity
+        verifier = getattr(request.app.state, "token_verifier", None)
+        if not isinstance(verifier, AccessTokenVerifier):
+            raise Unauthenticated("a valid access token is required")
+        caller = await verifier.verify(request.headers.get("authorization"))
+        identity = RequestIdentity(caller.tenant, caller.user_id, caller.roles)
+        request.state.identity = identity
+    with use_tenant(identity.tenant):
+        yield identity
 
 
 Identity = Annotated[RequestIdentity, Depends(request_identity)]

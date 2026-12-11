@@ -11,16 +11,26 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from horizon import __version__
 from horizon.core.database import create_database_engine
+from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
-from horizon.core.readiness import ReadinessCheck, dependency_checks, run_checks
+from horizon.core.readiness import (
+    FAILED,
+    NOT_CONFIGURED,
+    OK,
+    CheckOutcome,
+    ReadinessCheck,
+    dependency_checks,
+    run_checks,
+)
 from horizon.core.settings import Settings, load_settings
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.unit_of_work import UnitOfWork
@@ -60,6 +70,32 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
         await cache.aclose()
 
 
+@asynccontextmanager
+async def _token_verifier(settings: Settings) -> AsyncIterator[AccessTokenVerifier | None]:
+    """The access token verifier, with the issuer's keys fetched once at start (a failure is retried on demand
+    and shows in readiness); None without an issuer."""
+    if settings.oidc_issuer is None:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=2.0) as http:
+        verifier = AccessTokenVerifier(
+            issuer=settings.oidc_issuer, audience=settings.oidc_audience, http=http, jwks_url=settings.oidc_jwks_url
+        )
+        await verifier.refresh()
+        yield verifier
+
+
+def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
+    async def check() -> CheckOutcome:
+        if verifier is None:
+            return NOT_CONFIGURED
+        if not verifier.has_keys:
+            await verifier.refresh()
+        return OK if verifier.has_keys else FAILED
+
+    return check
+
+
 def create_app(
     settings: Settings | None = None, *, readiness_checks: Mapping[str, ReadinessCheck] | None = None
 ) -> FastAPI:
@@ -81,8 +117,10 @@ def create_app(
                 dependency_checks(settings) as checks,
                 _unit_of_work(settings) as unit_of_work,
                 _rate_limiter(settings) as rate_limiter,
+                _token_verifier(settings) as token_verifier,
             ):
-                app.state.readiness_checks = checks
+                app.state.readiness_checks = {**checks, "identity": _identity_check(token_verifier)}
+                app.state.token_verifier = token_verifier
                 app.state.unit_of_work = unit_of_work
                 app.state.rate_limiter = rate_limiter
                 yield
@@ -95,6 +133,7 @@ def create_app(
     app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
+    app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     app.add_middleware(RateLimitHeadersMiddleware)
     app.add_middleware(RequestContextMiddleware)

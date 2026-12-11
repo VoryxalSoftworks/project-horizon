@@ -62,6 +62,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "limits_upload_mb": "50",
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
+    "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
 }
 # Only `local` runs the telemetry backend (the `lgtm` service of the local stack).
 _LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"}
@@ -128,6 +129,10 @@ class Settings(BaseSettings):
     # API rate limits (horizon.core.http.rate_limits, 09-api-design §3.7): requests a minute per user and per tenant.
     rate_limit_user_per_minute: int = Field(default=600, gt=0)
     rate_limit_tenant_per_minute: int = Field(default=6_000, gt=0)
+    # OIDC access tokens (08 §2). None: no token is accepted, so every /v1 route answers 401.
+    oidc_issuer: str | None = None
+    oidc_audience: str = "horizon-api"
+    oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
 
     s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint
@@ -196,6 +201,21 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.startswith(("http://", "https://")):
             raise ValueError("must be an http:// or https:// URL")
         return value
+
+    @field_validator("oidc_issuer", "oidc_jwks_url")
+    @classmethod
+    def _oidc_urls(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith(("http://", "https://")):
+            raise ValueError("must be an http:// or https:// URL")
+        return value.rstrip("/") if value is not None else None
+
+    @model_validator(mode="after")
+    def _oidc_over_tls(self) -> Settings:
+        for name in ("oidc_issuer", "oidc_jwks_url"):
+            value = getattr(self, name)
+            if value is not None and not self.is_local and not value.startswith("https://"):
+                raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
+        return self
 
     @field_validator("local_key")
     @classmethod
