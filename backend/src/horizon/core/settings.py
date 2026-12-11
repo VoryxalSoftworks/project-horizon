@@ -53,6 +53,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "limits_run_concurrency": "1",
     "limits_tenants": "10",
     "limits_upload_mb": "50",
+    "temporal_address": "127.0.0.1:7233",  # the Compose dev server
+    "temporal_namespace": "default",
 }
 _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
 
@@ -107,6 +109,14 @@ class Settings(BaseSettings):
     limits_tenants: int | None = Field(default=None, gt=0)
     limits_upload_mb: int | None = Field(default=None, gt=0)
 
+    # Temporal (horizon.core.temporal). No address: not configured. Certificate and key (PEM) only for mTLS,
+    # as Temporal Cloud needs; they usually come as files from the secrets directory.
+    temporal_address: str | None = None
+    temporal_namespace: str | None = None
+    temporal_tls_cert: SecretStr | None = None
+    temporal_tls_key: SecretStr | None = None
+    worker_shutdown_seconds: float = Field(default=30.0, gt=0, le=600)  # running activities get this long
+
     @model_validator(mode="before")
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
@@ -125,6 +135,14 @@ class Settings(BaseSettings):
             if len(decoded) != 32:
                 raise ValueError("must be the base64 of 32 bytes")
         return value
+
+    @model_validator(mode="after")
+    def _temporal_complete(self) -> Settings:
+        if (self.temporal_tls_cert is None) != (self.temporal_tls_key is None):
+            raise ValueError(f"set both {ENV_PREFIX}TEMPORAL_TLS_CERT and {ENV_PREFIX}TEMPORAL_TLS_KEY, or neither")
+        if self.temporal_address is not None and self.temporal_namespace is None:
+            raise ValueError(f"{ENV_PREFIX}TEMPORAL_ADDRESS needs {ENV_PREFIX}TEMPORAL_NAMESPACE")
+        return self
 
     @model_validator(mode="after")
     def _key_service_fits_the_environment(self) -> Settings:
@@ -159,6 +177,10 @@ class Settings(BaseSettings):
     @property
     def object_storage_configured(self) -> bool:
         return self.s3_bucket is not None
+
+    @property
+    def temporal_configured(self) -> bool:
+        return self.temporal_address is not None
 
     @property
     def local_key_bytes(self) -> bytes:

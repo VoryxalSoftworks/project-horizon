@@ -1,0 +1,74 @@
+"""Temporal connection settings: dev server locally, in-cluster on sandbox, Temporal Cloud with mTLS."""
+
+from pathlib import Path
+
+import pytest
+
+from horizon.core.settings import SettingsError, load_settings
+from horizon.core.temporal import temporal_target
+
+CERT = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
+KEY = "-----BEGIN PRIVATE KEY-----\nMIIEfake-private-material\n-----END PRIVATE KEY-----\n"
+
+
+def test_local_defaults_point_at_the_dev_server() -> None:
+    target = temporal_target(load_settings())
+
+    assert (target.address, target.namespace, target.tls) == ("127.0.0.1:7233", "default", None)
+
+
+def test_sandbox_reaches_the_in_cluster_server_without_tls(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal-frontend.temporal.svc:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-sandbox")
+
+    target = temporal_target(load_settings())
+
+    assert (target.address, target.namespace, target.tls) == (
+        "temporal-frontend.temporal.svc:7233",
+        "horizon-sandbox",
+        None,
+    )
+
+
+def test_temporal_cloud_uses_mtls_from_mounted_files(
+    deployed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "HORIZON_TEMPORAL_TLS_CERT").write_text(CERT, encoding="utf-8")
+    (tmp_path / "HORIZON_TEMPORAL_TLS_KEY").write_text(KEY, encoding="utf-8")
+    monkeypatch.setenv("HORIZON_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "horizon-dev.a1b2c.tmprl.cloud:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-dev.a1b2c")
+
+    target = temporal_target(load_settings())
+
+    assert target.tls is not None
+    assert target.tls.client_cert == CERT.strip().encode()
+    assert target.tls.client_private_key == KEY.strip().encode()
+    assert "private-material" not in repr(target)
+    assert "private-material" not in repr(load_settings())
+
+
+@pytest.mark.parametrize("only", ["HORIZON_TEMPORAL_TLS_CERT", "HORIZON_TEMPORAL_TLS_KEY"])
+def test_mtls_needs_both_certificate_and_key(monkeypatch: pytest.MonkeyPatch, only: str) -> None:
+    monkeypatch.setenv(only, KEY)
+
+    with pytest.raises(SettingsError) as error:
+        load_settings()
+
+    assert "HORIZON_TEMPORAL_TLS_CERT" in str(error.value) and "HORIZON_TEMPORAL_TLS_KEY" in str(error.value)
+    assert "private-material" not in str(error.value)
+
+
+def test_an_address_needs_a_namespace(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal-frontend.temporal.svc:7233")
+
+    with pytest.raises(SettingsError, match="HORIZON_TEMPORAL_NAMESPACE"):
+        load_settings()
+
+
+def test_a_deployed_environment_without_temporal_is_not_configured(deployed: None) -> None:
+    settings = load_settings()
+
+    assert not settings.temporal_configured
+    with pytest.raises(SettingsError, match="HORIZON_TEMPORAL_ADDRESS"):
+        temporal_target(settings)
