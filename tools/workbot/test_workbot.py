@@ -41,6 +41,8 @@ class FakeGitHub(wb.GitHub):
         self.prs: dict[int, dict] = {}
         self.pr_files: dict[int, list[str]] = {}
         self.events: dict[int, list[dict]] = {}
+        self.check_runs: dict[str, list[dict]] = {}  # commit sha -> check runs
+        self.actions_runs: dict[int, dict] = {}
         self.ids = itertools.count(1000)
         self.clock = T0
         self.lock = threading.Lock()
@@ -172,6 +174,17 @@ class FakeGitHub(wb.GitHub):
             if m:
                 self.statuses.append({"sha": m.group(1), **body})
                 return {}
+            m = re.fullmatch(r"/commits/(\w+)/check-runs", path)
+            if m:
+                runs = self.check_runs.get(m.group(1), [])
+                return {"total_count": len(runs), "check_runs": list(runs)}
+            m = re.fullmatch(r"/commits/(\w+)/status", path)
+            if m:
+                latest = {s["context"]: s for s in self.statuses if s["sha"] == m.group(1)}
+                return {"statuses": list(latest.values())}
+            m = re.fullmatch(r"/actions/runs/(\d+)", path)
+            if m:
+                return self.actions_runs[int(m.group(1))]
             m = re.fullmatch(r"/issues/(\d+)/events", path)
             if m:
                 return list(self.events.get(int(m.group(1)), []))
@@ -579,3 +592,67 @@ def test_plan_label_event_rechecks_open_prs(gh):
     wb.handle_event(bot, "issues", {"action": "labeled", "label": {"name": "plan:approved"},
                                     "issue": gh.issues[1], "sender": {"login": "mia"}})
     assert status(gh, "horizon/approval") == "success"
+
+
+# --------------------------------------------------------------------------- merged-pr evidence
+
+
+def add_check(gh, sha, name, workflow="ci.yml", status="completed", conclusion="success"):
+    """A GitHub Actions check run on ``sha``, from a job of ``.github/workflows/<workflow>``."""
+    run_id = next(gh.ids)
+    gh.actions_runs[run_id] = {"id": run_id, "path": f".github/workflows/{workflow}"}
+    gh.check_runs.setdefault(sha, []).append({
+        "id": next(gh.ids), "name": name, "status": status, "conclusion": conclusion,
+        "app": {"slug": "github-actions"},
+        "details_url": f"https://github.com/{REPO}/actions/runs/{run_id}/job/{next(gh.ids)}",
+    })
+
+
+def merged_pr(gh, number, closes):
+    add_pr(gh, number, "alice", closes)
+    gh.prs[number].update(state="closed", merged=True)
+
+
+def test_merged_pr_ignores_own_pending_handle_run(gh):
+    # The race on #1 / PR #154: merging fires workbot's pull_request_target `closed` run, whose `handle`
+    # check sits on the PR head, while workbot's `issues: closed` run is already evaluating the evidence.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 40, [1])
+    for job in ("backend", "docs", "workbot"):
+        add_check(gh, "sha40", job)
+    add_check(gh, "sha40", "handle", workflow="workbot.yml")  # an earlier event, done
+    add_check(gh, "sha40", "handle", workflow="workbot.yml", status="in_progress", conclusion=None)  # the merge
+    gh.statuses.append({"sha": "sha40", "context": "horizon/approval", "state": "success"})
+    bot = make_bot(gh)
+    ok, why = bot.verify_evidence(gh.issues[1])
+    assert ok, why
+    bot.on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "closed" and wb.VERIFIED_LABEL in gh.label_names(1)
+
+
+@pytest.mark.parametrize("name", ["workbot", "handle"])
+def test_merged_pr_still_fails_on_other_pending_check(gh, name):
+    # CI's `workbot` job tests workbot, and a `handle` job in another workflow is not workbot's.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 41, [1])
+    add_check(gh, "sha41", "backend")
+    add_check(gh, "sha41", name, workflow="ci.yml", status="in_progress", conclusion=None)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and f"failing or pending: {name}" in why
+
+
+def test_merged_pr_still_fails_on_red_status(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 42, [1])
+    add_check(gh, "sha42", "backend")
+    gh.statuses.append({"sha": "sha42", "context": "horizon/approval", "state": "failure"})
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "horizon/approval" in why
+
+
+def test_merged_pr_only_own_checks_is_no_checks(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 43, [1])
+    add_check(gh, "sha43", "handle", workflow="workbot.yml", status="queued", conclusion=None)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "no checks ran" in why
