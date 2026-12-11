@@ -50,7 +50,7 @@ def test_only_quickstart_uses_a_matrix_runner() -> None:
 def test_quickstart_matrix_skips_hosted_only_os() -> None:
     """With HORIZON_RUNNER set, the matrix is that runner alone: no Windows or macOS legs."""
     text = (ROOT / ".github" / "workflows" / "quickstart.yml").read_text(encoding="utf-8")
-    match = re.search(r"^\s*os:\s*\$\{\{(.+)\}\}\s*$", text, re.M)
+    match = re.search(r"^\s*os:\s*\$\{\{(.+)\}\}\s*$", text, re.MULTILINE)
     assert match, "quickstart.yml has no matrix os expression"
     expression = match.group(1).strip()
     first, _, fallback = expression.partition("||")
