@@ -3,5 +3,7 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"tenancy.tenants" = ["INSERT", "SELECT"]
 
 [worker_rt]
+"tenancy.tenants" = ["SELECT"]

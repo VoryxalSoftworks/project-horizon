@@ -4,7 +4,6 @@ local stack (08-multi-tenancy-and-security §4.2–4.4). Run `make up` first, th
 from __future__ import annotations
 
 import asyncio
-import io
 import tomllib
 import uuid
 from collections.abc import Awaitable, Callable
@@ -12,8 +11,6 @@ from pathlib import Path
 
 import asyncpg
 import pytest
-from alembic import command
-from alembic.config import Config
 
 from horizon.core.db_roles import API, OWNER, RUNTIME_GRANTS, RUNTIME_ROLES, WORKER
 from horizon.core.tenant_tables import (
@@ -28,14 +25,6 @@ pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
-
-
-@pytest.fixture
-def migrated(empty_database: str) -> str:
-    config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
-    config.attributes["configure_logging"] = False
-    command.upgrade(config, "head")
-    return empty_database
 
 
 async def _rows(connect: Connect, role: str, database: str, query: str, *args: object) -> list[asyncpg.Record]:
@@ -61,7 +50,11 @@ def test_postgres_prints_the_policy_as_the_guard_expects(migrated: str, connect:
             await owner.execute("CREATE TABLE probe (tenant_id uuid NOT NULL)")
             for statement in tenant_isolation_statements("probe"):
                 await owner.execute(statement)
-            return str(await owner.fetchval("SELECT pg_get_expr(polqual, polrelid) FROM pg_policy"))
+            return str(
+                await owner.fetchval(
+                    "SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polrelid = 'probe'::regclass"
+                )
+            )
         finally:
             await owner.close()
 
@@ -106,8 +99,12 @@ def test_the_grant_check_sees_public_column_and_sequence_grants(migrated: str, c
 
     grants = asyncio.run(scenario())
 
-    assert grants[API] == {"public.shared": {"SELECT"}, "public.counter": {"USAGE"}}
-    assert grants[WORKER] == {"public.shared": {"SELECT"}, "public.shared(id)": {"UPDATE"}}
+    added = {
+        role: {name: privileges for name, privileges in held.items() if name.startswith("public.")}
+        for role, held in grants.items()
+    }
+    assert added[API] == {"public.shared": {"SELECT"}, "public.counter": {"USAGE"}}
+    assert added[WORKER] == {"public.shared": {"SELECT"}, "public.shared(id)": {"UPDATE"}}
 
 
 def test_runtime_roles_own_nothing_and_cannot_create(migrated: str, connect: Connect) -> None:
