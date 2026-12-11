@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +39,7 @@ jobs:
   migrations:
     # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
     # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     services:
       postgres:
@@ -74,7 +74,7 @@ jobs:
     # below equals infra/docker/compose.yaml (tools/tests/test_local_stack.py fails on any drift), so the settings
     # fall back to the same local defaults as after `make up`, and this runs exactly what a developer runs.
     # The unit tests run here too, so the coverage posted on the PR covers the whole backend.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -182,7 +182,7 @@ jobs:
 
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +198,7 @@ jobs:
       - run: pnpm -r run build
 
   workbot:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -209,7 +209,7 @@ jobs:
       - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -220,7 +220,7 @@ jobs:
           fail: true
 
   infra:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -235,6 +235,9 @@ jobs:
             echo "::endgroup::"
           done
       - uses: azure/setup-helm@v4
+      - uses: actions/setup-python@v5  # hosted images ship pip; a self-hosted runner may not
+        with:
+          python-version: "3.12"
       - name: helm lint and render
         run: |
           for env in preview sandbox dev staging production; do
@@ -249,7 +252,7 @@ jobs:
           python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -263,7 +266,7 @@ jobs:
     # deploy it with the real Helm chart to a throwaway Kubernetes cluster and run the
     # same smoke checks the cloud deployments run.
     needs: [backend, infra]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -272,6 +275,7 @@ jobs:
         with:
           cluster_name: preview
       - run: kind load docker-image horizon-api:ci --name preview
+      - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
       - run: |
           helm upgrade --install horizon-api infra/helm/horizon-api \
             --namespace horizon --create-namespace \

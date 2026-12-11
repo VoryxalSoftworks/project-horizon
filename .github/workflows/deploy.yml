@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     outputs:
       sandbox: ${{ steps.plan.outputs.sandbox }}
       dev: ${{ steps.plan.outputs.dev }}
@@ -58,7 +58,7 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.production != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -140,7 +140,7 @@ jobs:
   promote:
     needs: plan
     if: needs.plan.outputs.production == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read

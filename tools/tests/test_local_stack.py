@@ -315,7 +315,9 @@ def test_ci_integration_runs_the_local_command() -> None:
     run = re.search(r"uv run --no-sync pytest -m \"([^\"]+)\"", job)
     assert run, "the job runs pytest with a -m expression"
     assert run.group(1) in {"integration", "integration or not integration"}, run.group(1)
-    assert "HORIZON_" not in job, "no HORIZON_* override: CI uses the same local defaults as `make up`"
+    # An assignment (`HORIZON_X: …` in env, `HORIZON_X=…` in a run line) is an override; reading the
+    # `vars.HORIZON_RUNNER` repository variable in runs-on (issue #199) is not.
+    assert not re.search(r"HORIZON_\w+\s*[:=]", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
     assert int(scalar(job, "timeout-minutes", 4) or 0) <= 10, "testing-strategy §2: integration < 10 min"
 
 
