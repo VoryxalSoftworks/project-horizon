@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -20,6 +20,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.domain.errors import (
+    AlreadyIngested,
     BatchNotFound,
     InvalidMapping,
     MappingNotFound,
@@ -29,6 +30,7 @@ from horizon.modules.ingestion.domain.errors import (
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, check_mapping
 from horizon.modules.ingestion.domain.uploads import (
     CONTENT_TYPE_OF,
+    UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
     Upload,
@@ -38,8 +40,6 @@ from horizon.modules.ingestion.domain.uploads import (
     stored_name,
 )
 from horizon.modules.ingestion.infrastructure import tables
-
-UPLOAD_URL_TTL = timedelta(minutes=15)
 
 
 class WorkflowStarter(Protocol):
@@ -156,7 +156,8 @@ async def start_ingestion(
     mapping_id: UUID | None = None,
 ) -> Batch:
     """Stage the inspected upload as a batch of `dataset`, with the named mapping or, by default, the one saved
-    for its columns. Idempotent per upload: the upload's existing batch is returned and nothing runs twice."""
+    for its columns. Idempotent per upload: asking again returns the upload's batch and nothing runs twice;
+    asking for another dataset or mapping raises `AlreadyIngested`."""
     upload = await _inspected(unit_of_work, context, upload_id)
     assert upload.header is not None
     contract = CONTRACTS.get(dataset)
@@ -185,6 +186,8 @@ async def start_ingestion(
             mapping=content,
             ingest_date=datetime.now(UTC).date(),
         )
+    if (batch.dataset, batch.mapping_id) != (dataset, mapping_id):
+        raise AlreadyIngested("the upload is already ingested as another dataset or with another mapping")
     if batch.status is BatchStatus.STAGING:  # also restarts a start that failed after the batch was recorded
         await starter.start_staging(context, upload_id, batch.id)
     return batch

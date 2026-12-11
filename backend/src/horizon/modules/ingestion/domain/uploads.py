@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
@@ -19,6 +19,9 @@ from horizon.modules.ingestion.domain.errors import UnsupportedFile
 MAX_FILENAME = 255
 MAX_ROWS = 2_000_000  # data rows per file; larger extracts come through connectors or the Bridge Agent
 SNIFF_BYTES = 8192
+# How long an upload URL works. Until it expires the file may still arrive, so a missing file is waited for;
+# after it, the upload is rejected as not received.
+UPLOAD_URL_TTL = timedelta(minutes=15)
 
 
 class FileFormat(StrEnum):
@@ -52,6 +55,7 @@ class Rejection(StrEnum):
     SIZE_MISMATCH = "size_mismatch"
     TYPE_MISMATCH = "type_mismatch"
     UNREADABLE = "unreadable"
+    EMPTY = "empty"  # a header and no data rows
     INVALID_HEADER = "invalid_header"
     TOO_MANY_ROWS = "too_many_rows"
     CHANGED = "changed"  # the stored file is no longer the one inspected

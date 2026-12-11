@@ -121,7 +121,9 @@ class ObjectStorage:
         """A write-once URL for one object of exactly `content_length` bytes, signed with this runtime's
         credentials: the holder can do nothing those credentials can't, and nothing but this one PUT.
 
-        Signing is local (no request). Where object tags are off, no tag is signed or sent.
+        Signing is local (no request). Where object tags are off, no tag is signed or sent. The write-once
+        condition needs the store to honour `If-None-Match` on PUT: S3 and MinIO do (tested); OCI's S3 API is
+        to be checked with the sandbox (#91). Callers that need the file unchanged also record its checksum.
         """
         if not timedelta(seconds=1) <= expires <= _MAX_PRESIGN:
             raise ValueError("expires must be between one second and seven days")

@@ -77,6 +77,14 @@ def test_a_spreadsheet_that_expands_too_far_is_refused(monkeypatch: pytest.Monke
         read_rows(data, XLSX, MappingOptions())
 
 
+def test_a_part_that_expands_far_beyond_its_compressed_size_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parsing, "MAX_RATIO", 2)  # repeated text compresses far better than 2x
+    data = workbook([["code"], *[["A" * 50] for _ in range(100)]])
+
+    with pytest.raises(UnreadableFile, match="expands"):
+        read_rows(data, XLSX, MappingOptions())
+
+
 @pytest.mark.parametrize("fmt", [CSV, XLSX])
 def test_too_many_rows_are_refused(monkeypatch: pytest.MonkeyPatch, fmt: FileFormat) -> None:
     monkeypatch.setattr(parsing, "MAX_ROWS", 2)

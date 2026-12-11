@@ -56,6 +56,17 @@ class BatchNotFound(IngestionError):
     code = "batch_not_found"
 
 
+class AlreadyIngested(IngestionError):
+    """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
+
+    code = "already_ingested"
+
+
+class FileNotYetReceived(Exception):  # noqa: N818 - a condition to wait for, not a failure
+    """The upload's URL still works and the file is not there yet. Not an `IngestionError`: the inspection
+    activity raises it so Temporal retries until the file arrives or the URL expires."""
+
+
 @dataclass(frozen=True, slots=True)
 class Problem:
     """Rows of one column that break one rule while mapping to the contract. Row numbers count data rows from

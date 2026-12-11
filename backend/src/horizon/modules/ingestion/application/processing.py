@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 from horizon.core.canonical.contracts import CONTRACTS
@@ -19,10 +20,17 @@ from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.domain.conform import conform
-from horizon.modules.ingestion.domain.errors import BatchNotFound, ConformFailed, InvalidHeader, UploadNotFound
+from horizon.modules.ingestion.domain.errors import (
+    BatchNotFound,
+    ConformFailed,
+    FileNotYetReceived,
+    InvalidHeader,
+    UploadNotFound,
+)
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, header_signature, normalise_header
 from horizon.modules.ingestion.domain.uploads import (
     SNIFF_BYTES,
+    UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
     Rejection,
@@ -40,7 +48,11 @@ logger = logging.getLogger("horizon.ingestion")
 async def inspect_upload(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, upload_id: UUID
 ) -> Upload:
-    """Check the received file against what was declared, record its checksum and header, or reject it."""
+    """Check the received file against what was declared, record its checksum and header, or reject it.
+
+    Raises `FileNotYetReceived` while the file is missing and its URL still works: the tenant may still be
+    sending it. Once the URL has expired a missing file is rejected, so nothing can arrive after the verdict.
+    """
     async with unit_of_work.transaction(context) as conn:
         upload = await tables.read_upload(conn, upload_id)
     if upload is None:
@@ -50,6 +62,8 @@ async def inspect_upload(
     data = await _file(storage, context, upload)
     rejection: Rejection | None = None
     header: tuple[str, ...] = ()
+    if data is None and datetime.now(UTC) < upload.created_at + UPLOAD_URL_TTL:
+        raise FileNotYetReceived("the upload's file has not arrived yet")
     if data is None:
         rejection = Rejection.NOT_RECEIVED
     elif len(data) != upload.size:
@@ -63,6 +77,8 @@ async def inspect_upload(
             rejection = Rejection.UNREADABLE
         except InvalidHeader:
             rejection = Rejection.INVALID_HEADER
+        except TooManyRows:
+            rejection = Rejection.TOO_MANY_ROWS
     async with unit_of_work.transaction(context) as conn:
         if rejection is not None:
             await tables.mark_rejected(conn, upload_id, rejection)
@@ -121,8 +137,11 @@ async def stage_batch(
             except (UnreadableFile, InvalidHeader):
                 problems = [{"rule": "file", "reason": Rejection.UNREADABLE.value}]
             else:
-                await lake.write_table(prefix, table)
-                rows = table.num_rows
+                if table.num_rows == 0:
+                    problems = [{"rule": "file", "reason": Rejection.EMPTY.value}]
+                else:
+                    await lake.write_table(prefix, table)
+                    rows = table.num_rows
     async with unit_of_work.transaction(context) as conn:
         if rows is not None:
             await tables.mark_staged(conn, batch_id, raw_prefix=prefix.key, rows=rows)

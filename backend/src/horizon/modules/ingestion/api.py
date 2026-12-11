@@ -19,7 +19,6 @@ from typing import Any, Protocol
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.uploads import (
-    UPLOAD_URL_TTL,
     SavedMapping,
     UploadTicket,
     WorkflowStarter,
@@ -32,6 +31,7 @@ from horizon.modules.ingestion.application.uploads import (
     start_ingestion,
 )
 from horizon.modules.ingestion.domain.errors import (
+    AlreadyIngested,
     BatchNotFound,
     IngestionError,
     InvalidHeader,
@@ -44,6 +44,7 @@ from horizon.modules.ingestion.domain.errors import (
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.uploads import (
+    UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
     FileFormat,
@@ -82,6 +83,7 @@ __all__ = [
     "INGEST_TASK_QUEUE",
     "UPLOAD_URL_TTL",
     "WORKFLOWS",
+    "AlreadyIngested",
     "Batch",
     "BatchNotFound",
     "BatchStatus",

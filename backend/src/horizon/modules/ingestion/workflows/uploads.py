@@ -13,6 +13,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
@@ -22,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
+    from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL
 
 INGEST_TASK_QUEUE = "horizon-ingest"
 # Each is the workflow's type and the `kind` of its id: a grant names both, and activities check them.
@@ -29,6 +31,12 @@ INSPECT_KIND = "upload-inspect"
 STAGE_KIND = "upload-stage"
 # Parsing and conforming the largest accepted file takes well under this; a stuck attempt is retried.
 STAGE_TIMEOUT = timedelta(minutes=15)
+# Inspection waits for a file that has not arrived while its URL still works (FileNotYetReceived), then
+# rejects it: retries without a count limit, bounded by the URL's lifetime plus one attempt.
+INSPECT_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2), backoff_coefficient=2.0, maximum_interval=timedelta(seconds=30)
+)
+INSPECT_WINDOW = UPLOAD_URL_TTL + ACTIVITY_TIMEOUT
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,7 +91,11 @@ class InspectUploadWorkflow:
     @workflow.run
     async def run(self, arg: UploadInput) -> str:
         return await workflow.execute_activity_method(
-            IngestionActivities.inspect, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+            IngestionActivities.inspect,
+            arg,
+            start_to_close_timeout=ACTIVITY_TIMEOUT,
+            schedule_to_close_timeout=INSPECT_WINDOW,
+            retry_policy=INSPECT_RETRY,
         )
 
 

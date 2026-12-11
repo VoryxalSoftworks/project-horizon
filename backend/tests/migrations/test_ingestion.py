@@ -19,7 +19,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -44,8 +44,10 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.modules.ingestion import api as ingestion
-from horizon.modules.ingestion.application.processing import inspect_upload
-from horizon.modules.ingestion.infrastructure import tables
+from horizon.modules.ingestion.application import processing
+from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
+from horizon.modules.ingestion.domain.errors import FileNotYetReceived
+from horizon.modules.ingestion.infrastructure import parsing, tables
 from horizon.modules.ingestion.tests.xlsx import workbook
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND
 from horizon.modules.tenancy import api as tenancy
@@ -54,6 +56,7 @@ from horizon.synthetic import resolve, write_dataset
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 CSV = "text/csv"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MB = 1024 * 1024
 SD2_MAPPING = ingestion.ColumnMapping(
     dataset="demand_history",
@@ -81,8 +84,7 @@ def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
 
 @dataclass
 class RecordingStarter:
-    """Stands in for Temporal: records what would start. tests/migrations/test_ingestion_workflow.py runs the
-    real workflows."""
+    """Stands in for Temporal: records what would start. The workflow tests below run the real workflows."""
 
     inspections: list[UUID] = field(default_factory=list)
     stagings: list[tuple[UUID, UUID]] = field(default_factory=list)
@@ -284,30 +286,109 @@ def test_ingestion_waits_for_an_inspected_upload(migrated: str, tenants: list[Te
 
 
 def test_a_file_that_differs_from_its_declaration_is_rejected(migrated: str, tenants: list[TenantContext]) -> None:
-    async def scenario() -> tuple[ingestion.Upload, ingestion.Upload]:
+    async def scenario() -> ingestion.Upload:
         acme = await new_tenant(tenants, "acme")
         pdf = b"%PDF-1.7\n\x00\x01binary"
         async with runtime(API) as (work, storage):
-            pretending = await ingestion.request_upload(
+            ticket = await ingestion.request_upload(
                 work, storage, acme, filename="a.csv", content_type=CSV, size=len(pdf), max_bytes=50 * MB
             )
-            missing = await ingestion.request_upload(
-                work, storage, acme, filename="b.csv", content_type=CSV, size=10, max_bytes=50 * MB
-            )
-        assert http_put(pretending.url, pdf, pretending.headers) == 200
+        assert http_put(ticket.url, pdf, ticket.headers) == 200
         async with runtime(WORKER) as (work, storage):
-            return (
-                await inspect_upload(work, storage, acme, pretending.upload_id),
-                await inspect_upload(work, storage, acme, missing.upload_id),
+            return await inspect_upload(work, storage, acme, ticket.upload_id)
+
+    upload = asyncio.run(scenario())
+
+    assert (upload.status, upload.rejection) == (ingestion.UploadStatus.REJECTED, ingestion.Rejection.TYPE_MISMATCH)
+
+
+def test_a_missing_file_is_waited_for_until_its_url_expires(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> tuple[ingestion.Upload, ingestion.Upload]:
+        acme = await new_tenant(tenants, "acme")
+        async with runtime(API) as (work, storage):
+            ticket = await ingestion.request_upload(
+                work, storage, acme, filename="a.csv", content_type=CSV, size=10, max_bytes=50 * MB
             )
+        async with runtime(WORKER) as (work, storage):
+            with pytest.raises(FileNotYetReceived):  # the URL still works: Temporal retries the activity
+                await inspect_upload(work, storage, acme, ticket.upload_id)
+            waiting = await ingestion.get_upload(work, acme, ticket.upload_id)
+            monkeypatch.setattr(processing, "UPLOAD_URL_TTL", timedelta(0))  # the URL has expired
+            return waiting, await inspect_upload(work, storage, acme, ticket.upload_id)
 
-    pretending, missing = asyncio.run(scenario())
+    waiting, expired = asyncio.run(scenario())
 
-    assert (pretending.status, pretending.rejection) == (
-        ingestion.UploadStatus.REJECTED,
-        ingestion.Rejection.TYPE_MISMATCH,
-    )
-    assert missing.rejection is ingestion.Rejection.NOT_RECEIVED
+    assert waiting.status is ingestion.UploadStatus.AWAITING_FILE
+    assert (expired.status, expired.rejection) == (ingestion.UploadStatus.REJECTED, ingestion.Rejection.NOT_RECEIVED)
+
+
+def test_a_spreadsheet_with_too_many_rows_is_rejected_at_inspection(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(parsing, "MAX_ROWS", 2)
+    sheet = workbook([["a"], [1], [2], [3]])
+
+    async def scenario() -> ingestion.Upload:
+        acme = await new_tenant(tenants, "acme")
+        async with runtime(API) as (work, storage):
+            ticket = await ingestion.request_upload(
+                work, storage, acme, filename="a.xlsx", content_type=XLSX, size=len(sheet), max_bytes=50 * MB
+            )
+        assert http_put(ticket.url, sheet, ticket.headers) == 200
+        async with runtime(WORKER) as (work, storage):
+            return await inspect_upload(work, storage, acme, ticket.upload_id)
+
+    upload = asyncio.run(scenario())
+
+    assert (upload.status, upload.rejection) == (ingestion.UploadStatus.REJECTED, ingestion.Rejection.TOO_MANY_ROWS)
+
+
+def test_a_file_with_a_header_and_no_rows_fails_as_empty(migrated: str, tenants: list[TenantContext]) -> None:
+    header_only = b"D2_FILIAL,D2_COD,D2_CLIENTE,D2_LOJA,D2_XCANAL,D2_EMISSAO,D2_QUANT,D2_PRCVEN,D2_TOTAL\n"
+
+    async def scenario() -> ingestion.Batch:
+        acme = await new_tenant(tenants, "acme")
+        upload = await uploaded(acme, header_only)
+        async with runtime(API) as (work, _):
+            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
+            batch = await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset="demand_history")
+        async with runtime(WORKER) as (work, storage):
+            return await stage_batch(work, storage, acme, batch.id)
+
+    batch = asyncio.run(scenario())
+
+    assert batch.status is ingestion.BatchStatus.FAILED and batch.rows is None
+    assert batch.problems == ({"rule": "file", "reason": "empty"},)
+
+
+def test_another_dataset_or_mapping_for_an_ingested_upload_is_refused(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> list[type[Exception]]:
+        acme = await new_tenant(tenants, "acme")
+        upload = await uploaded(acme, sd2)
+        refused: list[type[Exception]] = []
+        async with runtime(API) as (work, _):
+            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
+            items = ingestion.ColumnMapping(
+                dataset="items",
+                columns={"item_code": "D2_COD", "description": "D2_COD", "uom": "D2_LOJA"},
+                constants={"lifecycle_status": "active"},
+            )
+            other = await ingestion.save_mapping(work, acme, upload.id, items)
+            await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset="demand_history")
+            for dataset, mapping_id in (("items", other.id), ("demand_history", other.id)):
+                try:
+                    await ingestion.start_ingestion(
+                        work, RecordingStarter(), acme, upload.id, dataset=dataset, mapping_id=mapping_id
+                    )
+                except ingestion.IngestionError as error:
+                    refused.append(type(error))
+        return refused
+
+    assert asyncio.run(scenario()) == [ingestion.AlreadyIngested, ingestion.MappingNotFound]
 
 
 def test_another_tenant_sees_no_uploads_mappings_or_batches(
@@ -344,8 +425,6 @@ def test_another_tenant_sees_no_uploads_mappings_or_batches(
 
 
 # ---- workflows -------------------------------------------------------------------------------------------- #
-
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @dataclass(frozen=True)

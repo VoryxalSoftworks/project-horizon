@@ -3,8 +3,10 @@
 - Every value is read as text: nothing is inferred, so "007" stays "007". Typed XLSX cells (numbers, dates)
   are written as text the way the mapping's options read them back.
 - XLSX formulas are never evaluated: the reader takes the value the spreadsheet saved with the file. Only
-  the first worksheet is read. A package whose parts expand beyond `MAX_UNPACKED_BYTES` is refused before
-  parsing, so a small compressed file cannot exhaust memory.
+  the first worksheet is read. A package whose parts declare more than `MAX_UNPACKED_BYTES`, or a part that
+  declares more than `MAX_RATIO` times its compressed size, is refused before parsing. Sizes come from the
+  ZIP's own directory, which a crafted file can understate: the parsing pod's memory limit is the backstop
+  (08-multi-tenancy-and-security §8).
 - CSV may be UTF-8 (with or without a BOM) or Windows-1252, separated by `,`, `;` or a tab, whichever the
   header uses most.
 """
@@ -26,6 +28,7 @@ from horizon.modules.ingestion.domain.mapping import MappingOptions
 from horizon.modules.ingestion.domain.uploads import MAX_ROWS, FileFormat
 
 MAX_UNPACKED_BYTES = 512 * 1024 * 1024
+MAX_RATIO = 200  # spreadsheet XML compresses about 10-30x; far beyond that is a ZIP bomb
 _DELIMITERS = (",", ";", "\t")
 _BLOCK = 16 * 1024 * 1024
 
@@ -103,7 +106,10 @@ def _read_csv(data: bytes) -> pa.Table:
 def _sheet_rows(data: bytes) -> Sequence[Sequence[object]]:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
-            if sum(info.file_size for info in package.infolist()) > MAX_UNPACKED_BYTES:
+            parts = package.infolist()
+            if sum(info.file_size for info in parts) > MAX_UNPACKED_BYTES or any(
+                info.file_size > MAX_RATIO * max(info.compress_size, 1) for info in parts
+            ):
                 raise UnreadableFile("the spreadsheet expands to more than allowed")
         workbook = CalamineWorkbook.from_filelike(io.BytesIO(data))
         sheets = [m for m in workbook.sheets_metadata if m.typ == SheetTypeEnum.WorkSheet]
