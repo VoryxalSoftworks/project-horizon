@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|
@@ -75,6 +75,7 @@ Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyprojec
 | `docker compose -f infra/docker/compose.yaml up -d --wait` | `make up` | Start the stack; returns once every service is healthy (about 80 s cold, 50 s warm) |
 | `docker compose -f infra/docker/compose.yaml down` | `make down` | Stop the stack and keep its data |
 | `docker compose -f infra/docker/compose.yaml down -v --remove-orphans` | `make reset` | Stop the stack and wipe its volumes |
+| `uv run --directory backend alembic upgrade head` | `make migrate` | Apply the database migrations ([backend/migrations](../../backend/migrations/README.md)); run it after `make up` and after pulling new migrations |
 
 Ports bind to `127.0.0.1` only, and the backend's defaults use `127.0.0.1` rather than `localhost`, which can try IPv6 first and stall. Credentials are local-only defaults for synthetic data (`horizon` / `horizon`; MinIO secret `horizon-local`; Keycloak admin `admin` / `admin`), and each can be overridden from the environment (`HORIZON_PG_PASSWORD`, `HORIZON_CH_PASSWORD`, `HORIZON_S3_SECRET_KEY`, `HORIZON_KC_ADMIN_PASSWORD` …). Keycloak keeps its data in a `keycloak` database on the same PostgreSQL, as in sandbox. The S3 API starts with no buckets; the code that uses a bucket creates it. The init script that creates the `keycloak` database runs only on a fresh `postgres` volume: if the stack was first started without it, run `make reset`.
 
