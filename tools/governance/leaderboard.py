@@ -29,17 +29,23 @@ FILE = "leaderboard.md"
 WINDOW_DAYS = 30
 WINDOWS = (("all_time", "All time"), ("last_30_days", f"Last {WINDOW_DAYS} days"))
 BOTS = frozenset(workbot.BOT_LOGINS | {"dependabot", "renovate", "workbot", "github-actions"})
-COUNTED_REVIEWS = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"})
+COUNTED_REVIEWS = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED"})
 
 ISSUE_QUERY = """query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){
-  comments(last:100){nodes{author{login} body}}
-  closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{
+  comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} body}}
+  closedByPullRequestsReferences(first:20,includeClosedPrs:true){pageInfo{hasNextPage} nodes{
     number merged author{login}
     files(first:100){pageInfo{hasNextPage} nodes{path}}}}}}}"""
 PRS_QUERY = """query($o:String!,$n:String!,$after:String){repository(owner:$o,name:$n){
   pullRequests(states:MERGED,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){
     pageInfo{hasNextPage endCursor}
-    nodes{number author{login} mergedAt reviews(first:100){nodes{author{login} submittedAt state}}}}}}"""
+    nodes{number author{login} mergedAt reviews(first:100){pageInfo{hasNextPage} nodes{author{login} submittedAt state}}}}}}"""
+
+
+def _warn_if_full(connection: dict, flag: str, what: str) -> None:
+    """Queries take one page; say so when a connection holds more, so a short count is never silent."""
+    if connection.get("pageInfo", {}).get(flag):
+        print(f"WARNING: {what} has more than one page; only the first was read", file=sys.stderr)
 
 
 def is_bot(login: str | None) -> bool:
@@ -78,6 +84,8 @@ def collect(gh: Any, issues: Iterable[dict]) -> tuple[dict[int, dict], list[dict
         if not counted(issue):
             continue
         node = gh.graphql(ISSUE_QUERY, o=gh.owner, n=gh.name, i=issue["number"])["repository"]["issue"]
+        _warn_if_full(node["comments"], "hasPreviousPage", f"#{issue['number']} comments (the claim card may be older)")
+        _warn_if_full(node["closedByPullRequestsReferences"], "hasNextPage", f"#{issue['number']} closing PRs")
         prs = []
         for p in node["closedByPullRequestsReferences"]["nodes"]:
             paths = [f["path"] for f in p["files"]["nodes"]]
@@ -91,6 +99,7 @@ def collect(gh: Any, issues: Iterable[dict]) -> tuple[dict[int, dict], list[dict
     while True:
         page = gh.graphql(PRS_QUERY, o=gh.owner, n=gh.name, after=after)["repository"]["pullRequests"]
         for p in page["nodes"]:
+            _warn_if_full(p["reviews"], "hasNextPage", f"PR #{p['number']} reviews")
             reviews = [
                 {"author": _login(r["author"]), "submitted_at": r["submittedAt"], "state": r["state"]}
                 for r in p["reviews"]["nodes"]

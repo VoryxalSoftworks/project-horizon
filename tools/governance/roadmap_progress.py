@@ -281,7 +281,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.issues:
         issues = json.loads(args.issues.read_text(encoding="utf-8"))
         repository = args.repo or DEFAULT_REPO
-        extra = leaderboard.load_contributions(args.contributions) if args.contributions else {"details": {}, "prs": []}
+        if args.contributions:
+            extra = leaderboard.load_contributions(args.contributions)
+        else:
+            print("WARNING: --issues without --contributions: the leaderboard will be empty", file=sys.stderr)
+            extra = {"details": {}, "prs": []}
         details, prs = extra["details"], extra["prs"]
     else:
         gh = client(args.repo)

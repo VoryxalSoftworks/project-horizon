@@ -233,6 +233,8 @@ The same run fills `contributors` in the data file (`tools/governance/leaderboar
 
 Commits are authored by the operator even when an agent wrote the code (AGENTS.md rule 8), so agent-built work counts for the person who ran the agent.
 
+Offline runs (`--issues FILE`, used by the tests) read no contributions unless `--contributions FILE` is also given, and then write an empty leaderboard: point `--out` elsewhere so the committed board is not overwritten. If an issue has more than 100 comments or a PR more than 100 reviews, the script reads the first page and prints a warning.
+
 ### Operator steps
 
 These are repository settings and secrets, so a maintainer does them (AGENTS.md rule 6):

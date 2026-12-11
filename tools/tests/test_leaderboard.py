@@ -161,6 +161,10 @@ def test_page_has_leaderboard_section() -> None:
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
     assert 'id="leaderboard"' in page and "data.contributors" in page
     assert "leaderboard.md" in page
+    # One table per window, an empty state, and the section hidden when the data has no contributors.
+    assert '["all_time", "All time"]' in page and '["last_30_days", "Last "' in page
+    assert '"No verified work items yet."' in page
+    assert 'getElementById("leaderboard").hidden = true' in page
 
 
 def test_committed_leaderboard_matches_data() -> None:
@@ -224,6 +228,21 @@ def test_progress_main_writes_leaderboard(tmp_path: Path) -> None:
     assert (tmp_path / "leaderboard.md").read_text(encoding="utf-8") == lb.render_markdown(data)
     found = re.search(r'id="roadmap-data">(.*?)</script>', (tmp_path / "index.html").read_text(encoding="utf-8"), re.S)
     assert found and json.loads(found.group(1))["contributors"] == board()
+
+
+def test_dismissed_reviews_not_counted() -> None:
+    c = contributions()
+    prs = [{"number": 107, "author": "alice", "merged_at": "2026-12-10T00:00:00Z",
+            "reviews": [{"author": "erin", "submitted_at": "2026-12-10T00:00:00Z", "state": "DISMISSED"}]}]
+    logins = {r["login"] for r in lb.contributors(issues(), c["details"], prs, CFG, as_of=AS_OF)["all_time"]}
+    assert "erin" not in logins
+
+
+def test_warns_when_a_connection_is_truncated(capsys: pytest.CaptureFixture[str]) -> None:
+    lb._warn_if_full({"pageInfo": {"hasPreviousPage": True}}, "hasPreviousPage", "#1 comments")
+    lb._warn_if_full({"pageInfo": {"hasNextPage": False}}, "hasNextPage", "PR #2 reviews")
+    err = capsys.readouterr().err
+    assert "#1 comments has more than one page" in err and "PR #2" not in err
 
 
 def test_no_network(monkeypatch: pytest.MonkeyPatch) -> None:

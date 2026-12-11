@@ -246,6 +246,13 @@ def test_dashboard_has_no_external_references() -> None:
         assert call not in page, call
 
 
+def test_data_file_carries_contributors() -> None:
+    data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
+    assert data["schema"] == 2
+    assert set(data["contributors"]) == {"window_days", "all_time", "last_30_days"}
+    assert data["contributors"]["window_days"] == 30
+
+
 def test_committed_files_are_consistent() -> None:
     data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
     assert data["schema"] == 2
