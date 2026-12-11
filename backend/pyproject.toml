@@ -7,6 +7,7 @@ dependencies = [
     "alembic>=1.16",
     "asyncpg>=0.30",
     "boto3>=1.35",
+    "cryptography>=44",
     "fastapi>=0.115",
     "pydantic-settings>=2.6",
     "redis>=5.2",
@@ -24,8 +25,10 @@ dev = [
     "pyarrow-stubs>=20.0.0.20260819",
     {include-group = "ml"},
     "import-linter>=2.1",
-    "boto3-stubs[s3]>=1.35",
+    "boto3-stubs[kms,s3]>=1.35",
     "pytest-cov>=6.0",
+    "pyyaml>=6",
+    "types-pyyaml>=6",
     {include-group = "synthetic"},
 ]
 # Forecasting engine (horizon.ml) and the benchmark harness.
@@ -116,3 +119,19 @@ name = "core/ imports no module (rule 3)"
 type = "forbidden"
 source_modules = ["horizon.core"]
 forbidden_modules = ["horizon.modules"]
+
+[[tool.importlinter.contracts]]
+id = "provider-sdks-in-platform"
+name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
+type = "forbidden"
+source_modules = ["horizon"]
+forbidden_modules = ["boto3", "botocore", "oci"]
+ignore_imports = [
+    "horizon.core.platform -> boto3",
+    "horizon.core.platform -> botocore",
+    "horizon.core.platform -> oci",
+    "horizon.core.platform.** -> boto3",
+    "horizon.core.platform.** -> botocore",
+    "horizon.core.platform.** -> oci",
+]
+unmatched_ignore_imports_alerting = "none"

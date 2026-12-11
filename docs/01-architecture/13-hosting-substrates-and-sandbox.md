@@ -59,7 +59,7 @@ The contract is the full list of what Horizon's code and charts may assume about
 | ML compute | KubeRay: one `RayJob` cluster per forecast run, one tenant per cluster ([ADR-0015](../02-adr/0015-isolated-forecast-compute-per-run.md)) | Karpenter spot pool, many concurrent runs | One run at a time |
 | Identity | OIDC (Keycloak) | Keycloak, 2 replicas | Keycloak, 1 replica |
 | Secrets | Kubernetes Secrets synced by External Secrets Operator | AWS Secrets Manager | OCI Vault |
-| Envelope encryption | `KeyService` port in `horizon.core.platform` | AWS KMS, per-tenant keys | OCI Vault software keys, per-environment key |
+| Envelope encryption | `KeyService` port in `horizon.core.platform` (`HORIZON_KEY_SERVICE`) | AWS KMS, per-tenant keys (`aws-kms`) | OCI Vault software keys, per-environment key (adapter: [#166](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/166)) |
 | Email | SMTP | Amazon SES | Mailpit sink (nothing leaves the cluster) |
 | Telemetry | OTLP | Grafana Cloud or self-hosted | Grafana Cloud free tier |
 | CI identity | Short-lived where possible | GitHub OIDC → one IAM role per GitHub environment | One API signing key per GitHub environment (§8.1) |
@@ -153,7 +153,7 @@ These limits keep sandbox inside its budget without changing any behaviour of th
 - **Tenants:** at most 10 demo tenants.
 - **Ingestion:** at most 50 MB per upload.
 
-The caps are configuration values (`HORIZON_LIMITS_*`), and every environment has them; only the values differ.
+The caps are configuration values (`HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB`), and every environment has them; only the values differ. Each deployed environment sets them under `limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without them (roles that enforce no cap, such as the migration job, don't read them). The `dev`, `staging` and `production` values are provisional until M1.0 provisions those environments.
 
 ## 6. Zero-cost guardrails
 

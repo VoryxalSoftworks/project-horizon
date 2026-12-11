@@ -6,3 +6,9 @@ replicaCount: 1
 resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits: { memory: 512Mi }
+# Workload caps from §5.3: one forecast run at a time, 5 000 series per run, 10 demo tenants, 50 MB uploads.
+limits:
+  series_per_run: 5000
+  run_concurrency: 1
+  tenants: 10
+  upload_mb: 50

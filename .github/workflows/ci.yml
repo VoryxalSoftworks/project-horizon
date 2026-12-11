@@ -216,6 +216,12 @@ jobs:
             helm lint infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml"
             helm template horizon-api infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml" >/dev/null
           done
+      - name: chart renders every environment's limits
+        env:
+          HORIZON_REQUIRE_HELM: "1"
+        run: |
+          pip install pytest==8.3.4
+          python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
     runs-on: ubuntu-latest

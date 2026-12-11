@@ -24,6 +24,7 @@ def create_app(
 ) -> FastAPI:
     """Build the API. `readiness_checks` replaces the real dependency checks (tests only)."""
     settings = settings or load_settings()
+    settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
     configure_logging(level=settings.log_level, environment=settings.environment)
 
     @asynccontextmanager

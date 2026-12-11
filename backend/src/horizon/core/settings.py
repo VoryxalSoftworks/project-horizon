@@ -7,18 +7,33 @@ The connection defaults point at the local stack (`infra/docker/compose.yaml`) a
 local environments (`local`, `ci` and the throwaway `preview` cluster). A deployed role never falls back to
 local credentials: until infra sets a dependency's settings, that dependency is "not configured" and
 `/readyz` says so. A partly configured dependency is an error.
+
+Secrets reach a pod as a Kubernetes Secret (synced by External Secrets on every substrate), either as
+environment variables or as files in the directory `HORIZON_SECRETS_DIR` names, one file per variable
+(`HORIZON_PG_PASSWORD`, ...). An environment variable wins over a file.
+
+Workload caps (`HORIZON_LIMITS_*`, 13-hosting-substrates-and-sandbox §5.3) have local defaults. Deployed, a
+role that enforces them reads `Settings.limits` at startup, which fails unless every cap is set, so no such
+role runs uncapped by accident. Roles that enforce none, such as the migration job, don't need them.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import os
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
 ENV_PREFIX = "HORIZON_"
+SECRETS_DIR_VARIABLE = "HORIZON_SECRETS_DIR"
+KeyServiceName = Literal["local", "aws-kms"]
 
 # Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
 # 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
@@ -31,7 +46,25 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "s3_access_key": "horizon",
     "s3_secret_key": "horizon-local",
     "s3_bucket": "horizon-lake",
+    "key_service": "local",
+    "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
+    # Caps for a laptop: the synthetic `large` profile fits in one run.
+    "limits_series_per_run": "200000",
+    "limits_run_concurrency": "1",
+    "limits_tenants": "10",
+    "limits_upload_mb": "50",
 }
+_LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """Workload caps of this environment (13-hosting-substrates-and-sandbox §5.3)."""
+
+    series_per_run: int
+    run_concurrency: int  # forecast runs at once
+    tenants: int
+    upload_mb: int
 
 
 class SettingsError(Exception):
@@ -64,12 +97,43 @@ class Settings(BaseSettings):
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
+    # Envelope encryption (horizon.core.platform.key_service). None: not configured.
+    key_service: KeyServiceName | None = None
+    local_key: SecretStr | None = None  # base64 of 32 bytes; `local` key service only
+    kms_region: str | None = None  # None: the region of the pod's environment
+
+    limits_series_per_run: int | None = Field(default=None, gt=0)
+    limits_run_concurrency: int | None = Field(default=None, gt=0)
+    limits_tenants: int | None = Field(default=None, gt=0)
+    limits_upload_mb: int | None = Field(default=None, gt=0)
+
     @model_validator(mode="before")
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
         if isinstance(data, dict) and str(data.get("environment", "local")) in LOCAL_ENVIRONMENTS:
             return {**_LOCAL_DEFAULTS, **data}
         return data
+
+    @field_validator("local_key")
+    @classmethod
+    def _local_key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                decoded = base64.b64decode(value.get_secret_value(), validate=True)
+            except (binascii.Error, ValueError):
+                raise ValueError("must be base64") from None
+            if len(decoded) != 32:
+                raise ValueError("must be the base64 of 32 bytes")
+        return value
+
+    @model_validator(mode="after")
+    def _key_service_fits_the_environment(self) -> Settings:
+        if self.key_service == "local":
+            if not self.is_local:
+                raise ValueError(f"{ENV_PREFIX}KEY_SERVICE=local is only for the local environments")
+            if self.local_key is None:
+                raise ValueError(f"{ENV_PREFIX}KEY_SERVICE=local needs {ENV_PREFIX}LOCAL_KEY")
+        return self
 
     @model_validator(mode="after")
     def _database_all_or_nothing(self) -> Settings:
@@ -96,11 +160,28 @@ class Settings(BaseSettings):
     def object_storage_configured(self) -> bool:
         return self.s3_bucket is not None
 
+    @property
+    def local_key_bytes(self) -> bytes:
+        assert self.local_key is not None, "only called when the local key service is configured"
+        return base64.b64decode(self.local_key.get_secret_value())
+
+    @property
+    def limits(self) -> Limits:
+        """The workload caps. Raises `SettingsError` naming every unset cap (deployed environments only)."""
+        missing = [name for name in _LIMITS if getattr(self, name) is None]
+        if missing:
+            names = ", ".join(f"{ENV_PREFIX}{name.upper()}" for name in missing)
+            raise SettingsError(f"invalid configuration: set every workload limit; missing {names}")
+        return Limits(*(getattr(self, name) for name in _LIMITS))
+
 
 def load_settings() -> Settings:
     """Read and validate the settings from the environment, or raise `SettingsError`."""
+    secrets_dir = os.environ.get(SECRETS_DIR_VARIABLE)
+    if secrets_dir is not None and not Path(secrets_dir).is_dir():
+        raise SettingsError(f"invalid configuration: {SECRETS_DIR_VARIABLE} is not a directory")
     try:
-        return Settings()
+        return Settings(_secrets_dir=secrets_dir)
     except ValidationError as exc:
         problems = "; ".join(
             f"{ENV_PREFIX}{'_'.join(str(part) for part in error['loc']).upper() or 'SETTINGS'}: {error['msg']}"

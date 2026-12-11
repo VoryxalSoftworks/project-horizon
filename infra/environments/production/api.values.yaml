@@ -1,2 +1,9 @@
 environment: production
 replicaCount: 3
+# Provisional workload caps (#64), revisited when M1.0 provisions this environment. Series per run is the
+# per-tenant design limit (00-overview §8).
+limits:
+  series_per_run: 2000000
+  run_concurrency: 4
+  tenants: 100
+  upload_mb: 500

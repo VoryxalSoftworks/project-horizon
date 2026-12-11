@@ -100,6 +100,15 @@ The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a b
 
 Every backend process reads its configuration from `HORIZON_*` environment variables (`horizon.core.settings`) and checks it at startup: an invalid value stops the process with an error that names the variable but never shows its value. In the local environments (`HORIZON_ENVIRONMENT` set to `local`, the default, `ci`, or `preview`, the throwaway CI cluster), the connection settings default to the local stack, using the same variables as `compose.yaml` (`HORIZON_PG_USER`, `HORIZON_PG_PASSWORD`, `HORIZON_S3_ACCESS_KEY`, `HORIZON_S3_SECRET_KEY`). Deployed environments never fall back to them. A dependency whose settings are not set there (`HORIZON_PG_HOST`, `HORIZON_PG_USER` and `HORIZON_PG_PASSWORD` together; `HORIZON_CACHE_URL`; `HORIZON_S3_BUCKET`) is "not configured", and a partly configured database stops startup.
 
+Secrets reach a deployed pod as a Kubernetes Secret, synced by External Secrets on every substrate. The pod reads them as environment variables, or as files in the directory `HORIZON_SECRETS_DIR` names, one file per variable (`HORIZON_PG_PASSWORD`, ...). An environment variable wins over a file, and a `HORIZON_SECRETS_DIR` that is not a directory stops startup.
+
+| Setting | Local default | Deployed |
+|---|---|---|
+| `HORIZON_KEY_SERVICE` (envelope encryption, `horizon.core.platform.key_service`) | `local`: AES-256-GCM with `HORIZON_LOCAL_KEY`, a fixed development key | `aws-kms` (region `HORIZON_KMS_REGION`), or unset (not configured). `local` is refused. The OCI Vault adapter is [#166](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/166) |
+| `HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB` | 200 000, 1, 10, 50 | Required by the API: the chart renders them from `limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without each one. Roles that enforce no cap (the migration job) don't need them |
+
+Provider SDKs (`boto3`, `botocore`, `oci`) are imported only in `horizon.core.platform`; the `lint-imports` contract "Provider SDKs only in horizon.core.platform" fails CI otherwise.
+
 Logs are one JSON object per line on stdout, uvicorn's included. Each line carries `request_id` and `trace_id`. A valid inbound `X-Request-ID` is kept and echoed in the response, otherwise one is generated; the trace id comes from a W3C `traceparent` header when there is one. Each request writes one `request` line with its method, route template, status and duration.
 
 `/healthz` answers while the process is up. `/readyz` checks PostgreSQL, Valkey and the `HORIZON_S3_BUCKET` bucket (default `horizon-lake`) at once, and answers 503 naming the checks that failed or timed out. Three placeholder answers keep an environment that lacks a dependency deployable; each still answers 200:

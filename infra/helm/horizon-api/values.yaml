@@ -7,6 +7,9 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 environment: local
+# Workload caps, rendered as HORIZON_LIMITS_* (13-hosting-substrates-and-sandbox §5.3). Required in every
+# deployed environment: the chart refuses to render without them, and the API refuses to start.
+limits: {}
 replicaCount: 1
 resources:
   requests: { cpu: 100m, memory: 128Mi }
