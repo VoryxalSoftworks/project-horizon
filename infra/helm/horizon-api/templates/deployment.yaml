@@ -23,6 +23,18 @@ spec:
           env:
             - name: HORIZON_ENVIRONMENT
               value: {{ .Values.environment | quote }}
+            {{- $local := has .Values.environment (list "local" "ci" "preview") }}
+            {{- $limits := .Values.limits | default dict }}
+            {{- range $name := list "series_per_run" "run_concurrency" "tenants" "upload_mb" }}
+            {{- $value := index $limits $name }}
+            {{- if not $local }}
+            {{- $value = required (printf "limits.%s is required in a deployed environment" $name) $value }}
+            {{- end }}
+            {{- if $value }}
+            - name: HORIZON_LIMITS_{{ upper $name }}
+              value: {{ $value | int64 | quote }}  {{- /* YAML numbers are floats: never 2e+06 */}}
+            {{- end }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8000

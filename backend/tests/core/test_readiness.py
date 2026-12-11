@@ -117,6 +117,10 @@ def test_deployed_settings_select_the_strict_bucket_rule(monkeypatch: pytest.Mon
         "HORIZON_PG_PASSWORD": "x",
         "HORIZON_CACHE_URL": "redis://cache:6379/0",
         "HORIZON_S3_BUCKET": "lake",
+        "HORIZON_LIMITS_SERIES_PER_RUN": "5000",
+        "HORIZON_LIMITS_RUN_CONCURRENCY": "1",
+        "HORIZON_LIMITS_TENANTS": "10",
+        "HORIZON_LIMITS_UPLOAD_MB": "50",
     }.items():
         monkeypatch.setenv(name, value)
     assert not load_settings().is_local
@@ -164,8 +168,7 @@ def test_preview_reports_unreachable_dependencies_as_placeholders(monkeypatch: p
     }
 
 
-def test_deployed_environment_reports_unset_dependencies_as_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
+def test_deployed_environment_reports_unset_dependencies_as_not_configured(deployed: None) -> None:
 
     with TestClient(create_app(load_settings())) as client:  # the real checks, built from the settings
         response = client.get("/readyz")
