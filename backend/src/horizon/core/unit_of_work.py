@@ -27,6 +27,8 @@ class TenantContextMissing(HorizonError):
     """A tenant transaction was asked for without a `TenantContext`."""
 
     code = "tenant_context_missing"
+    status = 500
+    title = "Tenant context missing"
 
 
 class UnitOfWork:

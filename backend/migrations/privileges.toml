@@ -12,6 +12,7 @@
 "catalog.hierarchy_levels" = ["SELECT"]
 "catalog.hierarchy_nodes" = ["SELECT"]
 "catalog.hierarchy_leaves" = ["SELECT"]
+"platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
 [worker_rt]
