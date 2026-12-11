@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 from typing import IO
 from uuid import UUID
@@ -28,7 +28,7 @@ from opentelemetry import trace
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectStorage, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -214,6 +214,24 @@ class TenantLake:
         self._check(key)
         await self._storage.put(key, body, tags={CLASS_TAG: prefix.data_class.value}, content_type=content_type)
         return key
+
+    def presign_upload(
+        self, upload_id: UUID, name: str, *, content_type: str, size: int, expires: timedelta
+    ) -> tuple[str, PresignedPut]:
+        """A write-once URL for the tenant to send one file to `uploads/{upload_id}/{name}` directly, so the
+        bytes never pass through the API. Returns the key and the URL; the store refuses any other key, size or
+        content type, and a second write."""
+        prefix = self.layout.uploads(upload_id)
+        key = file_key(prefix, name)
+        self._check(key)
+        put = self._storage.presign_put(
+            key,
+            content_type=content_type,
+            content_length=size,
+            tags={CLASS_TAG: prefix.data_class.value},
+            expires=expires,
+        )
+        return key, put
 
     async def read_file(self, prefix: LakePrefix, name: str) -> bytes:
         key = file_key(prefix, name)

@@ -5,11 +5,12 @@ infra/lake/retention.json. Run `make up` first, then `uv run --directory backend
 import asyncio
 import io
 import json
+import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator
-from datetime import date
+from collections.abc import Callable, Iterator, Mapping
+from datetime import date, timedelta
 from pathlib import Path
 
 import boto3
@@ -156,3 +157,58 @@ def test_large_files_go_up_in_parts(bucket: str, tenant: str) -> None:
     head = client(ADMIN).head_object(Bucket=bucket, Key=key)
     assert head["ContentLength"] == 17 * 1024 * 1024
     assert "-" in head["ETag"]  # a multipart ETag: <md5 of the parts>-<part count>
+
+
+def http_put(url: str, body: bytes, headers: Mapping[str, str]) -> int:
+    """A PUT with no credentials but the URL's signature, as a browser sends it."""
+    request = urllib.request.Request(url, data=body, method="PUT", headers=dict(headers))  # noqa: S310
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - the local stack's endpoint
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+def api_lake(tenant: str) -> TenantLake:
+    context = TenantContext(uuid.UUID(tenant.removeprefix("tenant=").rstrip("/")))
+    return TenantLake(ObjectStorage.from_settings(load_settings(local_database_role=API)), context)
+
+
+def test_presigned_upload_lands_in_the_tenant_uploads_prefix(bucket: str, tenant: str) -> None:
+    body = b"item_code,period_start,quantity\nA,2026-01-05,3\n"
+    upload_id = uuid.uuid4()
+
+    key, put = api_lake(tenant).presign_upload(
+        upload_id, "sales.csv", content_type="text/csv", size=len(body), expires=timedelta(minutes=5)
+    )
+
+    assert http_put(put.url, body, put.headers) == 200
+    assert key == f"{tenant}uploads/{upload_id}/sales.csv"
+    admin = client(ADMIN)
+    assert admin.get_object(Bucket=bucket, Key=key)["Body"].read() == body
+    assert admin.get_object_tagging(Bucket=bucket, Key=key)["TagSet"] == [{"Key": CLASS_TAG, "Value": "uploads"}]
+
+
+def test_presigned_url_is_scoped_to_one_key_one_size_and_one_write(bucket: str, tenant: str) -> None:
+    body = b"a,b\n1,2\n"
+    lake = api_lake(tenant)
+    _, put = lake.presign_upload(
+        uuid.uuid4(), "a.csv", content_type="text/csv", size=len(body), expires=timedelta(minutes=5)
+    )
+    other_key = put.url.replace("/a.csv?", "/b.csv?")
+
+    assert http_put(other_key, body, put.headers) == 403
+    assert http_put(put.url, body + b"3,4\n", {**put.headers, "Content-Length": str(len(body) + 4)}) == 403
+    assert http_put(put.url, body, {**put.headers, "Content-Type": "text/plain"}) == 403
+    assert http_put(put.url, body, put.headers) == 200
+    assert http_put(put.url, b"x,y\n9,9\n", put.headers) == 412  # written once, never replaced
+
+
+def test_presigned_url_expires(tenant: str) -> None:
+    body = b"a\n1\n"
+    _, put = api_lake(tenant).presign_upload(
+        uuid.uuid4(), "a.csv", content_type="text/csv", size=len(body), expires=timedelta(seconds=1)
+    )
+    time.sleep(2)
+
+    assert http_put(put.url, body, put.headers) == 403
