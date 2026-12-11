@@ -82,10 +82,16 @@ def object_storage_check(storage: ObjectStorage, *, missing_bucket_is_ready: boo
     """A missing bucket is a placeholder (`bucket_missing`, still ready) locally and in CI, where nothing has
     created it yet; deployed, Terraform provisions it, so a missing bucket is a real fault."""
 
+    reported = False
+
     async def check() -> CheckOutcome:
+        nonlocal reported
         if await storage.bucket_state() is BucketState.PRESENT:
             return OK
-        logger.warning("object storage bucket is missing", extra={"bucket": storage.bucket})
+        # Probes run every few seconds: the expected local placeholder is a warning once, then debug.
+        level = logging.DEBUG if missing_bucket_is_ready and reported else logging.WARNING
+        logger.log(level, "object storage bucket is missing", extra={"bucket": storage.bucket})
+        reported = True
         return CheckOutcome("bucket_missing", ready=missing_bucket_is_ready)
 
     return check

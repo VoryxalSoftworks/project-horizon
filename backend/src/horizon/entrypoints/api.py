@@ -38,6 +38,7 @@ def create_app(
 
     app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
+    app.state.readiness_checks = None  # set by the lifespan; None means the app was not started
     app.add_middleware(RequestContextMiddleware)
 
     @app.get("/healthz")
@@ -48,7 +49,10 @@ def create_app(
     @app.get("/readyz")
     async def readyz(request: Request) -> JSONResponse:
         """Readiness: every dependency answers. 503 names the checks that did not."""
-        report = await run_checks(request.app.state.readiness_checks, settings.readiness_timeout_seconds)
+        checks = request.app.state.readiness_checks
+        if checks is None:
+            return JSONResponse({"status": "not_ready", "checks": {}}, status_code=503)
+        report = await run_checks(checks, settings.readiness_timeout_seconds)
         return JSONResponse(
             {"status": "ready" if report.ready else "not_ready", "checks": report.checks},
             status_code=200 if report.ready else 503,

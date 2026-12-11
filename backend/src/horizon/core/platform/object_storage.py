@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-import anyio.to_thread
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -46,7 +46,7 @@ class ObjectStorage:
     async def bucket_state(self) -> BucketState:
         """`PRESENT` or `MISSING`. Raises when the store is unreachable or rejects the credentials."""
         try:
-            await anyio.to_thread.run_sync(lambda: self._client.head_bucket(Bucket=self.bucket))
+            await asyncio.to_thread(self._client.head_bucket, Bucket=self.bucket)
         except ClientError as exc:
             if str(exc.response.get("Error", {}).get("Code")) in _MISSING_BUCKET_CODES:
                 return BucketState.MISSING

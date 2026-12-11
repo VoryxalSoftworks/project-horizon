@@ -6,7 +6,9 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
+from horizon.core.logging import UNMATCHED_PATH, _request_id, _trace_id
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
 
@@ -143,3 +145,19 @@ def test_uvicorn_formatting_hints_are_dropped(capsys: pytest.CaptureFixture[str]
     line = next(line for line in log_lines(capsys) if line["logger"] == "uvicorn.error")
     assert line["message"] == "Started server process [1]"
     assert "color_message" not in line
+
+
+def test_unmatched_paths_are_not_logged(app: FastAPI, capsys: pytest.CaptureFixture[str]) -> None:
+    with TestClient(app) as client:
+        assert client.get("/customers/c_123/secret-name").status_code == 404
+
+    line = request_line(log_lines(capsys))
+    assert line["path"] == UNMATCHED_PATH
+    assert "c_123" not in str(line)
+
+
+def test_ids_with_a_trailing_newline_are_replaced() -> None:
+    headers = Headers({"x-request-id": "req-1\n", "traceparent": TRACEPARENT + "\n"})
+
+    assert _request_id(headers) != "req-1\n"
+    assert _trace_id(headers) != "4bf92f3577b34da6a3ce929d0e0e4736"

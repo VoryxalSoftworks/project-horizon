@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Any
 
 import pytest
@@ -119,3 +120,32 @@ def test_deployed_settings_select_the_strict_bucket_rule(monkeypatch: pytest.Mon
     }.items():
         monkeypatch.setenv(name, value)
     assert not load_settings().is_local
+
+
+def test_readiness_is_not_ready_before_startup() -> None:
+    client = TestClient(create_app(load_settings(), readiness_checks={"database": ok}))  # no lifespan
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "checks": {}}
+
+
+def test_missing_bucket_placeholder_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    check = object_storage_check(FakeStorage(BucketState.MISSING), missing_bucket_is_ready=True)
+
+    with caplog.at_level(logging.DEBUG, logger="horizon.readiness"):
+        for _ in range(3):
+            asyncio.run(check())
+
+    assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.DEBUG, logging.DEBUG]
+
+
+def test_missing_bucket_fault_warns_every_time(caplog: pytest.LogCaptureFixture) -> None:
+    check = object_storage_check(FakeStorage(BucketState.MISSING), missing_bucket_is_ready=False)
+
+    with caplog.at_level(logging.DEBUG, logger="horizon.readiness"):
+        for _ in range(2):
+            asyncio.run(check())
+
+    assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.WARNING]

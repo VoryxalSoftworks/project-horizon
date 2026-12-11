@@ -14,6 +14,7 @@ Never log business values (quantities, prices, names) or personal data: pass ids
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -31,14 +32,16 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
 
 REQUEST_ID_HEADER = "x-request-id"
-_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_TRACEPARENT = re.compile(r"^[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
+_TRACEPARENT = re.compile(r"[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}")
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 # Attributes every LogRecord has; anything else on a record came from `extra=` and is logged as a field.
 _RECORD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName", "color_message"}
 
 http_logger = logging.getLogger("horizon.http")
+# Logged instead of the raw path when no route matched: raw paths can carry ids or arbitrary client text.
+UNMATCHED_PATH = "<unmatched>"
 
 
 class JsonFormatter(logging.Formatter):
@@ -101,11 +104,11 @@ def configure_logging(*, level: str, environment: str) -> None:
 
 def _request_id(headers: Headers) -> str:
     inbound = headers.get(REQUEST_ID_HEADER, "")
-    return inbound if _REQUEST_ID.match(inbound) else secrets.token_hex(16)
+    return inbound if _REQUEST_ID.fullmatch(inbound) else secrets.token_hex(16)
 
 
 def _trace_id(headers: Headers) -> str:
-    match = _TRACEPARENT.match(headers.get("traceparent", ""))
+    match = _TRACEPARENT.fullmatch(headers.get("traceparent", ""))
     if match and match["trace_id"] != "0" * 32:
         return match["trace_id"]
     return secrets.token_hex(16)
@@ -138,6 +141,10 @@ class RequestContextMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
+        except asyncio.CancelledError:
+            if not response_started:
+                status = 499  # the client went away before the response
+            raise
         except Exception:
             http_logger.exception("unhandled error")
             if not response_started:
@@ -148,7 +155,7 @@ class RequestContextMiddleware:
                 "request",
                 extra={
                     "method": scope["method"],
-                    "path": getattr(route, "path", scope["path"]),
+                    "path": getattr(route, "path", UNMATCHED_PATH),
                     "status": status,
                     "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                 },
