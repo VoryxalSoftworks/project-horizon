@@ -22,6 +22,10 @@ def app() -> FastAPI:
     async def boom() -> None:
         raise RuntimeError("internal detail that must not leak")
 
+    @app.get("/series/{series_id}")
+    async def series(series_id: str) -> dict[str, str]:
+        return {"series_id": series_id}
+
     @app.get("/work")
     async def work() -> dict[str, str]:
         logging.getLogger("horizon.modules.example").info("work done", extra={"series_count": 3})
@@ -118,3 +122,24 @@ def test_log_lines_outside_a_request_have_no_ids(capsys: pytest.CaptureFixture[s
     assert line["request_id"] is None
     assert line["trace_id"] is None
     assert line["environment"] == "local"
+
+
+def test_request_line_logs_the_route_template_not_the_ids_in_the_path(
+    app: FastAPI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with TestClient(app) as client:
+        client.get("/series/s_0042?store=12")
+
+    line = request_line(log_lines(capsys))
+    assert line["path"] == "/series/{series_id}"
+    assert "s_0042" not in str(line)
+    assert "store" not in str(line)
+
+
+def test_uvicorn_formatting_hints_are_dropped(capsys: pytest.CaptureFixture[str]) -> None:
+    create_app(load_settings(), readiness_checks={})
+    logging.getLogger("uvicorn.error").info("Started server process [%d]", 1, extra={"color_message": "x"})
+
+    line = next(line for line in log_lines(capsys) if line["logger"] == "uvicorn.error")
+    assert line["message"] == "Started server process [1]"
+    assert "color_message" not in line
