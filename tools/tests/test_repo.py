@@ -70,7 +70,9 @@ def test_web_scaffold_backlog_path_matches_layout() -> None:
     item = next(it for it in tomllib.loads(backlog)["issue"] if it["key"] == "p0-web-scaffold")
     paths = re.findall(r"`([^`]+)`", " ".join(item["acceptance"]))
     assert "apps/web" in paths and "apps/web" in documented_dirs()
-    assert "frontend/web" not in backlog
+    files = (ROOT / ".github/roadmap/backlog").glob("*.toml")
+    stale = [p.name for p in files if "frontend/web" in p.read_text(encoding="utf-8")]
+    assert not stale, f"backlog files still say frontend/web: {stale}"
 
 
 # -- Workspaces ---------------------------------------------------------------------------------------
