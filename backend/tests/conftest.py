@@ -1,8 +1,19 @@
 """Shared fixtures for the backend tests."""
 
 import os
+from collections.abc import Iterator
+from functools import cache
 
 import pytest
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from horizon.core.settings import Settings
+from horizon.core.telemetry import configure_telemetry
+
+# Tests export no telemetry; they read spans in memory (`spans`). A process configures telemetry once, and
+# importing horizon.entrypoints.api does it, so this is set before any test module is imported.
+os.environ["HORIZON_OTLP_ENDPOINT"] = ""
 
 
 @pytest.fixture(autouse=True)
@@ -28,3 +39,21 @@ def deployed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "staging")
     for name, value in DEPLOYED_LIMITS.items():
         monkeypatch.setenv(name, value)
+
+
+@cache
+def _span_memory() -> InMemorySpanExporter:
+    exporter = InMemorySpanExporter()
+    telemetry = configure_telemetry(Settings(otlp_endpoint=None), role="api")  # the process-wide providers
+    assert telemetry.log_handler is None, "telemetry was configured with an OTLP endpoint: tests must export nothing"
+    telemetry.tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return exporter
+
+
+@pytest.fixture
+def spans() -> Iterator[InMemorySpanExporter]:
+    """The spans this test finished, from the process-wide tracer provider."""
+    exporter = _span_memory()
+    exporter.clear()
+    yield exporter
+    exporter.clear()

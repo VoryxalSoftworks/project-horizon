@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-11 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -39,6 +39,7 @@ flowchart LR
 ```
 
 - **OpenTelemetry** in every process: traces for requests and workflow activities (Temporal interceptors propagate context, so a forecast run is one trace tree across api → Temporal → Ray tasks), metrics (RED for services, USE for infrastructure, business metrics), structured JSON logs with `trace_id`, `tenant_id`, `user_id` (pseudonymous), `correlation_id`.
+- **One OTLP contract everywhere**: a process exports traces, metrics and logs over OTLP/HTTP to `HORIZON_OTLP_ENDPOINT`, and every span inside a tenant context carries `tenant.id`. Deployed, the endpoint is the collector; locally it is the `lgtm` container of the local stack, which bundles a collector with Grafana, Loki, Tempo and Prometheus ([development workflow](../03-engineering/development-workflow.md#local-stack)).
 - **Redaction** in the collector: known sensitive attributes dropped; no business values (quantities, prices, item descriptions) in logs or traces by policy, checked by a log-lint test.
 - Grafana stack: hosted (Grafana Cloud) or self-hosted in-cluster. The choice is a cost and data-residency trade-off, recorded when Phase 0 starts. Logs containing tenant identifiers must stay in-region if self-hosted is chosen.
 - **Business telemetry dashboards**: runs per day, series processed, run duration percentiles, DQ failure rates, adjustment volume, active users per tenant. Customer success uses the same signals for health scores.

@@ -88,6 +88,34 @@ def test_preview_counts_as_a_local_environment(monkeypatch: pytest.MonkeyPatch) 
     assert settings.database_configured and settings.cache_configured and settings.object_storage_configured
 
 
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [("local", "http://127.0.0.1:4318"), ("ci", None), ("preview", None), ("staging", None)],
+)
+def test_otlp_endpoint_local_default_only(
+    monkeypatch: pytest.MonkeyPatch, environment: str, expected: str | None
+) -> None:
+    """Only `local` runs the lgtm container; elsewhere nothing is exported until infra sets the endpoint."""
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", environment)
+
+    assert Settings().otlp_endpoint == expected
+
+
+def test_otlp_endpoint_is_read_and_empty_turns_export_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "http://otel-collector.observability:4318")
+    assert load_settings().otlp_endpoint == "http://otel-collector.observability:4318"
+
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "")
+    assert load_settings().otlp_endpoint is None
+
+
+def test_otlp_endpoint_must_be_an_http_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "otel-collector:4317")
+
+    with pytest.raises(SettingsError, match="HORIZON_OTLP_ENDPOINT"):
+        load_settings()
+
+
 def test_invalid_setting_fails_startup_without_echoing_secrets() -> None:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("HORIZON_")}
     env |= {"HORIZON_PG_PASSWORD": "s3cr3t-value", "HORIZON_PG_PORT": "s3cr3t-port"}

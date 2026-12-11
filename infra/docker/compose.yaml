@@ -11,8 +11,8 @@
 # together: `docker buildx imagetools inspect <image>:<tag>` prints the digest.
 #
 # Credentials are local-only defaults for synthetic data, overridable from the environment. Ports bind
-# to 127.0.0.1, so nothing is reachable from the network. Memory limits keep the whole stack at about
-# 5 GiB (see "Local stack" in docs/03-engineering/development-workflow.md).
+# to 127.0.0.1, so nothing is reachable from the network. Memory limits keep the whole stack under
+# 6 GiB (see "Local stack" in docs/03-engineering/development-workflow.md).
 
 name: horizon
 
@@ -156,8 +156,27 @@ services:
       retries: 20
     mem_limit: 128m
 
+  lgtm:
+    # Telemetry backend: an OpenTelemetry collector with Loki, Grafana, Tempo and Prometheus in one image.
+    # The backend exports OTLP here, as it exports to the collector in every other environment.
+    image: grafana/otel-lgtm:0.42.0@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1
+    ports:
+      - "127.0.0.1:3000:3000" # Grafana
+      - "127.0.0.1:4317:4317" # OTLP gRPC
+      - "127.0.0.1:4318:4318" # OTLP HTTP (HORIZON_OTLP_ENDPOINT)
+    volumes:
+      - lgtm-data:/data
+    healthcheck:
+      # The image writes this file once the collector and every backend are up.
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    mem_limit: 1g
+
 volumes:
   postgres-data:
   clickhouse-data:
   minio-data:
   temporal-data:
+  lgtm-data:

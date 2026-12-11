@@ -6,8 +6,9 @@ each HTTP request, so every line logged while serving it carries both, and write
 the request ends.
 
 Ids: a valid inbound `X-Request-ID` is kept (it is echoed in the response); otherwise one is generated. The
-trace id comes from a valid W3C `traceparent` header, otherwise it is generated. OpenTelemetry will replace
-the generated trace id with the active span's id when it is added.
+trace id is the active OpenTelemetry span's (horizon.core.telemetry), so a log line and its trace join up;
+without a span it comes from a valid W3C `traceparent` header, otherwise it is generated. Inside a tenant
+context every line also carries `tenant_id`.
 
 Never log business values (quantities, prices, names) or personal data: pass ids and counts in `extra`.
 """
@@ -21,14 +22,17 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
+from opentelemetry import trace
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from horizon.core.tenancy import current_tenant
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
@@ -80,20 +84,28 @@ class _StdoutHandler(logging.StreamHandler[TextIO]):
 
 
 class _ContextFilter(logging.Filter):
-    """Copies the ids from the request context onto the record when it is created."""
+    """Copies the request, trace and tenant ids onto the record. Only ids that exist: OTLP rejects null values."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = request_id_var.get()
-        record.trace_id = trace_id_var.get()
-        tenant_id = tenant_id_var.get()
-        if tenant_id is not None:
-            record.tenant_id = tenant_id
+        span_context = trace.get_current_span().get_span_context()
+        tenant = current_tenant()
+        ids = {
+            "request_id": request_id_var.get(),
+            "trace_id": format(span_context.trace_id, "032x") if span_context.is_valid else trace_id_var.get(),
+            "tenant_id": str(tenant.tenant_id) if tenant is not None else tenant_id_var.get(),
+        }
+        for name, value in ids.items():
+            if value is not None:
+                setattr(record, name, value)
         return True
 
 
 @contextmanager
 def bind_tenant(tenant_id: str) -> Iterator[None]:
-    """Every line logged inside the block carries `tenant_id`."""
+    """Every line logged inside the block carries `tenant_id`.
+
+    Logs only: the id is an unverified claim (workflow inputs), not a `TenantContext`, so spans don't get it.
+    """
     token = tenant_id_var.set(tenant_id)
     try:
         yield
@@ -101,15 +113,20 @@ def bind_tenant(tenant_id: str) -> Iterator[None]:
         tenant_id_var.reset(token)
 
 
-def configure_logging(*, level: str, environment: str) -> None:
-    """Route all logging through one JSON handler on stdout. Safe to call more than once."""
+def configure_logging(*, level: str, environment: str, extra_handlers: Sequence[logging.Handler] = ()) -> None:
+    """Route all logging through one JSON handler on stdout, plus `extra_handlers` (the OTLP log handler).
+
+    Safe to call more than once: each call replaces the root handlers.
+    """
     handler = _StdoutHandler()
     handler.setFormatter(JsonFormatter(environment))
-    handler.addFilter(_ContextFilter())
     root = logging.getLogger()
     for old in root.handlers[:]:
         root.removeHandler(old)
-    root.addHandler(handler)
+    for each in (handler, *extra_handlers):
+        if not any(isinstance(existing, _ContextFilter) for existing in each.filters):
+            each.addFilter(_ContextFilter())
+        root.addHandler(each)
     root.setLevel(level)
     for name in _UVICORN_LOGGERS:
         uvicorn_logger = logging.getLogger(name)
