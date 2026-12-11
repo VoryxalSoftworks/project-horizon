@@ -52,7 +52,9 @@ def create_app(
         checks = request.app.state.readiness_checks
         if checks is None:
             return JSONResponse({"status": "not_ready", "checks": {}}, status_code=503)
-        report = await run_checks(checks, settings.readiness_timeout_seconds)
+        report = await run_checks(
+            checks, settings.readiness_timeout_seconds, unreachable_is_ready=settings.environment == "preview"
+        )
         return JSONResponse(
             {"status": "ready" if report.ready else "not_ready", "checks": report.checks},
             status_code=200 if report.ready else 503,

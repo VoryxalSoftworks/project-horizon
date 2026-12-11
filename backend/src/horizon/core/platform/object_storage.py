@@ -32,6 +32,7 @@ class ObjectStorage:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ObjectStorage:
+        assert settings.s3_bucket is not None, "only called when object storage is configured"
         timeout = settings.readiness_timeout_seconds
         client = boto3.client(
             "s3",

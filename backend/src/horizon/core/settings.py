@@ -3,9 +3,10 @@
 Every process loads them once at startup with `load_settings()`. An invalid or missing value stops the
 process before it serves anything, and the error names the variable without echoing its value.
 
-The connection defaults point at the local stack (`infra/docker/compose.yaml`) and apply only when
-`HORIZON_ENVIRONMENT` is `local` or `ci`. Every other environment must set them explicitly, so a deployed
-role can never run on local credentials by accident.
+The connection defaults point at the local stack (`infra/docker/compose.yaml`) and apply only in the
+local environments (`local`, `ci` and the throwaway `preview` cluster). A deployed role never falls back to
+local credentials: until infra sets a dependency's settings, that dependency is "not configured" and
+`/readyz` says so. A partly configured dependency is an error.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ from typing import Any, Literal
 from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Environment = Literal["local", "ci", "sandbox", "dev", "staging", "production"]
-LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci"})
+Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
+LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
 ENV_PREFIX = "HORIZON_"
 
-# Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside local and ci.
+# Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
 # 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
 _LOCAL_DEFAULTS: dict[str, str] = {
     "pg_host": "127.0.0.1",
@@ -46,15 +47,16 @@ class Settings(BaseSettings):
     commit: str = "unknown"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    pg_host: str
+    # Connection settings: None means "not configured" (deployed roles whose infra doesn't set them yet).
+    pg_host: str | None = None
     pg_port: int = Field(default=5432, ge=1, le=65535)
     pg_database: str = "horizon"
-    pg_user: str
-    pg_password: SecretStr
+    pg_user: str | None = None
+    pg_password: SecretStr | None = None
 
-    cache_url: SecretStr
+    cache_url: SecretStr | None = None
 
-    s3_bucket: str
+    s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None  # None: the workload identity of the pod
@@ -69,9 +71,30 @@ class Settings(BaseSettings):
             return {**_LOCAL_DEFAULTS, **data}
         return data
 
+    @model_validator(mode="after")
+    def _database_all_or_nothing(self) -> Settings:
+        database = {"pg_host": self.pg_host, "pg_user": self.pg_user, "pg_password": self.pg_password}
+        missing = [name for name, value in database.items() if value is None]
+        if 0 < len(missing) < len(database):
+            names = ", ".join(f"{ENV_PREFIX}{name.upper()}" for name in missing)
+            raise ValueError(f"the database is partly configured; also set {names}")
+        return self
+
     @property
     def is_local(self) -> bool:
         return self.environment in LOCAL_ENVIRONMENTS
+
+    @property
+    def database_configured(self) -> bool:
+        return self.pg_host is not None
+
+    @property
+    def cache_configured(self) -> bool:
+        return self.cache_url is not None
+
+    @property
+    def object_storage_configured(self) -> bool:
+        return self.s3_bucket is not None
 
 
 def load_settings() -> Settings:

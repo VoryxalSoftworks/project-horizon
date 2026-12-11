@@ -149,3 +149,29 @@ def test_missing_bucket_fault_warns_every_time(caplog: pytest.LogCaptureFixture)
             asyncio.run(check())
 
     assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.WARNING]
+
+
+def test_preview_reports_unreachable_dependencies_as_placeholders(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The kind preview cluster runs the API alone: no PostgreSQL, Valkey or MinIO to reach.
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "preview")
+
+    status, body = readyz({"database": broken, "cache": hangs, "object_storage": ok}, monkeypatch)
+
+    assert status == 200
+    assert body == {
+        "status": "ready",
+        "checks": {"database": "unavailable", "cache": "unavailable", "object_storage": "ok"},
+    }
+
+
+def test_deployed_environment_reports_unset_dependencies_as_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
+
+    with TestClient(create_app(load_settings())) as client:  # the real checks, built from the settings
+        response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"database": "not_configured", "cache": "not_configured", "object_storage": "not_configured"},
+    }

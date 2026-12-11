@@ -96,11 +96,17 @@ The stack therefore runs on a 16 GB laptop with room for the API, an IDE and a b
 
 ### Backend settings, logs and probes
 
-Every backend process reads its configuration from `HORIZON_*` environment variables (`horizon.core.settings`) and checks it at startup: an invalid value stops the process with an error that names the variable but never shows its value. With `HORIZON_ENVIRONMENT` set to `local` (the default) or `ci`, the connection settings default to the local stack, using the same variables as `compose.yaml` (`HORIZON_PG_USER`, `HORIZON_PG_PASSWORD`, `HORIZON_S3_ACCESS_KEY`, `HORIZON_S3_SECRET_KEY`). Any other environment must set `HORIZON_PG_HOST`, `HORIZON_PG_USER`, `HORIZON_PG_PASSWORD`, `HORIZON_CACHE_URL` and `HORIZON_S3_BUCKET` explicitly.
+Every backend process reads its configuration from `HORIZON_*` environment variables (`horizon.core.settings`) and checks it at startup: an invalid value stops the process with an error that names the variable but never shows its value. In the local environments (`HORIZON_ENVIRONMENT` set to `local`, the default, `ci`, or `preview`, the throwaway CI cluster), the connection settings default to the local stack, using the same variables as `compose.yaml` (`HORIZON_PG_USER`, `HORIZON_PG_PASSWORD`, `HORIZON_S3_ACCESS_KEY`, `HORIZON_S3_SECRET_KEY`). Deployed environments never fall back to them. A dependency whose settings are not set there (`HORIZON_PG_HOST`, `HORIZON_PG_USER` and `HORIZON_PG_PASSWORD` together; `HORIZON_CACHE_URL`; `HORIZON_S3_BUCKET`) is "not configured", and a partly configured database stops startup.
 
 Logs are one JSON object per line on stdout, uvicorn's included. Each line carries `request_id` and `trace_id`. A valid inbound `X-Request-ID` is kept and echoed in the response, otherwise one is generated; the trace id comes from a W3C `traceparent` header when there is one. Each request writes one `request` line with its method, route template, status and duration.
 
-`/healthz` answers while the process is up. `/readyz` checks PostgreSQL, Valkey and the `HORIZON_S3_BUCKET` bucket (default `horizon-lake`) at once, and answers 503 naming the checks that failed or timed out. On the local stack nothing creates the bucket yet, so the object storage check reports `bucket_missing` and `/readyz` still answers 200. In deployed environments a missing bucket is a 503.
+`/healthz` answers while the process is up. `/readyz` checks PostgreSQL, Valkey and the `HORIZON_S3_BUCKET` bucket (default `horizon-lake`) at once, and answers 503 naming the checks that failed or timed out. Three placeholder answers keep an environment that lacks a dependency deployable; each still answers 200:
+
+| Answer | When |
+|---|---|
+| `bucket_missing` | Local environments: the object store answers, but nothing has created the bucket yet. Deployed, a missing bucket is a 503. |
+| `unavailable` | `preview` only: the kind cluster runs the API alone, so a dependency that fails or times out is expected. In `local` and `ci` it is a 503. |
+| `not_configured` | Deployed environments whose infra does not set that dependency's settings yet. Once they are set, the check is real. |
 
 Integration tests (`@pytest.mark.integration`) use the running local stack and are left out of the default run. Run them after `make up`: `uv run --directory backend pytest -m integration`.
 

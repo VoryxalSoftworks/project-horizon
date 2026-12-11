@@ -55,14 +55,36 @@ def test_invalid_setting_is_rejected_by_name(monkeypatch: pytest.MonkeyPatch, na
     assert value not in str(error.value)
 
 
-def test_deployed_environment_requires_explicit_connection_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deployed_environment_starts_without_connection_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Until infra sets them, a deployed role starts and /readyz reports the dependency as not_configured.
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
+
+    settings = load_settings()
+
+    assert not (settings.database_configured or settings.cache_configured or settings.object_storage_configured)
+    assert settings.pg_host is None and settings.s3_access_key is None and settings.s3_endpoint is None
+
+
+def test_partial_database_settings_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "production")
+    monkeypatch.setenv("HORIZON_PG_HOST", "db.internal")
 
     with pytest.raises(SettingsError) as error:
         load_settings()
 
-    for name in ("HORIZON_PG_HOST", "HORIZON_PG_USER", "HORIZON_PG_PASSWORD", "HORIZON_CACHE_URL", "HORIZON_S3_BUCKET"):
-        assert name in str(error.value)
+    assert "HORIZON_PG_USER" in str(error.value)
+    assert "HORIZON_PG_PASSWORD" in str(error.value)
+    assert "db.internal" not in str(error.value)
+
+
+def test_preview_counts_as_a_local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "preview")
+
+    settings = load_settings()
+
+    assert settings.is_local
+    assert settings.pg_host == "127.0.0.1"
+    assert settings.database_configured and settings.cache_configured and settings.object_storage_configured
 
 
 def test_invalid_setting_fails_startup_without_echoing_secrets() -> None:
