@@ -68,6 +68,93 @@ jobs:
       - run: uv run --no-sync alembic downgrade -1
       - run: uv run --no-sync alembic upgrade head
 
+  integration:
+    # Integration tests against the services of the local stack. Every image, credential, command and host port
+    # below equals infra/docker/compose.yaml (tools/tests/test_local_stack.py fails on any drift), so the settings
+    # fall back to the same local defaults as after `make up`, and this runs exactly what a developer runs.
+    # The unit tests run here too, so the coverage posted on the PR covers the whole backend.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write  # the coverage comment
+    services:
+      postgres:
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: horizon
+          POSTGRES_PASSWORD: horizon
+          POSTGRES_DB: horizon
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U horizon -d horizon"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8.61.11@sha256:3ae7c5fd68795510bed0e6dc38d6aeb7d54e60cea1732b16fc3ad787ab5036d6
+        env:
+          CLICKHOUSE_USER: horizon
+          CLICKHOUSE_PASSWORD: horizon
+          CLICKHOUSE_DB: horizon
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports: ["8123:8123", "9000:9000"]
+        options: >-
+          --ulimit nofile=262144:262144
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+      valkey:
+        image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+        command: valkey-server --save "" --appendonly no --maxmemory 192mb --maxmemory-policy allkeys-lru
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      minio:
+        image: cgr.dev/chainguard/minio:latest-dev@sha256:dba3b212024a2fdfe9e38a55f0e929eee68c2740f338643ab2f7b3bbaffa8b02
+        command: server /data --console-address :9001
+        env:
+          MINIO_ROOT_USER: horizon
+          MINIO_ROOT_PASSWORD: horizon-local
+        ports: ["9900:9000", "9901:9001"]
+        options: >-
+          --health-cmd "wget -qO /dev/null http://127.0.0.1:9000/minio/health/live"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest -m "integration or not integration" --cov
+      - name: Coverage report
+        if: ${{ !cancelled() }}  # failing tests still report, so the PR comment never shows a stale push
+        run: |
+          uv run --no-sync coverage report --format=markdown --skip-covered --sort=cover > coverage.md
+          cat coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Coverage comment on the PR
+        # One comment per PR, updated in place. Fork PRs get a read-only token, so they keep the job summary only.
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          marker='<!-- horizon:coverage -->'
+          # GitHub rejects comments over 65,536 characters; the job summary keeps the whole table.
+          body="$(printf '%s\n### Backend coverage (unit and integration tests)\n\n' "$marker"; head -c 60000 coverage.md; printf '\nCommit %s. Files at 100 %% are not listed.\n' "$HEAD_SHA")"
+          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi
+
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
     runs-on: ubuntu-latest

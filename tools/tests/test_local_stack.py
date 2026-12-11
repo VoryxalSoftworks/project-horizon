@@ -1,4 +1,4 @@
-"""Local stack in Docker Compose (issue #70).
+"""Local stack in Docker Compose (issue #70), and the CI integration job that mirrors it (issue #76).
 
 Each test pins one acceptance criterion. The compose file is read through `docker compose config`, so
 these tests need Docker (CI runners have it) but nothing beyond the standard library and pytest.
@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -106,18 +108,22 @@ def test_images_pinned_by_tag_and_digest() -> None:
             assert spec.get("labels", {}).get(VERSION_LABEL), f"{name}: floating tag needs a {VERSION_LABEL} label"
 
 
-def deployed_image_refs() -> list[tuple[str, str, str]]:
-    """(file, repo, tag) for every image reference in sandbox values and CI workflows."""
-    refs: list[tuple[str, str, str]] = []
+IMAGE_REF = r"^\s*-?\s*(?:image|imageName):\s*[\"']?([\w./-]+):([\w.-]+)(?:@(sha256:[0-9a-f]{64}))?"
+
+
+def deployed_image_refs() -> list[tuple[str, str, str, str]]:
+    """(file, repo, tag, digest) for every image reference in sandbox values and CI workflows; digest may be ""."""
+    refs: list[tuple[str, str, str, str]] = []
     files = sorted((ROOT / "infra/environments/sandbox").rglob("*.y*ml")) + sorted(
         (ROOT / ".github/workflows").glob("*.yml")
     )
     for path in files:
         text = path.read_text(encoding="utf-8")
-        for m in re.finditer(r"^\s*-?\s*(?:image|imageName):\s*[\"']?([\w./-]+):([\w.-]+)", text, re.M):
-            refs.append((str(path.relative_to(ROOT)), m.group(1), m.group(2)))
+        rel = str(path.relative_to(ROOT))
+        for m in re.finditer(IMAGE_REF, text, re.M):
+            refs.append((rel, m.group(1), m.group(2), m.group(3) or ""))
         for m in re.finditer(r"repository:\s*[\"']?([\w./-]+)[\"']?\s*\n\s*tag:\s*[\"']?([\w.-]+)", text):
-            refs.append((str(path.relative_to(ROOT)), m.group(1), m.group(2)))
+            refs.append((rel, m.group(1), m.group(2), ""))
     return refs
 
 
@@ -140,11 +146,24 @@ def local_versions() -> dict[str, str]:
     return out
 
 
+def local_refs() -> dict[str, tuple[str, str]]:
+    """Full image repository → (tag, digest) used locally."""
+    out: dict[str, tuple[str, str]] = {}
+    for spec in services().values():
+        repo, tag, digest = split_image(spec["image"])
+        out[repo] = (tag, digest)
+    return out
+
+
 @needs_docker
 def test_versions_match_sandbox_and_ci() -> None:
-    local = local_versions()
+    local, pinned = local_versions(), local_refs()
     assert local["server"], "record the Temporal server version the dev server embeds"
-    for path, repo, tag in deployed_image_refs():
+    for path, repo, tag, digest in deployed_image_refs():
+        if digest and repo in pinned:
+            # The same image as compose: tag and digest must both match (a floating tag has no version to compare).
+            assert (tag, digest) == pinned[repo], f"{path}: {repo}:{tag}@{digest} differs from {COMPOSE}"
+            continue
         key = repo.rsplit("/", 1)[-1]
         if key in local:
             assert version(tag) == local[key], f"{path}: {repo}:{tag} differs from {COMPOSE} ({local[key]})"
@@ -156,9 +175,17 @@ def test_version_matcher_catches_drift(monkeypatch: pytest.MonkeyPatch, tmp_path
     (tmp_path / ".github/workflows").mkdir(parents=True)
     (sandbox / "cnpg.values.yaml").write_text("imageName: ghcr.io/cloudnative-pg/postgresql:16.9-bookworm\n")
     (sandbox / "valkey.values.yaml").write_text("image:\n  repository: valkey/valkey\n  tag: 9.2.2-alpine\n")
+    digest = "sha256:" + "ab" * 32
+    (tmp_path / ".github/workflows/ci.yml").write_text(
+        f"    services:\n      minio:\n        image: cgr.dev/chainguard/minio:latest-dev@{digest}\n"
+    )
     monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
-    refs = {(repo, version(tag)) for _, repo, tag in deployed_image_refs()}
-    assert refs == {("ghcr.io/cloudnative-pg/postgresql", "16.9"), ("valkey/valkey", "9.2.2")}
+    refs = {(repo, version(tag), d) for _, repo, tag, d in deployed_image_refs()}
+    assert refs == {
+        ("ghcr.io/cloudnative-pg/postgresql", "16.9", ""),
+        ("valkey/valkey", "9.2.2", ""),
+        ("cgr.dev/chainguard/minio", "latest-dev", digest),
+    }
 
 
 # -- Criterion 3: make up, down and reset -------------------------------------------------------------
@@ -217,3 +244,75 @@ def test_memory_budget_documented() -> None:
     for name in SERVICES:
         assert re.search(rf"^\| `{name}` \|", table, re.M), f"{name} missing from the memory table"
     assert re.search(r"^\| \*\*Total\*\* \|", table, re.M) and "16 GB" in table
+
+
+# -- Issue #76: the CI integration job runs the same services and tests as `make up` -----------------
+
+CI = ".github/workflows/ci.yml"
+INTEGRATION_JOB = "integration"
+INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio"}
+COVERAGE_MARKER = "<!-- horizon:coverage -->"
+
+
+def block(text: str, key: str, indent: int, required: bool = True) -> str:
+    """Lines under the YAML key `key:` written at `indent` spaces: every following line indented deeper."""
+    pad = " " * indent
+    m = re.search(rf"^{pad}{re.escape(key)}:[^\n]*\n((?:(?:{pad} [^\n]*)?\n)*)", text, re.M)
+    assert m or not required, f"no `{key}:` at indent {indent}"
+    return m.group(1) if m else ""
+
+
+def scalar(text: str, key: str, indent: int) -> str | None:
+    m = re.search(rf"^{' ' * indent}{re.escape(key)}:[ \t]*(.+?)(?:[ \t]+#.*)?$", text, re.M)
+    return m.group(1).strip("\"'") if m else None
+
+
+def ci_job(name: str = INTEGRATION_JOB) -> str:
+    return block(block(read(CI), "jobs", 0), name, 2)
+
+
+def ci_services() -> dict[str, str]:
+    text = block(ci_job(), "services", 4)
+    return {name: block(text, name, 6) for name in re.findall(r"^ {6}([\w-]+):\s*$", text, re.M)}
+
+
+@needs_docker
+def test_ci_integration_services_match_compose() -> None:
+    ci, local = ci_services(), services()
+    assert set(ci) == INTEGRATION_SERVICES
+    for name, text in ci.items():
+        spec = local[name]
+        assert scalar(text, "image", 8) == spec["image"], f"{name}: image differs from {COMPOSE}"
+        ports = re.search(r"^ {8}ports:\s*\[(.*)\]", text, re.M)
+        assert ports, f"{name}: list the ports inline"
+        assert {p.strip().strip("\"'") for p in ports.group(1).split(",")} == {
+            f"{p['published']}:{p['target']}" for p in spec["ports"]
+        }, f"{name}: host ports differ from {COMPOSE}, so the local defaults would not reach it"
+        env = re.findall(r"^ {10}(\w+):[ \t]*(.*?)[ \t]*$", block(text, "env", 8, required=False), re.M)
+        assert {k: v.strip("\"'") for k, v in env} == spec.get("environment", {}), f"{name}: env differs"
+        command = scalar(text, "command", 8)
+        assert (shlex.split(command) if command else None) == spec.get("command"), f"{name}: command differs"
+        options = block(text, "options", 8)
+        assert "--health-cmd" in options, f"{name}: the job must wait until the service is healthy"
+        for limit, value in spec.get("ulimits", {}).items():
+            assert f"--ulimit {limit}={value['soft']}:{value['hard']}" in options, f"{name}: ulimit {limit}"
+
+
+def test_ci_integration_runs_the_local_command() -> None:
+    job = ci_job()
+    assert scalar(job, "working-directory", 8) == "backend"
+    run = re.search(r"uv run --no-sync pytest -m \"([^\"]+)\"", job)
+    assert run, "the job runs pytest with a -m expression"
+    assert run.group(1) in {"integration", "integration or not integration"}, run.group(1)
+    assert "HORIZON_" not in job, "no HORIZON_* override: CI uses the same local defaults as `make up`"
+    assert int(scalar(job, "timeout-minutes", 4) or 0) <= 10, "testing-strategy §2: integration < 10 min"
+
+
+def test_ci_integration_reports_coverage() -> None:
+    job = ci_job()
+    assert re.search(r"pytest -m .* --cov\b", job), "the test run collects coverage"
+    assert "coverage report --format=markdown" in job
+    assert "$GITHUB_STEP_SUMMARY" in job and COVERAGE_MARKER in job
+    assert scalar(block(job, "permissions", 4), "pull-requests", 6) == "write"
+    groups = tomllib.loads(read("backend/pyproject.toml"))["dependency-groups"]["dev"]
+    assert any(isinstance(dep, str) and dep.startswith("pytest-cov") for dep in groups)
