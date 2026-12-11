@@ -5,6 +5,11 @@ useDefault = true
 [[allowlists]]
 description = "Roadmap phase, milestone and item keys are identifiers, not secrets"
 condition = "AND"
-paths = ['''^\.github/roadmap/''']
+# Also the generated roadmap progress files (docs/status/) and their test fixtures, which repeat the keys.
+paths = [
+  '''^\.github/roadmap/''',
+  '''^docs/status/(roadmap-progress\.json|index\.html)$''',
+  '''^tools/tests/fixtures/roadmap_progress/''',
+]
 # Matched against the detected value: only short kebab-case keys such as p0-observability or m0-local.
 regexes = ['''^(p\d|m\d|phase)-[a-z0-9-]{2,40}$''']
