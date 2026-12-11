@@ -31,6 +31,8 @@ jobs:
         working-directory: backend
       - run: uv run mypy src
         working-directory: backend
+      - run: uv run lint-imports  # module boundaries, repository-structure §2
+        working-directory: backend
       - run: uv run pytest
         working-directory: backend
 

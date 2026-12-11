@@ -130,6 +130,13 @@ def test_check_py_web_area_runs_pnpm_recursive() -> None:
     assert web and all(cmd[:3] == ["pnpm", "-r", "--if-present"] for _, cmd, _, _ in web)
 
 
+def test_module_boundaries_checked_by_check_py_and_ci() -> None:
+    # #71: the import-linter contracts in backend/pyproject.toml run locally and on every PR.
+    assert any("lint-imports" in cmd for _, cmd, _, _ in check.CHECKS["backend"])
+    assert "uv run lint-imports" in read(".github/workflows/ci.yml")
+    assert "[tool.importlinter]" in read("backend/pyproject.toml")
+
+
 def test_check_py_area_list_documented() -> None:
     doc = check.__doc__ or ""
     for area in check.CHECKS:
