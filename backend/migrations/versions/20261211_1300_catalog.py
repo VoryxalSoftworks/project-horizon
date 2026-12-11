@@ -94,6 +94,7 @@ def upgrade() -> None:
             id uuid NOT NULL,
             hierarchy_id uuid NOT NULL,
             version integer NOT NULL CHECK (version >= 1),
+            content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
             created_at timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY (tenant_id, id),
             UNIQUE (tenant_id, hierarchy_id, version),
@@ -126,10 +127,10 @@ def upgrade() -> None:
             PRIMARY KEY (tenant_id, id),
             UNIQUE (tenant_id, version_id, node_code),
             UNIQUE (tenant_id, version_id, id),
-            FOREIGN KEY (tenant_id, version_id, level)
-                REFERENCES catalog.hierarchy_levels (tenant_id, version_id, level),
-            FOREIGN KEY (tenant_id, version_id, parent_id)
-                REFERENCES catalog.hierarchy_nodes (tenant_id, version_id, id)
+            FOREIGN KEY (tenant_id, version_id) REFERENCES catalog.hierarchy_versions (tenant_id, id)
+            -- No per-row keys from parent_id or level within the version: the loader checks the whole tree first
+            -- (catalog domain check_hierarchy) and maps the ids it generates in the same transaction. On rows
+            -- filled in that transaction, the planner has no statistics and each key lookup scans the table.
         )
         """
     )
@@ -142,7 +143,8 @@ def upgrade() -> None:
             member_code {CODE.format("member_code")},
             node_id uuid NOT NULL,
             PRIMARY KEY (tenant_id, version_id, member_code),
-            FOREIGN KEY (tenant_id, version_id, node_id) REFERENCES catalog.hierarchy_nodes (tenant_id, version_id, id)
+            FOREIGN KEY (tenant_id, version_id) REFERENCES catalog.hierarchy_versions (tenant_id, id)
+            -- No per-row key from node_id to hierarchy_nodes, for the reason given on that table.
         )
         """
     )

@@ -82,20 +82,38 @@ def test_the_synthetic_master_data_loads_without_loss(migrated: str, synthetic: 
         assert same_rows(read[name], source), name
 
 
-def test_a_reload_updates_entities_and_versions_the_hierarchy(migrated: str, synthetic: dict[str, pa.Table]) -> None:
-    async def scenario() -> tuple[catalog.MasterDataLoad, dict[str, pa.Table]]:
-        acme, _ = await two_tenants()
-        renamed = synthetic["items"].set_column(1, "description", pa.array(["Renamed"] * synthetic["items"].num_rows))
-        async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, synthetic)
-            second = await catalog.load_master_data(work, acme, {**synthetic, "items": renamed})
-        async with unit_of_work(API) as work:
-            return second, await catalog.read_master_data(work, acme)
+def test_a_reload_rewrites_only_what_changed(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    items = synthetic["items"]
+    renamed = items.set_column(1, "description", pa.array(["Renamed"] * items.num_rows))
+    nodes = synthetic["hierarchy_nodes"]
+    names = pc.if_else(
+        pc.equal(nodes.column("level"), pa.scalar(2, pa.int64())), pa.scalar("New name"), nodes.column("node_name")
+    )
+    retitled = nodes.set_column(nodes.column_names.index("node_name"), "node_name", names)
 
-    second, read = asyncio.run(scenario())
-    assert second.hierarchy_versions["product"] == 2
-    assert read["items"].num_rows == synthetic["items"].num_rows  # updated in place, not duplicated
+    async def scenario() -> tuple[list[catalog.MasterDataLoad], dict[str, pa.Table]]:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            loads = [
+                await catalog.load_master_data(work, acme, synthetic),
+                await catalog.load_master_data(work, acme, synthetic),  # identical: nothing to write
+                await catalog.load_master_data(work, acme, {**synthetic, "items": renamed}),
+                await catalog.load_master_data(
+                    work, acme, {**synthetic, "items": renamed, "hierarchy_nodes": retitled}
+                ),
+            ]
+        async with unit_of_work(API) as work:
+            return loads, await catalog.read_master_data(work, acme)
+
+    (first, same, renaming, retitling), read = asyncio.run(scenario())
+    assert first.rows["items"] == items.num_rows and same.rows == dict.fromkeys(first.rows, 0)
+    assert same.hierarchy_versions == first.hierarchy_versions == dict.fromkeys(first.hierarchy_versions, 1)
+    assert renaming.rows["items"] == items.num_rows and renaming.hierarchy_versions["product"] == 1
+    assert retitling.hierarchy_versions == {"product": 2, "location": 2, "customer": 2, "channel": 2}
+    assert read["items"].num_rows == items.num_rows  # updated in place, not duplicated
     assert set(read["items"].column("description").to_pylist()) == {"Renamed"}
+    level_two = pc.equal(read["hierarchy_nodes"].column("level"), pa.scalar(2, pa.int64()))
+    assert set(read["hierarchy_nodes"].filter(level_two).column("node_name").to_pylist()) == {"New name"}
 
 
 def test_another_tenant_sees_no_master_data(migrated: str, synthetic: dict[str, pa.Table]) -> None:

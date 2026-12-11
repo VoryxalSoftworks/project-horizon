@@ -3,12 +3,16 @@ canonical contracts. Every function runs inside a tenant transaction (horizon.co
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
 import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.csv as pacsv
 from sqlalchemy import (
     Boolean,
     Column,
@@ -33,7 +37,8 @@ from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
 from horizon.modules.catalog.domain.errors import InvalidAttributes, InvalidHierarchy
 
-BATCH_ROWS = 5_000  # rows per round of inserts: bounded memory and statement size for any upload
+BATCH_ROWS = 10_000  # rows per statement: bounded memory and statement time for any upload
+_SQL_TYPES = {"string": "text", "date": "date", "int64": "bigint", "float64": "double precision"}
 
 metadata = MetaData(schema="catalog")
 
@@ -93,6 +98,7 @@ hierarchy_versions = Table(
     Column("id", Uuid, primary_key=True),
     Column("hierarchy_id", Uuid),
     Column("version", Integer),
+    Column("content_sha256", Text),
 )
 hierarchy_levels = Table(
     "hierarchy_levels",
@@ -123,10 +129,16 @@ hierarchy_leaves = Table(
 )
 
 
-def _batches(table: pa.Table) -> Iterator[list[dict[str, Any]]]:
-    for batch in table.to_batches(max_chunksize=BATCH_ROWS):
-        if batch.num_rows:  # an empty executemany would run one INSERT without values
-            yield batch.to_pylist()
+def _batches(table: pa.Table) -> Iterator[pa.Table]:
+    for start in range(0, table.num_rows, BATCH_ROWS):
+        yield table.slice(start, BATCH_ROWS)
+
+
+def _values(batch: pa.Table, name: str) -> list[Any]:
+    """A column as a list; an optional column the upload left out is all null, as the contract says."""
+    if name in batch.column_names:
+        return batch.column(name).to_pylist()
+    return [None] * batch.num_rows
 
 
 def _attributes(value: object) -> dict[str, Any]:
@@ -148,32 +160,42 @@ def _no_constant(name: str) -> None:
 
 
 async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table) -> int:
-    """Insert new codes and update known ones; ids of known codes never change. Returns the rows written."""
+    """Insert new codes and update known ones whose values changed; ids of known codes never change.
+
+    Each batch is one statement over `unnest` of column arrays: no per-row round trips, and a row that is
+    already identical is not rewritten (no dead tuple, `updated_at` keeps meaning "last change"). Returns
+    the rows inserted or changed.
+    """
     table, code = ENTITY_TABLES[dataset]
-    columns = [c.name for c in CONTRACTS[dataset].columns if c.name != "attributes"]
+    columns = [c for c in CONTRACTS[dataset].columns if c.name != "attributes"]
+    names = [c.name for c in columns]
+    changed = [*(n for n in names if n != code), "attributes"]
+    arrays = ", ".join(f"CAST(:{c.name} AS {_SQL_TYPES[c.type]}[])" for c in columns)
+    # Identifiers come from the contracts and the table definitions, never from the upload; values are bound.
+    statement = text(
+        f"""
+        INSERT INTO catalog.{table.name} AS t (tenant_id, id, {", ".join(names)}, attributes)
+        SELECT CAST(:tenant_id AS uuid), u.id, {", ".join(f"u.{n}" for n in names)}, CAST(u.attributes AS jsonb)
+        FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
+            AS u(id, {", ".join(names)}, attributes)
+        ON CONFLICT (tenant_id, {code}) DO UPDATE
+        SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, updated_at = now()
+        WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active)
+            IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true)
+        """  # noqa: S608
+    )
     written = 0
     # Every load writes codes in the same order, so two concurrent loads never wait on each other in a cycle.
     for batch in _batches(rows.sort_by(code)):
-        values = [
-            {
-                "tenant_id": tenant_id,
-                "id": uuid7(),
-                **{name: row.get(name) for name in columns},
-                "attributes": _attributes(row.get("attributes")),
-                "active": True,
-            }
-            for row in batch
-        ]
-        statement = insert(table)
-        statement = statement.on_conflict_do_update(
-            index_elements=[table.c.tenant_id, table.c[code]],
-            set_={
-                **{name: statement.excluded[name] for name in (*columns, "attributes", "active") if name != code},
-                "updated_at": func.now(),
-            },
-        )
-        await connection.execute(statement, values)
-        written += len(values)
+        attributes = _values(batch, "attributes")
+        parameters: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "id": [uuid7() for _ in range(batch.num_rows)],
+            **{name: _values(batch, name) for name in names},
+            "attributes": [json.dumps(_attributes(value)) for value in attributes],
+        }
+        result = await connection.execute(statement, parameters)
+        written += result.rowcount
     return written
 
 
@@ -199,28 +221,67 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
     return pa.Table.from_batches(batches, schema=schema)
 
 
+def content_digest(*tables: pa.Table) -> str:
+    """A SHA-256 of the tables' rows in a fixed order: equal content, equal digest, however the rows came."""
+    digest = hashlib.sha256()
+    for table in tables:
+        ordered = table.sort_by([(name, "ascending") for name in table.column_names])
+        sink = io.BytesIO()
+        pacsv.write_csv(ordered, sink)  # text, so bytes under null slots never reach the digest
+        digest.update(sink.getvalue())
+    return digest.hexdigest()
+
+
+# Node and leaf rows carry their node ids, mapped in Python from the ids this load generates: no join on
+# tables the same transaction just filled, whose planner statistics are still empty (a join there degrades
+# to nested loops over every pair of rows).
+_INSERT_NODES = text(
+    """
+    INSERT INTO catalog.hierarchy_nodes (tenant_id, id, version_id, level, node_code, name, parent_id)
+    SELECT CAST(:tenant_id AS uuid), u.id, CAST(:version_id AS uuid), :level, u.node_code, u.name, u.parent_id
+    FROM unnest(CAST(:id AS uuid[]), CAST(:node_code AS text[]), CAST(:name AS text[]), CAST(:parent_id AS uuid[]))
+        AS u(id, node_code, name, parent_id)
+    """
+)
+_INSERT_LEAVES = text(
+    """
+    INSERT INTO catalog.hierarchy_leaves (tenant_id, version_id, member_code, node_id)
+    SELECT CAST(:tenant_id AS uuid), CAST(:version_id AS uuid), u.member_code, u.node_id
+    FROM unnest(CAST(:member_code AS text[]), CAST(:node_id AS uuid[])) AS u(member_code, node_id)
+    """
+)
+
+
 async def insert_hierarchy_version(
     connection: AsyncConnection, tenant_id: UUID, dimension: str, levels: pa.Table, nodes: pa.Table, leaves: pa.Table
 ) -> int:
-    """A new version of one hierarchy, with its levels, nodes and leaves. Returns the version number."""
+    """A new version of one hierarchy, unless its content equals the latest. Returns the version number."""
     # One load at a time per tenant and hierarchy, so version numbers never collide.
     await connection.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"catalog.hierarchy:{tenant_id}:{dimension}"},
     )
+    digest = content_digest(levels, nodes, leaves)
     await connection.execute(
         insert(hierarchies).values(tenant_id=tenant_id, id=uuid7(), dimension=dimension).on_conflict_do_nothing()
     )
     hierarchy_id = (
         await connection.execute(select(hierarchies.c.id).where(hierarchies.c.dimension == dimension))
     ).scalar_one()
-    latest = await connection.scalar(
-        select(func.max(hierarchy_versions.c.version)).where(hierarchy_versions.c.hierarchy_id == hierarchy_id)
-    )
-    version, version_id = (latest or 0) + 1, uuid7()
+    latest = (
+        await connection.execute(
+            select(hierarchy_versions.c.version, hierarchy_versions.c.content_sha256)
+            .where(hierarchy_versions.c.hierarchy_id == hierarchy_id)
+            .order_by(hierarchy_versions.c.version.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if latest is not None and latest.content_sha256 == digest:
+        return int(latest.version)  # a reload of the same tree adds nothing: versions grow only with change
+    version, version_id = (latest.version if latest is not None else 0) + 1, uuid7()
     await connection.execute(
         insert(hierarchy_versions).values(
-            tenant_id=tenant_id, id=version_id, hierarchy_id=hierarchy_id, version=version
+            tenant_id=tenant_id, id=version_id, hierarchy_id=hierarchy_id, version=version, content_sha256=digest
         )
     )
     await connection.execute(
@@ -230,36 +291,37 @@ async def insert_hierarchy_version(
             for r in levels.to_pylist()
         ],
     )
-    node_rows = sorted(nodes.to_pylist(), key=lambda row: -row["level"])  # parents first: the foreign key sees them
-    ids = {row["node_code"]: uuid7() for row in node_rows}
-    for start in range(0, len(node_rows), BATCH_ROWS):
-        await connection.execute(
-            insert(hierarchy_nodes),
-            [
+    scope = {"tenant_id": tenant_id, "version_id": version_id}
+    node_ids = {code: uuid7() for code in nodes.column("node_code").to_pylist()}
+    for level in sorted(
+        {int(level) for level in nodes.column("level").to_pylist() if level is not None}, reverse=True
+    ):  # top level first
+        at_level = nodes.filter(pc.equal(nodes.column("level"), pa.scalar(level, pa.int64())))
+        for batch in _batches(at_level.sort_by("node_code")):
+            codes = batch.column("node_code").to_pylist()
+            await connection.execute(
+                _INSERT_NODES,
                 {
-                    "tenant_id": tenant_id,
-                    "id": ids[row["node_code"]],
-                    "version_id": version_id,
-                    "level": row["level"],
-                    "node_code": row["node_code"],
-                    "name": row["node_name"],
-                    "parent_id": ids[row["parent_code"]] if row["parent_code"] is not None else None,
-                }
-                for row in node_rows[start : start + BATCH_ROWS]
-            ],
-        )
+                    **scope,
+                    "level": level,
+                    "id": [node_ids[code] for code in codes],
+                    "node_code": codes,
+                    "name": batch.column("node_name").to_pylist(),
+                    "parent_id": [
+                        node_ids.get(p) if p is not None else None for p in batch.column("parent_code").to_pylist()
+                    ],
+                },
+            )
     for batch in _batches(leaves.sort_by("member_code")):
+        parents = [node_ids.get(code) for code in batch.column("node_code").to_pylist()]
+        # Nodes and leaves point at nodes by the ids generated above, so they only reach this version, and
+        # check_hierarchy has already checked parents, levels and leaves. That is why these tables keep no
+        # per-row keys inside the version: on rows the same transaction filled, the planner has no statistics,
+        # and each key lookup scans the table (about 15 s per 200,000 leaves, quadratic for nodes).
+        if None in parents:
+            raise InvalidHierarchy(f"{dimension}: {parents.count(None)} leaves name no node")
         await connection.execute(
-            insert(hierarchy_leaves),
-            [
-                {
-                    "tenant_id": tenant_id,
-                    "version_id": version_id,
-                    "member_code": r["member_code"],
-                    "node_id": ids[r["node_code"]],
-                }
-                for r in batch
-            ],
+            _INSERT_LEAVES, {**scope, "member_code": batch.column("member_code").to_pylist(), "node_id": parents}
         )
     await _check_members(connection, dimension, version_id)
     return version
@@ -269,17 +331,13 @@ MEMBER_TABLES = {"product": "items", "location": "locations", "customer": "custo
 
 
 async def _check_members(connection: AsyncConnection, dimension: str, version_id: UUID) -> None:
-    """Every leaf names an entity of the tenant; checked in the database, so it scales with the load."""
+    """Every leaf names an entity of the tenant: one anti-join probing the entity's (tenant_id, code) index."""
     table, code = ENTITY_TABLES[MEMBER_TABLES[dimension]]
-    orphans = await connection.scalar(
-        select(func.count())
-        .select_from(hierarchy_leaves)
-        .outerjoin(
-            table,
-            (table.c.tenant_id == hierarchy_leaves.c.tenant_id) & (table.c[code] == hierarchy_leaves.c.member_code),
-        )
-        .where(hierarchy_leaves.c.version_id == version_id, table.c.id.is_(None))
+    leaf = hierarchy_leaves
+    known = (
+        select(table.c.id).where(table.c.tenant_id == leaf.c.tenant_id, table.c[code] == leaf.c.member_code).exists()
     )
+    orphans = await connection.scalar(select(func.count()).where(leaf.c.version_id == version_id, ~known))
     if orphans:
         raise InvalidHierarchy(f"{dimension}: {orphans} leaves name no known {MEMBER_TABLES[dimension]} code")
 
@@ -287,7 +345,11 @@ async def _check_members(connection: AsyncConnection, dimension: str, version_id
 async def read_hierarchy(
     connection: AsyncConnection, dimension: str
 ) -> tuple[int, pa.Table, pa.Table, pa.Table] | None:
-    """The latest version of one hierarchy: its number, and its levels, nodes and leaves in contract shape."""
+    """The latest version of one hierarchy: its number, and its levels, nodes and leaves in contract shape.
+
+    Node codes are mapped in Python from the version's nodes, which are few, so reading never joins the large
+    leaves table (see the note above _INSERT_NODES); leaves stream in batches through a server-side cursor.
+    """
     found = (
         await connection.execute(
             select(hierarchy_versions.c.id, hierarchy_versions.c.version)
@@ -309,30 +371,39 @@ async def read_hierarchy(
         .where(hierarchy_levels.c.version_id == version_id)
         .order_by(hierarchy_levels.c.level)
     )
-    parent = hierarchy_nodes.alias("parent")
-    nodes = await connection.execute(
-        select(
-            hierarchy_nodes.c.level,
-            hierarchy_nodes.c.node_code,
-            hierarchy_nodes.c.name,
-            parent.c.node_code.label("parent_code"),
+    nodes = (
+        await connection.execute(
+            select(
+                hierarchy_nodes.c.id,
+                hierarchy_nodes.c.level,
+                hierarchy_nodes.c.node_code,
+                hierarchy_nodes.c.name,
+                hierarchy_nodes.c.parent_id,
+            )
+            .where(hierarchy_nodes.c.version_id == version_id)
+            .order_by(hierarchy_nodes.c.node_code)
         )
-        .outerjoin(
-            parent, (parent.c.tenant_id == hierarchy_nodes.c.tenant_id) & (parent.c.id == hierarchy_nodes.c.parent_id)
-        )
-        .where(hierarchy_nodes.c.version_id == version_id)
-        .order_by(hierarchy_nodes.c.node_code)
-    )
-    leaves = await connection.execute(
-        select(hierarchy_leaves.c.member_code, hierarchy_nodes.c.node_code)
-        .join(
-            hierarchy_nodes,
-            (hierarchy_nodes.c.tenant_id == hierarchy_leaves.c.tenant_id)
-            & (hierarchy_nodes.c.id == hierarchy_leaves.c.node_id),
-        )
+    ).all()
+    code_of = {row.id: row.node_code for row in nodes}
+    leaves_schema = arrow_schema(CONTRACTS["hierarchy_leaves"])
+    leaf_batches = []
+    result = await connection.stream(
+        select(hierarchy_leaves.c.member_code, hierarchy_leaves.c.node_id)
         .where(hierarchy_leaves.c.version_id == version_id)
         .order_by(hierarchy_leaves.c.member_code)
     )
+    async for part in result.partitions(BATCH_ROWS):
+        members = [row.member_code for row in part]
+        leaf_batches.append(
+            pa.RecordBatch.from_arrays(
+                [
+                    pa.array([dimension] * len(members), pa.string()),
+                    pa.array(members, pa.string()),
+                    pa.array([code_of[row.node_id] for row in part], pa.string()),
+                ],
+                schema=leaves_schema,
+            )
+        )
     return (
         version,
         pa.Table.from_pylist(
@@ -346,14 +417,11 @@ async def read_hierarchy(
                     "level": r.level,
                     "node_code": r.node_code,
                     "node_name": r.name,
-                    "parent_code": r.parent_code,
+                    "parent_code": code_of[r.parent_id] if r.parent_id is not None else None,
                 }
                 for r in nodes
             ],
             schema=arrow_schema(CONTRACTS["hierarchy_nodes"]),
         ),
-        pa.Table.from_pylist(
-            [{"hierarchy": dimension, "member_code": r.member_code, "node_code": r.node_code} for r in leaves],
-            schema=arrow_schema(CONTRACTS["hierarchy_leaves"]),
-        ),
+        pa.Table.from_batches(leaf_batches, schema=leaves_schema),
     )

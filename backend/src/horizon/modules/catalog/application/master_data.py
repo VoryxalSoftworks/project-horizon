@@ -28,8 +28,8 @@ HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
 @dataclass(frozen=True, slots=True)
 class MasterDataLoad:
-    rows: dict[str, int]  # rows written per entity dataset
-    hierarchy_versions: dict[str, int]  # the version each loaded hierarchy got
+    rows: dict[str, int]  # rows inserted or changed per entity dataset; identical rows are not rewritten
+    hierarchy_versions: dict[str, int]  # each loaded hierarchy's version; an unchanged tree keeps its version
 
 
 async def load_master_data(
