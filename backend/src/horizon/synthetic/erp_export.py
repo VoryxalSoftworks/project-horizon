@@ -2,9 +2,9 @@
 
 The extract imitates TOTVS Protheus tables (one file per entity, Protheus column names): SB1 products,
 SM0 branches, SA1 customers, SD2, here a per-period sales extract, and SB2 stock balances, here one
-opening balance per period. Periods missing from the extract
-have no SD2 row, recorded zeros have a row with quantity 0, and stockout periods carry the censored
-quantity. The truth file holds every series-period with its true demand and state.
+opening balance per period. Periods missing from the extract have no SD2 row, recorded zeros have a row
+with quantity 0, and stockout periods carry the censored quantity. The truth file holds every
+series-period with its true demand and state.
 """
 
 from __future__ import annotations

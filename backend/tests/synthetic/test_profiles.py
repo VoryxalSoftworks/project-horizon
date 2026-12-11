@@ -32,6 +32,7 @@ def test_large_profile_has_200k_series() -> None:
         ({"years": 11}, "years must be between"),
         ({"bucket": "day"}, "bucket must be"),
         ({"seed": -1}, "seed must be"),
+        ({"seed": 2**64}, "seed must be between 0 and 2\\*\\*64 - 1"),
         ({"chunk_size": 100}, "chunk size must be"),
     ],
 )
