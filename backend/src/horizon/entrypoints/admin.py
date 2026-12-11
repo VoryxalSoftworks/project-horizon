@@ -1,0 +1,56 @@
+"""Platform operator commands, run where the API's database credentials are (locally, or in an api pod).
+
+    python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
+
+Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
+platform-admin role.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from collections.abc import Sequence
+
+from horizon.core.database import create_database_engine
+from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.tenancy import api as tenancy
+
+
+async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
+    engine = create_database_engine(settings)
+    try:
+        return await tenancy.create_tenant(UnitOfWork(engine), slug=slug, name=name)
+    finally:
+        await engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create-tenant", help="create an active tenant")
+    create.add_argument("--slug", required=True, help="3 to 40 of a-z, 0-9 and -, starting with a letter")
+    create.add_argument("--name", required=True, help="the company name, 1 to 200 characters")
+    arguments = parser.parse_args(argv)
+
+    try:
+        settings = load_settings()
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    if not settings.database_configured:
+        print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
+        return 2
+    try:
+        tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
+    except tenancy.TenancyError as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+    print(f"tenant created: {tenant.id} ({tenant.slug})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

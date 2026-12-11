@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
 
 import asyncpg
 import pytest
+from alembic import command
+from alembic.config import Config
 
 from horizon.core.db_roles import ADMIN, bootstrap_database, local_password, local_passwords
 from horizon.core.settings import load_settings
+
+BACKEND = Path(__file__).resolve().parents[2]
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
 
@@ -45,3 +51,12 @@ def empty_database(monkeypatch: pytest.MonkeyPatch, database_roles: None) -> Ite
     asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
     yield name
     asyncio.run(_as_admin(f'DROP DATABASE "{name}" WITH (FORCE)'))
+
+
+@pytest.fixture
+def migrated(empty_database: str) -> str:
+    """`empty_database` at `alembic upgrade head`, run as the owner like `make migrate`."""
+    config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
+    config.attributes["configure_logging"] = False
+    command.upgrade(config, "head")
+    return empty_database

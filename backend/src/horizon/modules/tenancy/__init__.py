@@ -1,1 +1,1 @@
-"""The tenancy module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The tenancy module. Other modules import only `horizon.modules.tenancy.api`."""

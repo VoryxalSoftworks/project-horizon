@@ -60,7 +60,7 @@ Long-running work is a Temporal workflow run by the `worker` role (`horizon.entr
 ## 4. SQL
 
 - PostgreSQL: snake_case, plural table names, `id` (UUID v7 or ULID) primary keys, `tenant_id` first column on tenant tables, `created_at` / `updated_at` with time zones, explicit foreign keys and indexes. Every tenant table has forced RLS and an index led by `tenant_id`: RLS filters every query by it, and without that index each query reads the whole table. `tests/migrations` checks both ([backend/migrations/README.md](../../backend/migrations/README.md#tenant-tables)).
-- The tenant is set per transaction only, with `SET LOCAL app.tenant_id` (or `set_config(..., true)`). A session-level `SET` survives the commit, so on a pooled connection the next request would run as that tenant.
+- The tenant is set per transaction only, with `SET LOCAL app.tenant_id` (or `set_config(..., true)`). A session-level `SET` survives the commit, so on a pooled connection the next request would run as that tenant. `horizon.core.unit_of_work.UnitOfWork.transaction(context)` does this; query tenant tables only inside it.
 - ClickHouse: `ORDER BY` starting with `tenant_id`; `LowCardinality` for enums; parameterised queries only.
 - Migrations are reviewed for locking behaviour (no long `ACCESS EXCLUSIVE` locks on large tables; use `CREATE INDEX CONCURRENTLY`).
 

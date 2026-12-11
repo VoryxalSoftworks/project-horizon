@@ -39,6 +39,10 @@ Every tenant table also needs an index led by `tenant_id` (not partial, not an e
 
 Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ, counting grants to PUBLIC, column grants and sequences (`USAGE` for a `serial` or identity column the runtime inserts into). A partitioned table needs the statements on the parent and on every partition, since a partition can be queried directly; the guard lists any partition without them. Materialized views and foreign tables cannot carry this policy, so the guard lists any with a `tenant_id`. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant. Runtimes set the tenant with `SET LOCAL` only (#9): a session-level `SET` survives the commit and would carry the tenant to the next request on a pooled connection. Runtime roles have no `TEMPORARY` privilege; a bulk load that needs temporary tables gets it granted when it arrives.
 
+The tenants table itself, `tenancy.tenants`, holds one row per tenant and is keyed on `id`: its migration calls `tenant_isolation_statements("tenants", schema="tenancy", column="id")`, and a test of its own checks it, since the guards look for `tenant_id`.
+
+Application code reaches a tenant table only inside `UnitOfWork.transaction(context)` (`horizon.core.unit_of_work`), which binds the tenant for that transaction. A connection taken any other way has no tenant and sees no row.
+
 ## Writing a migration
 
 1. `uv run --directory backend alembic revision -m "<what changes>"` writes `versions/<YYYYMMDD_HHMM>_<slug>.py`.

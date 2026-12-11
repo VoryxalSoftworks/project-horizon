@@ -128,10 +128,25 @@ source_modules = ["horizon.core"]
 forbidden_modules = ["horizon.modules"]
 
 [[tool.importlinter.contracts]]
+id = "tenant-binding-guarded"
+name = "Tenants are bound only by the unit of work and tenant creation"
+type = "forbidden"
+source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+forbidden_modules = ["horizon.core.tenant_binding", "horizon.core.provisioning"]
+ignore_imports = [
+    "horizon.core.unit_of_work -> horizon.core.tenant_binding",
+    "horizon.core.provisioning -> horizon.core.tenant_binding",
+    "horizon.modules.tenancy.application -> horizon.core.provisioning",
+    "horizon.modules.tenancy.application.** -> horizon.core.provisioning",
+]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "provider-sdks-in-platform"
 name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 type = "forbidden"
-source_modules = ["horizon"]
+source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["boto3", "botocore", "oci"]
 ignore_imports = [
     "horizon.core.platform -> boto3",

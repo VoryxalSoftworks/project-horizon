@@ -62,7 +62,7 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "4 kept, 0 broken" in result.stdout
+    assert "5 kept, 0 broken" in result.stdout
 
 
 def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:
@@ -160,6 +160,45 @@ def test_code_that_uses_an_adapter_keeps_the_contract(src: Path) -> None:
         "modules/catalog/infrastructure/files.py",
         "from horizon.core.platform.object_storage import ObjectStorage\n",
     )
+
+    result = lint_imports(src)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+# Binding a tenant without a context is reserved to tenant creation (08-multi-tenancy-and-security §4.1).
+PROVISIONING = "Tenants are bound only by the unit of work and tenant creation"
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["modules/catalog/application/use_case.py", "modules/tenancy/http/router.py", "core/jobs.py", "entrypoints/job.py"],
+)
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from horizon.core.provisioning import provisioning_transaction",
+        "from horizon.core.tenant_binding import bound_transaction",
+    ],
+)
+def test_binding_a_tenant_outside_the_unit_of_work_and_tenancy_breaks_the_contract(
+    src: Path, where: str, statement: str
+) -> None:
+    add(src, where, f"{statement}\n")
+
+    assert_broken(lint_imports(src), PROVISIONING)
+
+
+def test_tenant_creation_may_not_bind_a_tenant_directly(src: Path) -> None:
+    add(src, "modules/tenancy/application/onboarding.py", "from horizon.core.tenant_binding import bound_transaction\n")
+
+    assert_broken(lint_imports(src), PROVISIONING)
+
+
+@pytest.mark.parametrize(
+    "where", ["modules/tenancy/application/onboarding.py", "modules/tenancy/application/__init__.py"]
+)
+def test_tenant_creation_may_bind_the_new_tenant(src: Path, where: str) -> None:
+    add(src, where, "from horizon.core import provisioning\n")
 
     result = lint_imports(src)
     assert result.returncode == 0, result.stdout + result.stderr

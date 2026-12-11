@@ -99,6 +99,16 @@ class Settings(BaseSettings):
     pg_database: str = "horizon"
     pg_user: str | None = None
     pg_password: SecretStr | None = None
+    # One work pool per process (horizon.core.database.create_database_engine), plus one connection for the
+    # API's readiness probe. Size it so that pods × (size + overflow + 1) stays under the server's
+    # max_connections for the role.
+    pg_pool_size: int = Field(default=10, gt=0, le=200)
+    pg_pool_max_overflow: int = Field(default=5, ge=0, le=200)
+    pg_pool_timeout_seconds: float = Field(default=5.0, gt=0, le=60)  # wait for a free connection, then fail
+    # Server-side limits on every connection: no query, and no transaction left open, holds a connection and
+    # its locks for ever. The tenant lives in the transaction (SET LOCAL), so a stuck one is a stuck tenant.
+    pg_statement_timeout_ms: int = Field(default=30_000, gt=0)
+    pg_idle_in_transaction_timeout_ms: int = Field(default=60_000, gt=0)
 
     cache_url: SecretStr | None = None
 

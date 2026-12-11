@@ -2,7 +2,8 @@
 
 Only the type, a reader and a binder live here so far. Where a `TenantContext` may be created is decided
 with the tenant model (ADR-0016): exactly three places, each from a verified credential. All other code
-receives a context and never builds one from a raw id.
+receives a context and never builds one from a raw id. Creating a tenant binds the new id without
+making a context (horizon.core.provisioning, 08-multi-tenancy-and-security §4.1).
 
 Binding a context also tags the active span with `tenant.id`, and the telemetry span processor tags every
 span started while it is bound (horizon.core.telemetry), so traces can be filtered per tenant.

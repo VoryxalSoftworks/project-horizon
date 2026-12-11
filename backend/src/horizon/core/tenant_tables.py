@@ -19,6 +19,11 @@ TENANT_SETTING = "app.tenant_id"
 _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _CONDITION = f"tenant_id = NULLIF(current_setting('{TENANT_SETTING}', true), '')::uuid"
 
+
+def _condition(column: str) -> str:
+    return f"{column} = NULLIF(current_setting('{TENANT_SETTING}', true), '')::uuid"
+
+
 # How PostgreSQL 16 prints `_CONDITION` back (pg_get_expr); the guard compares policies with it exactly.
 CANONICAL_CONDITION = "(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)"
 _SQL_CONDITION = CANONICAL_CONDITION.replace("'", "''")  # as a SQL string literal
@@ -66,14 +71,18 @@ ORDER BY 1
 """
 
 
-def tenant_isolation_statements(table: str, *, schema: str = "public") -> list[str]:
-    """The SQL that isolates one tenant table; run by the migration that creates it, as the owner."""
-    for name in (schema, table):
+def tenant_isolation_statements(table: str, *, schema: str = "public", column: str = "tenant_id") -> list[str]:
+    """The SQL that isolates one tenant table; run by the migration that creates it, as the owner.
+
+    `column` is the tenant's id: `tenant_id` on every tenant table, `id` on the tenants table itself, whose
+    rows are the tenants. The guards above check `tenant_id` tables; the tenants table has its own test.
+    """
+    for name in (schema, table, column):
         if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"not a plain lowercase identifier: {name!r}")
     qualified = f'"{schema}"."{table}"'
     return [
         f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY",
         f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY",
-        f"CREATE POLICY tenant_isolation ON {qualified} USING ({_CONDITION}) WITH CHECK ({_CONDITION})",
+        f"CREATE POLICY tenant_isolation ON {qualified} USING ({_condition(column)}) WITH CHECK ({_condition(column)})",
     ]

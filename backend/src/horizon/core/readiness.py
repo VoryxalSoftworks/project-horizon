@@ -114,9 +114,15 @@ async def not_configured() -> CheckOutcome:
     return NOT_CONFIGURED
 
 
-def create_database_engine(settings: Settings) -> AsyncEngine:
+def _probe_engine(settings: Settings) -> AsyncEngine:
+    """The readiness probe's own engine, apart from the work pool, so a busy pool does not fail the probe.
+    It holds at most one connection."""
     return create_async_engine(
-        database_url(settings), pool_pre_ping=True, connect_args={"timeout": settings.readiness_timeout_seconds}
+        database_url(settings),
+        pool_size=1,
+        max_overflow=0,
+        pool_pre_ping=True,
+        connect_args={"timeout": settings.readiness_timeout_seconds},
     )
 
 
@@ -127,7 +133,7 @@ async def dependency_checks(settings: Settings) -> AsyncIterator[dict[str, Readi
     checks: dict[str, ReadinessCheck] = {}
     async with AsyncExitStack() as stack:
         if settings.database_configured:
-            engine = create_database_engine(settings)
+            engine = _probe_engine(settings)
             stack.push_async_callback(engine.dispose)
             checks["database"] = database_check(engine)
         else:
