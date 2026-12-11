@@ -10,6 +10,32 @@ The same command runs everywhere; only the `HORIZON_PG_*` settings change ([env.
 | CI | The `migrations` job in [`ci.yml`](../../.github/workflows/ci.yml) upgrades an empty database to head, downgrades one step and upgrades again. |
 | Deployed | A pre-deploy job runs `alembic upgrade head` before the new pods start. A deployed environment must set `HORIZON_PG_HOST`, `HORIZON_PG_USER` and `HORIZON_PG_PASSWORD`, or the command stops. |
 
+## Roles
+
+Migrations run as `horizon_owner`, the only role that owns schemas and runs DDL. The runtimes connect as `api_rt` and `worker_rt`: `NOBYPASSRLS`, owners of nothing, with only the privileges the migrations grant them ([08 §4.3](../../docs/01-architecture/08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials), [`horizon.core.db_roles`](../src/horizon/core/db_roles.py)). Roles belong to the cluster, so no migration creates them: `make up` (and the CI jobs) run `python -m horizon.entrypoints.db_roles` first, and deployed environments declare them in their infrastructure. Locally, env.py connects as `horizon_owner` with its local password; deployed, the migration job mounts only the owner's secret (#90).
+
+## Tenant tables
+
+Every table with a `tenant_id` column needs forced row-level security and the `tenant_isolation` policy, and `tests/migrations` fails on one that lacks them. In the migration that creates it:
+
+```python
+from horizon.core.tenant_tables import tenant_isolation_statements
+
+
+def upgrade() -> None:
+    op.create_table(
+        "forecast_runs",
+        sa.Column("id", sa.Uuid, primary_key=True),
+        sa.Column("tenant_id", sa.Uuid, nullable=False),
+        ...,
+    )
+    for statement in tenant_isolation_statements("forecast_runs"):
+        op.execute(statement)
+    op.execute('GRANT SELECT, INSERT, UPDATE ON forecast_runs TO "api_rt"')  # only what the runtime needs
+```
+
+Then add the grant to [`privileges.toml`](privileges.toml): `tests/migrations` fails while the database and that file differ. The policy is subject to `FORCE`, so even the owner sees no row without `app.tenant_id`; a data migration that must touch every tenant sets it per tenant.
+
 ## Writing a migration
 
 1. `uv run --directory backend alembic revision -m "<what changes>"` writes `versions/<YYYYMMDD_HHMM>_<slug>.py`.
