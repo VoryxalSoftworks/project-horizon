@@ -1,8 +1,10 @@
-"""Local stack in Docker Compose (issue #70), and the CI integration job that mirrors it (issue #76).
+"""Local stack in Docker Compose (issue #70), the CI integration job that mirrors it (issue #76), and the
+local telemetry backend (issue #74).
 
 Each test pins one acceptance criterion. The compose file is read through `docker compose config`, so
 these tests need Docker (CI runners have it) but nothing beyond the standard library and pytest.
-`test_stack_starts_healthy` starts the real stack; it runs only with HORIZON_STACK_TEST=1.
+`test_stack_starts_healthy` and `test_lgtm_receives_otlp` start real containers; they run only with
+HORIZON_STACK_TEST=1.
 """
 
 from __future__ import annotations
@@ -14,7 +16,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.request
+from base64 import b64encode
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -24,12 +29,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = "infra/docker/compose.yaml"
 DOCS = "docs/03-engineering/development-workflow.md"
-SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak", "mailpit"}
+SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak", "mailpit", "lgtm"}
 MEMORY_BUDGET_GIB = 6  # leaves a 16 GB laptop room for the OS, an IDE, a browser and the API
 TEMPORAL_SERVER_LABEL = "horizon.temporal-server"  # server version the Temporal CLI embeds
 VERSION_LABEL = "horizon.version"  # required when a registry only offers a floating tag
 
 needs_docker = pytest.mark.skipif(shutil.which("docker") is None, reason="Docker not installed")
+needs_containers = pytest.mark.skipif(
+    os.environ.get("HORIZON_STACK_TEST") != "1" or shutil.which("docker") is None,
+    reason="starts real containers: set HORIZON_STACK_TEST=1 with Docker installed",
+)
 
 
 def read(rel: str) -> str:
@@ -57,7 +66,7 @@ def split_image(ref: str) -> tuple[str, str, str]:
     return repo, tag, digest
 
 
-# -- Criterion 1: the seven services, each with a health check --------------------------------------
+# -- Criterion 1: every service (lgtm since #74), each with a health check --------------------------------------
 
 
 @needs_docker
@@ -208,10 +217,8 @@ def test_make_stack_recipes() -> None:
     assert re.search(rf"^COMPOSE\s*:?=\s*docker compose -f {re.escape(COMPOSE)}\s*$", read("Makefile"), re.M)
 
 
-@pytest.mark.skipif(
-    os.environ.get("HORIZON_STACK_TEST") != "1" or not (shutil.which("docker") and shutil.which("make")),
-    reason="starts the real stack: set HORIZON_STACK_TEST=1 with Docker and make installed",
-)
+@pytest.mark.skipif(shutil.which("make") is None, reason="make not installed")
+@needs_containers
 def test_stack_starts_healthy() -> None:
     try:
         up = subprocess.run(["make", "up"], cwd=ROOT, capture_output=True, text=True, timeout=600)
@@ -316,3 +323,77 @@ def test_ci_integration_reports_coverage() -> None:
     assert scalar(block(job, "permissions", 4), "pull-requests", 6) == "write"
     groups = tomllib.loads(read("backend/pyproject.toml"))["dependency-groups"]["dev"]
     assert any(isinstance(dep, str) and dep.startswith("pytest-cov") for dep in groups)
+
+
+# -- Issue #74: the local telemetry backend -----------------------------------------------------------
+
+GRAFANA_URL = "http://localhost:3000"  # as documented; the test uses 127.0.0.1 (see the backend settings)
+OTLP_HTTP = "http://127.0.0.1:4318"
+GRAFANA_LOGIN = "admin:admin"
+
+
+@needs_docker
+def test_telemetry_url_documented() -> None:
+    lgtm = services()["lgtm"]
+    published = {(p["published"], p["target"]) for p in lgtm["ports"]}
+    assert published == {("3000", 3000), ("4317", 4317), ("4318", 4318)}
+    section = re.search(r"### Local stack\n(.*?)(?=\n## |\n### |\Z)", read(DOCS), re.S)
+    assert section, f"{DOCS} has no Local stack section"
+    row = re.search(r"^\| `lgtm` \|(.*)$", section.group(1), re.M)
+    assert row, "lgtm missing from the Local stack table"
+    assert GRAFANA_URL in row.group(1) and "4318" in row.group(1)
+    settings = read("backend/src/horizon/core/settings.py")
+    assert f'"otlp_endpoint": "{OTLP_HTTP}"' in settings, "the backend's local default must reach lgtm"
+
+
+def _span_payload(trace_id: str) -> bytes:
+    """One span in OTLP/JSON, from a service named like the backend's."""
+    now = time.time_ns()
+    span = {
+        "traceId": trace_id,
+        "spanId": os.urandom(8).hex(),
+        "name": "stack test",
+        "kind": 2,
+        "startTimeUnixNano": str(now - 1_000_000),
+        "endTimeUnixNano": str(now),
+    }
+    resource = {"attributes": [{"key": "service.name", "value": {"stringValue": "horizon-stack-test"}}]}
+    return json.dumps({"resourceSpans": [{"resource": resource, "scopeSpans": [{"spans": [span]}]}]}).encode()
+
+
+def _get(url: str) -> tuple[int, bytes]:
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {b64encode(GRAFANA_LOGIN.encode()).decode()}"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - fixed loopback URL
+            return response.status, response.read()
+    except OSError:
+        return 0, b""
+
+
+@needs_containers
+def test_lgtm_receives_otlp() -> None:
+    """A span posted to the OTLP HTTP port can be read back from Tempo through Grafana."""
+    compose_cmd = ["docker", "compose", "-f", COMPOSE]
+    was_running = subprocess.run(
+        [*compose_cmd, "ps", "-q", "lgtm"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    try:
+        up = subprocess.run([*compose_cmd, "up", "-d", "--wait", "lgtm"], cwd=ROOT, capture_output=True, text=True, timeout=300)
+        assert up.returncode == 0, up.stdout + up.stderr
+        trace_id = os.urandom(16).hex()
+        post = urllib.request.Request(
+            f"{OTLP_HTTP}/v1/traces", data=_span_payload(trace_id), headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(post, timeout=5) as response:  # noqa: S310 - fixed loopback URL
+            assert response.status == 200
+        url = f"{GRAFANA_URL.replace('localhost', '127.0.0.1')}/api/datasources/proxy/uid/tempo/api/traces/{trace_id}"
+        deadline = time.monotonic() + 60
+        status, body = _get(url)
+        while status != 200 and time.monotonic() < deadline:
+            time.sleep(2)
+            status, body = _get(url)
+        assert status == 200, f"trace {trace_id} not found in Tempo through Grafana"
+        assert b"horizon-stack-test" in body
+    finally:
+        if not was_running:
+            subprocess.run([*compose_cmd, "rm", "-sf", "lgtm"], cwd=ROOT, capture_output=True, text=True, timeout=120)
