@@ -54,3 +54,11 @@ def test_the_engine_has_a_bounded_pool(monkeypatch: pytest.MonkeyPatch) -> None:
         assert engine.pool._max_overflow == 2  # type: ignore[attr-defined]
     finally:
         asyncio.run(engine.dispose())
+
+
+def test_database_errors_never_carry_the_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = create_database_engine(load_settings())
+    try:
+        assert engine.sync_engine.hide_parameters
+    finally:
+        asyncio.run(engine.dispose())

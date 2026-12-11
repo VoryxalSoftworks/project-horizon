@@ -40,10 +40,10 @@ def lint_imports(src: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def src(tmp_path: Path) -> Path:
-    """A copy of src/ with two modules generated from the template: catalog and forecasting."""
+    """A copy of src/ with two modules generated from the template: ledger and forecasting."""
     copy = tmp_path / "src"
     shutil.copytree(BACKEND / "src", copy, ignore=shutil.ignore_patterns("__pycache__"))
-    for module in ("catalog", "forecasting"):
+    for module in ("ledger", "forecasting"):
         new_module.create_module(module, copy / "horizon/modules")
     return copy
 
@@ -95,14 +95,14 @@ def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -
 
 
 def test_importing_another_modules_api_is_allowed(src: Path) -> None:
-    add(src, "modules/forecasting/application/use_case.py", "from horizon.modules.catalog import api\n")
+    add(src, "modules/forecasting/application/use_case.py", "from horizon.modules.ledger import api\n")
 
     assert lint_imports(src).returncode == 0
 
 
 @pytest.mark.parametrize(
     "target",
-    ["horizon.modules.catalog.domain.errors", "horizon.modules.catalog.infrastructure", "horizon.modules.catalog"],
+    ["horizon.modules.ledger.domain.errors", "horizon.modules.ledger.infrastructure", "horizon.modules.ledger"],
 )
 def test_cross_module_internal_import_is_rejected(src: Path, target: str) -> None:
     add(src, "modules/forecasting/application/use_case.py", f"import {target}\n")
@@ -127,7 +127,7 @@ def test_domain_importing_infrastructure_or_framework_is_rejected(src: Path, sta
 
 
 def test_core_importing_a_module_is_rejected(src: Path) -> None:
-    add(src, "core/uses_a_module.py", "from horizon.modules.catalog import api\n")
+    add(src, "core/uses_a_module.py", "from horizon.modules.ledger import api\n")
 
     assert_broken(lint_imports(src), "core/ imports no module (rule 3)")
 
@@ -137,7 +137,7 @@ PROVIDER_SDKS = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 
 
 @pytest.mark.parametrize("sdk", ["boto3", "botocore", "oci"])
-@pytest.mark.parametrize("where", ["modules/catalog/infrastructure/store.py", "core/files.py", "entrypoints/job.py"])
+@pytest.mark.parametrize("where", ["modules/ledger/infrastructure/store.py", "core/files.py", "entrypoints/job.py"])
 def test_provider_sdk_outside_platform_breaks_the_contract(src: Path, sdk: str, where: str) -> None:
     add(src, where, f"import {sdk}\n")
 
@@ -157,7 +157,7 @@ def test_code_that_uses_an_adapter_keeps_the_contract(src: Path) -> None:
     # The SDK stays behind the adapter: importing the adapter is the intended way to reach the provider.
     add(
         src,
-        "modules/catalog/infrastructure/files.py",
+        "modules/ledger/infrastructure/files.py",
         "from horizon.core.platform.object_storage import ObjectStorage\n",
     )
 
@@ -171,7 +171,7 @@ PROVISIONING = "Tenants are bound only by the unit of work and tenant creation"
 
 @pytest.mark.parametrize(
     "where",
-    ["modules/catalog/application/use_case.py", "modules/tenancy/http/router.py", "core/jobs.py", "entrypoints/job.py"],
+    ["modules/ledger/application/use_case.py", "modules/tenancy/http/router.py", "core/jobs.py", "entrypoints/job.py"],
 )
 @pytest.mark.parametrize(
     "statement",

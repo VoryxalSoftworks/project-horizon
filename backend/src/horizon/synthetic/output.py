@@ -32,7 +32,15 @@ MANIFEST = "manifest.json"
 # Written first, so a run that stopped before the manifest still marks the directory as the generator's.
 MARKER = ".horizon-synthetic"
 SUBDIRECTORIES = ("canonical", "erp", "truth")
-CANONICAL_MASTER = ("items", "locations", "customers", "channels", "hierarchy_levels", "hierarchy_nodes")
+CANONICAL_MASTER = (
+    "items",
+    "locations",
+    "customers",
+    "channels",
+    "hierarchy_levels",
+    "hierarchy_nodes",
+    "hierarchy_leaves",
+)
 ERP_MASTER = ("SB1", "SM0", "SA1")
 
 

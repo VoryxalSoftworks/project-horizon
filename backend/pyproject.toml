@@ -16,6 +16,7 @@ dependencies = [
     "opentelemetry-instrumentation-httpx>=0.67b1",
     "opentelemetry-instrumentation-logging>=0.67b1",
     "opentelemetry-sdk>=1.46.1",
+    "pyarrow>=26.0.1",
     "pydantic-settings>=2.6",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.36",
@@ -46,7 +47,6 @@ ml = [
 # The synthetic demand generator (horizon.synthetic).
 synthetic = [
     "numpy>=2.5.5",
-    "pyarrow>=26.0.1",
 ]
 
 [build-system]

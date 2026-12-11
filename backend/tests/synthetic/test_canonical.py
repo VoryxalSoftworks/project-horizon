@@ -18,7 +18,8 @@ def test_csv_and_parquet_hold_the_same_rows(tiny: Path) -> None:
         options = pacsv.ConvertOptions(
             column_types=parquet.schema, strings_can_be_null=True, quoted_strings_can_be_null=False
         )
-        assert pacsv.read_csv(tiny / f"canonical/{name}.csv", convert_options=options).equals(parquet), name
+        from_csv = pacsv.read_csv(tiny / f"canonical/{name}.csv", convert_options=options)
+        assert from_csv.to_pylist() == parquet.to_pylist(), name  # CSV has no nullability or metadata
 
 
 def test_rows_are_unique_at_the_declared_grain(tiny: Path) -> None:

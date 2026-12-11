@@ -1,1 +1,1 @@
-"""The catalog module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The catalog module. Other modules import only `horizon.modules.catalog.api`."""

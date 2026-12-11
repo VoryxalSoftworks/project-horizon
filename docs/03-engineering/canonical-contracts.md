@@ -1,0 +1,189 @@
+# Canonical contracts
+
+Every connector maps its source into these datasets, and everything after ingestion reads only them ([domain model §2](../01-architecture/01-domain-model.md#2-canonical-data-model)). The code is the definition: `horizon.core.canonical.contracts`, checked by `horizon.core.canonical.validation`. A test fails when this page and the code differ.
+
+## Rules for every dataset
+
+- **Files** are Parquet. Their schema metadata names the contract: `horizon.contract` and `horizon.contract_version`.
+- **Columns** have exactly the listed names and types. A required column may not be null. An optional column may be left out, and is then all null. An unknown column is rejected, never dropped, so nothing is lost on the way in.
+- **Numbers** are finite: NaN and infinity are rejected, never read as a value. **Text** that is present is not empty or only whitespace; a missing value is null.
+- **Codes** (marked *code*) are 1 to 64 characters with no surrounding whitespace. Codes are the business keys. They never contain names or values.
+- **Validation reports** give the rule, the column, how many rows break it and the first 10 row numbers. They never give values, which are the tenant's data.
+
+## Versions
+
+- Within a version, the only change allowed is a new optional column.
+- Anything else, such as a new required column, a type change, a rename or a removal, is a new version. Readers accept the old version until every writer has moved (expand → contract).
+- `tests/core/canonical/test_contracts.py` pins every column of version 1.
+
+## Grain and observation states
+
+A fact dataset declares its **grain** with each upload: the keys of one row, and the bucket of its period. The bucket is `day`, `week` (ISO, starting on Monday) or `month`. For example, item × location × week is `Grain(frozenset({"item_code", "location_code"}), "week")`.
+
+The validator rejects:
+- a row missing a grain key;
+- a row with a key outside the grain;
+- a period that does not start a bucket;
+- a duplicate at the grain.
+
+Large uploads are validated one period partition at a time. The grain includes the period, so a duplicate can only be inside one partition.
+
+Each series-period of `demand_history` is in exactly one state ([domain model §4.1](../01-architecture/01-domain-model.md#41-grain-and-observation-states)):
+
+| State | Row | `quantity` |
+|---|---|---|
+| `observed` | present | required; a recorded zero is `0` |
+| `censored` | present | required: the quantity recorded while a stockout constrained it |
+| `missing` | absent, or present with this state | null, with `value` null too |
+
+A missing period is never zero. A `missing` row with a quantity is rejected, and so is a recorded row without one.
+
+## Master data in PostgreSQL
+
+The `catalog` module stores the master datasets in the `catalog` schema (`catalog.api.load_master_data`, `read_master_data`).
+
+- **Entities** (items, locations, customers, channels) are upserted by code. An entity's `id` never changes. A row whose values did not change is not rewritten, so a repeated load writes nothing and `updated_at` is the time of the last real change. Entities are never deleted. A load inserts new codes and updates the codes it sends; codes it leaves out stay as they are. `attributes` is stored as JSON (`jsonb`): keys come back sorted, and an empty object reads back as null.
+- **Hierarchies:** each load that changes a hierarchy makes a new, immutable version, with its levels, nodes and leaves. A load whose tree equals the latest version (same SHA-256 of its sorted rows) keeps that version. Every leaf must name an entity the tenant has, in this load or an earlier one.
+- **Bulk writes:** each statement writes up to 10,000 rows from column arrays (`unnest`). Inside a hierarchy version, parents, levels and leaf nodes are checked by the loader before the insert (`check_hierarchy`), not by per-row foreign keys. On rows filled in the same transaction, the planner has no statistics, and a per-row key lookup scans the table. Measured on the local stack: 1,000,000 items with their product hierarchy load in about 30 s, reload unchanged in about 12 s and read back in about 7 s.
+- **Grants:**
+  - the worker inserts and updates;
+  - the API reads;
+  - no runtime role can delete, or change a hierarchy version.
+- **Keys and foreign keys** include `tenant_id`, so no row can point at another tenant's row.
+- **Database errors** come back as `MasterDataRejected` with the SQLSTATE only, because the driver's message can quote the failing row.
+
+The facts go to the lake ([data platform §3](../01-architecture/02-data-platform.md#3-lake-layout)).
+
+## Master datasets
+
+### `items` v1
+
+Sellable items (SKUs).
+
+Business key: `item_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `item_code` | string | yes | The item's code in the source system (code) |
+| `description` | string | yes | Name or description |
+| `uom` | string | yes | Unit of measure of quantities, for example UN, CX, KG (code) |
+| `unit_cost` | float64 | no | Cost of one unit, in the tenant's currency (0 or more) |
+| `unit_price` | float64 | no | List price of one unit, in the tenant's currency (0 or more) |
+| `lifecycle_status` | string | yes | Whether the item is still sold: `active`, `discontinued` |
+| `launch_date` | date | no | First day the item is sold |
+| `end_date` | date | no | Last day the item is sold |
+| `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+
+### `locations` v1
+
+Where demand is fulfilled or stock is held.
+
+Business key: `location_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `location_code` | string | yes | The location's code in the source system (code) |
+| `name` | string | yes | Name |
+| `location_type` | string | yes | Kind of location: `plant`, `dc`, `store`, `virtual` |
+| `region` | string | no | Region |
+| `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+
+### `customers` v1
+
+Customers, for tenants that forecast by customer.
+
+Business key: `customer_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `customer_code` | string | yes | The customer's code in the source system (code) |
+| `name` | string | yes | Name |
+| `segment` | string | no | Segment |
+| `region` | string | no | Region |
+| `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+
+### `channels` v1
+
+Sales channels.
+
+Business key: `channel_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `channel_code` | string | yes | The channel's code (code) |
+| `name` | string | yes | Name |
+| `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+
+### `hierarchy_levels` v1
+
+The levels of each hierarchy, 1 (the item, location, customer or channel itself) to 8.
+
+Business key: `hierarchy` × `level`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `hierarchy` | string | yes | Which hierarchy: `product`, `location`, `customer`, `channel` |
+| `level` | int64 | yes | 1 is the leaf level (1 to 8) |
+| `level_name` | string | yes | Name of the level, for example brand |
+
+### `hierarchy_nodes` v1
+
+The nodes above the leaves; each has a parent one level up, except at the top level.
+
+Business key: `hierarchy` × `node_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `hierarchy` | string | yes | Which hierarchy: `product`, `location`, `customer`, `channel` |
+| `level` | int64 | yes | 2 to 8 (2 to 8) |
+| `node_code` | string | yes | The node's code, unique within the hierarchy (code) |
+| `node_name` | string | yes | Name |
+| `parent_code` | string | no | The node one level up; empty at the top level (code) |
+
+### `hierarchy_leaves` v1
+
+Which level-2 node each item, location, customer or channel belongs to.
+
+Business key: `hierarchy` × `member_code`, unique in an upload.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `hierarchy` | string | yes | Which hierarchy: `product`, `location`, `customer`, `channel` |
+| `member_code` | string | yes | The item, location, customer or channel code (code) |
+| `node_code` | string | yes | Its level-2 node (code) |
+
+## Fact datasets
+
+### `demand_history` v1
+
+Demand per period at a declared grain. A period with no row is missing, never zero.
+
+Grain: `period_start` plus any of `item_code`, `location_code`, `customer_code`, `channel_code`, `demand_type`; every grain has `item_code`.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `period_start` | date | yes | First day of the period |
+| `item_code` | string | no | Item; in every grain (code) |
+| `location_code` | string | no | Location, when the grain has it (code) |
+| `customer_code` | string | no | Customer, when the grain has it (code) |
+| `channel_code` | string | no | Channel, when the grain has it (code) |
+| `demand_type` | string | no | Which signal is demand, when the grain has it: `order`, `shipment`, `invoice`, `pos` |
+| `quantity` | float64 | no | Recorded quantity in the item's unit; null only when missing |
+| `value` | float64 | no | Recorded value in the tenant's currency; null when missing |
+| `observation_state` | string | yes | observed, censored (by a stockout) or missing: `observed`, `censored`, `missing` |
+
+### `inventory_snapshot` v1
+
+Stock of an item at a location at the start of a period.
+
+Grain: `snapshot_date` plus any of `item_code`, `location_code`; every grain has `item_code`, `location_code`.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `snapshot_date` | date | yes | Day of the balance: the first day of the period |
+| `item_code` | string | yes | Item (code) |
+| `location_code` | string | yes | Location (code) |
+| `on_hand` | float64 | yes | Physical stock |
+| `in_transit` | float64 | no | On its way to the location |
+| `allocated` | float64 | no | Reserved for orders |
+| `blocked` | float64 | no | Held, for example by quality |

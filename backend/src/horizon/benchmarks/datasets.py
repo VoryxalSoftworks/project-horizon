@@ -101,7 +101,7 @@ def load_panel(dataset: Dataset, data_dir: Path) -> Panel:
     demand = pl.read_csv(
         directory / DEMAND_FILE,
         columns=["period_start", *SERIES_KEYS, "quantity"],
-        schema_overrides={"period_start": pl.Date, "quantity": pl.Int64, **dict.fromkeys(SERIES_KEYS, pl.String)},
+        schema_overrides={"period_start": pl.Date, "quantity": pl.Float64, **dict.fromkeys(SERIES_KEYS, pl.String)},
     )
     prices = pl.read_csv(
         directory / ITEMS_FILE,

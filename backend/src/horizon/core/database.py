@@ -42,6 +42,7 @@ def create_database_engine(settings: Settings) -> AsyncEngine:
         # closed, at no cost. A connection that dies unseen fails one statement, and SQLAlchemy then replaces
         # every older connection of the pool. Recycling renews connections after a failover or DNS change.
         pool_recycle=POOL_RECYCLE_SECONDS,
+        hide_parameters=True,  # errors and logs show the SQL, never the values: those are the tenant's data
         # Sent as startup parameters: a transaction-mode PgBouncer in front would need them in its own
         # configuration instead (ignore_startup_parameters), or as role defaults (ALTER ROLE ... SET).
         connect_args={

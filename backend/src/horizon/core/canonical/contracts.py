@@ -1,0 +1,238 @@
+"""Canonical dataset contracts, version 1.
+
+A contract names a dataset's columns, their types and whether they are required, its business key, and for
+a fact dataset the keys and period its grain is made of. Versioning (canonical-contracts.md): within a
+version only optional columns may be added; anything else is a new version, and readers keep the old one
+until every writer has moved.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from horizon.core.errors import HorizonError
+
+ColumnType = Literal["string", "date", "int64", "float64"]
+Bucket = Literal["day", "week", "month"]
+
+BUCKETS: tuple[Bucket, ...] = ("day", "week", "month")
+CODE_MAX_LENGTH = 64
+OBSERVATION_STATES = ("observed", "censored", "missing")
+DEMAND_TYPES = ("order", "shipment", "invoice", "pos")
+HIERARCHIES = ("product", "location", "customer", "channel")
+MAX_LEVELS = 8
+
+
+class InvalidGrain(HorizonError):
+    """A declared grain names keys the dataset does not have, leaves out a required one, or has no bucket."""
+
+    code = "invalid_grain"
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    name: str
+    type: ColumnType
+    required: bool
+    description: str
+    allowed: tuple[str, ...] = ()  # a string column takes only these values
+    code: bool = False  # a business code: 1 to 64 characters, no surrounding whitespace
+    minimum: float | None = None  # a numeric column's range, inclusive
+    maximum: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FactShape:
+    """The parts a fact dataset's grain is made of."""
+
+    period: str  # the column that holds the start of the row's period
+    keys: tuple[str, ...]  # the key columns a grain may use
+    required_keys: tuple[str, ...]  # the ones every grain uses
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetContract:
+    name: str
+    version: int
+    description: str
+    columns: tuple[Column, ...]
+    key: tuple[str, ...] = ()  # business key of a master dataset; unique per upload
+    fact: FactShape | None = None
+    ordered: tuple[tuple[str, str], ...] = ()  # (earlier, later) date columns: later >= earlier when both set
+    _by_name: dict[str, Column] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_by_name", {column.name: column for column in self.columns})
+
+    def column(self, name: str) -> Column:
+        return self._by_name[name]
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(self._by_name)
+
+
+@dataclass(frozen=True, slots=True)
+class Grain:
+    """What one row of a fact dataset is: the keys it carries and the bucket of its period.
+
+    For example item × location × week is `Grain(frozenset({"item_code", "location_code"}), "week")`.
+    """
+
+    keys: frozenset[str]
+    bucket: Bucket
+
+    def check(self, contract: DatasetContract) -> None:
+        """Raise InvalidGrain unless this grain fits the fact dataset."""
+        if contract.fact is None:
+            raise InvalidGrain(f"{contract.name} is not a fact dataset; it has a key, not a grain")
+        unknown = self.keys - set(contract.fact.keys)
+        if unknown:
+            raise InvalidGrain(f"{contract.name} has no grain key {sorted(unknown)}")
+        absent = set(contract.fact.required_keys) - self.keys
+        if absent:
+            raise InvalidGrain(f"a {contract.name} grain needs {sorted(absent)}")
+        if self.bucket not in BUCKETS:
+            raise InvalidGrain(f"bucket is one of {BUCKETS}")
+
+
+def _code(name: str, description: str, *, required: bool = True) -> Column:
+    return Column(name, "string", required, description, code=True)
+
+
+def _text(name: str, description: str, *, required: bool = True) -> Column:
+    return Column(name, "string", required, description)
+
+
+_ATTRIBUTES = _text("attributes", "A JSON object of further attributes; checked when loaded", required=False)
+
+ITEMS = DatasetContract(
+    "items",
+    1,
+    "Sellable items (SKUs).",
+    (
+        _code("item_code", "The item's code in the source system"),
+        _text("description", "Name or description"),
+        _code("uom", "Unit of measure of quantities, for example UN, CX, KG"),
+        Column("unit_cost", "float64", False, "Cost of one unit, in the tenant's currency", minimum=0),
+        Column("unit_price", "float64", False, "List price of one unit, in the tenant's currency", minimum=0),
+        Column("lifecycle_status", "string", True, "Whether the item is still sold", ("active", "discontinued")),
+        Column("launch_date", "date", False, "First day the item is sold"),
+        Column("end_date", "date", False, "Last day the item is sold"),
+        _ATTRIBUTES,
+    ),
+    key=("item_code",),
+    ordered=(("launch_date", "end_date"),),
+)
+LOCATIONS = DatasetContract(
+    "locations",
+    1,
+    "Where demand is fulfilled or stock is held.",
+    (
+        _code("location_code", "The location's code in the source system"),
+        _text("name", "Name"),
+        Column("location_type", "string", True, "Kind of location", ("plant", "dc", "store", "virtual")),
+        _text("region", "Region", required=False),
+        _ATTRIBUTES,
+    ),
+    key=("location_code",),
+)
+CUSTOMERS = DatasetContract(
+    "customers",
+    1,
+    "Customers, for tenants that forecast by customer.",
+    (
+        _code("customer_code", "The customer's code in the source system"),
+        _text("name", "Name"),
+        _text("segment", "Segment", required=False),
+        _text("region", "Region", required=False),
+        _ATTRIBUTES,
+    ),
+    key=("customer_code",),
+)
+CHANNELS = DatasetContract(
+    "channels",
+    1,
+    "Sales channels.",
+    (_code("channel_code", "The channel's code"), _text("name", "Name"), _ATTRIBUTES),
+    key=("channel_code",),
+)
+_HIERARCHY = Column("hierarchy", "string", True, "Which hierarchy", HIERARCHIES)
+HIERARCHY_LEVELS = DatasetContract(
+    "hierarchy_levels",
+    1,
+    "The levels of each hierarchy, 1 (the item, location, customer or channel itself) to 8.",
+    (
+        _HIERARCHY,
+        Column("level", "int64", True, "1 is the leaf level", minimum=1, maximum=MAX_LEVELS),
+        _text("level_name", "Name of the level, for example brand"),
+    ),
+    key=("hierarchy", "level"),
+)
+HIERARCHY_NODES = DatasetContract(
+    "hierarchy_nodes",
+    1,
+    "The nodes above the leaves; each has a parent one level up, except at the top level.",
+    (
+        _HIERARCHY,
+        Column("level", "int64", True, "2 to 8", minimum=2, maximum=MAX_LEVELS),
+        _code("node_code", "The node's code, unique within the hierarchy"),
+        _text("node_name", "Name"),
+        _code("parent_code", "The node one level up; empty at the top level", required=False),
+    ),
+    key=("hierarchy", "node_code"),
+)
+HIERARCHY_LEAVES = DatasetContract(
+    "hierarchy_leaves",
+    1,
+    "Which level-2 node each item, location, customer or channel belongs to.",
+    (
+        _HIERARCHY,
+        _code("member_code", "The item, location, customer or channel code"),
+        _code("node_code", "Its level-2 node"),
+    ),
+    key=("hierarchy", "member_code"),
+)
+DEMAND_HISTORY = DatasetContract(
+    "demand_history",
+    1,
+    "Demand per period at a declared grain. A period with no row is missing, never zero.",
+    (
+        Column("period_start", "date", True, "First day of the period"),
+        _code("item_code", "Item; in every grain", required=False),
+        _code("location_code", "Location, when the grain has it", required=False),
+        _code("customer_code", "Customer, when the grain has it", required=False),
+        _code("channel_code", "Channel, when the grain has it", required=False),
+        Column("demand_type", "string", False, "Which signal is demand, when the grain has it", DEMAND_TYPES),
+        Column("quantity", "float64", False, "Recorded quantity in the item's unit; null only when missing"),
+        Column("value", "float64", False, "Recorded value in the tenant's currency; null when missing"),
+        Column(
+            "observation_state", "string", True, "observed, censored (by a stockout) or missing", OBSERVATION_STATES
+        ),
+    ),
+    fact=FactShape(
+        "period_start",
+        ("item_code", "location_code", "customer_code", "channel_code", "demand_type"),
+        ("item_code",),
+    ),
+)
+INVENTORY_SNAPSHOT = DatasetContract(
+    "inventory_snapshot",
+    1,
+    "Stock of an item at a location at the start of a period.",
+    (
+        Column("snapshot_date", "date", True, "Day of the balance: the first day of the period"),
+        _code("item_code", "Item"),
+        _code("location_code", "Location"),
+        Column("on_hand", "float64", True, "Physical stock"),
+        Column("in_transit", "float64", False, "On its way to the location"),
+        Column("allocated", "float64", False, "Reserved for orders"),
+        Column("blocked", "float64", False, "Held, for example by quality"),
+    ),
+    fact=FactShape("snapshot_date", ("item_code", "location_code"), ("item_code", "location_code")),
+)
+
+MASTER_DATASETS = (ITEMS, LOCATIONS, CUSTOMERS, CHANNELS, HIERARCHY_LEVELS, HIERARCHY_NODES, HIERARCHY_LEAVES)
+FACT_DATASETS = (DEMAND_HISTORY, INVENTORY_SNAPSHOT)
+CONTRACTS: dict[str, DatasetContract] = {contract.name: contract for contract in (*MASTER_DATASETS, *FACT_DATASETS)}

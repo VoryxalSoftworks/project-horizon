@@ -46,7 +46,7 @@ flowchart LR
 
 ## 2. Canonical data model
 
-Every source system is mapped into one **canonical model**. Connectors are responsible for that mapping. Everything after ingestion speaks only canonical.
+Every source system is mapped into one **canonical model**. Connectors are responsible for that mapping. Everything after ingestion speaks only canonical. Its datasets, columns, grain rules and versions are in [canonical contracts](../03-engineering/canonical-contracts.md), defined in code by `horizon.core.canonical`.
 
 ### 2.1 Master data
 
