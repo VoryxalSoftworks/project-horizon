@@ -132,6 +132,15 @@ def test_collect_maps_issues_by_marker() -> None:
     assert items["p0-done"]["number"] == 1 and items["p0-no-issue"]["number"] is None
 
 
+def test_duplicate_marker_prefers_open_then_newest(capsys: pytest.CaptureFixture[str]) -> None:
+    def issue(number: int, state: str) -> dict:
+        return {"number": number, "state": state, "labels": [], "body": "<!-- roadmap:p0-x -->"}
+
+    assert rp.index_issues([issue(30, "closed"), issue(20, "open")])["p0-x"]["number"] == 20
+    assert rp.index_issues([issue(20, "closed"), issue(30, "closed")])["p0-x"]["number"] == 30
+    assert "p0-x is on #20 and #30" in capsys.readouterr().err
+
+
 def test_writes_single_data_file(tmp_path: Path) -> None:
     out = tmp_path / "status"
     out.mkdir()
@@ -226,7 +235,7 @@ def test_dashboard_has_a_bar_per_phase_and_milestone() -> None:
 def test_dashboard_has_no_external_references() -> None:
     # Links to issues are fine; nothing is loaded or requested when the page opens.
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
-    for call in ("fetch(", "XMLHttpRequest", "import(", "<link", "src=", "@import", "url("):
+    for call in ("fetch(", "XMLHttpRequest", "import(", "<link", "src", "@import", "url(", "<iframe", "<img", "<form"):
         assert call not in page, call
 
 

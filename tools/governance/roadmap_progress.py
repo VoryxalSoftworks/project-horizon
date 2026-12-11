@@ -33,6 +33,7 @@ import datetime as dt
 import json
 import pathlib
 import re
+import sys
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -74,12 +75,25 @@ def collect(gh: Any) -> list[dict]:
 
 
 def index_issues(issues: Iterable[dict]) -> dict[str, dict]:
-    """Backlog key -> issue, by the `roadmap:<key>` marker. Pull requests are skipped."""
+    """Backlog key -> issue, by the `roadmap:<key>` marker. Pull requests are skipped.
+
+    Two issues with the same marker (a closed duplicate and its replacement, say): the open one wins,
+    then the newest, and a warning names both.
+    """
     by_key: dict[str, dict] = {}
     for issue in issues:
         found = MARK_RE.search(issue.get("body") or "")
-        if found and "pull_request" not in issue:
-            by_key[found.group(1)] = issue
+        if not found or "pull_request" in issue:
+            continue
+        key = found.group(1)
+        if key in by_key:
+            kept, other = sorted((issue, by_key[key]), key=lambda i: (i["state"] == "open", i["number"]), reverse=True)
+            print(
+                f"WARNING: {key} is on #{kept['number']} and #{other['number']}; counting #{kept['number']}",
+                file=sys.stderr,
+            )
+            issue = kept
+        by_key[key] = issue
     return by_key
 
 

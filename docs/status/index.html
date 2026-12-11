@@ -1920,7 +1920,9 @@
       var list = el("ul", { "class": "items" }, items.map(function (it) {
         return el("li", {}, [
           issueLink(it.number), document.createTextNode(" " + it.title),
-          el("span", { "class": "tag", style: "background:var(--" + it.bucket + ")", text: LABEL[it.bucket] })
+          LABEL[it.bucket] ? el("span", {
+            "class": "tag", style: "background:var(--" + it.bucket + ")", text: LABEL[it.bucket]
+          }) : null
         ]);
       }));
       return el("tr", {}, [
