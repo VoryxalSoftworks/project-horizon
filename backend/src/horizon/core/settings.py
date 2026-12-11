@@ -15,6 +15,9 @@ environment variables or as files in the directory `HORIZON_SECRETS_DIR` names, 
 Workload caps (`HORIZON_LIMITS_*`, 13-hosting-substrates-and-sandbox §5.3) have local defaults. Deployed, a
 role that enforces them reads `Settings.limits` at startup, which fails unless every cap is set, so no such
 role runs uncapped by accident. Roles that enforce none, such as the migration job, don't need them.
+
+Telemetry (`HORIZON_OTLP_ENDPOINT`) defaults to the local stack's `lgtm` container in `local` only: CI and
+preview run no telemetry backend. An empty value turns export off.
 """
 
 from __future__ import annotations
@@ -54,6 +57,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "limits_tenants": "10",
     "limits_upload_mb": "50",
 }
+# Only `local` runs the telemetry backend (the `lgtm` service of the local stack).
+_LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"}
 _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", "limits_upload_mb")
 
 
@@ -97,6 +102,9 @@ class Settings(BaseSettings):
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
+    # OTLP/HTTP base URL; signals go to /v1/traces, /v1/metrics and /v1/logs. None: export nothing.
+    otlp_endpoint: str | None = None
+
     # Envelope encryption (horizon.core.platform.key_service). None: not configured.
     key_service: KeyServiceName | None = None
     local_key: SecretStr | None = None  # base64 of 32 bytes; `local` key service only
@@ -110,9 +118,22 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
-        if isinstance(data, dict) and str(data.get("environment", "local")) in LOCAL_ENVIRONMENTS:
-            return {**_LOCAL_DEFAULTS, **data}
+        if isinstance(data, dict):
+            environment = str(data.get("environment", "local"))
+            if environment == "local":
+                return {**_LOCAL_DEFAULTS, **_LOCAL_ONLY_DEFAULTS, **data}
+            if environment in LOCAL_ENVIRONMENTS:
+                return {**_LOCAL_DEFAULTS, **data}
         return data
+
+    @field_validator("otlp_endpoint", mode="before")
+    @classmethod
+    def _otlp_endpoint_is_an_http_url(cls, value: Any) -> Any:
+        if value == "":
+            return None  # set but empty: telemetry export is off
+        if isinstance(value, str) and not value.startswith(("http://", "https://")):
+            raise ValueError("must be an http:// or https:// URL")
+        return value
 
     @field_validator("local_key")
     @classmethod
