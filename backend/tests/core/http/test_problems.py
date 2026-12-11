@@ -10,12 +10,18 @@ from http_support import conventions_app
 from pydantic import BaseModel
 
 from horizon.core.errors import HorizonError
+from horizon.core.http.errors import Unauthenticated
 from horizon.modules.tenancy.domain.errors import TenantSlugTaken
 
 
 class Body(BaseModel):
     name: str
     size: int
+
+
+class Strict(BaseModel, extra="forbid"):
+    counts: dict[str, int]
+    rows: list[int]
 
 
 def client() -> TestClient:
@@ -36,6 +42,14 @@ def client() -> TestClient:
     @app.post("/things")
     async def things(body: Body) -> Body:
         return body
+
+    @app.post("/strict")
+    async def strict(body: Strict) -> Strict:
+        return body
+
+    @app.get("/private")
+    async def private() -> None:
+        raise Unauthenticated("a valid access token is required")
 
     return TestClient(app, raise_server_exceptions=False)
 
@@ -89,3 +103,25 @@ def test_unknown_routes_and_methods_have_codes() -> None:
     response = client().delete("/conflict")
     assert (response.status_code, response.json()["code"]) == (405, "method_not_allowed")
     assert response.headers["allow"] == "GET"
+
+
+def test_caller_chosen_keys_are_not_echoed() -> None:
+    caller_text = "Cliente ACME CNPJ 12.345"
+    response = client().post("/strict", json={"counts": {caller_text: "x"}, "rows": [1, "y"], caller_text: 1})
+
+    body = response.json()
+    assert response.status_code == 422 and caller_text not in response.text
+    assert sorted(body["errors"], key=str) == sorted(
+        [
+            {"location": ["body", "counts", "*"], "type": "int_parsing"},
+            {"location": ["body", "rows", "1"], "type": "int_parsing"},
+            {"location": ["body", "*"], "type": "extra_forbidden"},
+        ],
+        key=str,
+    )
+
+
+def test_a_401_names_its_scheme() -> None:
+    response = client().get("/private")
+
+    assert (response.status_code, response.headers["www-authenticate"]) == (401, "Bearer")

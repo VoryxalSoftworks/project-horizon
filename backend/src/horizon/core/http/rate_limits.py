@@ -12,15 +12,17 @@ Checks that arrive together go together: each event-loop tick sends the checks q
 one pipeline (one round trip, one connection), so a burst of requests costs Valkey one write, not one each,
 and never opens a connection per request.
 
-Valkey that does not answer within `TIMEOUT` does not stop the API: the request passes without headers (fail
-open), its span says so, and a warning is logged at most once per `WARN_EVERY`. A request that gives up only
-stops waiting; the pipeline is never cancelled midway, which would drop its connection and make the next
-burst reconnect. The limits protect capacity; tenant isolation does not depend on them.
+Valkey that does not answer a pipeline within `TIMEOUT` does not stop the API: its requests pass without
+headers (fail open), their spans say so, and a warning is logged at most once per `WARN_EVERY`. The time counts
+from when the pipeline is sent, not from when a request arrived, so a busy API (event-loop lag) does not turn
+the limits off exactly when it is under load. Keys follow the cache's tenant prefix (08 §4.2): `t:{<tenant>}:rl:…`,
+where the braces are also the cluster hash tag.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import math
 import time
@@ -30,14 +32,15 @@ from typing import Any
 from fastapi import Request
 from opentelemetry import trace
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.exceptions import NoScriptError, RedisError
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from horizon.core.http.errors import RateLimited
 from horizon.core.http.identity import Identity, RequestIdentity
 
-TIMEOUT = 0.1  # seconds a request waits for its check
+TIMEOUT = 0.1  # seconds Valkey has to answer a pipeline
+WAIT_LIMIT = 2.0  # seconds a request waits at most, whatever happens to its pipeline (a safety bound)
 WARN_EVERY = 10.0  # seconds
 COST_KEY = "x-rate-cost"
 _STATE_HEADERS = "rate_limit_headers"
@@ -93,8 +96,10 @@ class Decision:
     allowed: bool
     buckets: tuple[Bucket, ...]  # the user's, then the tenant's
 
-    def headers(self) -> dict[str, str]:
-        tight = min(self.buckets, key=lambda bucket: bucket.left / bucket.capacity)
+    def headers(self, cost: int = 1) -> dict[str, str]:
+        """For the bucket that refused the request, or else the one with the smallest share left."""
+        refusing = [bucket for bucket in self.buckets if bucket.left < cost] if not self.allowed else []
+        tight = refusing[0] if refusing else min(self.buckets, key=lambda bucket: bucket.left / bucket.capacity)
         return {
             "RateLimit-Limit": str(tight.capacity),
             "RateLimit-Remaining": str(max(0, tight.left)),
@@ -110,15 +115,18 @@ class RateLimiter:
     def __init__(self, cache: Redis, *, user_per_minute: int, tenant_per_minute: int) -> None:
         self._cache = cache
         self._limits = (user_per_minute, tenant_per_minute)
-        self._script = cache.register_script(_SCRIPT)
+        # EVALSHA, not redis-py's Script: in a pipeline that one asks SCRIPT EXISTS first, a second round trip.
+        self._sha = hashlib.sha1(_SCRIPT.encode()).hexdigest()  # noqa: S324 - Redis names scripts by SHA-1
         self._warned_at = -math.inf
         self._queued: list[tuple[list[str], list[Any], asyncio.Future[Any]]] = []
         self._flushes: set[asyncio.Task[None]] = set()  # pipelines in flight, kept so they finish
 
     async def check(self, identity: RequestIdentity, cost: int = 1) -> Decision | None:
         """Spend `cost` from the caller's buckets. None when Valkey did not answer in time (fail open)."""
+        if cost > min(self._limits):
+            raise ValueError("a route costs more than a bucket holds: it could never run")
         tenant = identity.tenant.tenant_id
-        keys = [f"rl:{{t:{tenant}}}:u:{identity.user_id}", f"rl:{{t:{tenant}}}:t"]
+        keys = [f"t:{{{tenant}}}:rl:u:{identity.user_id}", f"t:{{{tenant}}}:rl:t"]
         args: list[Any] = [cost]
         for per_minute in self._limits:
             args += [per_minute, per_minute / 60_000]
@@ -127,8 +135,8 @@ class RateLimiter:
         if len(self._queued) == 1:  # the first of this tick schedules the pipeline
             asyncio.get_running_loop().call_soon(self._flush)
         try:
-            async with asyncio.timeout(TIMEOUT):
-                reply = await asyncio.shield(reply_future)  # giving up never cancels the pipeline
+            async with asyncio.timeout(WAIT_LIMIT):
+                reply = await asyncio.shield(reply_future)  # a request giving up never cancels the pipeline
         except (TimeoutError, RedisError, OSError) as exc:
             self._fail_open(exc)
             return None
@@ -144,12 +152,20 @@ class RateLimiter:
         self._flushes.add(task)
         task.add_done_callback(self._flushes.discard)
 
+    async def _evaluate(self, batch: list[tuple[list[str], list[Any], asyncio.Future[Any]]]) -> list[Any]:
+        async with self._cache.pipeline(transaction=False) as pipe:
+            for keys, args, _ in batch:
+                pipe.evalsha(self._sha, len(keys), *keys, *args)
+            return list(await pipe.execute(raise_on_error=False))
+
     async def _send(self, batch: list[tuple[list[str], list[Any], asyncio.Future[Any]]]) -> None:
         try:
-            async with self._cache.pipeline(transaction=False) as pipe:
-                for keys, args, _ in batch:
-                    await self._script(keys=keys, args=args, client=pipe)
-                replies = await pipe.execute(raise_on_error=False)
+            async with asyncio.timeout(TIMEOUT):  # from the send: Valkey's time, not the event loop's backlog
+                replies = await self._evaluate(batch)
+                if any(isinstance(reply, NoScriptError) for reply in replies):
+                    # A restarted or failed-over Valkey forgot the script. NOSCRIPT ran nothing: resending is safe.
+                    await self._cache.script_load(_SCRIPT)
+                    replies = await self._evaluate(batch)
         except Exception as exc:  # noqa: BLE001 - every waiter gets the failure and fails open
             replies = [exc] * len(batch)
         for (_, _, waiter), reply in zip(batch, replies, strict=True):
@@ -183,10 +199,11 @@ async def rate_limit(request: Request, identity: Identity) -> None:
         return  # no cache configured (local tools, tests): nothing to limit with
     route = request.scope.get("route")
     extra = getattr(route, "openapi_extra", None) or {}
-    decision = await limiter.check(identity, int(extra.get(COST_KEY, 1)))
+    tokens = int(extra.get(COST_KEY, 1))
+    decision = await limiter.check(identity, tokens)
     if decision is None:
         return
-    headers = decision.headers()
+    headers = decision.headers(tokens)
     request.state.rate_limit_headers = headers
     if not decision.allowed:
         raise RateLimited("rate limit exceeded", retry_after=decision.retry_after(), headers=headers)

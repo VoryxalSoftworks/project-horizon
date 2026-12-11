@@ -42,13 +42,13 @@ QUERY = query_digest("/v1/things", "filter=", "order=id")
     ],
 )
 def test_a_cursor_round_trips_its_key(key: list[object]) -> None:
-    assert decode_cursor(encode_cursor(QUERY, key), QUERY, len(key)) == key  # type: ignore[arg-type]
+    assert decode_cursor(encode_cursor(QUERY, key), QUERY, [type(v) for v in key]) == key  # type: ignore[arg-type]
 
 
 def test_a_cursor_belongs_to_its_query() -> None:
     cursor = encode_cursor(QUERY, [1])
     with pytest.raises(InvalidCursor):
-        decode_cursor(cursor, query_digest("/v1/things", "filter=status in ('x')", "order=id"), 1)
+        decode_cursor(cursor, query_digest("/v1/things", "filter=status in ('x')", "order=id"), [int])
 
 
 @pytest.mark.parametrize(
@@ -60,11 +60,26 @@ def test_a_cursor_belongs_to_its_query() -> None:
         base64.urlsafe_b64encode(json.dumps({"v": 1, "q": QUERY, "k": [["x", "1"]]}).encode()).decode(),
         base64.urlsafe_b64encode(json.dumps({"v": 1, "q": QUERY, "k": [["i", "1"], ["i", "2"]]}).encode()).decode(),
         base64.urlsafe_b64encode(json.dumps({"v": 1, "q": QUERY, "k": [["u", "not-a-uuid"]]}).encode()).decode(),
+        *(
+            base64.urlsafe_b64encode(json.dumps({"v": 1, "q": QUERY, "k": [entry]}).encode()).decode()
+            for entry in (
+                ["n", "abc"],  # decimal.InvalidOperation
+                ["n", "NaN"],
+                ["n", "1e999999999"],  # a decimal where the column holds an int: the tag is checked
+                ["u", 123],  # not a string
+                ["s", "x"],  # a string where the column holds an int
+                ["i", "9" * 5000],  # an int too long to be a key
+                ["t", "2027-01-01T00:00:00"],  # no timezone
+                "flat",
+                ["i"],
+            )
+        ),
+        "a" * 1025,
     ],
 )
 def test_a_tampered_cursor_is_invalid(cursor: str) -> None:
     with pytest.raises(InvalidCursor):
-        decode_cursor(cursor, QUERY, 1)
+        decode_cursor(cursor, QUERY, [int])
 
 
 @pytest.mark.parametrize("bad", [True, None, 1.5, datetime(2027, 1, 1)])

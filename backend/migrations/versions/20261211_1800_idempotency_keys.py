@@ -2,7 +2,8 @@
 
 A tenant table: forced RLS and a key led by `tenant_id`. A key is written in the same transaction as what its
 request creates; the API inserts it, stores the response and takes over an expired key, so it needs INSERT,
-SELECT and UPDATE. Removing expired keys is a scheduled job's work (the index on `created_at` serves it).
+SELECT and UPDATE. Removing expired keys is a scheduled job's work: it runs per tenant (forced RLS), which the
+index on `(tenant_id, created_at)` serves.
 
 Revision ID: 5d2f8a91c3e4
 Revises: 8c4e1a7d2b90
@@ -38,7 +39,7 @@ def upgrade() -> None:
         )
         """
     )
-    op.execute("CREATE INDEX ix_idempotency_keys_created ON platform.idempotency_keys (created_at)")
+    op.execute("CREATE INDEX ix_idempotency_keys_tenant_created ON platform.idempotency_keys (tenant_id, created_at)")
     for statement in tenant_isolation_statements("idempotency_keys", schema="platform"):
         op.execute(statement)
     op.execute("GRANT INSERT, SELECT, UPDATE ON platform.idempotency_keys TO api_rt")

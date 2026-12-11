@@ -83,14 +83,35 @@ def _encode_value(value: KeyValue) -> list[str]:
     raise TypeError(f"a keyset value cannot be a {type(value).__name__}")
 
 
+def _decimal(text: str) -> Decimal:
+    value = Decimal(text)
+    if not value.is_finite():
+        raise ValueError("a keyset decimal is finite")
+    return value
+
+
+def _datetime(text: str) -> datetime:
+    value = datetime.fromisoformat(text)
+    if value.tzinfo is None:
+        raise ValueError("a keyset datetime is timezone-aware")
+    return value
+
+
+def _int(text: str) -> int:
+    if len(text) > 20:  # a bigint has at most 20 characters; longer text is not a key, and slow to parse
+        raise ValueError("not a bigint")
+    return int(text)
+
+
 _DECODERS: dict[str, Any] = {
-    "i": int,
+    "i": _int,
     "s": str,
     "u": uuid.UUID,
-    "t": datetime.fromisoformat,
+    "t": _datetime,
     "d": date.fromisoformat,
-    "n": Decimal,
+    "n": _decimal,
 }
+_TYPES: dict[str, type] = {"i": int, "s": str, "u": uuid.UUID, "t": datetime, "d": date, "n": Decimal}
 
 
 def query_digest(*parts: str) -> str:
@@ -104,19 +125,30 @@ def encode_cursor(query: str, key: Sequence[KeyValue]) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def decode_cursor(cursor: str, query: str, width: int) -> list[KeyValue]:
+def decode_cursor(cursor: str, query: str, types: Sequence[type | None]) -> list[KeyValue]:
     """The key a cursor resumes after. `InvalidCursor` unless it is well formed, of this version and query, and
-    holds `width` values."""
+    holds one value per key column, of that column's type (None: any type)."""
+    if len(cursor) > MAX_CURSOR:
+        raise InvalidCursor("the cursor is not valid for this list")
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         document = json.loads(raw)
         if not isinstance(document, dict) or document.get("v") != _VERSION or document.get("q") != query:
             raise ValueError
         key = document["k"]
-        if not isinstance(key, list) or len(key) != width:
+        if not isinstance(key, list) or len(key) != len(types):
             raise ValueError
-        return [_DECODERS[tag](value) for tag, value in key]
-    except (binascii.Error, ValueError, TypeError, KeyError, UnicodeDecodeError):
+        values: list[KeyValue] = []
+        for entry, expected in zip(key, types, strict=True):
+            if not (isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)):
+                raise ValueError
+            tag, text = entry
+            if expected is not None and not issubclass(_TYPES[tag], expected):
+                raise ValueError
+            values.append(_DECODERS[tag](text))
+        return values
+    except (binascii.Error, ValueError, TypeError, KeyError, ArithmeticError, RecursionError):
+        # Anything a tampered cursor can raise while decoding is the same answer, never a 500.
         raise InvalidCursor("the cursor is not valid for this list") from None
 
 
@@ -134,7 +166,7 @@ async def paginate(
     with `tenant_id` and continues with these columns, so each page is an index range scan."""
     columns = list(key)
     if params.cursor is not None:
-        after = decode_cursor(params.cursor, query_id, len(columns))
+        after = decode_cursor(params.cursor, query_id, [_python_type(column) for column in columns])
         bound = tuple_(*columns)
         query = query.where(bound < tuple_(*after) if descending else bound > tuple_(*after))
     order = [column.desc() if descending else column.asc() for column in columns]
@@ -144,3 +176,12 @@ async def paginate(
     rows = rows[: params.limit]
     last = rows[-1]._mapping
     return rows, encode_cursor(query_id, [last[column] for column in columns])
+
+
+def _python_type(column: ColumnElement[Any]) -> type | None:
+    """The Python type a column compares with; None when the column type does not say."""
+    try:
+        python_type: type = column.type.python_type
+    except NotImplementedError:
+        return None
+    return python_type

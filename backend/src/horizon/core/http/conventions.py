@@ -12,13 +12,15 @@ endpoint without the conventions fails CI.
 
 from __future__ import annotations
 
+import types
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
+from pydantic import BaseModel
 
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
@@ -26,6 +28,8 @@ from horizon.core.http.pagination import CursorPage
 from horizon.core.http.rate_limits import rate_limit
 
 PREFIX = "/v1"
+OPERATIONAL = frozenset({"/healthz", "/readyz", "/version"})  # probes and deployment checks, outside the API
+_FRAMEWORK = frozenset({"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"})
 
 
 def api_router(**kwargs: Any) -> APIRouter:  # noqa: ANN401 - APIRouter's own keyword arguments
@@ -42,21 +46,38 @@ def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
 
 
 def _is_list(annotation: object) -> bool:
+    """A collection type, also inside Optional / Union (`list[X] | None`)."""
     origin = typing.get_origin(annotation)
-    return annotation in (list, tuple, set) or origin in (list, tuple, set, typing.Sequence)
+    if origin in (typing.Union, types.UnionType):
+        return any(_is_list(arg) for arg in typing.get_args(annotation))
+    kind = origin or annotation
+    return (
+        isinstance(kind, type)
+        and issubclass(kind, Iterable)
+        and not issubclass(kind, str | bytes | Mapping | BaseModel)
+    )
 
 
 def convention_violations(app: FastAPI) -> list[str]:
-    """`METHOD path: what is missing`, for every `/v1` route that misses a convention."""
+    """`METHOD path: what is missing`, for every route that misses a convention. Every route but the operational
+    ones (`OPERATIONAL`) is an API route under `/v1`; no sub-app or websocket hides under it unchecked."""
     problems: list[str] = []
     # Route contexts, not `app.routes`: an included router is one entry there, and its routes carry the
     # router's prefix and dependencies only in their effective context.
     for route in iter_route_contexts(app.routes):
-        if not isinstance(route.original_route, APIRoute) or not (route.path or "").startswith(PREFIX):
+        path = route.path or ""
+        original = route.original_route
+        if path in OPERATIONAL or path in _FRAMEWORK:
             continue
-        calls = set(_calls(route.dependant))
+        if not isinstance(original, APIRoute):
+            problems.append(f"{type(original).__name__} {path}: only API routes, built with api_router")
+            continue
         for method in sorted(route.methods or ()):
-            where = f"{method} {route.path}"
+            where = f"{method} {path}"
+            if not path.startswith(PREFIX + "/"):
+                problems.append(f"{where}: outside {PREFIX}")
+                continue
+            calls = set(_calls(route.dependant))
             if request_identity not in calls or rate_limit not in calls:
                 problems.append(f"{where}: not built with api_router (identity and rate limits)")
             if (
@@ -69,7 +90,8 @@ def convention_violations(app: FastAPI) -> list[str]:
             if method == "GET" and _is_list(model):
                 problems.append(f"{where}: lists without CursorPage")
             if method == "GET" and isinstance(model, type) and issubclass(model, CursorPage):
-                if not any(param.name in ("limit", "cursor") for param in _query_params(route.dependant)):
+                names = {param.name for param in _query_params(route.dependant)}
+                if not {"limit", "cursor"} <= names:
                     problems.append(f"{where}: a CursorPage without page_params")
     return problems
 

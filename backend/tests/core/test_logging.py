@@ -124,6 +124,7 @@ def test_unhandled_error_is_logged_with_ids_and_returns_generic_500(
         "title": "Internal error",
         "status": 500,
         "detail": "Internal error",
+        "instance": "/boom",
         "code": "internal_error",
         "correlation_id": response.headers["x-request-id"],
     }

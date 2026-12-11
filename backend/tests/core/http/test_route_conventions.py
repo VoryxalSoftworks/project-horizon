@@ -4,8 +4,9 @@ POST, CursorPage on lists. The real app is checked, so a new endpoint without th
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
-from fastapi import Depends
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from http_support import as_caller, conventions_app
 
@@ -41,15 +42,45 @@ def test_routes_missing_a_convention_are_listed() -> None:
     async def list_orders(page: PageParams = Depends(page_params)) -> CursorPage[int]:  # noqa: B008
         return CursorPage[int](items=[], next_cursor=None)
 
+    @router.get("/maybe")
+    async def maybe_list() -> list[int] | None:
+        return None
+
+    @router.get("/seq", response_model=Sequence[int])
+    async def seq() -> list[int]:
+        return []
+
+    @router.get("/half")
+    async def half(limit: int = 10) -> CursorPage[int]:
+        return CursorPage[int](items=[], next_cursor=None)
+
+    @router.get("/settings")
+    async def settings() -> dict[str, int]:  # an object, not a list
+        return {}
+
     app.include_router(router)
 
     @app.get("/v1/bare")
     async def bare() -> None: ...
 
+    @app.get("/elsewhere")
+    async def elsewhere() -> None: ...
+
+    @app.websocket("/v1/socket")
+    async def socket(websocket: WebSocket) -> None: ...
+
+    app.mount("/v1/sub", FastAPI())
+
     assert convention_violations(app) == [
         "POST /v1/things: declares neither idempotency nor not_idempotent(reason)",
         "GET /v1/things: lists without CursorPage",
+        "GET /v1/maybe: lists without CursorPage",
+        "GET /v1/seq: lists without CursorPage",
+        "GET /v1/half: a CursorPage without page_params",
         "GET /v1/bare: not built with api_router (identity and rate limits)",
+        "GET /elsewhere: outside /v1",
+        "APIWebSocketRoute /v1/socket: only API routes, built with api_router",
+        "Mount /v1/sub: only API routes, built with api_router",
     ]
 
 

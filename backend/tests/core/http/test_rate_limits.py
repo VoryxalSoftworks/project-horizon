@@ -150,3 +150,88 @@ def test_without_a_limiter_nothing_is_limited() -> None:
 def test_a_route_costs_at_least_one_token() -> None:
     with pytest.raises(ValueError):
         cost(0)
+
+
+@pytest.mark.integration
+def test_a_cache_that_forgot_the_script_is_taught_it_again() -> None:
+    identity = RequestIdentity(TenantContext(uuid.uuid4()), "user-1")
+
+    async def scenario() -> list[bool]:
+        cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
+        try:
+            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            first = await limiter.check(identity)
+            await cache.script_flush()  # as after a restart or a failover
+            second = await limiter.check(identity)
+            return [
+                first is not None and first.allowed,
+                second is not None and second.allowed,
+                second is not None and second.buckets[0].left == 8,
+            ]
+        finally:
+            await cache.aclose()
+
+    assert asyncio.run(scenario()) == [True, True, True]  # the resent check spent once, not twice
+
+
+def test_a_cache_that_hangs_fails_open_quickly() -> None:
+    # A server that accepts connections and never answers: the hard case, unlike a refused connection.
+    identity = RequestIdentity(TenantContext(uuid.uuid4()), "user-1")
+
+    async def scenario() -> tuple[list[object], float]:
+        held: list[asyncio.StreamWriter] = []
+
+        async def silent(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            held.append(writer)
+
+        server = await asyncio.start_server(silent, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        cache = Redis.from_url(f"redis://127.0.0.1:{port}/0", socket_connect_timeout=0.2, socket_timeout=0.2)
+        try:
+            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            started = asyncio.get_running_loop().time()
+            decisions = await asyncio.gather(*(limiter.check(identity) for _ in range(20)))
+            return list(decisions), asyncio.get_running_loop().time() - started
+        finally:
+            await cache.aclose()
+            for writer in held:
+                writer.close()
+            server.close()
+
+    decisions, elapsed = asyncio.run(scenario())
+    assert decisions == [None] * 20
+    assert elapsed < 0.5  # the pipeline's 100 ms, not the socket timeouts of 20 requests
+
+
+@pytest.mark.integration
+def test_a_refusal_reports_the_bucket_that_refused() -> None:
+    me = as_caller(uuid.uuid4())
+    # The user bucket (100) has room; the tenant bucket (6) cannot pay the export's 5 twice.
+    responses = run_requests(100, 6, [("POST", "/v1/exports", me), ("POST", "/v1/exports", me)])
+
+    refused = responses[1]
+    assert refused.status_code == 429
+    assert (refused.headers["ratelimit-limit"], refused.headers["ratelimit-remaining"]) == ("6", "1")
+
+
+@pytest.mark.integration
+def test_a_route_that_costs_more_than_a_bucket_is_a_fault() -> None:
+    me = as_caller(uuid.uuid4())
+    response = run_requests(3, 100, [("POST", "/v1/exports", me)])[0]  # costs 5, the user bucket holds 3
+
+    assert (response.status_code, response.json()["code"]) == (500, "internal_error")
+
+
+@pytest.mark.integration
+def test_keys_carry_the_tenant_prefix_of_the_cache() -> None:
+    tenant = uuid.uuid4()
+    run_requests(10, 100, [("GET", "/v1/ping", as_caller(tenant))])
+
+    async def keys() -> list[bytes]:
+        cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
+        try:
+            return sorted([key async for key in cache.scan_iter(match=f"t:{{{tenant}}}:*")])
+        finally:
+            await cache.aclose()
+
+    assert asyncio.run(keys()) == [f"t:{{{tenant}}}:rl:t".encode(), f"t:{{{tenant}}}:rl:u:user-1".encode()]

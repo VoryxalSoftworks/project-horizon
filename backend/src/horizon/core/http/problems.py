@@ -12,6 +12,7 @@ value, and a 5xx answers with its title only, so a fault's message stays in the 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -32,6 +33,7 @@ from horizon.core.http.errors import (
 from horizon.core.logging import request_id_var
 
 PROBLEM_JSON = "application/problem+json"
+_FIELD = re.compile(r"[a-z_][a-z0-9_]{0,63}")  # how declared fields are named (snake_case)
 ERROR_DOCS = "https://docs.horizon.app/errors/"
 logger = logging.getLogger("horizon.http")
 
@@ -71,14 +73,25 @@ async def _horizon_error(request: Request, exc: Exception) -> JSONResponse:
         logger.error("request failed", extra={"code": error.code}, exc_info=exc)
         return problem(error, detail=error.title, instance=_instance(request))
     headers: dict[str, str] = {}
+    if isinstance(exc, Unauthenticated):
+        headers = {"WWW-Authenticate": "Bearer"}  # RFC 9110 §11.6.1: a 401 names its scheme
     if isinstance(exc, RateLimited):
         headers = {**exc.headers, "Retry-After": str(exc.retry_after)}
     return problem(error, detail=str(exc) or error.title, instance=_instance(request), headers=headers)
 
 
+def _location(parts: tuple[int | str, ...], error_type: str) -> list[str]:
+    """The field path, without what the caller chose: a dict key or an unknown field's name is caller text, so
+    it becomes `*`; list indexes and declared field names stay."""
+    location = [str(part) if isinstance(part, int) or _FIELD.fullmatch(part) else "*" for part in parts]
+    if error_type == "extra_forbidden" and location:
+        location[-1] = "*"  # the unknown field's name is the caller's
+    return location
+
+
 async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
-    errors = [{"location": [str(part) for part in e["loc"]], "type": e["type"]} for e in exc.errors()]
+    errors = [{"location": _location(tuple(e["loc"]), e["type"]), "type": e["type"]} for e in exc.errors()]
     return problem(
         ValidationFailed,
         detail=f"{len(errors)} field(s) failed validation",

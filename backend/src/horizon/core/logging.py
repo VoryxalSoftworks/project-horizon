@@ -182,7 +182,7 @@ class RequestContextMiddleware:
         except Exception:
             http_logger.exception("unhandled error")
             if not response_started:
-                await _send_internal_error(send_with_id, request_id)
+                await _send_internal_error(send_with_id, request_id, scope.get("path", ""))
         finally:
             route = scope.get("route")
             http_logger.info(
@@ -198,7 +198,7 @@ class RequestContextMiddleware:
             trace_id_var.reset(trace_token)
 
 
-async def _send_internal_error(send: Send, request_id: str) -> None:
+async def _send_internal_error(send: Send, request_id: str, path: str) -> None:
     # The problem document of horizon.core.http.problems, written here: this middleware sits outside the app.
     body = json.dumps(
         {
@@ -206,6 +206,7 @@ async def _send_internal_error(send: Send, request_id: str) -> None:
             "title": "Internal error",
             "status": 500,
             "detail": "Internal error",
+            "instance": path,
             "code": "internal_error",
             "correlation_id": request_id,
         }

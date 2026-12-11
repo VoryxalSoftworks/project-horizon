@@ -61,6 +61,14 @@ class IdempotencyKeyReused(HorizonError):
     title = "Idempotency-Key reused with another request"
 
 
+class IdempotencyKeyInUse(HorizonError):
+    """A request with this key is still running (or ended without a response to replay): retry later."""
+
+    code = "idempotency_key_in_use"
+    status = 409
+    title = "Idempotency-Key in use"
+
+
 class IdempotentResponseTooLarge(HorizonError):
     """A create answered with more than an idempotent response may store: a fault of the endpoint."""
 

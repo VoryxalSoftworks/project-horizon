@@ -45,7 +45,7 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
     if settings.cache_url is None:
         yield None
         return
-    # Short socket timeouts: the limiter gives up after 50 ms anyway (fail open), and a dead cache must not
+    # Short socket timeouts: the limiter gives up after 100 ms anyway (fail open), and a dead cache must not
     # hold connections. The readiness probe has its own client.
     cache = Redis.from_url(
         settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256

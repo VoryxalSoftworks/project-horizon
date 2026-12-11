@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -40,6 +41,7 @@ class Counter:
     delay: float = 0.0
     fail_next: bool = False
     big: bool = False
+    status: int = 201
 
 
 def build(work: UnitOfWork, counter: Counter) -> FastAPI:
@@ -70,7 +72,7 @@ def build(work: UnitOfWork, counter: Counter) -> FastAPI:
             order = f"ord-{len(counter.created) + 1}"
             counter.created.append(order)
             payload = {"id": order, "note": body.get("note"), "pad": "x" * (70_000 if counter.big else 0)}
-            return JSONResponse(payload, status_code=201, headers={"Location": f"/v1/orders/{order}"})
+            return JSONResponse(payload, status_code=counter.status, headers={"Location": f"/v1/orders/{order}"})
 
         async with work.transaction(identity.tenant) as connection:
             return await idem.respond(connection, create)
@@ -266,3 +268,74 @@ def test_stored_headers_are_only_content_type_and_location(migrated: str, connec
             await connection.close()  # type: ignore[attr-defined]
 
     assert set(asyncio.run(scenario())) == {"content-type", "location"}
+
+
+def test_a_create_still_running_answers_in_use(migrated: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from horizon.core.http import idempotency as module
+
+    monkeypatch.setattr(module, "LOCK_WAIT", module.timedelta(milliseconds=200))
+    counter = Counter(delay=1.0)
+
+    async def scenario() -> list[object]:
+        async with client(counter) as http:
+            first = asyncio.create_task(http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT)))
+            await asyncio.sleep(0.2)
+            duplicate = await http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT))
+            return [await first, duplicate]
+
+    first, duplicate = asyncio.run(scenario())
+    assert first.status_code == 201  # type: ignore[attr-defined]
+    assert (duplicate.status_code, duplicate.json()["code"]) == (409, "idempotency_key_in_use")  # type: ignore[attr-defined]
+    assert counter.created == ["ord-1"]
+
+
+def test_a_fault_answer_is_not_kept(migrated: str) -> None:
+    counter = Counter(status=503)
+
+    async def scenario() -> list[object]:
+        async with client(counter) as http:
+            fault = await http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT))
+            counter.status = 201
+            retried = await http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT))
+            return [fault, retried]
+
+    fault, retried = asyncio.run(scenario())
+    assert (fault.status_code, retried.status_code) == (503, 201)  # type: ignore[attr-defined]
+    assert counter.created == ["ord-1", "ord-2"]  # the retry ran: the 503 was not replayed
+
+
+def test_a_client_answer_is_replayed(migrated: str) -> None:
+    counter = Counter(status=409)
+
+    async def scenario() -> list[object]:
+        async with client(counter) as http:
+            return [await http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT)) for _ in range(2)]
+
+    first, again = asyncio.run(scenario())
+    assert (first.status_code, again.status_code) == (409, 409)  # type: ignore[attr-defined]
+    assert counter.created == ["ord-1"]
+
+
+def test_another_content_type_is_another_request(migrated: str) -> None:
+    counter = Counter()
+
+    async def scenario() -> object:
+        async with client(counter) as http:
+            body = b'{"note": "a"}'
+            await http.post("/v1/orders", content=body, headers=caller(TENANT) | {"content-type": "application/json"})
+            return await http.post(
+                "/v1/orders", content=body, headers=caller(TENANT) | {"content-type": "application/json; charset=x"}
+            )
+
+    response = asyncio.run(scenario())
+    assert response.json()["code"] == "idempotency_key_reused"  # type: ignore[attr-defined]
+
+
+def test_a_job_key_follows_the_idempotency_key() -> None:
+    identity = RequestIdentity(TenantContext(uuid.uuid4()), "user-1")
+    one = IdempotentRequest(identity=identity, key="k-1", request_hash=b"x" * 32)
+
+    assert one.workflow_key == IdempotentRequest(identity=identity, key="k-1", request_hash=b"y" * 32).workflow_key
+    assert one.workflow_key != IdempotentRequest(identity=identity, key="k-2", request_hash=b"x" * 32).workflow_key
+    assert IdempotentRequest(identity=identity, key=None, request_hash=b"x" * 32).workflow_key is None
+    assert re.fullmatch(r"[A-Za-z0-9._-]{1,128}", one.workflow_key or "")  # a valid workflow key
