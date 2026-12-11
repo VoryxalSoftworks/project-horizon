@@ -1,0 +1,31 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+/** The local API (`make api`). 127.0.0.1, not localhost: localhost is unreliable on Windows. */
+export const DEFAULT_API_URL = "http://127.0.0.1:8000";
+
+/** Where the dev server sends `/api/*`; `HORIZON_API_URL` overrides the default. */
+export function apiTarget(env: Record<string, string | undefined>): string {
+  return env.HORIZON_API_URL ?? DEFAULT_API_URL;
+}
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: "127.0.0.1",
+    proxy: {
+      // `/api/healthz` reaches the API's `/healthz`. In deployed environments the API has its own
+      // origin, so the prefix exists only in development.
+      "/api": {
+        target: apiTarget(process.env),
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ""),
+      },
+    },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    restoreMocks: true,
+  },
+});
