@@ -23,7 +23,10 @@ TENANT_ID_ATTRIBUTE = "tenant.id"
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
-    """The tenant a unit of work acts for."""
+    """The tenant a unit of work acts for.
+
+    Construct it only where ADR-0016 allows (request middleware, ingestion gateway, workers) and in tests.
+    """
 
     tenant_id: UUID
 

@@ -69,7 +69,7 @@ class Telemetry:
     log_handler: logging.Handler | None
 
     def force_flush(self) -> None:
-        """Send whatever is buffered now. The providers also flush when the process exits."""
+        """Send whatever is buffered now (the API calls it on shutdown). Providers also flush at process exit."""
         self.tracer_provider.force_flush()
         self.meter_provider.force_flush()
         self.logger_provider.force_flush()

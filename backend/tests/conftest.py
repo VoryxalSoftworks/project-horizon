@@ -45,6 +45,7 @@ def deployed(monkeypatch: pytest.MonkeyPatch) -> None:
 def _span_memory() -> InMemorySpanExporter:
     exporter = InMemorySpanExporter()
     telemetry = configure_telemetry(Settings(otlp_endpoint=None), role="api")  # the process-wide providers
+    assert telemetry.log_handler is None, "telemetry was configured with an OTLP endpoint: tests must export nothing"
     telemetry.tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
     return exporter
 

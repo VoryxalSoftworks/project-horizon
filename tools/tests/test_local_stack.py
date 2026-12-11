@@ -362,7 +362,8 @@ def _span_payload(trace_id: str) -> bytes:
 
 
 def _get(url: str) -> tuple[int, bytes]:
-    request = urllib.request.Request(url, headers={"Authorization": f"Basic {b64encode(GRAFANA_LOGIN.encode()).decode()}"})
+    login = b64encode(GRAFANA_LOGIN.encode()).decode()
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {login}"})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - fixed loopback URL
             return response.status, response.read()
@@ -378,7 +379,9 @@ def test_lgtm_receives_otlp() -> None:
         [*compose_cmd, "ps", "-q", "lgtm"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
     try:
-        up = subprocess.run([*compose_cmd, "up", "-d", "--wait", "lgtm"], cwd=ROOT, capture_output=True, text=True, timeout=300)
+        up = subprocess.run(
+            [*compose_cmd, "up", "-d", "--wait", "lgtm"], cwd=ROOT, capture_output=True, text=True, timeout=300
+        )
         assert up.returncode == 0, up.stdout + up.stderr
         trace_id = os.urandom(16).hex()
         post = urllib.request.Request(

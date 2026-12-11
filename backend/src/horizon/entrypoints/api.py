@@ -7,6 +7,7 @@ so an invalid configuration stops the process before it serves.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
@@ -32,13 +33,17 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if readiness_checks is not None:
-            app.state.readiness_checks = readiness_checks
-            yield
-            return
-        async with dependency_checks(settings) as checks:
-            app.state.readiness_checks = checks
-            yield
+        try:
+            if readiness_checks is not None:
+                app.state.readiness_checks = readiness_checks
+                yield
+                return
+            async with dependency_checks(settings) as checks:
+                app.state.readiness_checks = checks
+                yield
+        finally:
+            # Send buffered telemetry on shutdown; off the event loop, since an export can wait on the network.
+            await asyncio.to_thread(telemetry.force_flush)
 
     app = FastAPI(title="Horizon API", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.settings = settings
