@@ -88,6 +88,7 @@ The DQ report also gives a **data readiness score** per tenant (coverage, histor
 ```
 s3://horizon-lake-{env}-{region}/
   tenant={tenant_id}/
+    uploads/{upload_id}/{file}                                 # files as the tenant sent them, before parsing
     raw/{entity}/ingest_date=YYYY-MM-DD/batch={batch_id}/part-*.parquet
     curated/{entity}/snapshot={snapshot_id}/part-*.parquet     # or partitioned by period for large facts
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
@@ -100,7 +101,10 @@ s3://horizon-lake-{env}-{region}/
     exports/{export_id}/...
 ```
 
-- **One prefix per tenant**, encrypted with a **tenant-specific KMS key** ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)). IAM policies for ML jobs are scoped to one tenant prefix per job.
+- **One prefix per tenant.** `horizon.core.lake` builds every key from a `TenantContext`, so code acting for one tenant cannot name another tenant's objects. `raw/` and `curated/` hold canonical datasets only, and each Parquet file names its contract and version in its schema metadata ([canonical contracts](../03-engineering/canonical-contracts.md)). Parts hold at most 1 million rows each, in row groups of 128 Ki rows, compressed with zstd.
+- **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes and nothing else. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
+- **Bucket:** `horizon-lake-{env}-{region}` (`horizon-lake-local` on the local stack), private, versioned, TLS only, encrypted at rest under the environment's key. Per-tenant keys ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)) replace it in a later step.
+- **Object tag `horizon-class`** carries each object's top-level prefix (`uploads`, `raw`, …), and the lifecycle rules (§6) filter on it, because an S3 prefix rule cannot match `tenant=*/raw/` across tenants. OCI's S3 API has no object tags: there the rules match the name pattern `tenant=*/<class>/*` and the runtimes run with `HORIZON_S3_OBJECT_TAGS=false`.
 - Curated snapshots are **logical**: a snapshot manifest in PostgreSQL lists the Parquet files that make it up, so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
 - We start with plain Parquet + manifests in PostgreSQL. **Apache Iceberg** is the planned upgrade when we need schema evolution across many tables, time travel by SQL, or external engines (customer data sharing). See [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
 
@@ -278,7 +282,10 @@ The first production cell is sized from the result of this test ([infrastructure
 
 | Data | Default retention | Notes |
 |---|---|---|
-| Raw batches | 13 months | Then moved to S3 Glacier Instant Retrieval; deleted after 3 years unless the contract says otherwise |
+| Raw batches | 13 months | Then moved to S3 Glacier Instant Retrieval (OCI Infrequent Access); deleted after 3 years unless the contract says otherwise |
+| Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
+| Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
+| Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
 | Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |

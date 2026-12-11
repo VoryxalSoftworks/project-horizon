@@ -149,7 +149,7 @@ async def dependency_checks(settings: Settings) -> AsyncIterator[dict[str, Readi
         else:
             checks["cache"] = not_configured
         if settings.object_storage_configured:
-            storage = ObjectStorage.from_settings(settings)
+            storage = ObjectStorage.for_probe(settings)
             stack.callback(storage.close)
             checks["object_storage"] = object_storage_check(storage, missing_bucket_is_ready=settings.is_local)
         else:

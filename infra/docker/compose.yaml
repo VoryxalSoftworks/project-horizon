@@ -70,14 +70,19 @@ services:
   minio:
     # Upstream MinIO no longer publishes images; Chainguard builds MinIO from source. Its free tier has
     # only floating tags, so the digest is the pin and the label records the MinIO release behind it.
-    # The -dev variant carries the wget the health check needs. Buckets are created by their users.
+    # The -dev variant carries the wget the health check needs. `make up` creates the lake bucket and users (tools/lake_local.py).
     image: cgr.dev/chainguard/minio:latest-dev@sha256:dba3b212024a2fdfe9e38a55f0e929eee68c2740f338643ab2f7b3bbaffa8b02
     labels:
       horizon.version: RELEASE.2026-12-07T00-10-36Z
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${HORIZON_S3_ACCESS_KEY:-horizon}
-      MINIO_ROOT_PASSWORD: ${HORIZON_S3_SECRET_KEY:-horizon-local}
+      # Root is for setup only (tools/lake_local.py); each process uses its own lake user
+      # (horizon.core.settings.local_lake_credentials).
+      MINIO_ROOT_USER: horizon
+      MINIO_ROOT_PASSWORD: horizon-local
+      # A static key for encryption at rest (tools/lake_local.py turns it on for the lake bucket). Synthetic:
+      # base64 of "horizon-local-minio-kms-not-real", for the local stack only.
+      MINIO_KMS_SECRET_KEY: horizon-local:aG9yaXpvbi1sb2NhbC1taW5pby1rbXMtbm90LXJlYWw=
     ports:
       - "127.0.0.1:9900:9000" # S3 API
       - "127.0.0.1:9901:9001" # console

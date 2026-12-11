@@ -39,6 +39,7 @@ module "environment" {
   source = "../../modules/oci-compact-environment"
 
   environment      = "sandbox"
+  region           = var.region
   tenancy_ocid     = var.tenancy_ocid
   compartment_ocid = var.compartment_ocid
   vcn_cidr         = "10.30.0.0/16"

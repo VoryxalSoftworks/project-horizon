@@ -115,6 +115,7 @@ jobs:
         env:
           MINIO_ROOT_USER: horizon
           MINIO_ROOT_PASSWORD: horizon-local
+          MINIO_KMS_SECRET_KEY: horizon-local:aG9yaXpvbi1sb2NhbC1taW5pby1rbXMtbm90LXJlYWw=
         ports: ["9900:9000", "9901:9001"]
         options: >-
           --health-cmd "wget -qO /dev/null http://127.0.0.1:9000/minio/health/live"

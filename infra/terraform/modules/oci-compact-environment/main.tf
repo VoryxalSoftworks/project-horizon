@@ -373,9 +373,9 @@ data "oci_objectstorage_namespace" "this" {
   compartment_id = var.compartment_ocid
 }
 
-# Lake, artifacts and exports (S3-compatible API), and database backups.
+# Database backups. The lake has its own bucket (lake.tf).
 resource "oci_objectstorage_bucket" "this" {
-  for_each       = toset(["lake", "backups"])
+  for_each       = toset(["backups"])
   compartment_id = var.compartment_ocid
   namespace      = data.oci_objectstorage_namespace.this.namespace
   name           = "${local.name}-${each.key}"

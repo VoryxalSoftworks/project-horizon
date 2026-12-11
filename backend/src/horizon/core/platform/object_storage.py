@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
+from collections.abc import Mapping
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
+from urllib.parse import urlencode
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -16,6 +20,13 @@ if TYPE_CHECKING:
     from horizon.core.settings import Settings
 
 _MISSING_BUCKET_CODES = frozenset({"404", "NoSuchBucket", "NotFound"})
+_MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
+
+# Objects above 16 MiB go up in 16 MiB parts, four at a time: memory per transfer stays near 64 MiB, and a
+# failed part is retried alone.
+_TRANSFER = TransferConfig(
+    multipart_threshold=16 * 1024 * 1024, multipart_chunksize=16 * 1024 * 1024, max_concurrency=4
+)
 
 
 class BucketState(StrEnum):
@@ -23,36 +34,94 @@ class BucketState(StrEnum):
     MISSING = "missing"
 
 
+class ObjectNotFound(Exception):
+    """No object at the key. The message names the bucket only: keys hold tenant ids."""
+
+
 class ObjectStorage:
     """The configured bucket on an S3-API object store (MinIO locally, S3 or OCI Object Storage deployed)."""
 
-    def __init__(self, client: S3Client, bucket: str) -> None:
+    def __init__(self, client: S3Client, bucket: str, *, object_tags: bool = True) -> None:
         self._client = client
         self.bucket = bucket
+        self._object_tags = object_tags  # off where the store's S3 API has no object tags (OCI)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ObjectStorage:
-        assert settings.s3_bucket is not None, "only called when object storage is configured"
+        """For data: retries with backoff, and timeouts long enough for a 16 MiB part."""
+        config = Config(connect_timeout=5, read_timeout=60, retries={"mode": "standard", "max_attempts": 5})
+        return cls(_client(settings, config), _bucket(settings), object_tags=settings.s3_object_tags)
+
+    @classmethod
+    def for_probe(cls, settings: Settings) -> ObjectStorage:
+        """For the readiness probe: one attempt within the probe's timeout."""
         timeout = settings.readiness_timeout_seconds
-        client = boto3.client(
-            "s3",
-            endpoint_url=settings.s3_endpoint,
-            region_name=settings.s3_region,
-            aws_access_key_id=settings.s3_access_key.get_secret_value() if settings.s3_access_key else None,
-            aws_secret_access_key=settings.s3_secret_key.get_secret_value() if settings.s3_secret_key else None,
-            config=Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1}),
-        )
-        return cls(client, settings.s3_bucket)
+        config = Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1})
+        return cls(_client(settings, config), _bucket(settings))
 
     async def bucket_state(self) -> BucketState:
-        """`PRESENT` or `MISSING`. Raises when the store is unreachable or rejects the credentials."""
+        """`PRESENT` or `MISSING`. Raises when the store is unreachable or rejects the credentials.
+
+        GetBucketLocation, not HeadBucket: HeadBucket needs `s3:ListBucket` on the whole bucket, which a
+        runtime scoped to its own prefixes does not have.
+        """
         try:
-            await asyncio.to_thread(self._client.head_bucket, Bucket=self.bucket)
+            await asyncio.to_thread(self._client.get_bucket_location, Bucket=self.bucket)
         except ClientError as exc:
             if str(exc.response.get("Error", {}).get("Code")) in _MISSING_BUCKET_CODES:
                 return BucketState.MISSING
             raise
         return BucketState.PRESENT
 
+    async def put(self, key: str, body: IO[bytes], *, tags: Mapping[str, str], content_type: str) -> None:
+        """Upload `body` (multipart above 16 MiB) with object tags, which lifecycle rules filter on.
+
+        Where object tags are off, the tags are not sent: the lifecycle there matches key patterns instead.
+        """
+        extra = {"ContentType": content_type}
+        if self._object_tags:
+            extra["Tagging"] = urlencode(tags)
+        await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
+
+    async def get(self, key: str) -> bytes:
+        """The object's bytes. Raises `ObjectNotFound` when there is none."""
+        buffer = io.BytesIO()
+        try:
+            await asyncio.to_thread(self._client.download_fileobj, self.bucket, key, buffer, Config=_TRANSFER)
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) in _MISSING_OBJECT_CODES:
+                raise ObjectNotFound(f"no such object in bucket {self.bucket}") from None
+            raise
+        return buffer.getvalue()
+
+    async def keys(self, prefix: str) -> list[str]:
+        """Every key under `prefix`, in key order, a page of 1,000 at a time."""
+
+        def list_all() -> list[str]:
+            paginator = self._client.get_paginator("list_objects_v2")
+            return [
+                item["Key"]
+                for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix)
+                for item in page.get("Contents", [])
+            ]
+
+        return await asyncio.to_thread(list_all)
+
     def close(self) -> None:
         self._client.close()
+
+
+def _bucket(settings: Settings) -> str:
+    assert settings.s3_bucket is not None, "only called when object storage is configured"
+    return settings.s3_bucket
+
+
+def _client(settings: Settings, config: Config) -> S3Client:
+    return boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        region_name=settings.s3_region,
+        aws_access_key_id=settings.s3_access_key.get_secret_value() if settings.s3_access_key else None,
+        aws_secret_access_key=settings.s3_secret_key.get_secret_value() if settings.s3_secret_key else None,
+        config=config,
+    )

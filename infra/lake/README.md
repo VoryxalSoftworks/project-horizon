@@ -1,0 +1,10 @@
+# Lake access and lifecycle
+
+These files are the one definition of who reaches which lake prefixes, and how long data stays. Every substrate reads them, so they cannot drift.
+
+| File | What | Read by |
+|---|---|---|
+| `policies/api.json`, `policies/worker.json` | Each runtime's access, in the S3 policy language. `${bucket}` is the lake bucket. | `tools/lake_local.py` (MinIO users), `modules/aws-environment` (IAM policies). `modules/oci-compact-environment` writes the same prefixes as OCI policy statements, and a test compares them. |
+| `retention.json` | Lifecycle by data class. Objects carry the tag `horizon-class`. | `tools/lake_local.py` (MinIO, without the infrequent-access transition: MinIO has no tier locally), `modules/aws-environment` (S3 lifecycle on the tag), `modules/oci-compact-environment` (lifecycle on `tenant=*/<class>/*` name patterns). |
+
+The layout and the data classes are in [02-data-platform §3](../../docs/01-architecture/02-data-platform.md#3-lake-layout), and the access matrix is in [08-multi-tenancy-and-security §4.3](../../docs/01-architecture/08-multi-tenancy-and-security.md).
