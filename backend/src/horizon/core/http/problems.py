@@ -74,7 +74,7 @@ async def _horizon_error(request: Request, exc: Exception) -> JSONResponse:
         return problem(error, detail=error.title, instance=_instance(request))
     headers: dict[str, str] = {}
     if isinstance(exc, Unauthenticated):
-        headers = {"WWW-Authenticate": "Bearer"}  # RFC 9110 §11.6.1: a 401 names its scheme
+        headers = {"WWW-Authenticate": exc.challenge}  # RFC 9110 §11.6.1: a 401 names its scheme
     if isinstance(exc, RateLimited):
         headers = {**exc.headers, "Retry-After": str(exc.retry_after)}
     return problem(error, detail=str(exc) or error.title, instance=_instance(request), headers=headers)

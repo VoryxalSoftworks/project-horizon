@@ -257,7 +257,10 @@ def test_memory_budget_documented() -> None:
 
 CI = ".github/workflows/ci.yml"
 INTEGRATION_JOB = "integration"
-INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal"}
+INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak"}
+# The one allowed difference: CI's Keycloak keeps its embedded dev database, since PostgreSQL has no `keycloak`
+# database before the job's steps run (ci.yml explains it).
+CI_ONLY_UNSET = {"keycloak": {"KC_DB", "KC_DB_URL", "KC_DB_USERNAME", "KC_DB_PASSWORD"}}
 COVERAGE_MARKER = "<!-- horizon:coverage -->"
 
 
@@ -296,7 +299,8 @@ def test_ci_integration_services_match_compose() -> None:
             f"{p['published']}:{p['target']}" for p in spec["ports"]
         }, f"{name}: host ports differ from {COMPOSE}, so the local defaults would not reach it"
         env = re.findall(r"^ {10}(\w+):[ \t]*(.*?)[ \t]*$", block(text, "env", 8, required=False), re.M)
-        assert {k: v.strip("\"'") for k, v in env} == spec.get("environment", {}), f"{name}: env differs"
+        expected_env = {k: v for k, v in spec.get("environment", {}).items() if k not in CI_ONLY_UNSET.get(name, set())}
+        assert {k: v.strip("\"'") for k, v in env} == expected_env, f"{name}: env differs"
         command = scalar(text, "command", 8)
         assert (shlex.split(command) if command else None) == spec.get("command"), f"{name}: command differs"
         options = block(text, "options", 8)

@@ -34,9 +34,23 @@ class RequestRejected(HorizonError):
 
 
 class Unauthenticated(HorizonError):
+    """No access token, or one that is not accepted. `challenge` is the `WWW-Authenticate` value (RFC 6750 §3)."""
+
     code = "unauthenticated"
     status = 401
     title = "Authentication required"
+
+    def __init__(self, detail: str = "", *, challenge: str = "Bearer") -> None:
+        super().__init__(detail)
+        self.challenge = challenge
+
+
+class IdentityUnavailable(HorizonError):
+    """The identity provider's keys could not be fetched, so no token can be verified; not the caller's fault."""
+
+    code = "identity_unavailable"
+    status = 503
+    title = "Identity provider unavailable"
 
 
 class InvalidCursor(HorizonError):

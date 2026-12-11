@@ -176,5 +176,10 @@ def test_deployed_environment_reports_unset_dependencies_as_not_configured(deplo
     assert response.status_code == 200
     assert response.json() == {
         "status": "ready",
-        "checks": {"database": "not_configured", "cache": "not_configured", "object_storage": "not_configured"},
+        "checks": {
+            "database": "not_configured",
+            "cache": "not_configured",
+            "object_storage": "not_configured",
+            "identity": "not_configured",
+        },
     }
