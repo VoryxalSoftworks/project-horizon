@@ -235,6 +235,9 @@ jobs:
             echo "::endgroup::"
           done
       - uses: azure/setup-helm@v4
+      - uses: actions/setup-python@v5  # hosted images ship pip; a self-hosted runner may not
+        with:
+          python-version: "3.12"
       - name: helm lint and render
         run: |
           for env in preview sandbox dev staging production; do
