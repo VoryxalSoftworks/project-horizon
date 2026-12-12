@@ -9,13 +9,16 @@ exports nothing. Standard `OTEL_EXPORTER_OTLP_*` variables, such as headers, sti
 (asyncpg) and the HTTP client (httpx); `instrument_app()` adds the server spans and HTTP metrics of one
 FastAPI app. Every span started while a tenant context is bound carries `tenant.id`.
 
-Database spans carry the statement text, never its parameters, so no business value reaches a trace.
+Database spans carry the statement text, never its parameters, so no business value reaches a trace. For
+the same reason an exported span names an error's type and drops its message and stack trace; the logs
+keep them.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fastapi import FastAPI
@@ -33,14 +36,16 @@ from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
-from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.trace import Status
 
 from horizon import __version__
 from horizon.core.settings import Settings
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, current_tenant
 
 DEPLOYMENT_ENVIRONMENT = "deployment.environment.name"
+_ERROR_TEXT = frozenset({"exception.message", "exception.stacktrace"})
 
 
 class TenantSpanProcessor(SpanProcessor):
@@ -50,6 +55,41 @@ class TenantSpanProcessor(SpanProcessor):
         tenant = current_tenant()
         if tenant is not None:
             span.set_attribute(TENANT_ID_ATTRIBUTE, str(tenant.tenant_id))
+
+
+def _without_error_text(span: ReadableSpan) -> ReadableSpan:
+    """`span` with its errors reduced to their type: no status description, exception message or stack."""
+    return ReadableSpan(
+        name=span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=span.attributes,
+        events=[
+            Event(e.name, {k: v for k, v in (e.attributes or {}).items() if k not in _ERROR_TEXT}, e.timestamp)
+            for e in span.events
+        ],
+        links=span.links,
+        kind=span.kind,
+        status=Status(span.status.status_code),
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
+class _RedactingExporter(SpanExporter):
+    def __init__(self, exporter: SpanExporter) -> None:
+        self._exporter = exporter
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        return self._exporter.export([_without_error_text(span) for span in spans])
+
+    def shutdown(self) -> None:
+        self._exporter.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._exporter.force_flush(timeout_millis)
 
 
 class _NotFromOpenTelemetry(logging.Filter):
@@ -88,7 +128,8 @@ def build_telemetry(settings: Settings, role: str) -> Telemetry:
 
     if settings.otlp_endpoint is not None:
         base = settings.otlp_endpoint.rstrip("/")
-        tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{base}/v1/traces")))
+        traces = _RedactingExporter(OTLPSpanExporter(endpoint=f"{base}/v1/traces"))
+        tracer_provider.add_span_processor(BatchSpanProcessor(traces))
         readers.append(PeriodicExportingMetricReader(OTLPMetricExporter(endpoint=f"{base}/v1/metrics")))
         logger_provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter(endpoint=f"{base}/v1/logs")))
         log_handler = LoggingHandler(logger_provider=logger_provider)

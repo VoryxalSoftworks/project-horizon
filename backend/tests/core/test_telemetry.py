@@ -179,3 +179,43 @@ def test_app_factory_keeps_one_telemetry_per_process(spans: InMemorySpanExporter
             client.get("/healthz")
 
     assert len([span for span in spans.get_finished_spans() if span.kind is SpanKind.SERVER]) == 2
+
+
+def test_an_exported_span_names_the_error_but_not_its_text() -> None:
+    """A message or a stack trace can carry business values, and traces must not (12-observability §2)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from opentelemetry.trace import Status, StatusCode
+
+    from horizon.core.settings import Settings
+    from horizon.core.telemetry import build_telemetry
+
+    bodies: list[bytes] = []
+
+    class _Collector(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            bodies.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Collector)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        endpoint = f"http://127.0.0.1:{server.server_port}"
+        provider = build_telemetry(Settings(otlp_endpoint=endpoint), role="worker").tracer_provider
+        with pytest.raises(ValueError), provider.get_tracer("test").start_as_current_span("parse") as span:
+            span.set_status(Status(StatusCode.ERROR, "ValueError: secret-row-42"))
+            raise ValueError("secret-row-42")
+        provider.force_flush()
+        provider.shutdown()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    sent = b"".join(bodies)
+    assert b"parse" in sent and b"ValueError" in sent  # the span and the error's type arrive
+    assert b"secret-row-42" not in sent

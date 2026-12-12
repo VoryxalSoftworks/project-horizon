@@ -138,7 +138,7 @@ def test_the_worker_takes_its_concurrency_from_settings(monkeypatch: pytest.Monk
     monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_WORKFLOW_TASKS", "3")
     built: dict[str, object] = {}
 
-    async def fake_connect(_settings: object) -> str:
+    async def fake_connect(_settings: object, **_: object) -> str:
         return "client"
 
     class _Built:
@@ -171,6 +171,7 @@ def test_a_failure_to_start_is_logged_as_json_and_exits_non_zero(
         raise ConnectionError("temporal unreachable")
 
     monkeypatch.setattr(worker_module, "run_worker", unreachable)
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "")  # main configures telemetry for the whole process
 
     assert main([]) == 1
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
@@ -238,3 +239,53 @@ def test_the_ingest_task_queue_runs_the_upload_workflows_with_resources() -> Non
 
     assert set(registration.workflows) == set(ingestion.WORKFLOWS)
     assert registration.activities == () and registration.activity_factories == [ingestion.worker_activities]
+
+
+def test_the_worker_connects_with_the_telemetry_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.entrypoints.worker as worker_module
+    from horizon.core.settings import load_settings
+
+    connected: list[object] = []
+
+    async def fake_connect(_settings: object, **kwargs: object) -> str:
+        connected.append(kwargs.get("runtime"))
+        return "client"
+
+    async def nothing(*_: object, **__: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "build_runtime", lambda _settings: "runtime")
+    monkeypatch.setattr(worker_module, "connect", fake_connect)
+    monkeypatch.setattr(worker_module, "Worker", lambda _client, **_options: None)
+    monkeypatch.setattr(worker_module, "serve", nothing)
+
+    asyncio.run(worker_module.run_worker(load_settings(), DEFAULT_TASK_QUEUE))
+
+    assert connected == ["runtime"]
+
+
+def test_the_worker_configures_telemetry_as_the_worker_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+    from types import SimpleNamespace
+
+    import horizon.entrypoints.worker as worker_module
+
+    handler = logging.NullHandler()
+    roles: list[str] = []
+    handlers: list[object] = []
+
+    def fake_telemetry(_settings: object, role: str) -> SimpleNamespace:
+        roles.append(role)
+        return SimpleNamespace(log_handler=handler, force_flush=lambda: None)
+
+    async def nothing(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "configure_telemetry", fake_telemetry)
+    monkeypatch.setattr(
+        worker_module, "configure_logging", lambda **options: handlers.extend(options["extra_handlers"])
+    )
+    monkeypatch.setattr(worker_module, "run_worker", nothing)
+
+    assert main([]) == 0
+    assert (roles, handlers) == (["worker"], [handler])
