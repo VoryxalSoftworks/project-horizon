@@ -45,17 +45,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
-          if [ "$build_type" = "workflow" ]; then
+          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2> "$RUNNER_TEMP/pages.err") || build_type=""
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            reason="This run is on $GITHUB_REF; only main is deployed."
+          elif [ "$build_type" = "workflow" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          echo "enabled=false" >> "$GITHUB_OUTPUT"
-          if [ -z "$build_type" ]; then
+          elif [ -n "$build_type" ]; then
+            reason="GitHub Pages builds from a branch (build_type: $build_type), not from GitHub Actions."
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/pages.err"; then
             reason="GitHub Pages is not enabled on this repository, or not available on its plan."
           else
-            reason="GitHub Pages builds from a branch (build_type: $build_type), not from GitHub Actions."
+            reason="Could not read the Pages settings: $(head -n1 "$RUNNER_TEMP/pages.err")."
           fi
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
           echo "::notice title=Pages deploy skipped::$reason"
           {
             echo "### Pages deploy skipped"

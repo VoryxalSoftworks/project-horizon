@@ -301,6 +301,8 @@ def test_deploy_skipped_without_pages() -> None:
     build, deploy = jobs["build"], jobs["deploy"]
     # The build asks whether Pages is on and sourced from Actions; otherwise it says so and uploads nothing.
     assert "repos/$GITHUB_REPOSITORY/pages" in build and "build_type" in build
+    assert re.search(r"permissions:\n(?:\s+[\w-]+: read\n)*\s+pages: read\n", build)  # without it the check reads 404
+    assert '"$GITHUB_REF" != "refs/heads/main"' in build  # the github-pages environment only takes main
     assert '"$GITHUB_STEP_SUMMARY"' in build and "::notice" in build
     assert re.search(r"outputs:\n\s+pages: \$\{\{ steps\.pages\.outputs\.enabled \}\}", build)
     assert "if: steps.pages.outputs.enabled == 'true'" in build
