@@ -244,6 +244,21 @@ acceptance = [
 ]
 prereqs = ["p0-roadmap-progress"]
 
+# #228
+[[issue]]
+key = "p0-status-pages"
+milestone = "m0-local"
+area = "platform"
+title = "platform: deploy the roadmap dashboard to GitHub Pages on every merge to main"
+outcome = "The roadmap dashboard and leaderboard on GitHub Pages show the state of `main` and of the work items within one workflow run of each merge, without a commit or a PR to `main`."
+acceptance = [
+  "A workflow regenerates `docs/status/` from `.github/roadmap/` and the work items' GitHub state on every push to `main`, daily and on manual dispatch, and deploys it to GitHub Pages with the Pages source set to GitHub Actions",
+  "The deploy commits nothing to `main` and opens no PR",
+  "While Pages is not available on the repository, the deploy job is skipped with a notice in the run summary instead of failing",
+  "Work management §10 states the Pages source, when the site refreshes, and the operator steps, including that Pages on a private repository needs a paid plan and is public below Enterprise",
+]
+prereqs = ["p0-roadmap-progress", "p0-leaderboard"]
+
 # #178
 [[issue]]
 key = "p0-readme"

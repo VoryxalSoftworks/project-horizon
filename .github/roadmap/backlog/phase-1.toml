@@ -549,6 +549,21 @@ acceptance = [
 ]
 prereqs = ["p0-infra-production"]
 
+# #197
+[[issue]]
+key = "p1-unauth-rate-limit"
+milestone = "m1-production"
+area = "security"
+title = "security: limit unauthenticated requests per client before the API"
+outcome = "Unauthenticated traffic cannot exhaust the API's CPU. The API's rate limits are per user and per tenant (09-api-design §3.7), so they apply only after a token is verified. A request with a forged token still costs an RS256 verification, about 0.12 ms, which is about 8,000 refusals per second per core. A per-client limit in front of the API refuses such floods before they reach it (ADR-0011 already places identity behind a WAF)."
+acceptance = [
+  "Requests without a valid token are limited per client IP at the edge (WAF rule or ingress), before the API. The limit is generous for a browser's normal traffic and sized from measurement.",
+  "The same protection exists on the sandbox substrate: an ingress-level limit where no managed WAF exists (13-hosting-substrates).",
+  "Repeated refusals (`auth.outcome=rejected` on the server span) raise an alert, with no token or personal data in it.",
+  "A load test shows that a flood of forged tokens from one client is refused at the edge, while signed-in users keep their latency objective.",
+]
+prereqs = ["p0-keycloak"]
+
 [[issue]]
 key = "p1-progressive-delivery"
 milestone = "m1-production"
