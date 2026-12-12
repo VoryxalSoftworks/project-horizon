@@ -1,70 +1,86 @@
-# Self-hosted CI Runner
+# Self-hosted CI Runners
 
 | | |
 |---|---|
 | **Status** | Accepted |
 | **Last reviewed** | 2026-12-12 |
-| **Related** | [AI contribution workflow](../03-engineering/ai-workflow.md) · [Work management](../03-engineering/work-management.md) · [`runner-ephemeral.sh`](../../infra/scripts/runner-ephemeral.sh) |
+| **Related** | [AI contribution workflow](../03-engineering/ai-workflow.md) · [Work management](../03-engineering/work-management.md) · [`autoscale.py`](../../tools/runner/autoscale.py) · [`infra/runner/`](../../infra/runner/) |
 
 ---
 
-While the repository is private, GitHub-hosted runners use paid Actions minutes. Instead, every job can run on a self-hosted Linux runner in WSL2 on an operator's PC. One repository variable switches between the two:
+While the repository is private, GitHub-hosted runners use paid Actions minutes. Instead, jobs can run on self-hosted runners in WSL2 on an operator's PC. Two repository variables switch between them:
 
-| `HORIZON_RUNNER` | Where jobs run |
-|---|---|
-| unset | GitHub-hosted `ubuntu-latest` (and quickstart's Windows and macOS legs) |
-| `horizon-wsl` | The self-hosted runner with that label. Quickstart runs only its Linux leg. |
+| Variable | Unset | Set |
+|---|---|---|
+| `HORIZON_RUNNER` | CI, deploy and infra jobs on GitHub-hosted `ubuntu-latest` (quickstart also on Windows and macOS) | Those jobs on the self-hosted pool with that label, `horizon-wsl`. Quickstart runs only its Linux leg. |
+| `HORIZON_RUNNER_LIGHT` | Workbot, the workbot sweep, the roadmap report and AI review follow `HORIZON_RUNNER` | Those jobs on the light pool, `horizon-wsl-light` |
 
-A second, light runner takes the short jobs that start no containers: workbot, the workbot sweep, the roadmap progress report and AI review. They read `HORIZON_RUNNER_LIGHT` first, then `HORIZON_RUNNER`. A runner runs one job at a time, so without the light runner a `/claim` waits behind a CI run of 20 minutes or more. The light runner never gets a CI job: those start service containers on fixed host ports, and two at once would clash.
+Every step below is an operator action (AGENTS.md rule 6): the runners register with the operator's `gh` login, which needs repository admin rights.
 
-Every step below is an operator action (AGENTS.md rule 6): registering a runner, setting the variable and making the registration token all need repository admin rights.
+## 1. How it works
 
-## 1. What runs on it, and the risk
+```mermaid
+flowchart LR
+    GH["GitHub: queued jobs"] -->|polled every 15 s| AS["autoscale.py<br/>(systemd user service)"]
+    AS -->|"one just-in-time runner per job"| S1
+    AS --> S2
+    AS --> L1
+    subgraph S1["slot horizon-wsl-1"]
+        R1["runner container"] -->|"shares network and socket"| D1["Docker-in-Docker daemon<br/>(image cache kept)"]
+    end
+    subgraph S2["slot horizon-wsl-2"]
+        R2["runner container"] --> D2["Docker-in-Docker daemon"]
+    end
+    subgraph L1["slot horizon-wsl-light-1"]
+        R3["runner container, no Docker"]
+    end
+```
 
-Every job runs there, including CI, workbot, the roadmap jobs, AI review, deploy and infra. Deploy and infra jobs put the OCI API key and the GHCR pull token on the PC while they run. Anyone who can push a workflow to the repository can run code on the PC. That is acceptable only while the repository is private and limited to its members.
+- **Slots.** A slot of the `horizon-wsl` pool is two containers: a Docker-in-Docker daemon and a runner joined to its network. A job's service containers and its kind cluster start in the slot's own daemon and answer on `localhost`, as on a hosted runner, so two jobs never clash on ports. The work folder is mounted at the same path in both, so `docker run -v "$PWD:/repo"` works. A light slot is the runner alone, without Docker.
+- **Runners.** Each runner is just-in-time: GitHub issues a one-time configuration for one job, the runner takes it and exits, and the autoscaler removes the container and empties the work folder (the tool cache stays). Nothing a job leaves behind reaches the next one, except the slot's image cache.
+- **Scaling.** Every 15 seconds the autoscaler counts the queued jobs for each label and starts a runner for each job no idle runner is waiting for. It stays within the pool's maximum, starts a `horizon-wsl` job only if 1.5 GB of memory is available, and starts none while the load average is above 1.5 per CPU, except that a pool with work and no runner always gets one. Idle runners are retired after 5 minutes and idle daemons stopped after 15. Their volumes stay, so the next job finds its images cached.
 
-**Before making the repository public:** unset `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`, stop both runners and remove them under Settings → Actions → Runners. Public repositories get hosted minutes for free, and a self-hosted runner on a public repository runs code from strangers' pull requests.
+| Pool | Label | Maximum | Kept warm | Docker |
+|---|---|---|---|---|
+| CI, deploy, infra | `horizon-wsl` | 3 | 0 | yes |
+| Workbot, roadmap, AI review | `horizon-wsl-light` | 2 | 1 | no |
 
-## 2. Install, once
+The limits are in `POOLS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise the maximum only with the memory to match (§3).
 
-1. **WSL2 with Ubuntu 24.04.** In PowerShell, run `wsl --install -d Ubuntu-24.04`, then open Ubuntu and create a user.
-2. **Docker.** In Docker Desktop, go to Settings → Resources → WSL integration and turn it on for Ubuntu. In Ubuntu, `docker run --rm hello-world` must work without `sudo`.
-3. **Tools the jobs expect.** GitHub-hosted images ship these, and a bare Ubuntu doesn't. The `setup-*` actions and `helm/kind-action` install the rest (Python, uv, Node, pnpm, Terraform, Helm, kind).
+### The risk
+
+Every job runs on the PC, including deploy and infra jobs, which put the OCI API key and the GHCR pull token there while they run. Docker-in-Docker daemons run privileged. Anyone who can push a workflow to the repository can run code on the PC. That is acceptable only while the repository is private and limited to its members.
+
+**Before making the repository public:** unset both variables, run `systemctl --user disable --now horizon-runners` and remove any runner left under Settings → Actions → Runners. A self-hosted runner on a public repository runs code from strangers' pull requests.
+
+## 2. Install
+
+1. **WSL2 with Ubuntu** and systemd (the default on current Ubuntu: `/etc/wsl.conf` has `systemd=true` under `[boot]`).
+2. **Docker Desktop** with Settings → Resources → WSL integration turned on for that distribution, and "Start Docker Desktop when you sign in" on. In Ubuntu, `docker run --rm hello-world` must work without `sudo`.
+3. **GitHub CLI.** Install `gh` from <https://cli.github.com> and run `gh auth login` with an account that has admin rights on the repository.
+4. **Install.** From a clone of the repository, inside Ubuntu:
 
    ```bash
-   sudo apt-get update && sudo apt-get install -y git curl jq unzip zstd build-essential pipx
-   # AWS CLI v2 (deploy and infra jobs)
-   curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip
-   unzip -q /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install
-   # kubectl (deploy jobs)
-   curl -fsSLO "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-   sudo install -m 0755 kubectl /usr/local/bin/kubectl && rm kubectl
+   infra/runner/install.sh
    ```
 
-   The `oci-login` action installs the OCI CLI with `pipx` on first use.
-4. **GitHub CLI.** Install `gh` from <https://cli.github.com>, then run `gh auth login`. The account needs admin rights on the repository, because the script asks for runner registration tokens with it.
-5. **The runner.** Download the latest Linux x64 runner into `~/actions-runner`. Take the version and checksum from the repository's Settings → Actions → Runners → New self-hosted runner page, and run only the download and extract commands it shows. Don't run its `config.sh` step: the script registers the runner itself.
-6. **The script.** Copy `infra/scripts/runner-ephemeral.sh` from the repository into WSL, for example to `~/runner-ephemeral.sh`, and run `chmod +x` on it.
+   It builds the runner image (`infra/runner/Dockerfile`: GitHub's runner image plus make, build tools, zstd, pipx, kubectl and the AWS CLI), copies the autoscaler to `~/horizon-runner`, turns on linger so the service runs without an open shell (it asks for `sudo` once), and starts `horizon-runners.service`. Run it again after changing anything in `infra/runner/` or `tools/runner/`.
+5. **Switch.** Under Settings → Secrets and variables → Actions → Variables, set `HORIZON_RUNNER` to `horizon-wsl` and `HORIZON_RUNNER_LIGHT` to `horizon-wsl-light`.
 
-## 3. Run it
+## 3. Operate
 
-```bash
-~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl
-```
+| Do | Command, inside Ubuntu |
+|---|---|
+| Follow what it does | `journalctl --user -u horizon-runners -f` |
+| See the slots | `docker ps --filter name=^hz-` |
+| Restart | `systemctl --user restart horizon-runners` |
+| Stop, keeping the image caches | `systemctl --user stop horizon-runners`, then `docker rm -f $(docker ps -aq --filter name=^hz-)` |
+| Free the image caches | `docker volume rm $(docker volume ls -q --filter name=^hz-)` |
+| Back to hosted runners | Delete both variables |
 
-Then the light runner, in a second terminal. It needs its own copy of the runner: extract the same download again into `~/actions-runner-light`.
+**Keeping it up.** Jobs run only while Docker Desktop and WSL are up and the PC is awake; a queued job waits up to 24 hours, then fails. Docker Desktop starting at sign-in starts the WSL distribution, and with it the service. Set the Windows power plan so the PC doesn't sleep while plugged in.
 
-```bash
-RUNNER_DIR=~/actions-runner-light ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl-light
-```
-
-Start both inside the Ubuntu distribution that has Docker's WSL integration turned on. The script loops. Each pass registers an ephemeral runner, runs one job and clears the job workspace, keeping only the tool cache. Stop it with Ctrl+C, which also removes the idle runner from GitHub.
-
-**Keep it running.** Jobs only run while the script runs, WSL is up and the PC is awake. A queued job waits up to 24 hours for a runner, then fails.
-- Set the Windows power plan so the PC doesn't sleep while plugged in.
-- To start the runners at sign-in, create a Task Scheduler task for each one. One runs `wsl.exe -d Ubuntu-24.04 -- ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl`. The other runs `wsl.exe -d Ubuntu-24.04 -- env RUNNER_DIR=/home/<user>/actions-runner-light ~/runner-ephemeral.sh VoryxalSoftworks/forecasting-saas-project horizon-wsl-light`.
-
-**Resources.** The integration job runs PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak together, and the preview job adds a kind cluster. Give WSL at least 8 GB of memory and 4 processors in `%UserProfile%\.wslconfig`:
+**Memory.** A slot running the integration job holds PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak, and the preview job adds a kind cluster: plan on 3 to 4 GB for such a job. WSL gets half the PC's memory by default; to give it more, set it in `%UserProfile%\.wslconfig` and run `wsl --shutdown`:
 
 ```ini
 [wsl2]
@@ -72,15 +88,4 @@ memory=8GB
 processors=4
 ```
 
-Then run `wsl --shutdown` and start Ubuntu again.
-
-CI binds the local stack's host ports: 5432, 6379, 7233, 8080, 8123, 8233, 9000, 9900 and 9901. Stop the local stack (`make down`) while the runner takes CI jobs, or the service containers can't start.
-
-## 4. Switch
-
-| Do | Where |
-|---|---|
-| Use the runners | Settings → Secrets and variables → Actions → Variables: set `HORIZON_RUNNER` to `horizon-wsl` and `HORIZON_RUNNER_LIGHT` to `horizon-wsl-light` |
-| Back to hosted | Delete both variables |
-
-The workflows read the variable when a run starts, so the switch changes no code. A test in `tools/tests/test_workflows.py` fails if a job hard-codes its runner.
+The local stack (`make up`) no longer clashes with CI: CI's containers live inside the slots' own daemons.
