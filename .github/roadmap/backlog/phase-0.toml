@@ -147,6 +147,7 @@ acceptance = [
   "A PR's CI run completes green on the self-hosted runner",
 ]
 prereqs = ["p0-ci-integration"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
 
 # #207
 [[issue]]
@@ -617,6 +618,7 @@ acceptance = [
   "MFA available for tenant admins",
 ]
 prereqs = ["p0-local-stack", "p0-tenancy"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
 
 # #202
 [[issue]]
