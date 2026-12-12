@@ -1010,6 +1010,19 @@ acceptance = [
 prereqs = ["p0-web-auth", "p0-i18n", "p0-users-invites"]
 
 [[issue]]
+key = "p0-user-locale"
+milestone = "m0-app"
+area = "platform"
+title = "platform: store the user's language on their profile"
+outcome = "A user's language choice follows them to every browser and device: it is stored on their profile, not only in the browser."
+acceptance = [
+  "The API reads and updates the signed-in user's locale; only supported locales (pt-BR, en) are accepted",
+  "After sign-in the web app applies the stored locale; changing the language saves it to the profile, and local storage only caches it",
+  "A user can read and change only their own preference; a cross-tenant test proves it",
+]
+prereqs = ["p0-i18n", "p0-users-invites"]
+
+[[issue]]
 key = "p0-e2e"
 milestone = "m0-app"
 area = "frontend"
