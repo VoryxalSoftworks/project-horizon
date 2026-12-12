@@ -100,6 +100,9 @@ class LakeLayout:
     def forecast_run(self, run_id: UUID) -> LakePrefix:
         return self._prefix(DataClass.OUTPUTS, "forecast_runs", f"run={run_id}")
 
+    def forecast_run_table(self, run_id: UUID, name: str) -> LakePrefix:
+        return self._prefix(DataClass.OUTPUTS, "forecast_runs", f"run={run_id}", name)
+
     def exports(self, export_id: UUID) -> LakePrefix:
         return self._prefix(DataClass.EXPORTS, str(export_id))
 

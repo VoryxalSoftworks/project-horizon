@@ -40,10 +40,10 @@ def lint_imports(src: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def src(tmp_path: Path) -> Path:
-    """A copy of src/ with two modules generated from the template: ledger and forecasting."""
+    """A copy of src/ with two modules generated from the template: ledger and copilot."""
     copy = tmp_path / "src"
     shutil.copytree(BACKEND / "src", copy, ignore=shutil.ignore_patterns("__pycache__"))
-    for module in ("ledger", "forecasting"):
+    for module in ("ledger", "copilot"):
         new_module.create_module(module, copy / "horizon/modules")
     return copy
 
@@ -66,7 +66,7 @@ def test_repository_keeps_every_contract() -> None:
 
 
 def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:
-    module_dir = src / "horizon/modules/forecasting"
+    module_dir = src / "horizon/modules/copilot"
     for part in ("api.py", "events.py", "domain", "application", "infrastructure", "http", "workflows", "tests"):
         assert (module_dir / part).exists(), part
 
@@ -95,7 +95,7 @@ def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -
 
 
 def test_importing_another_modules_api_is_allowed(src: Path) -> None:
-    add(src, "modules/forecasting/application/use_case.py", "from horizon.modules.ledger import api\n")
+    add(src, "modules/copilot/application/use_case.py", "from horizon.modules.ledger import api\n")
 
     assert lint_imports(src).returncode == 0
 
@@ -105,7 +105,7 @@ def test_importing_another_modules_api_is_allowed(src: Path) -> None:
     ["horizon.modules.ledger.domain.errors", "horizon.modules.ledger.infrastructure", "horizon.modules.ledger"],
 )
 def test_cross_module_internal_import_is_rejected(src: Path, target: str) -> None:
-    add(src, "modules/forecasting/application/use_case.py", f"import {target}\n")
+    add(src, "modules/copilot/application/use_case.py", f"import {target}\n")
 
     assert_broken(lint_imports(src), "Modules import each other only through api.py (rule 1)")
 
@@ -113,15 +113,15 @@ def test_cross_module_internal_import_is_rejected(src: Path, target: str) -> Non
 @pytest.mark.parametrize(
     "statement",
     [
-        "from horizon.modules.forecasting import infrastructure",
-        "from horizon.modules.forecasting.http import router",
+        "from horizon.modules.copilot import infrastructure",
+        "from horizon.modules.copilot.http import router",
         "import fastapi",
         "import sqlalchemy",
         "from horizon.core import readiness",  # reaches sqlalchemy, redis and boto3 indirectly
     ],
 )
 def test_domain_importing_infrastructure_or_framework_is_rejected(src: Path, statement: str) -> None:
-    add(src, "modules/forecasting/domain/model.py", f"{statement}\n")
+    add(src, "modules/copilot/domain/model.py", f"{statement}\n")
 
     assert_broken(lint_imports(src), "domain/ imports no infrastructure, http, workflows or framework (rule 2)")
 
