@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -40,6 +40,7 @@ flowchart LR
 
 - **OpenTelemetry** in every process: traces for requests and workflow activities (Temporal interceptors propagate context, so a forecast run is one trace tree across api → Temporal → Ray tasks), metrics (RED for services, USE for infrastructure, business metrics), structured JSON logs with `trace_id`, `tenant_id`, `user_id` (pseudonymous), `correlation_id`.
 - **One OTLP contract everywhere**: a process exports traces, metrics and logs over OTLP/HTTP to `HORIZON_OTLP_ENDPOINT`, and every span inside a tenant context carries `tenant.id`. Deployed, the endpoint is the collector; locally it is the `lgtm` container of the local stack, which bundles a collector with Grafana, Loki, Tempo and Prometheus ([development workflow](../03-engineering/development-workflow.md#local-stack)).
+- **Temporal workers**: starting a workflow puts the trace in its headers, so the request, the workflow and its activities are one trace. The SDK's own metrics (`temporal_*`: task slots, schedule-to-start latency, task failures, sticky cache size, labelled by `task_queue` and `namespace`) leave every 60 s over the same OTLP endpoint. The SDK core exports them, so they carry `service_name=temporal-core-sdk`, not `horizon-worker`.
 - **Redaction** in the collector: known sensitive attributes dropped; no business values (quantities, prices, item descriptions) in logs or traces by policy, checked by a log-lint test.
 - Grafana stack: hosted (Grafana Cloud) or self-hosted in-cluster. The choice is a cost and data-residency trade-off, recorded when Phase 0 starts. Logs containing tenant identifiers must stay in-region if self-hosted is chosen.
 - **Business telemetry dashboards**: runs per day, series processed, run duration percentiles, DQ failure rates, adjustment volume, active users per tenant. Customer success uses the same signals for health scores.
@@ -81,5 +82,6 @@ flowchart LR
 ## 6. Capacity management
 
 - Load tests (k6 for API / grid, Locust for mixed workloads, synthetic tenants of 20 k, 300 k and 2 M series) run before every release in staging and weekly on `main`. The **mixed-load benchmark** ([data platform §4.5](02-data-platform.md#45-workload-isolation)) is the reference test: grid latency is always measured while forecast loads, ingestion and exports run at the same time, never on an idle cluster.
+- **Worker autoscaling** is driven by the p95 of `temporal_activity_schedule_to_start_latency` per task queue: add workers when it stays above **30 s for 5 minutes**. It measures what a tenant waits, whatever the queue's slot cap; slot use sits at 100 % on queues capped on purpose and says nothing about the backlog. The latency is only recorded when a task is picked up, so dashboards also watch for `temporal_worker_task_slots_available` at 0. The threshold is a starting value, to be tuned with the load tests.
 - Capacity review monthly: ClickHouse disk / CPU, Aurora CPU / connections, Ray spot usage, Temporal actions.
 - Per-tenant guardrails (concurrency, quotas) stop a single tenant from exhausting shared capacity ([security §9](08-multi-tenancy-and-security.md#9-usage-metering-and-limits)).
