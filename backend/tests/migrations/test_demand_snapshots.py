@@ -159,6 +159,31 @@ def test_batches_that_commit_at_once_lose_no_rows(migrated: str, tenants: list[T
     asyncio.run(scenario())
 
 
+def test_batches_of_different_months_that_commit_at_once_are_merged_once_each(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load of many months in separate files: losing the race costs a transaction, not the merge again."""
+    merges: list[uuid.UUID] = []
+    merge = snapshots.merge
+
+    async def counted(lake: Any, prefix: Any, batch_id: uuid.UUID, table: Any, base: Any) -> Any:  # noqa: ANN401
+        merges.append(batch_id)
+        return await merge(lake, prefix, batch_id, table, base)
+
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        weeks = [f"2025-{month:02d}-{day}" for month, day in ((1, "06"), (2, "03"), (3, "03"), (4, "07"), (5, "05"))]
+        batches = [await validated(acme, f"sku,week,qty\nA,{week},1\n".encode()) for week in weeks]
+        monkeypatch.setattr(snapshots, "merge", counted)
+        async with runtime(WORKER) as (work, storage):
+            done = await asyncio.gather(*(commit_batch(work, storage, acme, b.id, actor=ACTOR) for b in batches))
+            found = [await ingestion.get_snapshot(work, acme, b.snapshot_id) for b in done if b.snapshot_id]
+        assert sorted(merges) == sorted(batch.id for batch in batches)
+        assert max(snapshot.rows for snapshot in found) == 5
+
+    asyncio.run(scenario())
+
+
 def test_each_grain_has_its_own_line_of_snapshots(migrated: str, tenants: list[TenantContext]) -> None:
     by_branch = ingestion.ColumnMapping(
         dataset="demand_history",
@@ -257,6 +282,7 @@ def test_a_snapshot_lists_only_files_of_its_tenant(migrated: str, tenants: list[
             await connection.execute(
                 text(
                     "INSERT INTO ingestion.demand_snapshot_files SELECT tenant_id, snapshot_id, 99, month,"
+                    " first_period, last_period,"
                     " replace(object_key, :mine, :theirs), rows, bytes, sha256, batch_ids"
                     " FROM ingestion.demand_snapshot_files WHERE snapshot_id = :snapshot"
                 ),

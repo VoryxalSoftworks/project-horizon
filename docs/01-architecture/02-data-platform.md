@@ -140,9 +140,9 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **One line per grain.** Versions count up within a tenant and grain. A weekly file never replaces rows of a daily history.
 - **Order.** When two files cover the same periods, the one committed last wins, which may not be the one uploaded last. To correct a period, send the correction after the first file is `committed`.
 - **Automatic.** A validated batch is committed by its workflow. Warnings do not stop it; a quarantined batch makes no snapshot.
-- **Files.** Each calendar month has its own files. A new snapshot lists the files of the months it did not touch and writes only the others. It reads again only the first and last month of its window, so the cost follows the batch, not the history.
+- **Files.** Each file holds rows of one calendar month. A new snapshot lists the files of the months it did not touch and writes only the others, so the cost follows the batch, not the history. A month of up to 1 million rows is kept as one file. In a larger month the batch adds its own files, and only the earlier files that its window cuts in two are read and rewritten, one at a time: a tenant that sends a day at a time never rewrites the month.
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
-- **Concurrency.** The database accepts each version of a grain once. When two batches commit at once, the second merges again on top of the first, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
+- **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
 Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216).
 
@@ -154,7 +154,7 @@ s3://horizon-lake-{env}-{region}/
     uploads/{upload_id}/{file}                                 # files as the tenant sent them, before parsing
     raw/{entity}/ingest_date=YYYY-MM-DD/batch={batch_id}/part-*.parquet
     curated/{entity}/snapshot={snapshot_id}/part-*.parquet
-    curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # one month per file or more (§2.4)
+    curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # rows of one month each (§2.4)
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
         forecasts.parquet          # series_id, period, quantiles…

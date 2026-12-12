@@ -1,14 +1,18 @@
-"""Demand snapshots: immutable versions of a tenant's demand history at one grain (02-data-platform §2, §3).
+"""Demand snapshots: immutable versions of a tenant's demand history at one grain (02-data-platform §2.4).
 
 A batch replaces its window: between its first and its last period, its rows take the place of every earlier
-row of that grain; outside it, earlier rows stay. A snapshot is a list of files, one month per file or more, so
-the months a batch does not touch are the files of the snapshot before it. Only the window's first and last
-month can hold rows from both, so only they are read again, however long the history is.
+row of that grain; outside it, earlier rows stay. A snapshot is a list of files, each with rows of one month.
+A merge touches only the months of the window, and lists the files of the others as they are.
+
+A month that fits one part is kept as one file. A larger one is not: rewriting it for each day a tenant sends
+would cost the whole month in time and memory. There the batch adds its own files, and of the files before it
+only those with rows on both sides of a window's edge are rewritten, one at a time. A period's rows all come
+from one batch, so such a month has at most one group of files per period.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
@@ -38,6 +42,7 @@ class SnapshotFile:
     """Rows of one calendar month. `batch_ids` are the batches whose rows the file may hold."""
 
     month: date
+    periods: Window  # of its first and last row
     file: LakeFile
     batch_ids: tuple[UUID, ...]
 
@@ -66,12 +71,28 @@ class DemandSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class BaseFiles:
-    """What becomes of the files of the snapshot before: the window leaves them, mixes them or replaces them."""
+class Merged:
+    """A batch merged into the months of its window. It holds for every base whose files in the window's first
+    and last month are `edges`: nothing else of the base was read."""
 
-    shared: tuple[SnapshotFile, ...]
-    mixed: tuple[SnapshotFile, ...]  # in the window's first or last month: to read, for the rows outside it
-    replaced: tuple[SnapshotFile, ...]
+    window: Window | None
+    batch_rows: int
+    edges: tuple[SnapshotFile, ...]
+    files: tuple[SnapshotFile, ...]  # every file of the window's months
+
+    def fits(self, base: Sequence[SnapshotFile]) -> bool:
+        return edges_of(base, self.window) == self.edges
+
+    def onto(self, base: Sequence[SnapshotFile]) -> tuple[tuple[SnapshotFile, ...], int]:
+        """The files of the new snapshot, and how many rows of `base` it replaces."""
+        others = tuple(file for file in base if not _touches(file, self.window))
+        kept = rows_in(self.files) - self.batch_rows
+        files = sorted((*others, *self.files), key=lambda file: (file.month, file.periods.first, file.file.key))
+        return tuple(files), rows_in(base) - rows_in(others) - kept
+
+
+def rows_in(files: Iterable[SnapshotFile]) -> int:
+    return sum(file.file.rows for file in files)
 
 
 def month_of(day: date) -> date:
@@ -85,19 +106,23 @@ def window_of(table: pa.Table) -> Window | None:
     return Window(pc.min(period).as_py(), pc.max(period).as_py())
 
 
-def months_of(table: pa.Table) -> set[date]:
-    return {month_of(day) for day in pc.unique(table.column(PERIOD)).to_pylist() if day is not None}
+def _touches(file: SnapshotFile, window: Window | None) -> bool:
+    return window is not None and month_of(window.first) <= file.month <= month_of(window.last)
 
 
-def split_base(files: Sequence[SnapshotFile], window: Window | None) -> BaseFiles:
+def edges_of(files: Sequence[SnapshotFile], window: Window | None) -> tuple[SnapshotFile, ...]:
+    """The files of the window's first and last month, the only ones that can have rows outside it."""
     if window is None:
-        return BaseFiles(tuple(files), (), ())
-    first, last = month_of(window.first), month_of(window.last)
-    return BaseFiles(
-        shared=tuple(f for f in files if not first <= f.month <= last),
-        mixed=tuple(f for f in files if f.month in (first, last)),
-        replaced=tuple(f for f in files if first < f.month < last),
-    )
+        return ()
+    return tuple(file for file in files if file.month in (month_of(window.first), month_of(window.last)))
+
+
+def is_outside(periods: Window, window: Window) -> bool:
+    return periods.last < window.first or periods.first > window.last
+
+
+def is_inside(periods: Window, window: Window) -> bool:
+    return window.first <= periods.first and periods.last <= window.last
 
 
 def outside(table: pa.Table, window: Window) -> pa.Table:

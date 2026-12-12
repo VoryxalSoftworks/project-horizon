@@ -80,6 +80,8 @@ def upgrade() -> None:
             snapshot_id uuid NOT NULL,
             position integer NOT NULL CHECK (position >= 0),
             month date NOT NULL CHECK (extract(day FROM month) = 1),
+            first_period date NOT NULL CHECK (first_period >= month),
+            last_period date NOT NULL CHECK (last_period >= first_period AND last_period < month + interval '1 month'),
             object_key text NOT NULL CONSTRAINT demand_snapshot_files_object_key_check
                 CHECK (starts_with(object_key, 'tenant=' || tenant_id::text || '/curated/demand_history/')),
             rows bigint NOT NULL CHECK (rows >= 1),
@@ -87,7 +89,7 @@ def upgrade() -> None:
             sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
             batch_ids uuid[] NOT NULL CHECK (cardinality(batch_ids) >= 1),
             PRIMARY KEY (tenant_id, snapshot_id, position),
-            UNIQUE (tenant_id, snapshot_id, object_key),
+            UNIQUE (tenant_id, object_key, snapshot_id),
             FOREIGN KEY (tenant_id, snapshot_id) REFERENCES ingestion.demand_snapshots (tenant_id, id)
         )
         """

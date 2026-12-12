@@ -8,13 +8,13 @@ from datetime import date
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import ARRAY, BigInteger, Column, Date, DateTime, Integer, RowMapping, Table, Text, Uuid, select
+from sqlalchemy import ARRAY, BigInteger, Column, Date, DateTime, Integer, RowMapping, Table, Text, Uuid, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import Bucket, Grain
 from horizon.core.lake_files import LakeFile
-from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, SnapshotFile, Window
+from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, SnapshotFile, Window, rows_in
 from horizon.modules.ingestion.infrastructure.tables import metadata
 
 demand_snapshots = Table(
@@ -41,12 +41,21 @@ demand_snapshot_files = Table(
     Column("snapshot_id", Uuid, primary_key=True),
     Column("position", Integer, primary_key=True),
     Column("month", Date, nullable=False),
+    Column("first_period", Date, nullable=False),
+    Column("last_period", Date, nullable=False),
     Column("object_key", Text, nullable=False),
     Column("rows", BigInteger, nullable=False),
     Column("bytes", BigInteger, nullable=False),
     Column("sha256", Text, nullable=False),
     Column("batch_ids", ARRAY(Uuid), nullable=False),
 )
+
+
+async def lock_grain(conn: AsyncConnection, tenant_id: UUID, grain: Grain) -> None:
+    """Let one transaction at a time add a snapshot to the grain, until this one ends. Without it the unique
+    version would still keep the history in one line, by failing every commit but one."""
+    key = f"ingestion.demand_snapshots:{tenant_id}:{grain.bucket}:{','.join(sorted(grain.keys))}"
+    await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
 async def insert_snapshot(
@@ -61,12 +70,10 @@ async def insert_snapshot(
     rows_replaced: int,
     contract_version: int,
     files: tuple[SnapshotFile, ...],
-) -> bool:
-    """Insert the version after `base` and its files. False, inserting nothing, when another transaction has
-    already added that version of the grain, or a snapshot of that batch."""
-    result = await conn.execute(
-        insert(demand_snapshots)
-        .values(
+) -> None:
+    """Insert the version after `base` and its files. Call it under `lock_grain`, with the `base` read under it."""
+    await conn.execute(
+        insert(demand_snapshots).values(
             tenant_id=tenant_id,
             id=snapshot_id,
             grain=_grain_json(grain),
@@ -75,14 +82,11 @@ async def insert_snapshot(
             base_id=None if base is None else base.id,
             window_first=None if window is None else window.first,
             window_last=None if window is None else window.last,
-            rows=sum(file.file.rows for file in files),
+            rows=rows_in(files),
             rows_replaced=rows_replaced,
             contract_version=contract_version,
         )
-        .on_conflict_do_nothing()  # waits for a concurrent insert of the same version to commit or roll back
     )
-    if result.rowcount != 1:
-        return False
     if files:
         await conn.execute(
             insert(demand_snapshot_files),
@@ -92,6 +96,8 @@ async def insert_snapshot(
                     "snapshot_id": snapshot_id,
                     "position": position,
                     "month": file.month,
+                    "first_period": file.periods.first,
+                    "last_period": file.periods.last,
                     "object_key": file.file.key,
                     "rows": file.file.rows,
                     "bytes": file.file.bytes,
@@ -101,7 +107,6 @@ async def insert_snapshot(
                 for position, file in enumerate(files)
             ],
         )
-    return True
 
 
 async def latest_snapshot(conn: AsyncConnection, grain: Grain) -> DemandSnapshot | None:
@@ -140,6 +145,7 @@ async def _with_files(conn: AsyncConnection, row: RowMapping) -> DemandSnapshot:
         files=tuple(
             SnapshotFile(
                 month=file["month"],
+                periods=Window(file["first_period"], file["last_period"]),
                 file=LakeFile(file["object_key"], file["rows"], file["bytes"], file["sha256"]),
                 batch_ids=tuple(file["batch_ids"]),
             )
