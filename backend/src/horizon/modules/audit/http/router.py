@@ -6,13 +6,14 @@ from the verified access token only.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from horizon.core.auditing import ACTION
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -59,7 +60,9 @@ class AuditEventOut(BaseModel):
         return cls.model_validate(event)
 
 
-Text = Annotated[str | None, Query(min_length=1, max_length=255)]
+# PostgreSQL's text has no NUL, and its driver fails on times at the ends of Python's range.
+Text = Annotated[str | None, Query(min_length=1, max_length=255, pattern=r"^[^\x00]+$")]
+EARLIEST, LATEST = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
 
 
 @router.get("/audit-events", dependencies=[Depends(require_roles(TENANT_ADMIN, action="read the audit log"))])
@@ -67,9 +70,13 @@ async def read_audit_events(
     identity: Identity,
     database: Database,
     page: Annotated[PageParams, Depends(page_params)],
-    since: Annotated[AwareDatetime | None, Query(alias="from", description="From this time on")] = None,
-    until: Annotated[AwareDatetime | None, Query(alias="to", description="Before this time")] = None,
-    action: Text = None,
+    since: Annotated[
+        AwareDatetime | None, Query(alias="from", ge=EARLIEST, le=LATEST, description="From this time on")
+    ] = None,
+    until: Annotated[
+        AwareDatetime | None, Query(alias="to", ge=EARLIEST, le=LATEST, description="Before this time")
+    ] = None,
+    action: Annotated[str | None, Query(max_length=100, pattern=f"^{ACTION.pattern}$")] = None,
     actor_id: Text = None,
     target_id: Text = None,
 ) -> CursorPage[AuditEventOut]:

@@ -179,7 +179,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 
 ## 10. Audit log
 
-- Every action that changes state is written to `audit.events`: who, what, when, where (IP, user agent), references to what changed, request ID and trace ID. Reads, refused requests and sign-ins are not.
+- Every action that changes state is written to `audit.events`: who, what, when, where (IP, user agent), references to what changed, request ID and trace ID. A workflow's event has no request or trace ID until workers carry traces ([#171](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/171)); its actor, the workflow's id, names the upload that a user's event also names. Reads, refused requests and sign-ins are not.
 - An event holds references: ids, versions, counts and codes. It never holds a value that a tenant entered or sent, such as a file's name.
 - The event is written in the transaction of the change (`record`, [`horizon.modules.audit.api`](../../backend/src/horizon/modules/audit/api.py)), so both are kept or neither is. A request that changes nothing, such as a repeated one, leaves no event.
 - A service that changes state takes the actor as a required argument: a user (the token's subject), the system (the workflow's id) or an operator (the command). A route other than a `GET`, and every workflow activity, declares the actions it may record, or why it records none (`horizon.core.auditing`). A test fails for one that declares nothing.

@@ -4,6 +4,9 @@
 first and last partitions open-ended. So no job needs DDL rights to add months, an insert always has a
 partition, and, with no default partition, PostgreSQL reads the newest events one month at a time.
 
+`occurred_at` is the time of the insert, not of the transaction's start, so the events of one transaction keep
+their order.
+
 The runtimes may insert, the API may read, and nobody but the owner may update, delete or truncate. They hold
 these grants on the table only, so a partition cannot be reached directly.
 
@@ -47,7 +50,7 @@ def upgrade() -> None:
         CREATE TABLE audit.events (
             tenant_id uuid NOT NULL,
             id uuid NOT NULL,
-            occurred_at timestamptz NOT NULL DEFAULT now(),
+            occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             actor_type text NOT NULL CHECK (actor_type IN ('user', 'system', 'operator')),
             actor_id text NOT NULL CHECK (actor_id <> ''),
             action text NOT NULL CHECK (action ~ '^[a-z_]+[.][a-z_]+$'),
@@ -62,8 +65,10 @@ def upgrade() -> None:
         ) PARTITION BY RANGE (occurred_at)
         """
     )
-    op.execute("CREATE INDEX ix_events_target ON audit.events (tenant_id, target_id, occurred_at, id)")
-    op.execute("CREATE INDEX ix_events_actor ON audit.events (tenant_id, actor_id, occurred_at, id)")
+    # One index per filter of GET /v1/audit-events: without it, a rare value makes the query read the whole log.
+    for name in ("target", "actor"):
+        op.execute(f"CREATE INDEX ix_events_{name} ON audit.events (tenant_id, {name}_id, occurred_at, id)")
+    op.execute("CREATE INDEX ix_events_action ON audit.events (tenant_id, action, occurred_at, id)")
     for statement in tenant_isolation_statements("events", schema="audit"):
         op.execute(statement)
     for name, start, end in partitions():

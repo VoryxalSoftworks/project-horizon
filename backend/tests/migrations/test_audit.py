@@ -196,6 +196,19 @@ def test_the_runtimes_cannot_alter_the_log(migrated: str, tenants: list[TenantCo
     assert events == 1
 
 
+def test_events_of_one_transaction_keep_their_order(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> list[audit.Event]:
+        acme = await new_tenant(tenants, "acme")
+        async with runtime(WORKER) as (work, _), work.transaction(acme) as connection:
+            for number in range(20):
+                await audit.record(connection, acme.tenant_id, ACTOR, "step.done", target=("step", str(number)))
+        return [event for event in await events_of(acme) if event.action == "step.done"]
+
+    events = asyncio.run(scenario())
+    assert [event.target_id for event in events] == [str(number) for number in range(20)]
+    assert len({event.occurred_at for event in events}) == 20, "the time orders them, not the random part of the id"
+
+
 def test_an_event_cannot_name_another_tenant(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario() -> None:
         acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
@@ -309,7 +322,15 @@ def test_an_administrator_pages_and_filters_the_log_of_their_tenant(
 
         first = (await get(limit=1)).json()["next_cursor"]
         assert (await get(limit=1, cursor=first, actor_id="user-1")).json()["code"] == "invalid_cursor"
-        assert (await get(**{"from": "2026-12-12T00:00:00"})).status_code == 422, "a time needs its zone"
+        for wrong in (
+            {"from": "2026-12-12T00:00:00"},  # no zone
+            {"from": "0001-01-01T00:00:00+14:00"},  # before the first date PostgreSQL's driver can send
+            {"to": "9999-12-31T23:59:59-14:00"},
+            {"action": "upload"},
+            {"actor_id": "a\x00"},  # a character PostgreSQL's text cannot hold
+            {"target_id": "\x00"},
+        ):
+            assert (await get(**wrong)).status_code == 422, wrong
         assert [event["action"] for event in (await get(globex)).json()["items"]] == ["tenant.created"]
         assert (await get(globex, target_id="u2")).json()["items"] == []
         for role in ("planning-admin", "viewer", ""):
@@ -330,7 +351,8 @@ def test_pages_come_from_an_index(migrated: str, connect: Connect) -> None:
                 SELECT CASE WHEN n % 2 = 0 THEN '00000000-0000-7000-8000-000000000001'::uuid
                             ELSE '00000000-0000-7000-8000-000000000002'::uuid END,
                        gen_random_uuid(), '2026-12-01Z'::timestamptz + n * interval '2 minutes',
-                       'user', 'u' || n % 500, 'upload.requested', 'upload', n::text
+                       'user', 'u' || n % 500,
+                       CASE WHEN n % 20000 = 0 THEN 'mapping.saved' ELSE 'upload.requested' END, 'upload', n::text
                 FROM generate_series(1, 100000) n
                 """
             )
@@ -344,7 +366,7 @@ def test_pages_come_from_an_index(migrated: str, connect: Connect) -> None:
                         " ORDER BY occurred_at DESC, id DESC LIMIT 101"
                     )
                 )
-                for where in ("", "AND actor_id = 'u10'", "AND target_id = '5000'")
+                for where in ("", "AND actor_id = 'u10'", "AND target_id = '5000'", "AND action = 'mapping.saved'")
             }
         finally:
             await admin.close()

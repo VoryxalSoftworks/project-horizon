@@ -69,9 +69,12 @@ class Event:
 def _ip(host: str | None) -> IPv4Address | IPv6Address | None:
     """The peer's address; None for a peer that has none (a Unix socket, a test client)."""
     try:
-        return None if host is None else ip_address(host)
+        address = None if host is None else ip_address(host)
     except ValueError:
         return None
+    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:  # an IPv4 peer of a dual-stack socket
+        return address.ipv4_mapped
+    return address
 
 
 def _clean(text: str | None) -> str | None:
