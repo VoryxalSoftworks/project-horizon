@@ -1254,3 +1254,18 @@ acceptance = [
   "ADR-0019 is listed in the ADR index, and the docs checks pass",
 ]
 prereqs = []
+
+# #232
+[[issue]]
+key = "p0-openapi-errors"
+milestone = "m0-core"
+area = "platform"
+title = "platform: errors and request headers declared in the API contract"
+outcome = "The API contract describes what the API really answers and requires, so generated clients get typed errors and know which headers to send."
+acceptance = [
+  "Every `/v1` operation declares its error responses as `application/problem+json` with the fields of 09-api-design §3.3, and FastAPI's `HTTPValidationError` is no longer in `api/openapi.yaml`",
+  "Every `/v1` operation declares the bearer token it needs as a security scheme",
+  "Every `POST` that accepts `Idempotency-Key` declares it as an optional header",
+  "A test fails when a `/v1` operation misses one of these declarations, and the contract and the client types are regenerated",
+]
+prereqs = ["p0-openapi-contract"]
