@@ -59,7 +59,7 @@ The contract is the full list of what Horizon's code and charts may assume about
 | ML compute | KubeRay: one `RayJob` cluster per forecast run, one tenant per cluster ([ADR-0015](../02-adr/0015-isolated-forecast-compute-per-run.md)) | Karpenter spot pool, many concurrent runs | One run at a time |
 | Identity | OIDC (Keycloak) | Keycloak, 2 replicas | Keycloak, 1 replica |
 | Secrets | Kubernetes Secrets synced by External Secrets Operator | AWS Secrets Manager | OCI Vault |
-| Envelope encryption | `KeyService` port in `horizon.core.platform` (`HORIZON_KEY_SERVICE`) | AWS KMS, per-tenant keys (`aws-kms`) | OCI Vault software keys, per-environment key (adapter: [#166](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/166)) |
+| Envelope encryption | `KeyService` port in `horizon.core.platform` (`HORIZON_KEY_SERVICE`) | AWS KMS, per-tenant keys (`aws-kms`) | OCI Vault software keys, per-environment key (adapter: [#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) |
 | Email | SMTP | Amazon SES | Mailpit sink (nothing leaves the cluster) |
 | Telemetry | OTLP | Grafana Cloud or self-hosted | Grafana Cloud free tier |
 | CI identity | Short-lived where possible | GitHub OIDC → one IAM role per GitHub environment | One API signing key per GitHub environment (§8.1) |
