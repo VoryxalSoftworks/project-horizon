@@ -1285,3 +1285,17 @@ acceptance = [
   "AGENTS.md rule 6, CONTRIBUTING, ai-workflow and work-management say that green PRs merge automatically, how to hold one, and the operator steps for the App; `merge:hold` is in the governance labels",
 ]
 prereqs = ["p0-merge-when-ready-adr"]
+
+# #246
+[[issue]]
+key = "p0-dq-placeholders"
+milestone = "m0-data"
+area = "data"
+title = "data: placeholder master data for codes that facts name and master data lacks"
+outcome = "When a fact batch names a code that the tenant's master data does not have, and unknown codes are a warning, the code gets a placeholder in master data. #211 only reports the codes."
+acceptance = [
+  "An unknown code of a committed fact batch gets one placeholder entity in master data, marked as a placeholder, when the tenant's severity is `warning`.",
+  "A later master data load of that code replaces the placeholder's values and clears the mark.",
+  "With severity `blocking`, no placeholder is made.",
+]
+prereqs = ["p0-dq-history", "p0-snapshot-datasets"]

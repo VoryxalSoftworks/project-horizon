@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-13 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -35,6 +35,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /connectors, /connectors/{id}/runs
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
+├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -171,6 +172,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 4. `GET` / `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's column mapping for the file's columns. For demand history and inventory the mapping declares the grain (`keys` and `bucket`); without it the answer is `422 invalid_grain`.
 5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `committed`, `quarantined` or `failed`; `staging` and `staged` are still in progress. Demand history passes through `validated` on its way to `committed`, and then `snapshot_id` names its [demand snapshot](02-data-platform.md#24-demand-snapshots). Other datasets end `validated`.
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
+7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.5](02-data-platform.md#25-data-readiness-score)).
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
