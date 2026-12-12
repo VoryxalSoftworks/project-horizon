@@ -1,0 +1,153 @@
+"""The demand snapshot tables (migration 20261212_1900_demand_snapshots), inside a tenant transaction. Nothing
+updates or deletes their rows: the runtimes hold no such privilege."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date
+from typing import cast
+from uuid import UUID
+
+from sqlalchemy import ARRAY, BigInteger, Column, Date, DateTime, Integer, RowMapping, Table, Text, Uuid, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from horizon.core.canonical.contracts import Bucket, Grain
+from horizon.core.lake_files import LakeFile
+from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, SnapshotFile, Window
+from horizon.modules.ingestion.infrastructure.tables import metadata
+
+demand_snapshots = Table(
+    "demand_snapshots",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("grain", JSONB, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("batch_id", Uuid, nullable=False),
+    Column("base_id", Uuid),
+    Column("window_first", Date),
+    Column("window_last", Date),
+    Column("rows", BigInteger, nullable=False),
+    Column("rows_replaced", BigInteger, nullable=False),
+    Column("contract_version", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+demand_snapshot_files = Table(
+    "demand_snapshot_files",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("snapshot_id", Uuid, primary_key=True),
+    Column("position", Integer, primary_key=True),
+    Column("month", Date, nullable=False),
+    Column("object_key", Text, nullable=False),
+    Column("rows", BigInteger, nullable=False),
+    Column("bytes", BigInteger, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("batch_ids", ARRAY(Uuid), nullable=False),
+)
+
+
+async def insert_snapshot(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    snapshot_id: UUID,
+    grain: Grain,
+    batch_id: UUID,
+    base: DemandSnapshot | None,
+    window: Window | None,
+    rows_replaced: int,
+    contract_version: int,
+    files: tuple[SnapshotFile, ...],
+) -> bool:
+    """Insert the version after `base` and its files. False, inserting nothing, when another transaction has
+    already added that version of the grain, or a snapshot of that batch."""
+    result = await conn.execute(
+        insert(demand_snapshots)
+        .values(
+            tenant_id=tenant_id,
+            id=snapshot_id,
+            grain=_grain_json(grain),
+            version=1 if base is None else base.version + 1,
+            batch_id=batch_id,
+            base_id=None if base is None else base.id,
+            window_first=None if window is None else window.first,
+            window_last=None if window is None else window.last,
+            rows=sum(file.file.rows for file in files),
+            rows_replaced=rows_replaced,
+            contract_version=contract_version,
+        )
+        .on_conflict_do_nothing()  # waits for a concurrent insert of the same version to commit or roll back
+    )
+    if result.rowcount != 1:
+        return False
+    if files:
+        await conn.execute(
+            insert(demand_snapshot_files),
+            [
+                {
+                    "tenant_id": tenant_id,
+                    "snapshot_id": snapshot_id,
+                    "position": position,
+                    "month": file.month,
+                    "object_key": file.file.key,
+                    "rows": file.file.rows,
+                    "bytes": file.file.bytes,
+                    "sha256": file.file.sha256,
+                    "batch_ids": list(file.batch_ids),
+                }
+                for position, file in enumerate(files)
+            ],
+        )
+    return True
+
+
+async def latest_snapshot(conn: AsyncConnection, grain: Grain) -> DemandSnapshot | None:
+    query = (
+        select(demand_snapshots)
+        .where(demand_snapshots.c.grain == _grain_json(grain))
+        .order_by(demand_snapshots.c.version.desc())
+        .limit(1)
+    )
+    row = (await conn.execute(query)).mappings().first()
+    return None if row is None else await _with_files(conn, row)
+
+
+async def read_snapshot(conn: AsyncConnection, snapshot_id: UUID) -> DemandSnapshot | None:
+    query = select(demand_snapshots).where(demand_snapshots.c.id == snapshot_id)
+    row = (await conn.execute(query)).mappings().first()
+    return None if row is None else await _with_files(conn, row)
+
+
+async def _with_files(conn: AsyncConnection, row: RowMapping) -> DemandSnapshot:
+    files = demand_snapshot_files
+    found = await conn.execute(select(files).where(files.c.snapshot_id == row["id"]).order_by(files.c.position))
+    grain: Mapping[str, object] = row["grain"]
+    first: date | None = row["window_first"]
+    return DemandSnapshot(
+        id=row["id"],
+        grain=Grain(frozenset(cast(list[str], grain["keys"])), cast(Bucket, grain["bucket"])),
+        version=row["version"],
+        batch_id=row["batch_id"],
+        base_id=row["base_id"],
+        window=None if first is None else Window(first, row["window_last"]),
+        rows=row["rows"],
+        rows_replaced=row["rows_replaced"],
+        contract_version=row["contract_version"],
+        created_at=row["created_at"],
+        files=tuple(
+            SnapshotFile(
+                month=file["month"],
+                file=LakeFile(file["object_key"], file["rows"], file["bytes"], file["sha256"]),
+                batch_ids=tuple(file["batch_ids"]),
+            )
+            for file in found.mappings()
+        ),
+    )
+
+
+def _grain_json(grain: Grain) -> dict[str, object]:
+    """One form per grain, so the database compares grains by value."""
+    return {"keys": sorted(grain.keys), "bucket": grain.bucket}

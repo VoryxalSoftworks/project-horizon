@@ -156,7 +156,8 @@ async def ingested(
         response = await api.http.get(f"/v1/batches/{started.json()['id']}", headers=api.caller(context))
         return response.json()  # type: ignore[no-any-return]
 
-    return await until(read, lambda batch: batch["status"] not in ("staging", "staged"))
+    passing = ("staging", "staged", *(["validated"] if mapping.dataset == "demand_history" else []))
+    return await until(read, lambda batch: batch["status"] not in passing)
 
 
 def test_a_file_goes_from_upload_to_a_validated_batch_over_http(
@@ -172,7 +173,7 @@ def test_a_file_goes_from_upload_to_a_validated_batch_over_http(
     upload, batch, mapping = with_api(scenario)
     assert upload["status"] == "inspected" and upload["rejection"] is None
     assert upload["header"][:2] == ["D2_FILIAL", "D2_COD"] or "D2_COD" in upload["header"]
-    assert batch["status"] == "validated" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == []
+    assert batch["status"] == "committed" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == []
     assert mapping["version"] == 1 and mapping["columns"] == dict(SD2_MAPPING.columns)
 
 
