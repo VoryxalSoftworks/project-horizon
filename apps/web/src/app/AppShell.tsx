@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { MouseEvent, ReactNode } from "react";
 
 import { ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
+import { ApiVersion } from "./ApiVersion";
 import { messages } from "./messages";
 
 export interface NavItem {
@@ -68,6 +69,7 @@ export function AppShell({ navigation, themeChoice, onThemeChange, children }: A
               </li>
             ))}
           </ul>
+          <ApiVersion />
         </nav>
         <main id={MAIN_ID} tabIndex={-1} className="min-w-0 flex-1 p-6 focus:outline-none">
           {children}
