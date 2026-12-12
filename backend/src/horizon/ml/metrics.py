@@ -61,13 +61,32 @@ def mase(history: Matrix, actual: Matrix, forecast: Matrix, season_length: int) 
     _same_shape(actual, forecast)
     if history.shape[0] != actual.shape[0]:
         raise ValueError(f"history and actuals must have the same series, got shape {history.shape} and {actual.shape}")
-    lag = season_length if history.shape[1] > season_length else 1
-    if history.shape[1] <= lag:
-        return None
-    scale = np.abs(history[:, lag:] - history[:, :-lag]).mean(axis=1)
+    scale = naive_scale(history, season_length)
     error = np.abs(forecast - actual).mean(axis=1)
-    scaled = scale > 0
+    scaled = scale > 0  # false for a series without a scale
     return float((error[scaled] / scale[scaled]).mean()) if scaled.any() else None
+
+
+def naive_scale(history: Matrix, season_length: int) -> npt.NDArray[np.float64]:
+    """Per series, the in-sample MAE of the seasonal naive forecast, which MASE divides by. NaN periods are
+    unknown. A series whose known history is not longer than a season uses lag 1; one without two known periods
+    at its lag has no scale (NaN)."""
+    scale = np.full(len(history), np.nan)
+    lags = np.where(known_span(history) > season_length, season_length, 1)
+    for lag in np.unique(lags):
+        rows = lags == lag
+        change = np.abs(history[rows, lag:] - history[rows, :-lag])
+        known = np.isfinite(change)
+        pairs = known.sum(axis=1)
+        total = np.where(known, change, 0.0).sum(axis=1)
+        scale[rows] = np.divide(total, pairs, out=np.full(len(pairs), np.nan), where=pairs > 0)
+    return scale
+
+
+def known_span(history: Matrix) -> npt.NDArray[np.int64]:
+    """Per series, the periods from its first known one to the end of the history."""
+    known = np.isfinite(history)
+    return np.where(known.any(axis=1), history.shape[1] - np.argmax(known, axis=1), 0)
 
 
 def pinball(actual: Matrix, quantile_forecasts: Matrix, quantiles: Sequence[float]) -> float | None:

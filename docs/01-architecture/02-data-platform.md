@@ -158,8 +158,9 @@ s3://horizon-lake-{env}-{region}/
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
         forecasts.parquet          # series_id, period, quantiles…
-        backtest.parquet           # series_id, cutoff, model, horizon, actual, prediction
-        selection.parquet          # series_id, demand_class, champion, scores
+        backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
+        selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
+        backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         models/                    # serialised global models (LightGBM, NN)
