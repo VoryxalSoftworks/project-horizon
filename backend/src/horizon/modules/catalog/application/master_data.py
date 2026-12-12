@@ -19,6 +19,7 @@ from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
     insert_hierarchy_version,
+    read_codes,
     read_entities,
     read_hierarchy,
     upsert_entities,
@@ -104,6 +105,18 @@ async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> 
     for name, tables in parts.items():
         result[name] = pa.concat_tables(tables) if tables else arrow_schema(CONTRACTS[name]).empty_table()
     return result
+
+
+async def read_known_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, *, active_only: bool = False
+) -> dict[str, pa.StringArray]:
+    """The codes in the tenant's master data by key column (`item_code`, …), inactive entities included unless
+    `active_only`. A dataset without any is an empty array."""
+    async with unit_of_work.transaction(context) as connection:
+        return {
+            code: await read_codes(connection, name, active_only=active_only)
+            for name, (_, code) in ENTITY_TABLES.items()
+        }
 
 
 def _leaves_per_node(leaves: pa.Table) -> dict[str, int]:

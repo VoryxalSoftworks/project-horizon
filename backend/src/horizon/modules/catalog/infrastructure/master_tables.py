@@ -221,6 +221,17 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
     return pa.Table.from_batches(batches, schema=schema)
 
 
+async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: bool) -> pa.StringArray:
+    """Every code of a dataset, without the rest of its rows."""
+    table, code = ENTITY_TABLES[dataset]
+    query = select(table.c[code])
+    if active_only:
+        query = query.where(table.c.active)
+    result = await connection.stream(query)
+    chunks = [pa.array([row[0] for row in part], pa.string()) async for part in result.partitions(BATCH_ROWS)]
+    return pa.concat_arrays(chunks) if chunks else pa.array([], pa.string())
+
+
 def content_digest(*tables: pa.Table) -> str:
     """A SHA-256 of the tables' rows in a fixed order: equal content, equal digest, however the rows came."""
     digest = hashlib.sha256()

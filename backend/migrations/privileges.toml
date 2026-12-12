@@ -20,6 +20,8 @@
 "ingestion.dq_series" = ["SELECT"]
 "ingestion.demand_snapshots" = ["SELECT"]
 "ingestion.demand_snapshot_files" = ["SELECT"]
+"ingestion.dq_settings" = ["INSERT", "SELECT", "UPDATE"]
+"ingestion.dq_readiness" = ["SELECT"]
 "platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
@@ -41,4 +43,7 @@
 "ingestion.dq_series" = ["INSERT", "SELECT"]
 "ingestion.demand_snapshots" = ["INSERT", "SELECT"]
 "ingestion.demand_snapshot_files" = ["INSERT", "SELECT"]
+"ingestion.dq_settings" = ["SELECT"]
+"ingestion.dq_batch_profiles" = ["INSERT", "SELECT"]
+"ingestion.dq_readiness" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]
