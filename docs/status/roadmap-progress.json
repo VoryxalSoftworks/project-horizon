@@ -1,30 +1,30 @@
 {
   "schema": 2,
-  "as_of": "2026-12-11T15:28:45Z",
+  "as_of": "2026-12-12T20:51:16Z",
   "repository": "VoryxalSoftworks/forecasting-saas-project",
   "totals": {
-    "done": 15,
-    "in_review": 0,
+    "done": 38,
+    "in_review": 2,
     "in_progress": 1,
-    "ready": 9,
-    "blocked": 119,
-    "untracked": 0,
-    "total": 144,
-    "percent": 10.4
+    "ready": 19,
+    "blocked": 114,
+    "untracked": 5,
+    "total": 179,
+    "percent": 21.2
   },
   "phases": [
     {
       "key": "phase-0",
       "title": "Phase 0 — Foundations",
       "counts": {
-        "done": 15,
-        "in_review": 0,
+        "done": 38,
+        "in_review": 2,
         "in_progress": 1,
-        "ready": 9,
-        "blocked": 30,
-        "untracked": 0,
-        "total": 55,
-        "percent": 27.3
+        "ready": 17,
+        "blocked": 24,
+        "untracked": 5,
+        "total": 87,
+        "percent": 43.7
       },
       "milestones": [
         {
@@ -32,14 +32,14 @@
           "title": "M0.1 Local foundation",
           "due": "2027-01-08",
           "counts": {
-            "done": 9,
-            "in_review": 0,
+            "done": 18,
+            "in_review": 1,
             "in_progress": 0,
-            "ready": 0,
+            "ready": 1,
             "blocked": 0,
-            "untracked": 0,
-            "total": 9,
-            "percent": 100.0
+            "untracked": 3,
+            "total": 23,
+            "percent": 78.3
           }
         },
         {
@@ -47,14 +47,14 @@
           "title": "M0.2 Data foundation",
           "due": "2027-01-29",
           "counts": {
-            "done": 5,
+            "done": 10,
             "in_review": 0,
-            "in_progress": 1,
-            "ready": 1,
-            "blocked": 3,
+            "in_progress": 0,
+            "ready": 2,
+            "blocked": 0,
             "untracked": 0,
-            "total": 10,
-            "percent": 50.0
+            "total": 12,
+            "percent": 83.3
           }
         },
         {
@@ -64,12 +64,12 @@
           "counts": {
             "done": 1,
             "in_review": 0,
-            "in_progress": 0,
-            "ready": 0,
-            "blocked": 7,
-            "untracked": 0,
-            "total": 8,
-            "percent": 12.5
+            "in_progress": 1,
+            "ready": 1,
+            "blocked": 6,
+            "untracked": 1,
+            "total": 10,
+            "percent": 10.0
           }
         },
         {
@@ -77,14 +77,14 @@
           "title": "M0.4 Core platform",
           "due": "2027-03-05",
           "counts": {
-            "done": 0,
-            "in_review": 0,
+            "done": 7,
+            "in_review": 1,
             "in_progress": 0,
-            "ready": 3,
-            "blocked": 7,
+            "ready": 7,
+            "blocked": 6,
             "untracked": 0,
-            "total": 10,
-            "percent": 0.0
+            "total": 21,
+            "percent": 33.3
           }
         },
         {
@@ -92,14 +92,14 @@
           "title": "M0.5 App shell and first screens",
           "due": "2027-03-19",
           "counts": {
-            "done": 0,
+            "done": 1,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 2,
-            "blocked": 4,
+            "ready": 3,
+            "blocked": 3,
             "untracked": 0,
-            "total": 6,
-            "percent": 0.0
+            "total": 7,
+            "percent": 14.3
           }
         },
         {
@@ -107,14 +107,14 @@
           "title": "M0.6 Sandbox foundation",
           "due": "2027-04-02",
           "counts": {
-            "done": 0,
+            "done": 1,
             "in_review": 0,
             "in_progress": 0,
             "ready": 3,
             "blocked": 9,
-            "untracked": 0,
-            "total": 12,
-            "percent": 0.0
+            "untracked": 1,
+            "total": 14,
+            "percent": 7.1
           }
         }
       ]
@@ -126,10 +126,10 @@
         "done": 0,
         "in_review": 0,
         "in_progress": 0,
-        "ready": 0,
-        "blocked": 51,
+        "ready": 2,
+        "blocked": 52,
         "untracked": 0,
-        "total": 51,
+        "total": 54,
         "percent": 0.0
       },
       "milestones": [
@@ -171,10 +171,10 @@
             "done": 0,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 0,
+            "ready": 1,
             "blocked": 7,
             "untracked": 0,
-            "total": 7,
+            "total": 8,
             "percent": 0.0
           }
         },
@@ -231,10 +231,10 @@
             "done": 0,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 0,
-            "blocked": 11,
+            "ready": 1,
+            "blocked": 12,
             "untracked": 0,
-            "total": 11,
+            "total": 13,
             "percent": 0.0
           }
         },
@@ -551,6 +551,123 @@
       "bucket": "done"
     },
     {
+      "key": "p0-self-hosted-runner",
+      "number": 199,
+      "title": "infra: self-hosted CI runner while the repository is private",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-self-hosted-light-runner",
+      "number": 207,
+      "title": "infra: a light self-hosted runner for workbot and other short jobs",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-self-hosted-autoscale",
+      "number": 221,
+      "title": "infra: autoscaled self-hosted runners in isolated Docker-in-Docker slots",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-web-path",
+      "number": 153,
+      "title": "frontend: align the web app path in p0-web-scaffold with the repository layout (apps/web)",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "frontend",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-workbot-evidence-race",
+      "number": 155,
+      "title": "platform: workbot merged-pr evidence races its own handle run",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-roadmap-progress",
+      "number": 176,
+      "title": "platform: roadmap progress report and live dashboard",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-leaderboard",
+      "number": 177,
+      "title": "platform: contributor leaderboard from verified work items",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-status-pages",
+      "number": 228,
+      "title": "platform: deploy the roadmap dashboard to GitHub Pages on every merge to main",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-readme",
+      "number": 178,
+      "title": "platform: README overview, status, local stack and contributing",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-roadmap-mapping",
+      "number": 191,
+      "title": "platform: every work item on the roadmap and in a milestone",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p0-workbot-verify-a",
+      "number": null,
+      "title": "[verification] A: prerequisite closed by maintainer acceptance",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "untracked"
+    },
+    {
+      "key": "p0-workbot-verify-b",
+      "number": null,
+      "title": "[verification] B: dependent work item for the full claim → PR → merge path",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "untracked"
+    },
+    {
+      "key": "p0-workbot-verify-c",
+      "number": null,
+      "title": "[verification] C: duplicate claims and 48-hour expiry",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "untracked"
+    },
+    {
       "key": "p0-aurora",
       "number": 8,
       "title": "data: PostgreSQL migration and runtime roles with forced RLS",
@@ -575,7 +692,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "platform",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-canonical-model",
@@ -611,7 +728,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "security",
-      "bucket": "in_progress"
+      "bucket": "done"
     },
     {
       "key": "p0-upload",
@@ -620,7 +737,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "integrations",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-dq",
@@ -629,7 +746,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "data",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-demand-snapshot",
@@ -638,7 +755,25 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "data",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-dq-history",
+      "number": 211,
+      "title": "data: quality rules that compare with earlier data, and the readiness score",
+      "phase": "phase-0",
+      "milestone": "m0-data",
+      "area": "data",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-snapshot-datasets",
+      "number": 216,
+      "title": "data: commit inventory and master data batches",
+      "phase": "phase-0",
+      "milestone": "m0-data",
+      "area": "data",
+      "bucket": "ready"
     },
     {
       "key": "p1-benchmarks",
@@ -656,7 +791,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "in_progress"
     },
     {
       "key": "p1-backtesting",
@@ -713,13 +848,31 @@
       "bucket": "blocked"
     },
     {
+      "key": "p0-synthetic-inventory",
+      "number": null,
+      "title": "forecasting: inventory snapshots in the synthetic dataset",
+      "phase": "phase-0",
+      "milestone": "m0-forecast",
+      "area": "forecasting",
+      "bucket": "untracked"
+    },
+    {
+      "key": "p0-benchmark-m5",
+      "number": 159,
+      "title": "forecasting: public benchmark dataset (M5 subset) in object storage",
+      "phase": "phase-0",
+      "milestone": "m0-forecast",
+      "area": "forecasting",
+      "bucket": "ready"
+    },
+    {
       "key": "p0-audit",
       "number": 10,
       "title": "security: append-only audit log",
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "in_review"
     },
     {
       "key": "p0-keycloak",
@@ -728,7 +881,16 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-identity-readiness-preview",
+      "number": 202,
+      "title": "platform: identity readiness check ignores the preview cluster's unreachable rule",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
     },
     {
       "key": "p0-rbac",
@@ -755,7 +917,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-feature-flags",
@@ -791,7 +953,16 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-cache-burst-runner",
+      "number": 203,
+      "title": "platform: cache burst test misses the 50 ms Valkey deadline on the self-hosted runner",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
     },
     {
       "key": "p0-cross-tenant",
@@ -803,13 +974,94 @@
       "bucket": "blocked"
     },
     {
+      "key": "p0-valkey-budgets",
+      "number": 204,
+      "title": "platform: Valkey pipeline budgets that hold under bursts",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-grant-single-run",
+      "number": 184,
+      "title": "security: bind a tenant grant to one workflow execution",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-temporal-payload-codec",
+      "number": 185,
+      "title": "security: tenant-keyed payload codec for Temporal",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-idempotency-purge",
+      "number": 186,
+      "title": "platform: purge expired idempotency keys",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-upload-routes",
+      "number": 188,
+      "title": "integrations: upload HTTP routes",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "integrations",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-upload-resume",
+      "number": 189,
+      "title": "integrations: resume an upload workflow that ran out of retries",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "integrations",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-tenant-idp-org",
+      "number": 192,
+      "title": "security: create the Keycloak organization when a tenant is created",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-tenant-choice-at-login",
+      "number": 193,
+      "title": "security: choose the tenant at sign-in for users of several organizations",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-access-revocation",
+      "number": 195,
+      "title": "security: revoke access within 5 minutes when a user is deactivated",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
       "key": "p0-design-system",
       "number": 20,
       "title": "frontend: design system and app shell",
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-i18n",
@@ -827,7 +1079,7 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "ready"
     },
     {
       "key": "p0-data-ui",
@@ -855,6 +1107,15 @@
       "milestone": "m0-app",
       "area": "frontend",
       "bucket": "blocked"
+    },
+    {
+      "key": "p0-mfa-all-local",
+      "number": 194,
+      "title": "security: MFA for every local account",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "security",
+      "bucket": "ready"
     },
     {
       "key": "p0-company-cnpj",
@@ -963,6 +1224,33 @@
       "milestone": "m0-sandbox",
       "area": "product",
       "bucket": "blocked"
+    },
+    {
+      "key": "p0-oci-vault-keys",
+      "number": null,
+      "title": "platform: OCI Vault adapter for the key service",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "platform",
+      "bucket": "untracked"
+    },
+    {
+      "key": "p0-worker-telemetry",
+      "number": 171,
+      "title": "operations: Temporal worker metrics and trace propagation",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "operations",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-merge-when-ready-adr",
+      "number": 224,
+      "title": "infra: decide how approved, green PRs merge without a manual click",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
     },
     {
       "key": "p0-aws-bootstrap",
@@ -1097,7 +1385,7 @@
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
-      "bucket": "blocked"
+      "bucket": "ready"
     },
     {
       "key": "p1-bridge",
@@ -1151,6 +1439,15 @@
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-snapshot-retention",
+      "number": 218,
+      "title": "data: retention of demand snapshots and their files",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "data",
       "bucket": "blocked"
     },
     {
@@ -1316,6 +1613,15 @@
       "bucket": "blocked"
     },
     {
+      "key": "p1-unauth-rate-limit",
+      "number": 197,
+      "title": "security: limit unauthenticated requests per client before the API",
+      "phase": "phase-1",
+      "milestone": "m1-production",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
       "key": "p1-progressive-delivery",
       "number": 118,
       "title": "infra: GitOps and canary releases with automatic analysis",
@@ -1346,6 +1652,15 @@
       "key": "p1-lgpd",
       "number": 121,
       "title": "security: LGPD readiness (retention, deletion, DPA, data subject requests)",
+      "phase": "phase-1",
+      "milestone": "m1-production",
+      "area": "security",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-audit-digest",
+      "number": 213,
+      "title": "security: tamper-evident audit log (hash chain and locked daily digest)",
       "phase": "phase-1",
       "milestone": "m1-production",
       "area": "security",
@@ -1772,52 +2087,76 @@
     "all_time": [
       {
         "login": "v-macrev",
-        "score": 31,
-        "items": 11,
+        "score": 58,
+        "items": 22,
         "by_tier": [
-          1,
-          0,
-          10
+          3,
+          2,
+          17
         ],
-        "merged_prs": 11,
+        "merged_prs": 24,
         "reviews": 0
       },
       {
         "login": "g-brrzzn",
-        "score": 25,
-        "items": 9,
+        "score": 49,
+        "items": 17,
         "by_tier": [
           0,
           2,
-          7
+          15
         ],
-        "merged_prs": 9,
+        "merged_prs": 18,
+        "reviews": 0
+      },
+      {
+        "login": "Giovanne-Campagnola",
+        "score": 6,
+        "items": 2,
+        "by_tier": [
+          0,
+          0,
+          2
+        ],
+        "merged_prs": 2,
         "reviews": 0
       }
     ],
     "last_30_days": [
       {
         "login": "v-macrev",
-        "score": 31,
-        "items": 11,
+        "score": 58,
+        "items": 22,
         "by_tier": [
-          1,
-          0,
-          10
+          3,
+          2,
+          17
         ],
-        "merged_prs": 11,
+        "merged_prs": 24,
         "reviews": 0
       },
       {
         "login": "g-brrzzn",
-        "score": 25,
-        "items": 9,
+        "score": 49,
+        "items": 17,
         "by_tier": [
           0,
           2,
-          7
+          15
         ],
-        "merged_prs": 9,
+        "merged_prs": 18,
+        "reviews": 0
+      },
+      {
+        "login": "Giovanne-Campagnola",
+        "score": 6,
+        "items": 2,
+        "by_tier": [
+          0,
+          0,
+          2
+        ],
+        "merged_prs": 2,
         "reviews": 0
       }
     ]
