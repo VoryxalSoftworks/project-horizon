@@ -105,6 +105,7 @@ describe("AppShell", () => {
     ).toEqual([
       ["pt-BR", "Português (Brasil)"],
       ["en", "English"],
+      ["es-419", "Español latinoamericano"],
     ]);
     fireEvent.change(select, { target: { value: "en" } });
     expect(onLocaleChange).toHaveBeenCalledWith("en");
