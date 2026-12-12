@@ -72,11 +72,13 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
         settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
     )
     try:
-        yield RateLimiter(
+        limiter = RateLimiter(
             cache,
             user_per_minute=settings.rate_limit_user_per_minute,
             tenant_per_minute=settings.rate_limit_tenant_per_minute,
         )
+        await limiter.warm_up()
+        yield limiter
     finally:
         await cache.aclose()
 
@@ -92,7 +94,9 @@ async def _tenant_cache(settings: Settings) -> AsyncIterator[TenantCache]:
         settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
     )
     try:
-        yield TenantCache(cache)
+        tenant_cache = TenantCache(cache)
+        await tenant_cache.warm_up()
+        yield tenant_cache
     finally:
         await cache.aclose()
 

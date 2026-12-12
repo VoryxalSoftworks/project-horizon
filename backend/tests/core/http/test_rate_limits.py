@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from httpx import ASGITransport, AsyncClient, Response
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from redis.asyncio import Redis
 
+from horizon.core.http import rate_limits
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import RequestIdentity
 from horizon.core.http.rate_limits import RateLimiter, cost
@@ -45,7 +47,10 @@ async def limited(user: int, tenant: int, url: str | None = None) -> AsyncIterat
     cache_url = url or load_settings().cache_url.get_secret_value()  # type: ignore[union-attr]
     cache = Redis.from_url(cache_url, socket_connect_timeout=0.2, socket_timeout=0.2)
     try:
-        app = app_with(RateLimiter(cache, user_per_minute=user, tenant_per_minute=tenant))
+        limiter = RateLimiter(cache, user_per_minute=user, tenant_per_minute=tenant)
+        if url is None:
+            await limiter.warm_up()  # as the API does at start
+        app = app_with(limiter)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
             yield http
     finally:
@@ -113,6 +118,7 @@ def test_concurrent_requests_never_overspend() -> None:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
             limiter = RateLimiter(cache, user_per_minute=50, tenant_per_minute=1_000)
+            await limiter.warm_up()
             decisions = await asyncio.gather(*(limiter.check(identity) for _ in range(200)))
             return sum(1 for d in decisions if d is not None and d.allowed)
         finally:
@@ -160,6 +166,7 @@ def test_a_cache_that_forgot_the_script_is_taught_it_again() -> None:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
             limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            await limiter.warm_up()
             first = await limiter.check(identity)
             await cache.script_flush()  # as after a restart or a failover
             second = await limiter.check(identity)
@@ -227,11 +234,35 @@ def test_keys_carry_the_tenant_prefix_of_the_cache() -> None:
     tenant = uuid.uuid4()
     run_requests(10, 100, [("GET", "/v1/ping", as_caller(tenant))])
 
-    async def keys() -> list[bytes]:
+    async def found() -> int:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
-            return sorted([key async for key in cache.scan_iter(match=f"t:{{{tenant}}}:*")])
+            return int(await cache.exists(f"t:{{{tenant}}}:rl:t", f"t:{{{tenant}}}:rl:u:user-1"))
         finally:
             await cache.aclose()
 
-    assert asyncio.run(keys()) == [f"t:{{{tenant}}}:rl:t".encode(), f"t:{{{tenant}}}:rl:u:user-1".encode()]
+    assert asyncio.run(found()) == 2
+
+
+@pytest.mark.integration
+def test_a_burst_on_a_busy_process_is_checked() -> None:
+    """2,000 requests, whose own work after the check keeps the event loop busy past the budget: they
+    are still checked."""
+
+    async def scenario() -> int:
+        cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
+        try:
+            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            await limiter.warm_up()
+
+            async def request(number: int) -> bool:
+                decision = await limiter.check(RequestIdentity(TenantContext(uuid.uuid4()), "user-1"))
+                if number % 200 == 0:
+                    time.sleep(2 * rate_limits.TIMEOUT)  # noqa: ASYNC251 - blocks the loop on purpose
+                return decision is None
+
+            return sum(await asyncio.gather(*(request(number) for number in range(2000))))
+        finally:
+            await cache.aclose()
+
+    assert asyncio.run(scenario()) <= 400  # a saturated machine can make a few pipelines late, never all of them

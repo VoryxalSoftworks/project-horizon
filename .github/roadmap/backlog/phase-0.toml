@@ -710,6 +710,21 @@ acceptance = [
 ]
 prereqs = ["p0-clickhouse", "p0-upload", "p0-cache", "p0-forecast-export", "p0-rbac"]
 
+# #204
+[[issue]]
+key = "p0-valkey-budgets"
+milestone = "m0-core"
+area = "platform"
+title = "platform: Valkey pipeline budgets that hold under bursts"
+outcome = "The tenant cache (#83) and the rate limiter (#78) keep working during a burst, when they matter most. Each sent the commands of an event-loop tick as one pipeline with a fixed budget, so a large burst on a busy machine missed the budget and every request bypassed the cache or passed unchecked."
+acceptance = [
+  "A pipeline's budget grows with its size (a base, plus a per-command allowance from measurement), or pipelines are capped in size, so a burst of 2,000 concurrent requests on a busy machine is served from the cache and checked by the limits.",
+  "The breaker and fail-open behaviour stay as documented: a Valkey that is down or slow is still bypassed quickly.",
+  "The tests read the keys they expect directly (no keyspace `SCAN`), so their time does not depend on what else is in Valkey.",
+  "08 §4.2 / 09 §3.5 and the module docstrings state the new budgets.",
+]
+prereqs = ["p0-cache", "p0-api-conventions"]
+
 
 # #184
 [[issue]]
