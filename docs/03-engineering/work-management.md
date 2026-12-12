@@ -153,11 +153,12 @@ flowchart LR
 
 Until a maintainer sets it up, `merge-when-ready` merges nothing and says so in its run summary. These are GitHub settings and secrets, so a maintainer does them (AGENTS.md rule 6):
 
-1. **Create the App.** *Organisation settings → Developer settings → GitHub Apps → New GitHub App*, for example `horizon-merge`, with no webhook. Repository permissions: *Contents*, *Pull requests* and *Workflows* read and write (merging a PR that changes `.github/workflows/` needs *Workflows*), *Checks*, *Commit statuses* and *Actions* read. No other permission, and no *Administration* or *Environments*.
+1. **Create the App.** *Organisation settings → Developer settings → GitHub Apps → New GitHub App*, for example `horizon-merge`, with no webhook. Repository permissions: *Contents*, *Pull requests*, *Workflows* and *Issues* read and write, *Checks*, *Commit statuses* and *Actions* read. Merging a PR that changes `.github/workflows/` needs *Workflows*. GitHub closes the PR's linked issues (`Closes #n`) as the App, so without *Issues* they stay open. No other permission, and no *Administration* or *Environments*.
 2. **Install it** on this repository only.
 3. **Store its credentials.** *Settings → Secrets and variables → Actions*: the variable `MERGE_APP_ID` (the App ID) and the secret `MERGE_APP_PRIVATE_KEY` (a private key generated on the App's page). Rotate the key like any other secret.
 4. **Create the `merge:hold` label**: `py tools/governance/apply_governance.py`.
-5. **Check it.** *Actions → merge-when-ready → Run workflow*. The run summary lists every open PR to `main` as merged or waiting, with the reason.
+5. **Add a permission to the existing App.** When the token asks for a new permission, as *Issues* did in #245, grant it before the workflow change merges. Otherwise the token step fails and nothing merges. On the App's page, *Permissions & events*: set the permission and save. Then *Organisation settings → GitHub Apps → horizon-merge → Configure*: review and accept the new permission request on the installation.
+6. **Check it.** *Actions → merge-when-ready → Run workflow*. The run summary lists every open PR to `main` as merged or waiting, with the reason.
 
 ## 7. AI agents
 

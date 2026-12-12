@@ -57,10 +57,12 @@ jobs:
         with:
           app-id: ${{ vars.MERGE_APP_ID }}
           private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
-          # Only what merging needs, whatever else the App was granted.
+          # Only what merging needs, whatever else the App was granted. GitHub closes the PR's linked
+          # issues (Closes #n) as the merging App, and silently skips them without issues: write.
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
+          permission-issues: write
           permission-checks: read
           permission-statuses: read
           permission-actions: read

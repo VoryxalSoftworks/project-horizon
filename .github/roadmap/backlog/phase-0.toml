@@ -1315,6 +1315,22 @@ acceptance = [
 ]
 prereqs = []
 
+# #245
+[[issue]]
+key = "p0-merge-app-closes-issues"
+milestone = "m0-local"
+area = "infra"
+title = "infra: close linked issues when the merge App merges a pull request"
+outcome = "When the `horizon-merge` App squash-merges a pull request, GitHub closes the issues the PR links with closing keywords (`Closes #n`), as it does for a human merge. No one has to close them by hand."
+acceptance = [
+  "ADR-0019 is amended: the merge token also asks for Issues write, and the ADR says why (GitHub closes a merged PR's linked issues as the merging actor; without Issues write the closing keywords fail silently)",
+  "`merge-when-ready.yml` requests `permission-issues: write` in the App token, and `tools/tests/test_merge_when_ready.py` checks the exact set of scopes",
+  "Work management §6 \"The merge App\" lists Issues read and write among the App's permissions, and says how to add it to an App that already exists: grant it on the App's settings page, then accept it on the installation, before the workflow change merges",
+  "The first PR the App merges after the change closes its linked issue with no human close",
+]
+evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
+prereqs = ["p0-merge-when-ready"]
+
 # #246
 [[issue]]
 key = "p0-dq-placeholders"

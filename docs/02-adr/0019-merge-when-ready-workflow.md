@@ -41,7 +41,7 @@ The workflow runs on `workflow_run` (`ci` and `workbot` completed), on `pull_req
 
 It authenticates as a dedicated GitHub App through a short-lived installation token (`actions/create-github-app-token`), so the merge triggers `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge does. Without the App's variable and secret it merges nothing and says so in the run summary.
 
-The token asks only for what merging needs (contents, pull requests and workflows write; checks, statuses and actions read), whatever else the App holds.
+The token asks only for what merging needs (contents, pull requests, workflows and issues write; checks, statuses and actions read), whatever else the App holds. GitHub closes the issues a merged PR links with closing keywords (`Closes #n`) as the actor that merged it. Without Issues write it skips them and reports no error. So the first App merge (#241) left its issue #84 open until a human closed it (amended in #245).
 
 The `main` ruleset's pull request rule is aligned with this decision: no approving review, no code-owner review, no last-push approval. Squash stays the only merge method, so the App's merges pass once the ruleset is enforced.
 
@@ -63,5 +63,5 @@ Agents still never merge by hand, approve, or apply `plan:approved`. Only the Ap
 - **Negative:** code reaches `main` without anyone reading the final diff. A Tier 1 change (docs, tests, a module's internals) needs no human at all, and a Tier 2–3 change is checked against its approved plan only by CI and the agent's own `reviewer`. A hand-written gate replaces GitHub's enforcement and can have bugs; it is covered by `tools/tests/test_merge_when_ready.py`. A GitHub App and its private key become one more secret to rotate. A PR that falls behind `main` waits until someone updates its branch.
 - **Residual risks:** the gate trusts what has write access. A PR can change `ci.yml` so that its own checks pass, and anyone with write can post a commit status. Neither is new: on the Free plan anyone with write can merge directly, and a PR that changes `.github/` is Tier 3, so it needs `plan:approved` first. `main` can also move between the up-to-date check and the merge. Runs are serialised and the App is the only merger, so the window is a few milliseconds; the ruleset's strict check closes it once enforced.
 - **Follow-ups:**
-  - A human creates the GitHub App, installs it on the repository and stores `MERGE_APP_ID` and `MERGE_APP_PRIVATE_KEY` (AGENTS.md rule 6, [work management §6](../03-engineering/work-management.md#6-delivery-path)).
+  - A human creates the GitHub App with the permissions the token asks for, installs it on the repository and stores `MERGE_APP_ID` and `MERGE_APP_PRIVATE_KEY` (AGENTS.md rule 6, [work management §6](../03-engineering/work-management.md#6-delivery-path)).
   - Revisit when the organisation moves to GitHub Team: then turn on `allow_auto_merge` with the enforced ruleset and remove this workflow.
