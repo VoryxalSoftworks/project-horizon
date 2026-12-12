@@ -1,0 +1,14 @@
+# systemd user unit for the CI runner autoscaler (docs/04-operations/self-hosted-runner.md).
+# Installed by infra/runner/install.sh; it starts with WSL, without anyone signed in (linger).
+[Unit]
+Description=Horizon self-hosted CI runners (autoscaler)
+After=default.target
+
+[Service]
+Environment=HORIZON_RUNNER_REPO=VoryxalSoftworks/forecasting-saas-project
+ExecStart=/usr/bin/python3 %h/horizon-runner/autoscale.py --repo ${HORIZON_RUNNER_REPO}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

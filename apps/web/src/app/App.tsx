@@ -1,8 +1,10 @@
-/** The app shell. Routing, providers and auth arrive with the features that need them (10-frontend §2). */
+import { RouterProvider } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { createAppRouter } from "./router";
+
+/** The app: the router renders the shell (app/AppShell.tsx) around the current screen. */
 export function App() {
-  return (
-    <main>
-      <h1>Horizon</h1>
-    </main>
-  );
+  const [router] = useState(() => createAppRouter());
+  return <RouterProvider router={router} />;
 }

@@ -583,10 +583,10 @@ def test_csv_and_xlsx_uploads_stage_canonical_demand_history(
 
     source = pacsv.read_csv(io.BytesIO(sd2))
     schema = arrow_schema(CONTRACTS["demand_history"])
-    assert csv_batch.status is ingestion.BatchStatus.VALIDATED and csv_batch.rows == source.num_rows
+    assert csv_batch.status is ingestion.BatchStatus.COMMITTED and csv_batch.rows == source.num_rows
     assert csv_table.schema.equals(schema, check_metadata=True)
     assert pc.sum(csv_table.column("quantity")).as_py() == pc.sum(source.column("D2_QUANT")).as_py()
-    assert xlsx_batch.status is ingestion.BatchStatus.VALIDATED and xlsx_batch.rows == 2
+    assert xlsx_batch.status is ingestion.BatchStatus.COMMITTED and xlsx_batch.rows == 2
     assert xlsx_table.column("period_start").to_pylist() == [date(2026, 1, 5), date(2026, 1, 12)]
     assert xlsx_table.column("value").to_pylist() == [1234.5, 0.0]
 
@@ -622,7 +622,7 @@ def test_starting_ingestion_twice_yields_one_batch(migrated: str, sd2: bytes, te
 
     first, again, latest = with_stack(scenario)
 
-    assert again.id == first.id and latest.status is ingestion.BatchStatus.VALIDATED
+    assert again.id == first.id and latest.status is ingestion.BatchStatus.COMMITTED
     assert latest.rows == first.rows and latest.finished_at == first.finished_at  # not staged a second time
 
 
@@ -659,7 +659,7 @@ def test_a_retried_stage_activity_rewrites_no_finished_table(
     settings = load_settings(local_database_role=ADMIN)
     admin = ObjectStorage.from_settings(settings)._client
     versions = admin.list_object_versions(Bucket=settings.s3_bucket, Prefix=prefix).get("Versions", [])
-    assert batch.status is ingestion.BatchStatus.VALIDATED and batch.rows == 0  # the table that was there
+    assert batch.status is ingestion.BatchStatus.COMMITTED and batch.rows == 0  # the table that was there
     assert sorted(v["Key"].rsplit("/", 1)[1] for v in versions) == ["_manifest.json", "part-00000.parquet"]
 
 

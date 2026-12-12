@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
@@ -10,7 +11,7 @@ export function apiTarget(env: Record<string, string | undefined>): string {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     host: "127.0.0.1",
     proxy: {
@@ -27,5 +28,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
+    // CSS is not processed in tests, except `?raw` imports: the token tests read the CSS source.
+    css: { include: [/\.css\?raw$/] },
   },
 });

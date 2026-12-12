@@ -18,6 +18,7 @@ from horizon.core.lake import (
     TenantLake,
     file_key,
 )
+from horizon.core.lake_files import LakeFile
 from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedPut
 from horizon.core.tenancy import TenantContext
 
@@ -181,6 +182,51 @@ def test_another_tenants_lake_does_not_see_the_objects() -> None:
 
     with pytest.raises(InvalidLakePath):  # no parts under their own prefix
         asyncio.run(theirs.read_table(theirs.layout.features(ID, ID)))
+
+
+def test_listed_files_split_into_parts_and_read_back_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("horizon.core.lake.PART_ROWS", 4)
+    storage = MemoryStorage()
+    lake = TenantLake(storage, TENANT)
+    prefix = lake.layout.features(ID, ID)
+
+    files = asyncio.run(lake.write_parts(prefix, "2026-01", pa.table({"n": list(range(6))})))
+
+    assert [(f.key.removeprefix(prefix.key), f.rows) for f in files] == [
+        ("2026-01-00000.parquet", 4),
+        ("2026-01-00001.parquet", 2),
+    ]
+    assert all(storage.objects[f.key][1] == {CLASS_TAG: "features"} for f in files)
+    assert [t["n"].to_pylist() for t in asyncio.run(_read(lake, files))] == [[0, 1, 2, 3], [4, 5]]
+    assert asyncio.run(_read(lake, [])) == []
+    assert asyncio.run(lake.write_parts(prefix, "empty", pa.table({"n": pa.array([], pa.int64())}))) == []
+
+
+async def _read(lake: TenantLake, files: list[LakeFile]) -> list[pa.Table]:
+    return [table async for table in lake.read_files(files)]
+
+
+def test_a_listed_file_that_changed_is_refused() -> None:
+    storage = MemoryStorage()
+    lake = TenantLake(storage, TENANT)
+    prefix = lake.layout.features(ID, ID)
+    (first,) = asyncio.run(lake.write_parts(prefix, "a", pa.table({"n": [1, 2]})))
+    (other,) = asyncio.run(lake.write_parts(prefix, "b", pa.table({"n": [1, 3]})))  # as many rows
+    storage.objects[first.key] = storage.objects[other.key]
+
+    with pytest.raises(InvalidLakePath, match="listed"):
+        asyncio.run(_read(lake, [first]))
+
+
+def test_listed_files_stay_in_their_tenants_lake_and_contract() -> None:
+    storage = MemoryStorage()
+    mine, theirs = TenantLake(storage, TENANT), TenantLake(storage, TenantContext(uuid.uuid4()))
+    files = asyncio.run(mine.write_parts(mine.layout.features(ID, ID), "a", pa.table({"n": [1]})))
+
+    with pytest.raises(InvalidLakePath, match="tenant"):
+        asyncio.run(_read(theirs, files))
+    with pytest.raises(InvalidLakePath, match="canonical"):
+        asyncio.run(mine.write_parts(mine.layout.curated("demand_history", ID), "a", pa.table({"n": [1]})))
 
 
 class SigningStorage(MemoryStorage):

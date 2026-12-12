@@ -55,7 +55,7 @@ stateDiagram-v2
 1. **Receive.** The payload lands in `raw/` with a `batch_id`, source, entity type, checksum and row count. Raw objects are protected with S3 Object Lock (governance mode, 90 days), so even an operator mistake cannot delete them.
 2. **Conform.** A per-connector mapping (declarative YAML, versioned) maps source columns to the canonical model, converts units and normalises codes. Mappings are tenant-editable in the UI with a live preview.
 3. **Validate.** Data quality rules run in-process with PyArrow compute, on the batch's table in `raw/` (§2.2). Results are stored as a **DQ report** in PostgreSQL and shown to the user.
-4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Merges are upserts by business key with `valid_from` / `ingested_at`, so the curated layer keeps history (SCD2 for master data, last-write-wins by `ingested_at` for facts).
+4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Facts use window replace (§2.1): the batch committed last wins. Master data keeps its history (SCD2, `valid_from`). Demand history is built (§2.4); inventory and master data follow.
 5. **Load.** The changed partitions are loaded into ClickHouse.
 
 ### 2.1 Load modes
@@ -121,13 +121,30 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
    - An upload has at most one batch, so starting ingestion again changes nothing.
    - Asking again for another dataset or mapping is refused.
    - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
-5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch ends `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
+5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch becomes `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
-One ingest worker handles at most 4 files at once. A file is held in memory while it is staged or checked, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
+6. **Commit.** A validated demand history batch is merged into a new demand snapshot (§2.4) and ends `committed`. Batches of other datasets end `validated` for now.
 
-A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging` or `staged`. For now the tenant uploads the file again; a way to resume is tracked separately.
+One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
-The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Commit and Load (steps 4–5 of §2) follow in later work.
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or, for demand history, `validated`. For now the tenant uploads the file again; a way to resume is tracked separately.
+
+The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Load (step 5 of §2) follows in later work.
+
+### 2.4 Demand snapshots
+
+A **demand snapshot** is one version of a tenant's demand history at one grain. It is never modified, so a forecast run that keeps its id reads the same rows later.
+
+- **Content.** A snapshot records its grain, version, the batch that made it (and so that batch's DQ report), the source batches, its row count and how many earlier rows it replaced.
+- **Window replace.** A batch replaces every earlier row of its grain between its first and its last period. Rows outside that window stay. A series with rows in the window before, and none in the new batch, has none there afterwards: send complete periods, not only the changed rows.
+- **One line per grain.** Versions count up within a tenant and grain. A weekly file never replaces rows of a daily history.
+- **Order.** When two files cover the same periods, the one committed last wins, which may not be the one uploaded last. To correct a period, send the correction after the first file is `committed`.
+- **Automatic.** A validated batch is committed by its workflow. Warnings do not stop it; a quarantined batch makes no snapshot.
+- **Files.** Each file holds rows of one calendar month. A new snapshot lists the files of the months it did not touch and writes only the others, so the cost follows the batch, not the history. A month of up to 1 million rows is kept as one file. In a larger month the batch adds its own files, and only the earlier files that its window cuts in two are read and rewritten, one at a time: a tenant that sends a day at a time never rewrites the month.
+- **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
+- **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
+
+Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216).
 
 ## 3. Lake layout
 
@@ -136,7 +153,8 @@ s3://horizon-lake-{env}-{region}/
   tenant={tenant_id}/
     uploads/{upload_id}/{file}                                 # files as the tenant sent them, before parsing
     raw/{entity}/ingest_date=YYYY-MM-DD/batch={batch_id}/part-*.parquet
-    curated/{entity}/snapshot={snapshot_id}/part-*.parquet     # or partitioned by period for large facts
+    curated/{entity}/snapshot={snapshot_id}/part-*.parquet
+    curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # rows of one month each (§2.4)
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
         forecasts.parquet          # series_id, period, quantiles…
@@ -151,7 +169,7 @@ s3://horizon-lake-{env}-{region}/
 - **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes and nothing else. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
 - **Bucket:** `horizon-lake-{env}-{region}` (`horizon-lake-local` on the local stack), private, versioned, TLS only, encrypted at rest under the environment's key. Per-tenant keys ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)) replace it in a later step.
 - **Object tag `horizon-class`** carries each object's top-level prefix (`uploads`, `raw`, …), and the lifecycle rules (§6) filter on it, because an S3 prefix rule cannot match `tenant=*/raw/` across tenants. OCI's S3 API has no object tags: there the rules match the name pattern `tenant=*/<class>/*` and the runtimes run with `HORIZON_S3_OBJECT_TAGS=false`.
-- Curated snapshots are **logical**: a snapshot manifest in PostgreSQL lists the Parquet files that make it up, so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
+- Curated snapshots are **logical**: a snapshot manifest in PostgreSQL, not a `_manifest.json`, lists the Parquet files that make it up (§2.4), so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
 - We start with plain Parquet + manifests in PostgreSQL. **Apache Iceberg** is the planned upgrade when we need schema evolution across many tables, time travel by SQL, or external engines (customer data sharing). See [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md).
 
 ## 4. Serving store: ClickHouse
@@ -332,7 +350,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
+| Curated snapshots | Last 26 snapshots + every snapshot referenced by a forecast run or a published plan | Unreferenced snapshots are compacted. Not enforced yet (§2.4) |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
