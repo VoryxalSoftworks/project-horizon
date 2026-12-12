@@ -1,5 +1,6 @@
 """Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16), and
-the data quality report of each batch (issue #17), and demand snapshots (issue #149).
+the data quality report of each batch (issue #17), demand snapshots (issue #149) and inventory snapshots
+(issue #216).
 
 This is the only file other modules and entrypoints may import (repository-structure §2). Every service
 takes a `TenantContext` from a verified credential (ADR-0016).
@@ -11,8 +12,9 @@ The flow:
 4. `start_ingestion` stages the file as one batch of a canonical dataset in `raw/`, once per upload.
 5. The same workflow then checks the batch's quality: it ends `validated`, or `quarantined` when a finding
    blocks. `get_report` and `list_series` return the report.
-6. A validated demand batch is merged into a new demand snapshot and ends `committed`. `get_snapshot` returns
-   the snapshot by id and `read_snapshot` its rows: a forecast run keeps the id and reads the same rows later.
+6. A validated demand or inventory batch is merged into a new snapshot of its dataset and ends `committed`.
+   `get_snapshot` and `get_inventory_snapshot` return it by id and `read_snapshot` its rows: a run keeps the id
+   and reads the same rows later.
 7. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`), for the caller's verified tenant.
@@ -24,7 +26,7 @@ from typing import Any, Protocol
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.quality import get_report, list_series
-from horizon.modules.ingestion.application.snapshots import get_snapshot, read_snapshot
+from horizon.modules.ingestion.application.snapshots import get_inventory_snapshot, get_snapshot, read_snapshot
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -54,7 +56,13 @@ from horizon.modules.ingestion.domain.errors import (
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import Finding, SeriesCounts, Severity, Totals
-from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, SnapshotFile, Window
+from horizon.modules.ingestion.domain.snapshots import (
+    DemandSnapshot,
+    InventorySnapshot,
+    Snapshot,
+    SnapshotFile,
+    Window,
+)
 from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
@@ -110,6 +118,7 @@ __all__ = [
     "IngestionError",
     "InvalidHeader",
     "InvalidMapping",
+    "InventorySnapshot",
     "MappingNotFound",
     "MappingOptions",
     "Problem",
@@ -118,6 +127,7 @@ __all__ = [
     "SavedMapping",
     "SeriesCounts",
     "Severity",
+    "Snapshot",
     "SnapshotFile",
     "SnapshotNotFound",
     "StoredReport",
@@ -135,6 +145,7 @@ __all__ = [
     "complete_upload",
     "find_mapping",
     "get_batch",
+    "get_inventory_snapshot",
     "get_report",
     "get_snapshot",
     "get_upload",

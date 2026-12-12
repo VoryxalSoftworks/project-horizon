@@ -91,10 +91,15 @@ batches = Table(
 )
 
 # The tables that refer to batches are in their own modules; this one is only what a batch says about itself.
-_snapshots = table("demand_snapshots", column("batch_id", Uuid), column("id", Uuid), schema="ingestion")
+_SNAPSHOTS = tuple(
+    table(name, column("batch_id", Uuid), column("id", Uuid), schema="ingestion")
+    for name in ("demand_snapshots", "inventory_snapshots")
+)
 _SELECT_BATCH = select(
     batches,
-    select(_snapshots.c.id).where(_snapshots.c.batch_id == batches.c.id).scalar_subquery().label("snapshot_id"),
+    func.coalesce(
+        *(select(t.c.id).where(t.c.batch_id == batches.c.id).scalar_subquery() for t in _SNAPSHOTS)
+    ).label("snapshot_id"),
 )
 
 
