@@ -5,7 +5,8 @@ Run `make up` first, then `pytest -m integration`."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -13,19 +14,23 @@ import pyarrow as pa
 import pytest
 from test_data_quality import SMALL, report_of
 from test_ingestion import ACTOR, new_tenant, runtime
-from test_upload_routes import VIEWER, Api, until, with_api
+from test_upload_routes import VIEWER, Api, ingested, until, uploaded, with_api
 
 from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.db_roles import API, WORKER
+from horizon.core.settings import load_settings
+from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.modules.catalog import api as catalog
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.domain.errors import BatchNotFound
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 ADMIN_ROLE = ("tenant-admin",)
-THIS_WEEK = date.today() - timedelta(days=date.today().weekday())
+TODAY = datetime.now(UTC).date()  # ingestion and the API count days in UTC
+THIS_WEEK = TODAY - timedelta(days=TODAY.weekday())
 COMPARISONS = {"volume_anomaly", "distribution_shift", "stale_data"}
 MONTHLY = ingestion.ColumnMapping(
     dataset="demand_history",
@@ -110,12 +115,12 @@ def test_only_a_tenant_admin_changes_the_integrity_severity(migrated: str, tenan
 
 
 def test_only_committed_batches_count_as_history(migrated: str, tenants: list[TenantContext]) -> None:
-    """A quarantined batch of 40 rows must not make the next one of 2 rows look small."""
+    """A quarantined batch of 20 rows must not make the next one of 2 rows look small."""
 
     async def scenario(api: Api) -> list[dict[str, Any]]:
         acme = await new_tenant(tenants, "acme")
-        twice = weekly(("A", "A"), range(-20, 0))  # duplicates: quarantined
-        return [await report_of(api, acme, body, SMALL) for body in (twice, weekly(("A",), range(-2, 0)))]
+        future = weekly(("A",), range(1, 21))  # quarantined, but its grain holds, so it leaves a profile
+        return [await report_of(api, acme, body, SMALL) for body in (future, weekly(("A",), range(-2, 0)))]
 
     quarantined, committed = with_api(scenario)
 
@@ -239,3 +244,48 @@ def test_no_other_tenant_reads_or_writes_settings_profiles_or_readiness(
     assert default == {"referential_integrity": "warning"}
     assert refused == [asyncpg.InsufficientPrivilegeError.__name__]
     assert kept == "blocking"
+
+
+def test_history_follows_the_order_of_commits_and_reaches_past_the_last_8_batches(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> tuple[dict[str, Any], dict[str, Any]]:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        # acme: the second file replaces the first; the history is what the second says
+        for quantity in (500, 10):
+            await report_of(api, acme, weekly(("A",), range(-16, -4), quantity), SMALL)
+        same = await report_of(api, acme, weekly(("A",), range(-4, -3), quantity=10), SMALL)
+        # globex: the 12 weeks to compare with are older than its last 8 files, which correct an old week
+        await report_of(api, globex, weekly(("A",), range(-16, -4), quantity=10), SMALL)
+        for _ in range(8):
+            await report_of(api, globex, weekly(("A",), range(-40, -39), quantity=10), SMALL)
+        different = await report_of(api, globex, weekly(("A",), range(-4, -3), quantity=50), SMALL)
+        return same, different
+
+    same, different = with_api(scenario)
+
+    assert "distribution_shift" not in {f["rule"] for f in same["findings"]}
+    assert "distribution_shift" in {f["rule"] for f in different["findings"]}
+
+
+def test_a_snapshot_that_cannot_be_profiled_stays_committed(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: object) -> None:
+        raise BatchNotFound("no such batch")  # an ingestion error: the activity does not retry it
+
+    monkeypatch.setattr("horizon.modules.ingestion.workflows.uploads.profile_snapshot", broken)
+
+    async def scenario(api: Api) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        acme = await new_tenant(tenants, "acme")
+        upload = await uploaded(api, acme, weekly(("A",), range(-4, 0)))
+        batch = await ingested(api, acme, upload["id"], SMALL)
+        client = await connect(load_settings())
+        handle = client.get_workflow_handle(f"t-{acme.tenant_id}:upload-stage:{upload['id']}")
+        result: str = await asyncio.wait_for(handle.result(), timeout=60)
+        return batch, result, await readiness(api, acme)
+
+    batch, result, body = with_api(scenario)
+
+    assert (batch["status"], result) == ("committed", "committed")
+    assert body["score"] is None

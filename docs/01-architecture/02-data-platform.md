@@ -113,7 +113,7 @@ The other three compare a batch with the **committed** batches of the same datas
 | Freshness | `stale_data` | The newest period, committed or in the batch, is 2 or more buckets before the bucket of the day of ingestion. `count` is that distance |
 
 - A *bucket* is the grain's day, week or month.
-- Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
+- Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Of those they read the totals only of batches with periods in the 12 buckets that newer batches did not replace, so sending the whole history every day costs one profile, not all of them. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
 - Only demand history is committed today, so the comparisons run on it alone until the other datasets are ([#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216)).
 - Two batches checked at the same time do not see each other.
 - Daily increments after a large initial load raise `volume_anomaly` until the median follows.

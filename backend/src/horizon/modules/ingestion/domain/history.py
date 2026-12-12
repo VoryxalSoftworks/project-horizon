@@ -8,6 +8,7 @@ a batch takes the place of every earlier period between its first and its last.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -64,7 +65,8 @@ def profile(table: pa.Table, contract: DatasetContract) -> BatchProfile:
         table.num_rows,
         periods[0],
         periods[-1],
-        {day: value for day, value in zip(periods, values, strict=True) if value is not None},
+        # A quantity that is not a finite number blocks the batch, and the database cannot store it.
+        {day: value for day, value in zip(periods, values, strict=True) if value is not None and math.isfinite(value)},
         dict(zip(periods, rows, strict=True)),
     )
 
@@ -109,8 +111,24 @@ def history_start(first: date, bucket: Bucket) -> date:
     """The earliest day a batch starting at `first` can be compared with: `SHIFT_PERIODS` buckets before."""
     number = bucket_number(first, bucket) - SHIFT_PERIODS
     if bucket == "month":
+        number = max(number, 12)  # January of year 1: an ERP's empty date is near it
         return date(number // 12, number % 12 + 1, 1)
     return date.fromordinal(max(1, number if bucket == "day" else number * 7 + 1))
+
+
+def superseded(newest_first: Sequence[tuple[date, date]], *, since: date) -> list[bool]:
+    """For each batch's window of periods, whether newer batches replaced all of it from `since` on. Its totals
+    are then not part of the history, so they need not be read: a tenant that sends its whole history every day
+    costs one batch, not all of them."""
+    covered: list[tuple[date, date]] = []  # disjoint
+    result: list[bool] = []
+    for first, last in newest_first:
+        start = max(first, since)
+        result.append(start > last or any(low <= start and last <= high for low, high in covered))
+        touching = [(low, high) for low, high in covered if low <= last and first <= high]
+        covered = [window for window in covered if window not in touching]
+        covered.append((min([first, *(low for low, _ in touching)]), max([last, *(high for _, high in touching)])))
+    return result
 
 
 def _history(earlier: Sequence[BatchProfile]) -> dict[date, float]:

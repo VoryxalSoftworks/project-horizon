@@ -3,6 +3,7 @@ each read and written inside a tenant transaction: RLS keeps every call to the b
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import cast
@@ -13,7 +14,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import Bucket, Grain
-from horizon.modules.ingestion.domain.history import VOLUME_BATCHES, BatchProfile
+from horizon.modules.ingestion.domain.history import VOLUME_BATCHES, BatchProfile, superseded
 from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.readiness import ReadinessStats
 from horizon.modules.ingestion.domain.uploads import BatchStatus
@@ -103,18 +104,19 @@ async def read_history(
     conn: AsyncConnection, dataset: str, grain: Grain | None, *, since: date | None
 ) -> list[BatchProfile]:
     """The committed batches of a dataset and grain that the comparisons need, the oldest first: the last ones,
-    for their volume, and those with periods from `since` on. Demand history is ordered by snapshot version,
-    the order the batches were merged in; `finished_at` is only the start of that transaction."""
+    for their volume, and those with periods from `since` on. Totals are read only of the batches that newer
+    ones did not replace. Demand history is ordered by snapshot version, the order the batches were merged in;
+    `finished_at` is only the start of that transaction."""
     profiles = dq_batch_profiles.c
     position = func.row_number().over(
         order_by=[demand_snapshots.c.version.desc(), batches.c.finished_at.desc(), batches.c.id.desc()]
     )
     committed = (
         select(
+            profiles.batch_id,
             profiles.rows,
             profiles.first_period,
             profiles.last_period,
-            profiles.period_totals,
             position.label("position"),
         )
         .select_from(
@@ -132,8 +134,29 @@ async def read_history(
     wanted = committed.c.position <= VOLUME_BATCHES
     if since is not None:
         wanted = or_(wanted, committed.c.last_period >= since)
-    query = select(committed).where(wanted).order_by(committed.c.position.desc())
-    return [_profile(row) for row in (await conn.execute(query)).mappings()]
+    found = (await conn.execute(select(committed).where(wanted).order_by(committed.c.position))).mappings().all()
+    totals = {} if since is None else await _read_totals(conn, _still_current(found, since), since)
+    return [
+        BatchProfile(row["rows"], row["first_period"], row["last_period"], totals.get(row["batch_id"], {}))
+        for row in reversed(found)
+    ]
+
+
+def _still_current(newest_first: Sequence[RowMapping], since: date) -> list[UUID]:
+    dated = [row for row in newest_first if row["first_period"] is not None]
+    replaced = superseded([(row["first_period"], row["last_period"]) for row in dated], since=since)
+    return [row["batch_id"] for row, gone in zip(dated, replaced, strict=True) if not gone]
+
+
+async def _read_totals(conn: AsyncConnection, batch_ids: list[UUID], since: date) -> dict[UUID, dict[date, float]]:
+    profiles = dq_batch_profiles.c
+    query = select(profiles.batch_id, profiles.period_totals).where(profiles.batch_id.in_(batch_ids))
+    return {
+        row["batch_id"]: {
+            day: total for text, total in row["period_totals"].items() if (day := date.fromisoformat(text)) >= since
+        }
+        for row in (await conn.execute(query)).mappings()
+    }
 
 
 async def insert_readiness(conn: AsyncConnection, tenant_id: UUID, snapshot_id: UUID, stats: ReadinessStats) -> None:
@@ -167,11 +190,6 @@ async def latest_readiness(conn: AsyncConnection) -> list[SnapshotReadiness]:
         )
         for row in rows
     ]
-
-
-def _profile(row: RowMapping) -> BatchProfile:
-    totals = {date.fromisoformat(day): total for day, total in row["period_totals"].items()}
-    return BatchProfile(row["rows"], row["first_period"], row["last_period"], totals)
 
 
 def _grain_json(grain: Grain) -> dict[str, object]:

@@ -12,7 +12,7 @@ import pytest
 
 from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
-from horizon.modules.ingestion.domain.history import BatchProfile
+from horizon.modules.ingestion.domain.history import BatchProfile, history_start, superseded
 from horizon.modules.ingestion.domain.quality import Finding, QualityReport, Severity, assess
 
 DEMAND = CONTRACTS["demand_history"]
@@ -240,3 +240,45 @@ def test_master_data_is_compared_by_volume_alone() -> None:
     report = assess(items(1), ITEMS, None, today=week(50), earlier=[first.profile])
 
     assert [f.rule for f in report.findings] == ["volume_anomaly"]
+
+
+@pytest.mark.parametrize(
+    ("first", "bucket", "expected"),
+    [
+        (week(20), "week", week(8)),
+        (date(2026, 3, 1), "month", date(2025, 3, 1)),
+        (date(1, 1, 1), "month", date(1, 1, 1)),  # an ERP's empty date
+        (date(1, 1, 1), "week", date(1, 1, 1)),
+        (date(1, 1, 3), "day", date(1, 1, 1)),
+    ],
+)
+def test_the_history_starts_12_buckets_before_and_never_before_year_1(first: date, bucket: str, expected: date) -> None:
+    assert history_start(first, bucket) == expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [float("inf"), float("nan"), 1.7e308])
+def test_a_total_that_is_not_a_finite_number_is_left_out(huge: float) -> None:
+    report = check(demand([0], quantity=huge, items=("A", "B")), today=week(1))
+
+    assert report.profile is not None
+    assert report.profile.totals == {}
+
+
+# --- what is read ----------------------------------------------------------------------------------------- #
+
+
+def test_a_batch_that_newer_ones_replaced_adds_no_totals() -> None:
+    newest_first = [
+        (week(4), week(12)),  # the last one sent
+        (week(0), week(8)),  # keeps weeks 0 to 3
+        (week(2), week(6)),  # inside the two above
+        (week(0), week(8)),  # the same as the second
+    ]
+
+    assert superseded(newest_first, since=week(0)) == [False, False, True, True]
+
+
+def test_only_the_periods_that_are_compared_keep_a_batch() -> None:
+    newest_first = [(week(10), week(20)), (week(0), week(15)), (week(0), week(5))]
+
+    assert superseded(newest_first, since=week(10)) == [False, True, True]
