@@ -18,8 +18,10 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    column,
     func,
     select,
+    table,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -86,6 +88,13 @@ batches = Table(
     Column("problems", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True)),
+)
+
+# The tables that refer to batches are in their own modules; this one is only what a batch says about itself.
+_snapshots = table("demand_snapshots", column("batch_id", Uuid), column("id", Uuid), schema="ingestion")
+_SELECT_BATCH = select(
+    batches,
+    select(_snapshots.c.id).where(_snapshots.c.batch_id == batches.c.id).scalar_subquery().label("snapshot_id"),
 )
 
 
@@ -244,12 +253,12 @@ async def insert_batch(
         )
         .on_conflict_do_nothing(index_elements=["tenant_id", "upload_id"])
     )
-    row = (await conn.execute(select(batches).where(batches.c.upload_id == upload_id))).mappings().one()
+    row = (await conn.execute(_SELECT_BATCH.where(batches.c.upload_id == upload_id))).mappings().one()
     return _batch(row), result.rowcount == 1
 
 
 async def read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch | None:
-    row = (await conn.execute(select(batches).where(batches.c.id == batch_id))).mappings().first()
+    row = (await conn.execute(_SELECT_BATCH.where(batches.c.id == batch_id))).mappings().first()
     return None if row is None else _batch(row)
 
 
@@ -277,6 +286,18 @@ async def mark_checked(conn: AsyncConnection, batch_id: UUID, status: BatchStatu
     return result.rowcount == 1
 
 
+async def mark_committed(conn: AsyncConnection, batch_id: UUID) -> None:
+    """Call it right after the batch's snapshot is inserted: the database takes one snapshot per batch, so the
+    batch is still `validated`."""
+    result = await conn.execute(
+        update(batches)
+        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.VALIDATED.value)
+        .values(status=BatchStatus.COMMITTED.value, finished_at=func.now())
+    )
+    if result.rowcount != 1:
+        raise RuntimeError("a batch with a new snapshot was not validated")
+
+
 async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
     """False when another attempt already decided."""
     result = await conn.execute(
@@ -302,4 +323,5 @@ def _batch(row: RowMapping) -> Batch:
         problems=tuple(row["problems"]),
         created_at=row["created_at"],
         finished_at=row["finished_at"],
+        snapshot_id=row["snapshot_id"],
     )

@@ -1,5 +1,5 @@
-"""The upload workflows: inspect a received file, then stage it as a canonical batch and check its
-quality (02-data-platform §2).
+"""The upload workflows: inspect a received file, then stage it as a canonical batch, check its quality and
+commit it into a demand snapshot (02-data-platform §2).
 
 Both run on the `horizon-ingest` task queue, so the pods that parse tenants' files can be isolated from
 the rest (08-multi-tenancy-and-security §8). Each workflow id names the upload (`t-<tenant>:<kind>:<upload>`)
@@ -26,6 +26,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.audit.api import Actor
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
+    from horizon.modules.ingestion.application.snapshots import commit_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
 
@@ -107,6 +108,15 @@ class IngestionActivities:
             raise _final(error) from None
         return batch.status.value
 
+    @activity.defn(name="ingestion.commit")
+    @audited("snapshot.created")
+    async def commit(self, arg: BatchInput) -> str:
+        try:
+            batch = await commit_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
+        except IngestionError as error:
+            raise _final(error) from None
+        return batch.status.value
+
 
 def _final(error: IngestionError) -> ApplicationError:
     """An ingestion error as a failure Temporal does not retry: no upload or batch of this tenant has that id,
@@ -136,6 +146,11 @@ class StageBatchWorkflow:
         )
         if status != BatchStatus.STAGED.value:
             return status
-        return await workflow.execute_activity_method(
+        status = await workflow.execute_activity_method(
             IngestionActivities.validate, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+        )
+        if status != BatchStatus.VALIDATED.value:
+            return status
+        return await workflow.execute_activity_method(
+            IngestionActivities.commit, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
         )

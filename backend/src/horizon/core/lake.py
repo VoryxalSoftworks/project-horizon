@@ -11,10 +11,11 @@ Each object carries the tag `horizon-class` with its data class. Lifecycle rules
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -28,6 +29,7 @@ from opentelemetry import trace
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
+from horizon.core.lake_files import LakeFile
 from horizon.core.platform.object_storage import ObjectStorage, PresignedPut
 from horizon.core.tenancy import TenantContext
 
@@ -145,10 +147,7 @@ class TenantLake:
         included, so a reader always knows what it reads.
         """
         self._check(prefix.key)
-        if prefix.dataset is not None and not table.schema.equals(
-            arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True
-        ):
-            raise InvalidLakePath("the table is not in the canonical schema of the prefix's dataset")
+        _check_schema(prefix, table)
         if await self._storage.exists(prefix.key + MANIFEST):
             raise InvalidLakePath("a finished lake table is never rewritten")
         tags = {CLASS_TAG: prefix.data_class.value}
@@ -216,6 +215,48 @@ class TenantLake:
         """The whole table under `prefix`; for tables that fit in memory. Large ones: `read_parts`."""
         return pa.concat_tables([part async for part in self.read_parts(prefix)])
 
+    async def write_parts(self, prefix: LakePrefix, name: str, table: pa.Table) -> list[LakeFile]:
+        """Write `table` as `{name}-00000.parquet`, `{name}-00001.parquet`, … of at most `PART_ROWS` rows each,
+        without a manifest: the caller keeps the returned list, and the files count for nothing until it does.
+
+        For tables made of files that several versions share (a demand snapshot). The caller never uses a prefix
+        twice, so a late attempt cannot replace a file that a list names. An empty table writes nothing.
+        """
+        self._check(prefix.key)
+        _check_schema(prefix, table)
+        written: list[LakeFile] = []
+        for number, start in enumerate(range(0, table.num_rows, PART_ROWS)):
+            buffer, rows = await asyncio.to_thread(_encode, table, start)
+            file = LakeFile(
+                key=file_key(prefix, f"{name}-{number:05d}.parquet"),
+                rows=rows,
+                bytes=buffer.getbuffer().nbytes,
+                sha256=await asyncio.to_thread(_digest, buffer.getbuffer()),
+            )
+            tags = {CLASS_TAG: prefix.data_class.value}
+            await self._storage.put(file.key, buffer, tags=tags, content_type=PARQUET)
+            written.append(file)
+        return written
+
+    async def read_files(self, files: Sequence[LakeFile]) -> AsyncGenerator[pa.Table]:
+        """The listed files, one at a time and in order. Raises `InvalidLakePath` for one that is not the file
+        that was listed: the checksum is compared before anything is decoded."""
+        for file in files:
+            self._check(file.key)
+        if not files:
+            return
+        pending = asyncio.ensure_future(self._storage.get(files[0].key))
+        try:
+            for number, file in enumerate(files):
+                data = await pending
+                if number + 1 < len(files):
+                    pending = asyncio.ensure_future(self._storage.get(files[number + 1].key))
+                if data.nbytes != file.bytes or await asyncio.to_thread(_digest, data) != file.sha256:
+                    raise InvalidLakePath("a lake file is not the one that was listed")
+                yield await asyncio.to_thread(_decode, data)
+        finally:
+            pending.cancel()
+
     async def write_file(self, prefix: LakePrefix, name: str, body: IO[bytes], content_type: str) -> str:
         """Store one file as it is (an upload, an export), streamed in parts; returns its key."""
         key = file_key(prefix, name)
@@ -249,6 +290,17 @@ class TenantLake:
     def _check(self, key: str) -> None:
         if not self.layout.contains(key):  # unreachable through the layout; a guard against a future misuse
             raise InvalidLakePath("a lake key left its tenant's prefix")
+
+
+def _check_schema(prefix: LakePrefix, table: pa.Table) -> None:
+    if prefix.dataset is not None and not table.schema.equals(
+        arrow_schema(CONTRACTS[prefix.dataset]), check_metadata=True
+    ):
+        raise InvalidLakePath("the table is not in the canonical schema of the prefix's dataset")
+
+
+def _digest(data: memoryview) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _encode(table: pa.Table, start: int) -> tuple[io.BytesIO, int]:

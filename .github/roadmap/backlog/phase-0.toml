@@ -444,6 +444,21 @@ acceptance = [
 ]
 prereqs = ["p0-dq", "p0-demand-snapshot"]
 
+# #216
+[[issue]]
+key = "p0-snapshot-datasets"
+milestone = "m0-data"
+area = "data"
+title = "data: commit inventory and master data batches"
+outcome = "Accepted inventory and master data batches become versioned data that later steps can reference, as demand history does since #149. Today they end `validated`: their rows are in `raw/` and nothing reads them."
+acceptance = [
+  "A validated inventory batch makes a snapshot with the guarantees of demand snapshots: immutable, window replace, one line per grain, files checked on read.",
+  "A validated master data batch updates the tenant's master data and keeps its history (SCD2, `valid_from`). Records missing from a full load are marked inactive, never deleted.",
+  "Two batches of a dataset that commit at once lose no rows, and a retried commit applies once.",
+  "02-data-platform §2.3 and 09-api-design §4 no longer say that these datasets end `validated`.",
+]
+prereqs = ["p0-demand-snapshot"]
+
 
 # =========================================================================== M0.3 First local forecast
 

@@ -259,7 +259,7 @@ def test_the_whole_path_over_http_names_who_did_what(migrated: str, tenants: lis
         async def read() -> dict[str, Any]:
             return (await api.http.get(f"/v1/batches/{batch.json()['id']}", headers=caller)).json()  # type: ignore[no-any-return]
 
-        await until(read, lambda found: found["status"] in ("validated", "quarantined", "failed"))
+        await until(read, lambda found: found["status"] in ("committed", "quarantined", "failed"))
         listed = await api.http.get(EVENTS, headers=api.caller(acme, READER))
         assert listed.status_code == 200, listed.text
         return listed.json()["items"][::-1], upload["id"], batch.json()["id"]
@@ -273,6 +273,7 @@ def test_the_whole_path_over_http_names_who_did_what(migrated: str, tenants: lis
         ("user", "batch.created", batch_id),
         ("system", "batch.staged", batch_id),
         ("system", "batch.validated", batch_id),
+        ("system", "snapshot.created", events[-1]["target_id"]),
     ]
     saved = events[3]
     assert (saved["actor_id"], saved["request_id"], saved["user_agent"]) == ("user-1", "request-4711", "browser/1")

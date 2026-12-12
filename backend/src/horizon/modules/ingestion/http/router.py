@@ -175,6 +175,7 @@ class BatchOut(_Model):
     problems: list[ProblemOut]
     created_at: datetime
     finished_at: datetime | None
+    snapshot_id: UUID | None = Field(description="The demand snapshot the batch made, once it is committed")
 
     @classmethod
     def of(cls, batch: Batch) -> BatchOut:
@@ -191,6 +192,7 @@ class BatchOut(_Model):
             problems=[ProblemOut.model_validate(problem) for problem in batch.problems],
             created_at=batch.created_at,
             finished_at=batch.finished_at,
+            snapshot_id=batch.snapshot_id,
         )
 
 

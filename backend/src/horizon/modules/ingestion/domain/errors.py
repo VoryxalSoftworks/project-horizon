@@ -80,6 +80,12 @@ class ReportNotFound(IngestionError):
     title = "Data quality report not found"
 
 
+class SnapshotNotFound(IngestionError):
+    code = "demand_snapshot_not_found"
+    status = 404
+    title = "Demand snapshot not found"
+
+
 class AlreadyIngested(IngestionError):
     """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
 
