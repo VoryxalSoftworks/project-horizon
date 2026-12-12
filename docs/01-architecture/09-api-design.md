@@ -95,6 +95,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
+| `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
@@ -119,6 +120,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
+| `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |

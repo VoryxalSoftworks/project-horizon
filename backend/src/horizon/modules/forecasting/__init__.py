@@ -1,1 +1,1 @@
-"""The forecasting module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The forecasting module. Other modules import only `horizon.modules.forecasting.api`."""

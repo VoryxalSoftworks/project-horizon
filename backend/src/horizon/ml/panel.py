@@ -1,0 +1,142 @@
+"""A demand panel: series × periods, with a quantity and a state in every cell (01-domain-model §4.1).
+
+The engine works on matrices, while the lake holds one row per series and period, a file per month. `PanelBuilder`
+takes the files one at a time, so memory is the panel itself, not the rows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
+
+import numpy as np
+import numpy.typing as npt
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from horizon.core.canonical.contracts import BUCKETS, Bucket, Grain
+from horizon.ml.metrics import Matrix
+
+MISSING, OBSERVED, CENSORED = 0, 1, 2
+Periods = npt.NDArray[np.datetime64]
+States = npt.NDArray[np.int8]
+_STATE_NAMES = pa.array(["missing", "observed", "censored"])  # by code
+_INDEX = "__series"
+BLOCK_CELLS = 260_000  # computed at a time, which bounds memory whatever the bucket and the window
+
+
+@dataclass(frozen=True, slots=True)
+class Panel:
+    """What was known at the as-of date. `quantity` is NaN where the state is missing."""
+
+    series: pa.Table  # one row per series, its grain keys, in key order
+    bucket: Bucket
+    periods: Periods  # first day of each period, oldest first
+    quantity: Matrix  # (series, periods)
+    state: States  # (series, periods)
+
+
+def blocks(panel: Panel) -> Iterator[slice]:
+    """The series of `panel` in slices of about `BLOCK_CELLS` cells; an empty panel has one, empty."""
+    count, periods = panel.quantity.shape
+    size = max(BLOCK_CELLS // periods, 1)
+    return (slice(start, min(start + size, count)) for start in range(0, max(count, 1), size))
+
+
+def complete_periods(bucket: Bucket, as_of: date, window: int) -> Periods:
+    """The last `window` periods that had ended at the start of `as_of`. The period `as_of` is in is left out:
+    a part of a week would look like a drop in demand."""
+    if window < 1:
+        raise ValueError(f"the history window must be positive, got {window}")
+    day = np.datetime64(as_of, "D")
+    back = np.arange(-window, 0)
+    if bucket == "day":
+        return np.asarray(day + back.astype("timedelta64[D]"))
+    if bucket == "week":  # weeks start on Monday, and weekday() is 0 on one
+        return np.asarray(day + (7 * back - as_of.weekday()).astype("timedelta64[D]"))
+    if bucket == "month":
+        return np.asarray(day.astype("datetime64[M]") + back.astype("timedelta64[M]"), dtype="datetime64[D]")
+    raise ValueError(f"bucket is one of {BUCKETS}, got {bucket!r}")
+
+
+class PanelBuilder:
+    """Collects canonical `demand_history` tables into a panel. Rows outside the window, so any row after the
+    as-of date, are ignored: nothing computed from the panel can have seen them."""
+
+    def __init__(self, grain: Grain, *, as_of: date, window: int) -> None:
+        self._grain = grain
+        self._periods = complete_periods(grain.bucket, as_of, window)
+        self._keys = sorted(grain.keys)
+        columns: dict[str, pa.DataType] = {**dict.fromkeys(self._keys, pa.string()), _INDEX: pa.int64()}
+        self._series = pa.schema(columns).empty_table()
+        self._quantity: Matrix = np.empty((0, window))
+        self._state: States = np.empty((0, window), dtype=np.int8)
+
+    @property
+    def first_period(self) -> date:
+        return date.fromisoformat(str(self._periods[0]))
+
+    @property
+    def last_period(self) -> date:
+        return date.fromisoformat(str(self._periods[-1]))
+
+    def add(self, table: pa.Table) -> None:
+        rows = table.select([*self._keys, "period_start", "quantity", "observation_state"])
+        period_start = rows.column("period_start")
+        rows = rows.filter(
+            pc.and_(
+                pc.greater_equal(period_start, pa.scalar(self.first_period, pa.date32())),
+                pc.less_equal(period_start, pa.scalar(self.last_period, pa.date32())),
+            )
+        )
+        if rows.num_rows == 0:
+            return
+        if any(rows.column(key).null_count for key in self._keys):  # a join would drop the row
+            raise ValueError("a row has no value for a key of the grain")
+        self._add_series(rows.select(self._keys))
+        rows = rows.join(self._series, keys=self._keys, join_type="inner")
+        days = rows.column("period_start").to_numpy().astype("datetime64[D]")
+        period = np.searchsorted(self._periods, days)
+        if not np.array_equal(self._periods[period], days):
+            raise ValueError("a row's period does not start where the grain's periods do")
+        cell = _ints(rows.column(_INDEX)) * len(self._periods) + period
+        state = self._state.reshape(-1)  # a view, as is the one of the quantities
+        if len(np.unique(cell)) != len(cell) or state[cell].any():
+            raise ValueError("a series has two rows for one period")
+        codes = np.asarray(pc.index_in(rows.column("observation_state"), value_set=_STATE_NAMES), dtype=np.int64)
+        state[cell] = codes
+        quantity = rows.column("quantity").to_numpy()  # a null is NaN
+        self._quantity.reshape(-1)[cell] = np.where(codes == MISSING, np.nan, quantity)
+
+    def build(self) -> Panel:
+        """The panel. The builder is empty afterwards, so that memory does not hold the matrices twice."""
+        ordered = self._series.sort_by([(key, "ascending") for key in self._keys])
+        index = _ints(ordered.column(_INDEX))
+        series = ordered.select(self._keys).combine_chunks()
+        quantity = self._quantity[index]
+        self._quantity = self._quantity[:0].copy()
+        state = self._state[index]
+        self._state = self._state[:0].copy()
+        self._series = self._series.slice(0, 0)
+        return Panel(series, self._grain.bucket, self._periods, quantity, state)
+
+    def _add_series(self, keys: pa.Table) -> None:
+        known = self._series.num_rows
+        found = keys.group_by(self._keys).aggregate([])
+        new = found.join(self._series, keys=self._keys, join_type="left anti").select(self._keys)
+        if new.num_rows == 0:
+            return
+        numbered = new.append_column(_INDEX, pa.array(np.arange(known, known + new.num_rows)))
+        self._series = pa.concat_tables([self._series, numbered]).combine_chunks()
+        if self._series.num_rows > len(self._state):  # by half, so that new series in every file cost few copies
+            size = max(self._series.num_rows, len(self._state) * 3 // 2)
+            quantity, state = self._quantity, self._state
+            self._quantity = np.full((size, quantity.shape[1]), np.nan)
+            self._quantity[: len(quantity)] = quantity
+            self._state = np.full((size, state.shape[1]), MISSING, dtype=np.int8)
+            self._state[: len(state)] = state
+
+
+def _ints(column: pa.ChunkedArray[pa.Scalar[pa.DataType]]) -> npt.NDArray[np.int64]:
+    return column.to_numpy().astype(np.int64)

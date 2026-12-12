@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-12 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -57,19 +57,40 @@ Every series is profiled before modelling. Profiles route series to the right ca
 
 ADI = average inter-demand interval; CV² = squared coefficient of variation of non-zero demand (Syntetos–Boylan classification). ABC is by value share; XYZ is by forecastability (CV of de-seasonalised demand).
 
+How the class is computed (`horizon.ml.classification`):
+
+- **From the recorded demand, before cleansing.** The class describes what happened, and cleansing needs the class. One very large outlier can therefore make a steady series erratic.
+- **Only observed periods count.** A missing period, or one limited by a stockout, counts neither as a period nor as one without demand. ADI is observed periods divided by periods with demand.
+- **Only complete periods count:** the last N periods that had ended by the run's as-of date.
+- **No class without evidence.** A series with no demand (`no_demand`) or with fewer than 4 observed periods (`short_history`) has no class, and its profile gives the reason.
+
+The run stores one row per series in `profiles/` ([data platform §3](02-data-platform.md#3-lake-layout)): its keys, class, ADI, CV², first and last period, and the counts of observed, censored, missing and corrected periods. The profiles for short history in seasonal cycles, dormant series, ABC and XYZ are not computed yet.
+
 ## 4. Cleansing
 
-Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction.
+Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction. Each corrected period is one row of the run's `corrections/`, with the recorded and corrected quantities, the reason, the expected demand, the limit and the version of the method. The training target is the recorded demand with those rows applied, so leaving a row out undoes it.
 
 | Issue | Method |
 |---|---|
-| **Outliers** | Robust STL decomposition; residuals beyond k × MAD are flagged. Flagged points that coincide with a known event (promotion, holiday) are kept and explained by the event feature instead of removed. Others are capped at the threshold. |
-| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored. The target is imputed with the model's own expectation (EM-style, one iteration) or excluded from the loss for global models. |
+| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/231)). |
+| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
 | **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
 
 **No look-ahead in backtests.** Cleansing and imputation are fitted again at every backtest origin, using only the data available at that origin: outlier thresholds, stockout imputations and break detection never see the periods being evaluated. Otherwise the backtest would credit the model with knowledge it could not have had on the forecast date.
+
+### 4.1 Expected demand
+
+Outliers and stockouts both need the demand that a period would normally have (`horizon.ml.cleansing`):
+
+1. Work on the **square root** of demand. Its spread grows with its size, and on the plain scale the ordinary peaks of an erratic series would be capped, about 9 % of its volume.
+2. **Smooth and erratic series:** a centred running median, plus the median of the same season over the years once the series spans two of them. A peak that returns every year is then mostly expected, not an outlier. Over a gap as long as the window, such as a long stockout, the median is on a line between the levels around it, or stays at the last one. **Intermittent and lumpy series:** the median of their own non-zero demand.
+3. **Outlier limit:** expected ± k × MAD (k = 4 by default). The spread is at least 12.5 % of the expected root, so with the default nothing between 25 % and 225 % of the expected demand is capped. Zeros and returns are never outliers, and a series with fewer than 8 periods with demand is not checked.
+4. **A new level is not an outlier.** Three or more periods with demand in a row beyond the limit, on one side, are kept. Medians cannot follow a new level in the latest periods yet, and those matter most to a forecast. One or two such periods at the end of the history cannot be told from an error and are capped until a third one arrives.
+5. **Stockout estimate:** the expected demand, scaled so that over the observed periods it adds up to the demand.
+
+Medians were chosen over STL because they ignore the outliers they are used to find, accept gaps, and run on all series at once: 100,000 weekly series with five years of history take about 35 s and 1 GB on one process, from loaded files to results. On synthetic data more than 95 % of the outliers planted in smooth series are found, less than 2 % of ordinary periods are capped in every class, and stockout estimates add up to within 10 % of the true demand. Erratic and lumpy series are the weak point: only about 3 to 6 in 10 planted outliers stand out from their ordinary demand.
 
 ## 5. Model zoo
 
@@ -233,7 +254,7 @@ forecast_config:
   demand_measure: orders    # orders | shipments | invoices | pos
   calendar: br_national_plus_state
   cleansing:
-    outliers: { method: stl_mad, k: 4.0, respect_events: true }
+    outliers: { method: median_mad, k: 4.0, respect_events: true }
     stockout_censoring: true
     structural_breaks: suggest   # off | suggest | auto
   candidates:

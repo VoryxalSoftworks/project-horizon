@@ -121,6 +121,36 @@ acceptance = [
 ]
 prereqs = ["p1-classification"]
 
+# #231
+[[issue]]
+key = "p1-event-outliers"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: keep demand peaks that a known event explains"
+outcome = "A promotion or holiday peak stays in the training target, explained by its event. Cleansing (#24) knows no events: it keeps most of a peak that returns every year and caps one that does not."
+acceptance = [
+  "A period that coincides with a known event (holiday, campaign) is not capped as an outlier, and the run's results name the event.",
+  "Only events known at the as-of date are used.",
+  "The behaviour can be turned off in the cleansing settings (`respect_events`, 04-forecasting-engine §13).",
+  "A test with injected event peaks and injected errors keeps the first and caps the second.",
+]
+prereqs = ["p1-classification", "p1-calendar"]
+
+# #230
+[[issue]]
+key = "p1-stockout-detection"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: find stockouts from inventory snapshots"
+outcome = "Periods in which an item was out of stock are marked as censored demand even when the tenant's file does not say so. Cleansing (#24) corrects the periods that arrive marked `censored`, and nothing marks the others."
+acceptance = [
+  "A period with no stock on hand in the inventory data and sales below the expected demand is treated as censored in classification and cleansing.",
+  "The stored demand history does not change. The correction's record says that the stockout was found from inventory, not reported by the tenant.",
+  "Only inventory known at the as-of date is used, and a test proves it.",
+  "Series with no inventory data give the same results as before.",
+]
+prereqs = ["p1-classification", "p0-snapshot-datasets"]
+
 [[issue]]
 key = "p1-models-statistical"
 milestone = "m1-forecasting"

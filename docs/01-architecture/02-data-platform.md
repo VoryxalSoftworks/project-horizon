@@ -160,6 +160,8 @@ s3://horizon-lake-{env}-{region}/
         forecasts.parquet          # series_id, period, quantiles…
         backtest.parquet           # series_id, cutoff, model, horizon, actual, prediction
         selection.parquet          # series_id, demand_class, champion, scores
+        profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
+        corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
     exports/{export_id}/...
