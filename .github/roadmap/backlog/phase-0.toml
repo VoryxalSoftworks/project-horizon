@@ -165,6 +165,26 @@ acceptance = [
 prereqs = ["p0-self-hosted-runner"]
 
 
+# #221
+[[issue]]
+key = "p0-self-hosted-autoscale"
+milestone = "m0-local"
+area = "infra"
+title = "infra: autoscaled self-hosted runners in isolated Docker-in-Docker slots"
+outcome = "Self-hosted CI scales with demand: each job runs in its own runner slot with its own Docker daemon, so any jobs can run side by side, and an autoscaler starts slots when jobs queue and stops them when idle, within the PC's memory and CPU."
+acceptance = [
+  "Each slot is a runner container sharing the network of its own Docker-in-Docker daemon: service containers are reached on `localhost` as before, and two slots never clash on ports",
+  "An autoscaler starts a just-in-time runner for each queued job of a pool, up to the pool's maximum and only while memory and load allow, and retires idle runners and Docker daemons after a timeout",
+  "The light pool keeps one warm runner, so workbot never waits for a slot",
+  "The autoscaler runs as a systemd user service that survives the session that started it",
+  "Every non-light job reads `vars.HORIZON_RUNNER` again; `HORIZON_RUNNER_POOL` goes away",
+  "Hosted runners come first: the variables stay unset, and the autoscaler sets them to the local labels and re-runs what could not start when GitHub refuses hosted jobs or they wait 15 minutes in the queue",
+  "Decision logic is unit-tested; the runbook covers install, operation and switching back to hosted runners",
+  "A CI run on the new runners passes every job, the preview kind cluster included",
+]
+prereqs = ["p0-self-hosted-light-runner"]
+
+
 # #153
 [[issue]]
 key = "p0-web-path"
