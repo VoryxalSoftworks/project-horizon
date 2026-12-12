@@ -9,7 +9,14 @@ import {
 } from "react";
 import { IntlProvider } from "react-intl";
 
-import { DEFAULT_LOCALE, catalogues, initialLocale, storeLocale, type Locale } from "./locales";
+import {
+  DEFAULT_LOCALE,
+  catalogues,
+  formattingLocale,
+  initialLocale,
+  storeLocale,
+  type Locale,
+} from "./locales";
 
 interface LocaleState {
   locale: Locale;
@@ -35,7 +42,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   return (
     <LocaleContext value={state}>
-      <IntlProvider locale={locale} defaultLocale={DEFAULT_LOCALE} messages={catalogues[locale]}>
+      <IntlProvider
+        locale={formattingLocale(locale, navigator.languages)}
+        defaultLocale={DEFAULT_LOCALE}
+        messages={catalogues[locale]}
+      >
         {children}
       </IntlProvider>
     </LocaleContext>
