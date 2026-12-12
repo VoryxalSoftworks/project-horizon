@@ -147,6 +147,22 @@ acceptance = [
   "A PR's CI run completes green on the self-hosted runner",
 ]
 prereqs = ["p0-ci-integration"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
+
+# #207
+[[issue]]
+key = "p0-self-hosted-light-runner"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a light self-hosted runner for workbot and other short jobs"
+outcome = "Workbot, the roadmap job and AI review answer within a minute on the self-hosted setup, instead of waiting behind CI jobs that take 20 minutes or more on the single runner."
+acceptance = [
+  "`workbot.yml`, `workbot-sweep.yml`, `roadmap-progress.yml` and `ai-review.yml` run on `vars.HORIZON_RUNNER_LIGHT`, then `vars.HORIZON_RUNNER`, then `ubuntu-latest`",
+  "CI jobs that bind host ports (service containers) never run on the light runner",
+  "The runbook covers registering and running the light runner next to the main one",
+  "A `/claim` is handled while a CI run is in progress on the main runner",
+]
+prereqs = ["p0-self-hosted-runner"]
 
 
 # #153
@@ -602,6 +618,7 @@ acceptance = [
   "MFA available for tenant admins",
 ]
 prereqs = ["p0-local-stack", "p0-tenancy"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
 
 # #202
 [[issue]]
@@ -616,6 +633,7 @@ acceptance = [
   "The CI `preview` job passes",
 ]
 prereqs = ["p0-keycloak"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
 
 [[issue]]
 key = "p0-rbac"

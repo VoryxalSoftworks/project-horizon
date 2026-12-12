@@ -20,6 +20,15 @@ stop() {
 }
 trap stop INT TERM
 
+forget() {
+  # A runner killed without its trap (WSL shut down, the terminal closed) leaves its registration on disk, and
+  # config.sh refuses to register over it. Remove it on GitHub if it still exists; drop the local files anyway.
+  [ -f .runner ] || return 0
+  ./config.sh remove --token "$(gh api -X POST "repos/$repo/actions/runners/remove-token" --jq .token)" \
+    >/dev/null 2>&1 || true
+  rm -f .runner .credentials .credentials_rsaparams
+}
+
 clean() {
   # Keep the tool cache (_tool) so setup-* actions stay fast; drop everything a job left behind.
   # Docker steps leave root-owned files, so fall back to a container; never let cleanup end the loop.
@@ -30,6 +39,7 @@ clean() {
 }
 
 while true; do
+  forget
   token="$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)"
   ./config.sh --unattended --ephemeral --replace --url "https://github.com/$repo" --token "$token" \
     --name "$label-$(hostname)" --labels "$label" --work _work >/dev/null
