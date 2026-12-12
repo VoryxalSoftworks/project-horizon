@@ -1,10 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getVersion } from "./client";
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 function stubFetch(respond: () => Promise<Response>) {
   const fetch = vi.fn<(request: Request) => Promise<Response>>(respond);

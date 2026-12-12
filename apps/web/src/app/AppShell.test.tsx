@@ -72,7 +72,6 @@ describe("AppShell", () => {
     await renderShell();
     const version = await screen.findByText(`${messages.apiVersion} 1.2.3`);
     expect(screen.getByRole("navigation")).toContainElement(version);
-    vi.unstubAllGlobals();
   });
 
   it("offers the theme choice", async () => {
