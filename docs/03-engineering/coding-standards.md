@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-12 |
 
 Standards exist to make code easy to read for the next person. Tools enforce what they can; reviews handle the rest.
 
@@ -44,7 +44,7 @@ Long-running work is a Temporal workflow run by the `worker` role (`horizon.entr
 | Workflow code | Deterministic: no I/O, clocks, randomness or threads; use `workflow.now()` and activities. Import non-workflow modules inside `workflow.unsafe.imports_passed_through()` |
 | Activities | Idempotent, with `ACTIVITY_TIMEOUT` and `RETRY_POLICY` (ten attempts over about four minutes) unless the activity has a reason for others. `async` for I/O; CPU-heavy or blocking work (Polars, model fitting) is a plain `def` activity run on the worker's thread pool, or goes to Ray, never blocking code inside an `async` one, which stalls every activity and heartbeat on that worker. Errors that retrying cannot fix raise `ApplicationError(non_retryable=True)` |
 | Payloads | Small: ids and parameters. Data goes to object storage, and the payload carries its key |
-| Task queues | One per kind of workload (`horizon-default` for now); each queue's workflows and activities are listed in `REGISTRY` in `horizon.entrypoints.worker`. A process runs at most `HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES` and `_WORKFLOW_TASKS` (100 each) at once, sized to its pod; more load means more pods |
+| Task queues | One per kind of workload (`horizon-default` for now); each queue's workflows and activities are listed in `REGISTRY` in `horizon.entrypoints.worker`. A process runs at most `HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES` and `_WORKFLOW_TASKS` (100 each) at once, sized to its pod; more load means more pods. A queue with heavy activities sets a lower limit in `REGISTRY`: `horizon-ingest` runs 4, since each holds a whole file in memory |
 | Shutdown | SIGTERM stops polling and gives running activities `HORIZON_WORKER_SHUTDOWN_SECONDS` (30 s) to finish; Temporal retries any that don't, so activities longer than that heartbeat and are idempotent. The pod's `terminationGracePeriodSeconds` must exceed the shutdown seconds (the worker chart, #90). A second signal exits at once |
 
 ## 3. TypeScript (web)

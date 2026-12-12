@@ -1,4 +1,4 @@
-"""HTTP routes of the ingestion module (issue #188). Keep handlers thin: they call the services in
+"""HTTP routes of the ingestion module (issues #188 and #17). Keep handlers thin: they call the services in
 `application.uploads` with the caller's tenant and map results to the response models below.
 
 - The tenant comes only from the verified access token (`Identity`); an id of another tenant's upload,
@@ -6,28 +6,34 @@
 - Writing (asking for a URL, completing, saving a mapping, ingesting) needs `tenant-admin` or
   `planning-admin`; reading needs any role of the tenant (08 §3, until the identity module's policy engine).
 - Responses carry statuses, codes, counts, row numbers and the tenant's own column names, never a value from
-  the file. The routes log nothing of their own.
+  the file. One exception: the data quality counts per series name each series by its codes, or the tenant
+  could not act on them. The routes log nothing of their own.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from horizon.core.canonical.contracts import Bucket, Grain
 from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
+from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, Workflows
 from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.modules.ingestion.application import quality
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.errors import MappingNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
+from horizon.modules.ingestion.domain.quality import SeriesCounts
 from horizon.modules.ingestion.domain.uploads import Batch, Upload
+from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 
 MB = 1024 * 1024
@@ -96,12 +102,22 @@ class OptionsIn(_Model):
     decimal_separator: Annotated[str, StringConstraints(max_length=1)] = "."
 
 
+class GrainIn(_Model):
+    """What one row of the file is, for example an item at a location in a week."""
+
+    keys: list[Dataset] = Field(min_length=1, max_length=MAX_COLUMNS, description="The canonical key columns")
+    bucket: Bucket = Field(description="The length of a period")
+
+
 class MappingIn(_Model):
     columns: dict[Dataset, Name] = Field(max_length=MAX_COLUMNS, description="Canonical column → the file's column")
     constants: dict[Dataset, Name] = Field(
         default_factory=dict, max_length=MAX_COLUMNS, description="Canonical column → a value for every row"
     )
     options: OptionsIn = Field(default_factory=OptionsIn)
+    grain: GrainIn | None = Field(
+        default=None, description="Required for demand_history and inventory_snapshot; refused for other datasets"
+    )
 
 
 class MappingOut(_Model):
@@ -111,6 +127,7 @@ class MappingOut(_Model):
     columns: dict[str, str]
     constants: dict[str, str]
     options: OptionsIn
+    grain: GrainIn | None
 
     @classmethod
     def of(cls, saved: service.SavedMapping) -> MappingOut:
@@ -122,6 +139,9 @@ class MappingOut(_Model):
             columns=dict(mapping.columns),
             constants=dict(mapping.constants),
             options=OptionsIn(**mapping.options.as_dict()),
+            grain=None
+            if mapping.grain is None
+            else GrainIn(keys=sorted(mapping.grain.keys), bucket=mapping.grain.bucket),
         )
 
 
@@ -170,6 +190,70 @@ class BatchOut(_Model):
             created_at=batch.created_at,
             finished_at=batch.finished_at,
         )
+
+
+class FindingOut(BaseModel):
+    """A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values."""
+
+    rule: str
+    severity: Literal["blocking", "warning", "info"]
+    column: str | None
+    count: int = Field(description="Rows that break the rule; for `gaps`, missing periods")
+    first_rows: list[int]
+
+
+class TotalsOut(BaseModel):
+    """Periods of every series, between its first and last row. observed + censored + missing = periods."""
+
+    series: int
+    series_with_gaps: int
+    periods: int
+    observed: int = Field(description="Recorded periods, recorded zeros included")
+    zeros: int = Field(description="Periods recorded as zero")
+    censored: int = Field(description="Periods limited by a stockout")
+    missing: int = Field(description="Periods with no row or marked missing; never zero demand")
+
+
+class DqReportOut(_Model):
+    batch_id: UUID
+    dataset: str
+    status: str = Field(description="The batch's: validated, or quarantined when a finding is blocking")
+    grain: GrainIn | None
+    rows: int
+    findings: list[FindingOut]
+    totals: TotalsOut | None = Field(description="Null for other datasets than demand, and while the grain is broken")
+    series_listed: int = Field(description="Series in dq-report/series: at most 50,000, the most missing first")
+    created_at: datetime
+
+    @classmethod
+    def of(cls, batch: Batch, report: StoredReport) -> DqReportOut:
+        return cls(
+            batch_id=batch.id,
+            dataset=batch.dataset,
+            status=batch.status.value,
+            grain=None if report.grain is None else GrainIn.model_validate(report.grain),
+            rows=report.rows,
+            findings=[FindingOut.model_validate(finding.as_dict()) for finding in report.findings],
+            totals=None if report.totals is None else TotalsOut.model_validate(report.totals, from_attributes=True),
+            series_listed=report.series_listed,
+            created_at=report.created_at,
+        )
+
+
+class SeriesOut(BaseModel):
+    keys: dict[str, str] = Field(description="The grain's key columns and this series' codes")
+    first_period: date
+    last_period: date
+    periods: int
+    observed: int
+    zeros: int
+    censored: int
+    missing: int
+    longest_gap: int = Field(description="The most consecutive missing periods")
+
+    @classmethod
+    def of(cls, series: SeriesCounts) -> SeriesOut:
+        return cls.model_validate(series, from_attributes=True)
 
 
 # ---- routes ----------------------------------------------------------------------------------------------- #
@@ -255,6 +339,7 @@ async def save_mapping(
         columns=body.columns,
         constants=body.constants,
         options=MappingOptions(**body.options.model_dump()),
+        grain=None if body.grain is None else Grain(frozenset(body.grain.keys), body.grain.bucket),
     )
     return MappingOut.of(await service.save_mapping(database, identity.tenant, upload_id, mapping))
 
@@ -282,3 +367,18 @@ async def ingest_upload(
 @router.get("/batches/{batch_id}", dependencies=[Depends(require_any_role(action="read batches"))])
 async def read_batch(batch_id: UUID, identity: Identity, database: Database) -> BatchOut:
     return BatchOut.of(await service.get_batch(database, identity.tenant, batch_id))
+
+
+@router.get("/batches/{batch_id}/dq-report", dependencies=[Depends(require_any_role(action="read batches"))])
+async def read_dq_report(batch_id: UUID, identity: Identity, database: Database) -> DqReportOut:
+    """The batch's data quality report. 404 until the batch is checked, and for one that failed before."""
+    return DqReportOut.of(*await quality.get_report(database, identity.tenant, batch_id))
+
+
+@router.get("/batches/{batch_id}/dq-report/series", dependencies=[Depends(require_any_role(action="read batches"))])
+async def list_dq_series(
+    batch_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[SeriesOut]:
+    """What is known about each series' periods, the most missing first."""
+    series, cursor = await quality.list_series(database, identity.tenant, batch_id, page)
+    return CursorPage(items=[SeriesOut.of(one) for one in series], next_cursor=cursor)

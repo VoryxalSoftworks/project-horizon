@@ -3,7 +3,7 @@
 Every source value arrives as text. Text is trimmed and an empty cell is missing (null), never zero. A value
 that is not text of its column's type, or a required column left empty, is a problem: conforming reports
 every problem with counts and row numbers, and stores nothing. Data quality rules beyond the schema (grain,
-duplicates, allowed codes) run later, on the conformed table (#17).
+duplicates, allowed codes) run later, on the conformed table (`domain.quality`).
 """
 
 from __future__ import annotations
@@ -70,6 +70,7 @@ def _typed(text: Any, column: Column, options: MappingOptions) -> tuple[Any, Any
         return text, pa.array([False] * len(text))
     if column.type == "date":
         parsed = pc.strptime(text, format=options.date_format, unit="s", error_is_null=True)
+        parsed = pc.if_else(pc.less(pc.year(parsed), pa.scalar(1)), pa.scalar(None, parsed.type), parsed)  # no year 0
         bad = pc.and_(pc.is_valid(text), pc.is_null(parsed))
         return pc.cast(parsed, pa.date32()), bad
     pattern = (_WHOLE if column.type == "int64" else _NUMBER)[options.decimal_separator]

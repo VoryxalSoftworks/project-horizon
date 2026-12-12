@@ -24,6 +24,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from temporalio.worker import Worker
 from test_ingestion import SD2_MAPPING, grants, http_put, new_tenant, runtime
 
+from horizon.core.canonical.contracts import Grain
 from horizon.core.db_roles import WORKER
 from horizon.core.http.identity import RequestIdentity
 from horizon.core.settings import load_settings
@@ -135,6 +136,7 @@ def mapping_body(mapping: ingestion.ColumnMapping) -> dict[str, Any]:
         "columns": dict(mapping.columns),
         "constants": dict(mapping.constants),
         "options": mapping.options.as_dict(),
+        **({} if mapping.grain is None else {"grain": mapping.as_dict()["grain"]}),
     }
 
 
@@ -154,10 +156,10 @@ async def ingested(
         response = await api.http.get(f"/v1/batches/{started.json()['id']}", headers=api.caller(context))
         return response.json()  # type: ignore[no-any-return]
 
-    return await until(read, lambda batch: batch["status"] != "staging")
+    return await until(read, lambda batch: batch["status"] not in ("staging", "staged"))
 
 
-def test_a_file_goes_from_upload_to_a_staged_batch_over_http(
+def test_a_file_goes_from_upload_to_a_validated_batch_over_http(
     migrated: str, sd2: bytes, tenants: list[TenantContext]
 ) -> None:
     async def scenario(api: Api) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -170,7 +172,7 @@ def test_a_file_goes_from_upload_to_a_staged_batch_over_http(
     upload, batch, mapping = with_api(scenario)
     assert upload["status"] == "inspected" and upload["rejection"] is None
     assert upload["header"][:2] == ["D2_FILIAL", "D2_COD"] or "D2_COD" in upload["header"]
-    assert batch["status"] == "staged" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == []
+    assert batch["status"] == "validated" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == []
     assert mapping["version"] == 1 and mapping["columns"] == dict(SD2_MAPPING.columns)
 
 
@@ -281,6 +283,7 @@ def test_ingestion_errors_are_problems_with_their_codes(
         ).json()
         upload = await uploaded(api, acme, sd2)
         wrong = {"columns": {"item_code": "NOT_A_COLUMN"}, "constants": {}}
+        no_grain = {key: value for key, value in mapping_body(SD2_MAPPING).items() if key != "grain"}
         calls = [
             api.http.get(f"/v1/uploads/{uuid.uuid4()}", headers=me),
             api.http.post(
@@ -288,6 +291,7 @@ def test_ingestion_errors_are_problems_with_their_codes(
             ),
             api.http.post(f"/v1/uploads/{waiting['upload_id']}:ingest", json={"dataset": "demand_history"}, headers=me),
             api.http.put(f"/v1/uploads/{upload['id']}/mappings/demand_history", json=wrong, headers=me),
+            api.http.put(f"/v1/uploads/{upload['id']}/mappings/demand_history", json=no_grain, headers=me),
             api.http.get(f"/v1/uploads/{upload['id']}/mappings/demand_history", headers=me),
             api.http.post(f"/v1/uploads/{upload['id']}:ingest", json={"dataset": "no_such"}, headers=me),
         ]
@@ -300,6 +304,7 @@ def test_ingestion_errors_are_problems_with_their_codes(
         (422, "unsupported_file"),
         (409, "upload_not_ready"),
         (422, "invalid_mapping"),
+        (422, "invalid_grain"),
         (404, "mapping_not_found"),
         (422, "invalid_mapping"),
     ]
@@ -313,6 +318,7 @@ def test_no_value_from_the_file_reaches_a_response_or_a_log(
         dataset="demand_history",
         columns={"item_code": "Produto", "period_start": "Semana", "quantity": "Quantidade"},
         constants={"observation_state": "observed"},
+        grain=Grain(frozenset({"item_code"}), "week"),
     )
 
     async def scenario(api: Api) -> tuple[dict[str, Any], list[str]]:

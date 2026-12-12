@@ -2,8 +2,8 @@
 
 An upload is one file the tenant sends straight to the lake (`uploads/{upload_id}/source.<ext>`) with a
 pre-signed URL. The worker inspects it (real size, file type from its bytes, checksum, header), and a
-successful ingestion stages it as one batch of a canonical dataset in `raw/`. One upload has at most one
-batch, so starting ingestion again changes nothing (02-data-platform §2).
+successful ingestion stages it as one batch of a canonical dataset in `raw/` and checks its quality. One
+upload has at most one batch, so starting ingestion again changes nothing (02-data-platform §2).
 """
 
 from __future__ import annotations
@@ -44,7 +44,9 @@ class UploadStatus(StrEnum):
 
 class BatchStatus(StrEnum):
     STAGING = "staging"
-    STAGED = "staged"  # the canonical table is in raw/
+    STAGED = "staged"  # the canonical table is in raw/; its data quality is being checked
+    VALIDATED = "validated"  # no blocking finding; warnings are in the report
+    QUARANTINED = "quarantined"  # a blocking finding; the tenant fixes the file or the mapping and uploads again
     FAILED = "failed"  # see `problems`; the tenant fixes the file and uploads it again
 
 

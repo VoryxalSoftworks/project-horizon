@@ -39,7 +39,7 @@ class Column:
     required: bool
     description: str
     allowed: tuple[str, ...] = ()  # a string column takes only these values
-    code: bool = False  # a business code: 1 to 64 characters, no surrounding whitespace
+    code: bool = False  # a business code: 1 to 64 characters, no surrounding whitespace, no NUL
     minimum: float | None = None  # a numeric column's range, inclusive
     maximum: float | None = None
 
