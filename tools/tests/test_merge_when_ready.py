@@ -216,8 +216,9 @@ def test_workflow_uses_app_token() -> None:
     assert "app-id: ${{ vars.MERGE_APP_ID }}" in wf and "private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}" in wf
     assert "GH_TOKEN: ${{ steps.token.outputs.token }}" in wf and "GITHUB_TOKEN:" not in wf
     scopes = dict(re.findall(r"^\s+permission-([\w-]+): (\w+)$", wf, re.M))
+    # issues: write lets GitHub close the PR's linked issues on an App merge (ADR-0019, #245).
     assert scopes == {"contents": "write", "pull-requests": "write", "workflows": "write",
-                      "checks": "read", "statuses": "read", "actions": "read"}
+                      "issues": "write", "checks": "read", "statuses": "read", "actions": "read"}
     assert "python tools/governance/merge_when_ready.py" in wf
     assert re.search(r"^permissions:\n  contents: read\n\n", wf, re.M)  # GITHUB_TOKEN can't merge
 
