@@ -2,7 +2,8 @@
 
 The file is generated from the app and committed, so a contract change is reviewed like any other
 (09-api-design §1). A test fails while it differs from the app, and CI compares it with the base branch's
-for breaking changes (`tools/openapi_breaking.py`). Run from the repository; `--check` writes nothing.
+for breaking changes (oasdiff, in `.github/workflows/ci.yml`). Run from the repository; `--check` writes
+nothing.
 """
 
 from __future__ import annotations

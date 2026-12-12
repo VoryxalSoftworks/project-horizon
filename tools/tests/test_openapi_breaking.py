@@ -26,6 +26,7 @@ def test_breaking_change_fails_without_a_version_change() -> None:
     assert re.search(r"tufin/oasdiff:v[\d.]+@sha256:[0-9a-f]{64}", step), "pin the image by tag and digest"
     assert "--fail-on MISSING-VERSION-BUMP" in step
     assert "continue-on-error" not in step and "|| true" not in step
+    assert "if: ${{ !cancelled() && github.event_name != 'push' }}" in step, "it must run on every pull request"
 
 
 def test_the_base_branch_contract_is_compared_with_the_pull_requests() -> None:
