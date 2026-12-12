@@ -351,11 +351,7 @@ def test_the_budget_is_short() -> None:
 
 
 @pytest.mark.integration
-def test_a_burst_is_served_from_the_cache_on_one_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    # This test is about pipelining (hits, connections), not latency: `test_the_budget_is_short` pins TIMEOUT.
-    # A pipeline of 1,000 commands takes 30-80 ms on a slow CPU under coverage (issue #203), so the
-    # production budget would turn this into a hardware test.
-    monkeypatch.setattr(cache_module, "TIMEOUT", 0.5)  # under WAIT_LIMIT
+def test_a_burst_is_served_from_the_cache_on_one_connection() -> None:
     contexts = [tenant() for _ in range(1000)]
 
     async def scenario(cache: TenantCache, client: Redis) -> tuple[int, int]:
