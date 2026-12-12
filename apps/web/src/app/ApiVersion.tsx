@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
+import { FormattedMessage } from "react-intl";
 
 import { getVersion } from "../api/client";
-import { messages } from "./messages";
 
 /** Which API this app is talking to; nothing while it is unknown or unreachable. */
 export function ApiVersion() {
@@ -20,7 +20,7 @@ export function ApiVersion() {
   if (version === undefined) return null;
   return (
     <p className="px-3 pt-4 text-xs text-fg-muted">
-      {messages.apiVersion} {version}
+      <FormattedMessage id="shell.apiVersion" values={{ version }} />
     </p>
   );
 }

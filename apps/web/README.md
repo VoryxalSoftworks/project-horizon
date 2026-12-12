@@ -31,4 +31,12 @@ Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-clien
 - **Components.** Radix primitives with our styling. Each component has a `*.stories.tsx` next to it, and a test fails when one is missing. Strings come in through props, so components hold no text.
 - **Accessibility.** `a11y.test.tsx` renders every story in both themes and runs axe-core on it (WCAG 2.2 A and AA rules; contrast is checked on the tokens, since jsdom computes no colours). `eslint-plugin-jsx-a11y` runs with lint. Both run in the CI `web` job.
 
-The shell (`src/app/AppShell.tsx`) has the skip link, header, side navigation and `main` landmark. A feature adds its route in `src/app/router.tsx` and its entry in `navigation`. Until #84 brings the i18n catalogues, the shell's strings live in `src/app/messages.ts`.
+The shell (`src/app/AppShell.tsx`) has the skip link, header with the language and theme choices, side navigation and `main` landmark. A feature adds its route in `src/app/router.tsx` and its entry in `navigation`.
+
+## Languages and formats
+
+The UI speaks pt-BR (the default) and English, through FormatJS (`react-intl`), as [10 Frontend §5](../../docs/01-architecture/10-frontend.md#5-internationalisation-and-localisation) requires.
+
+- **Messages.** Every string is an ICU message in `src/i18n/pt-BR.json` and `src/i18n/en.json`. Components use `<FormattedMessage id="…" />` or `intl.formatMessage({ id })`, never literal text. pt-BR is the reference catalogue: an id that isn't in it doesn't type-check, and `catalogues.test.ts` fails when another catalogue has a missing or extra key or a message that isn't valid ICU. A new string goes into both files.
+- **Formats.** Numbers, dates and money go through `useFormat()` from `src/lib/format.ts`: `1.234,56`, `31/12/2026` and `R$ 1.234,56` in pt-BR. Currency is BRL unless the screen names another.
+- **Choice.** The header's language select stores the choice in local storage (`horizon.locale`). Without a stored choice, the browser's language decides, and an unsupported one falls back to pt-BR. `<html lang>` follows the choice.

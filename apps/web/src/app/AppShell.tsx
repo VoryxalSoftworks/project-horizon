@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import type { MouseEvent, ReactNode } from "react";
+import { useId, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
+import { useIntl } from "react-intl";
 
 import { ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
+import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 import { ApiVersion } from "./ApiVersion";
-import { messages } from "./messages";
 
 export interface NavItem {
   to: string;
@@ -15,10 +16,18 @@ export interface AppShellProps {
   navigation: readonly NavItem[];
   themeChoice: ThemeChoice;
   onThemeChange: (choice: ThemeChoice) => void;
+  locale: Locale;
+  onLocaleChange: (locale: Locale) => void;
   children: ReactNode;
 }
 
 const MAIN_ID = "main";
+
+/** Each language in its own name ("Português (Brasil)", "English"), so anyone can find theirs. */
+function languageName(locale: Locale): string {
+  const name = new Intl.DisplayNames([locale], { type: "language" }).of(locale) ?? locale;
+  return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
+}
 
 function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
   // Move focus ourselves: following "#main" would also change the router's location.
@@ -27,7 +36,21 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
 }
 
 /** The frame around every screen: skip link, header, side navigation and the main landmark. */
-export function AppShell({ navigation, themeChoice, onThemeChange, children }: AppShellProps) {
+export function AppShell({
+  navigation,
+  themeChoice,
+  onThemeChange,
+  locale,
+  onLocaleChange,
+  children,
+}: AppShellProps) {
+  const intl = useIntl();
+  const languageId = useId();
+
+  function changeLocale(event: ChangeEvent<HTMLSelectElement>) {
+    if (isLocale(event.target.value)) onLocaleChange(event.target.value);
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <a
@@ -39,17 +62,46 @@ export function AppShell({ navigation, themeChoice, onThemeChange, children }: A
           focusRing,
         )}
       >
-        {messages.skipToContent}
+        {intl.formatMessage({ id: "shell.skipToContent" })}
       </a>
       <header className="flex items-center justify-between gap-4 border-b border-line-subtle px-4 py-3">
         <Link to="/" className={cx("rounded-control text-base font-semibold", focusRing)}>
-          {messages.productName}
+          {intl.formatMessage({ id: "app.productName" })}
         </Link>
-        <ThemeToggle value={themeChoice} onValueChange={onThemeChange} labels={messages.theme} />
+        <div className="flex items-center gap-3">
+          <label htmlFor={languageId} className="sr-only">
+            {intl.formatMessage({ id: "shell.language" })}
+          </label>
+          <select
+            id={languageId}
+            value={locale}
+            onChange={changeLocale}
+            className={cx(
+              "rounded-control border border-line bg-surface px-2 py-1 text-xs font-medium text-fg",
+              focusRing,
+            )}
+          >
+            {LOCALES.map((option) => (
+              <option key={option} value={option} lang={option}>
+                {languageName(option)}
+              </option>
+            ))}
+          </select>
+          <ThemeToggle
+            value={themeChoice}
+            onValueChange={onThemeChange}
+            labels={{
+              label: intl.formatMessage({ id: "theme.label" }),
+              light: intl.formatMessage({ id: "theme.light" }),
+              dark: intl.formatMessage({ id: "theme.dark" }),
+              system: intl.formatMessage({ id: "theme.system" }),
+            }}
+          />
+        </div>
       </header>
       <div className="flex flex-1">
         <nav
-          aria-label={messages.mainNavigation}
+          aria-label={intl.formatMessage({ id: "shell.mainNavigation" })}
           className="w-56 shrink-0 border-r border-line-subtle p-3"
         >
           <ul className="flex flex-col gap-1">
