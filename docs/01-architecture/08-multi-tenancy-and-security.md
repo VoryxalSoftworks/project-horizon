@@ -54,6 +54,7 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 | Viewer | Read |
 
 - **Data scopes** restrict any permission to a set of hierarchy nodes, for example "Contributor on `sales_input` for location region = South, channel = Key Accounts".
+- Until that engine exists, a `/v1` route names the roles that may call it (`horizon.core.http.roles`): any other caller, or a token with no role of the API, gets `403 forbidden`.
 - Permissions are evaluated in the `identity` module's policy engine (a pure function: user, action, resource, scope → allow / deny + reason), used by the API, workers, copilot tools and the grid query compiler (which injects scope filters into every query).
 - Stage-based permissions: the S&OP stage can narrow edit rights (for example `sales_input` is editable only during demand review).
 

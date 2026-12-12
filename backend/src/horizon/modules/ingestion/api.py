@@ -10,7 +10,7 @@ The flow:
 4. `start_ingestion` stages the file as one batch of a canonical dataset in `raw/`, once per upload.
 5. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 
-HTTP routes come with authenticated requests (#11); until then callers hold a `TenantContext` themselves.
+`router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`), for the caller's verified tenant.
 """
 
 from collections.abc import Callable, Sequence
@@ -27,6 +27,7 @@ from horizon.modules.ingestion.application.uploads import (
     get_batch,
     get_upload,
     request_upload,
+    request_upload_in,
     save_mapping,
     start_ingestion,
 )
@@ -52,6 +53,7 @@ from horizon.modules.ingestion.domain.uploads import (
     Upload,
     UploadStatus,
 )
+from horizon.modules.ingestion.http.router import router
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 from horizon.modules.ingestion.workflows.uploads import (
     INGEST_TASK_QUEUE,
@@ -111,6 +113,8 @@ __all__ = [
     "get_batch",
     "get_upload",
     "request_upload",
+    "request_upload_in",
+    "router",
     "save_mapping",
     "start_ingestion",
     "worker_activities",

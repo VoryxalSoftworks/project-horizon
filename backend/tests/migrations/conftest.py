@@ -14,7 +14,10 @@ from alembic import command
 from alembic.config import Config
 
 from horizon.core.db_roles import ADMIN, bootstrap_database, local_password, local_passwords
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext
+from horizon.synthetic import resolve, write_dataset
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -60,3 +63,25 @@ def migrated(empty_database: str) -> str:
     config.attributes["configure_logging"] = False
     command.upgrade(config, "head")
     return empty_database
+
+
+@pytest.fixture(scope="module")
+def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """The synthetic Protheus sales extract (SD2), as a tenant would export it."""
+    out = tmp_path_factory.mktemp("synthetic")
+    write_dataset(resolve("tiny"), out)
+    return (Path(out) / "erp/SD2.csv").read_bytes()
+
+
+@pytest.fixture
+def tenants() -> Iterator[list[TenantContext]]:
+    """Tenants a test creates; their lake prefixes are emptied afterwards."""
+    created: list[TenantContext] = []
+    yield created
+    settings = load_settings(local_database_role=ADMIN)
+    admin = ObjectStorage.from_settings(settings)._client
+    for context in created:
+        root = f"tenant={context.tenant_id}/"
+        for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
+            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
+                admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])
