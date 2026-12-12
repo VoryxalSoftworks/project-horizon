@@ -24,3 +24,4 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted | 2026-12-10 |
 | [0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md) | Make a zero-cost `sandbox` the first environment, built on a portable platform contract | Accepted | 2026-12-10 |
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted | 2026-12-10 |
+| [0019](0019-merge-when-ready-workflow.md) | Squash-merge approved, green pull requests by workflow | Proposed | 2026-12-12 |
