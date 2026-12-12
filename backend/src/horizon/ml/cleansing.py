@@ -21,7 +21,7 @@ import numpy.typing as npt
 from horizon.core.canonical.contracts import Bucket
 from horizon.ml.classification import ERRATIC, INTERMITTENT, LUMPY, SMOOTH, Classification
 from horizon.ml.metrics import Matrix
-from horizon.ml.panel import CENSORED, OBSERVED, Panel, blocks
+from horizon.ml.panel import CENSORED, OBSERVED, SEASON_LENGTH, Panel, blocks
 
 METHOD = "median-sqrt-1"  # changes with any change to the numbers this module gives
 OUTLIER, STOCKOUT = 0, 1
@@ -45,7 +45,11 @@ class _Season:
     level: int  # running median window alone; shorter, since it must follow the season
 
 
-_SEASONS: dict[Bucket, _Season] = {"day": _Season(7, 29, 29), "week": _Season(52, 27, 13), "month": _Season(12, 7, 5)}
+_SEASONS: dict[Bucket, _Season] = {
+    "day": _Season(SEASON_LENGTH["day"], 29, 29),
+    "week": _Season(SEASON_LENGTH["week"], 27, 13),
+    "month": _Season(SEASON_LENGTH["month"], 7, 5),
+}
 
 
 @dataclass(frozen=True, slots=True)

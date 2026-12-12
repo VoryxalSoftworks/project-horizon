@@ -72,8 +72,8 @@ Cleansing changes the **training target**, never the stored history. Both raw an
 
 | Issue | Method |
 |---|---|
-| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/231)). |
-| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
+| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/project-horizon/issues/231)). |
+| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/project-horizon/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
 | **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
@@ -123,20 +123,25 @@ Leakage is prevented by construction: features are computed by `mlforecast` with
 
 ## 6. Backtesting
 
-**Rolling-origin cross-validation** on the cleansed target:
+**Rolling-origin cross-validation**, trained on the cleansed target and scored against the recorded demand:
 
-- **Windows:** default 4 rolling origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets). They are used for **model selection and interval calibration only**.
-- **Untouched holdout:** a final window (default the last 13 weeks) is held back. It is scored once, after the model choice and calibration are frozen, and is the number reported to planners and used in exit criteria. Nothing is tuned on it.
-- **Horizon:** evaluated at the lags that matter to the business (for example weeks 1 to 4, 5 to 13, 14 to 26). Each tenant sets a **decision lag** (often the lead time) that drives selection.
+- **Windows:** default 4 rolling origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets). They are used for **model selection and interval calibration only**. Each forecasts as many periods as the holdout has, and the last of these windows ends where the holdout starts, so no origin touches the holdout.
+- **Untouched holdout:** a final window (default the last 13 weeks) is held back. It is scored once, after the model choice and calibration are frozen, and is the number reported to planners and used in exit criteria. Nothing is tuned on it. The code keeps the order: the choice is computed from a history that does not contain the holdout, and is stored before the holdout is forecast.
+- **What is scored:** the recorded demand, not the cleansed one. Scoring against corrected demand would hide the errors that the corrections remove, and correcting the test periods would need data from after the origin. Periods that are missing or limited by a stockout are not scored, since their true demand is unknown; they are counted.
+- **Horizon:** evaluated at the lags that matter to the business (for example weeks 1 to 4 and 5 to 13). The holdout is as long as the longest lag reported, so weeks 14 to 26 need a holdout of 26 weeks. Each tenant sets a **decision lag** (often the lead time) that drives selection.
 - **Metrics:**
   - Point: **WAPE** (primary, volume-weighted), **bias** (sum of errors / sum of actuals), **MASE / RMSSE** (scale-free, for comparing across series).
   - Probabilistic: **pinball loss** per quantile, **scaled CRPS** (approximated by averaging pinball loss over the quantile grid), **coverage** of the 80 % interval.
   - We avoid MAPE as a selection metric (undefined at zero, biased towards under-forecasting) but report it because customers ask for it.
   - **Zero demand:** WAPE is Σ|forecast − actual| / Σ actual over all series and periods in the scope, never an average of per-series WAPEs. A scope whose actuals sum to zero has no WAPE: we report absolute error in units and the share of periods forecast above zero. Series with no demand in the window are ranked by absolute error, not WAPE.
-- **Breakouts:** every metric is also reported for intermittent and lumpy series and for the top value class (ABC = A), because an aggregate score can hide a costly miss in either group.
+- **Breakouts:** every metric is also reported for intermittent and lumpy series and for the top value class (ABC = A), because an aggregate score can hide a costly miss in either group. Classes are fixed from the history before the holdout. Class A is the series that make the first 80 % of the value in the last season before it, or of the quantity when the history has no values.
 - **Weighting:** selection scores are value-weighted (revenue or margin), so the system optimises what the business cares about.
 
-Backtest outputs (`backtest.parquet`) are kept with the run, so the UI can show "how this model would have done" for any series, and the accuracy dashboards can drill down.
+Backtest outputs ([data platform §3](02-data-platform.md#3-lake-layout)) are kept with the run, so the UI can show "how this model would have done" for any series, and the accuracy dashboards can drill down. `backtest/` has one finished table per origin and model, so a retry repeats only the missing ones and memory holds the rows of one model at a time.
+
+**Implemented** (`horizon.ml.backtest`, `forecasting.api.backtest_series`): WAPE, bias and MASE for the decision lag, other lag ranges and the whole horizon, by demand class and for class A, with seasonal naive always computed. Quantiles are stored and not scored yet. The value-weighted score, MAPE, RMSSE and calibration come with champion selection. The series are forecast in parts through a runner: one by one or on several threads now, on a cluster later (§12). 100,000 weekly series with five years of history, five origins and seasonal naive take about 70 s on one thread and 30 s on four, with less than 1 GB, without storage.
+
+**Known limit:** a snapshot holds the latest version of the history. A correction that the tenant sent after an origin is visible at that origin.
 
 ## 7. Model selection and ensembling
 

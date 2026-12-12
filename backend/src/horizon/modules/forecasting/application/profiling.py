@@ -9,34 +9,34 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from contextlib import aclosing
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from uuid import UUID
 
 import numpy as np
 import pyarrow as pa
 
-from horizon.core.canonical.contracts import DEMAND_HISTORY
-from horizon.core.lake import LakePrefix, TenantLake
+from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification, classify
 from horizon.ml.cleansing import METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
-from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.application.run_tables import (
+    KEYS,
+    RunTables,
+    keyed_table,
+    read_history,
+    read_run_table,
+)
 from horizon.modules.ingestion import api as ingestion
 
 PROFILES, CORRECTIONS = "profiles", "corrections"
-_INPUTS = b"horizon.run_inputs"  # schema metadata: what a result was made from
 logger = logging.getLogger("horizon.forecasting")
 
-assert DEMAND_HISTORY.fact is not None
-# Every key a grain may have; null where the snapshot's grain does not have it. One schema for every run.
-_KEYS: list[pa.Field[pa.DataType]] = [pa.field(key, pa.string()) for key in DEMAND_HISTORY.fact.keys]
 PROFILES_SCHEMA = pa.schema(
-    _KEYS
+    KEYS
     + [
         pa.field("demand_class", pa.string()),  # null with a reason in `unclassified`
         pa.field("unclassified", pa.string()),
@@ -53,7 +53,7 @@ PROFILES_SCHEMA = pa.schema(
     ]
 )
 CORRECTIONS_SCHEMA = pa.schema(
-    _KEYS
+    KEYS
     + [
         pa.field("period_start", pa.date32(), nullable=False),
         pa.field("reason", pa.string(), nullable=False),
@@ -84,56 +84,33 @@ async def profile_series(
 ) -> None:
     """Write the run's `profiles` and `corrections`. Repeating it for the same run changes nothing; a retry
     writes only what an attempt before it did not finish. Raises `RunInputsChanged` for other inputs."""
-    lake = TenantLake(storage, context)
-    prefixes = {name: lake.layout.forecast_run_table(run_id, name) for name in (CORRECTIONS, PROFILES)}
-    finished = [name for name, prefix in prefixes.items() if await lake.has_table(prefix)]
-    for name in finished:
-        await _check_inputs(lake, prefixes[name], inputs)
-    if len(finished) == len(prefixes):
+    tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json())
+    missing = [name for name in (CORRECTIONS, PROFILES) if await tables.finished(name) is None]
+    if not missing:
         return
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
-    first, last = builder.first_period, builder.last_period
-    wanted = tuple(f for f in snapshot.files if f.periods.last >= first and f.periods.first <= last)
-    async with aclosing(ingestion.read_snapshot(storage, context, replace(snapshot, files=wanted))) as files:
-        async for rows in files:
-            await asyncio.to_thread(builder.add, rows)
+    await read_history(storage, context, snapshot, builder)
     results = await asyncio.to_thread(_results, builder, inputs)
-    for name, prefix in prefixes.items():
-        if name not in finished:
-            await lake.write_table(prefix, results[name])
+    for name in missing:
+        await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
     logger.info("series profiled", extra={"run_id": str(run_id), "snapshot_id": str(inputs.snapshot_id), **counts})
 
 
 async def read_profiles(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
-    return await _read(storage, context, run_id, PROFILES)
+    return await read_run_table(storage, context, run_id, PROFILES)
 
 
 async def read_corrections(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
-    return await _read(storage, context, run_id, CORRECTIONS)
-
-
-async def _read(storage: ObjectStorage, context: TenantContext, run_id: UUID, name: str) -> pa.Table:
-    lake = TenantLake(storage, context)
-    return await lake.read_table(lake.layout.forecast_run_table(run_id, name))
-
-
-async def _check_inputs(lake: TenantLake, prefix: LakePrefix, inputs: ProfilingInputs) -> None:
-    table = await lake.read_table(prefix)
-    if (table.schema.metadata or {}).get(_INPUTS) != inputs.as_json():
-        raise RunInputsChanged("this run has results made from other inputs")
+    return await read_run_table(storage, context, run_id, CORRECTIONS)
 
 
 def _results(builder: PanelBuilder, inputs: ProfilingInputs) -> dict[str, pa.Table]:
     panel = builder.build()
     classes = classify(panel)
     corrections = cleanse(panel, classes, inputs.cleansing)
-    metadata = {_INPUTS: inputs.as_json()}
-    return {
-        PROFILES: _profiles(panel, classes, corrections).replace_schema_metadata(metadata),
-        CORRECTIONS: _corrections(panel, corrections).replace_schema_metadata(metadata),
-    }
+    return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections)}
 
 
 def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -> pa.Table:
@@ -149,7 +126,7 @@ def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -
     def corrected(reason: int) -> np.ndarray[tuple[int], np.dtype[np.int64]]:
         return np.bincount(corrections.series[corrections.reason == reason], minlength=count)
 
-    columns = {
+    columns: dict[str, object] = {
         "demand_class": names[classes.code],
         "unclassified": reasons[classes.code],
         "adi": pa.array(classes.adi, from_pandas=True),
@@ -163,11 +140,11 @@ def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -
         "outliers": corrected(OUTLIER),
         "stockouts": corrected(STOCKOUT),
     }
-    return _table(panel.series, columns, PROFILES_SCHEMA)
+    return keyed_table(panel.series, columns, PROFILES_SCHEMA)
 
 
 def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
-    columns = {
+    columns: dict[str, object] = {
         "period_start": panel.periods[corrections.period],
         "reason": np.array(REASONS, dtype=object)[corrections.reason],
         "recorded_quantity": pa.array(corrections.recorded, from_pandas=True),
@@ -176,10 +153,4 @@ def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
         "limit_quantity": pa.array(corrections.limit, from_pandas=True),
         "method": pa.repeat(METHOD, len(corrections)),
     }
-    return _table(panel.series.take(corrections.series), columns, CORRECTIONS_SCHEMA)
-
-
-def _table(series: pa.Table, columns: dict[str, object], schema: pa.Schema) -> pa.Table:
-    keys = {name: series.column(name) for name in series.column_names}
-    absent = pa.nulls(series.num_rows, pa.string())
-    return pa.table({f.name: columns.get(f.name, keys.get(f.name, absent)) for f in schema}, schema=schema)
+    return keyed_table(panel.series.take(corrections.series), columns, CORRECTIONS_SCHEMA)

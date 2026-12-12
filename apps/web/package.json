@@ -26,10 +26,12 @@
     "@tanstack/react-router": "^1.171.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-intl": "^12.2.3",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@storybook/addon-a11y": "^11.0.5",
     "@storybook/addon-docs": "11.0.5",
     "@storybook/addon-themes": "^11.0.5",

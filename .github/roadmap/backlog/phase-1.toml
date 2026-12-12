@@ -12,7 +12,7 @@ title = "infra: AWS account bootstrap (state backend, GitHub OIDC, per-environme
 outcome = "GitHub Actions can obtain short-lived AWS credentials for exactly one environment at a time, and Terraform state is remote, encrypted and locked."
 acceptance = [
   "`infra/terraform/bootstrap/aws` applied in the Horizon AWS account (sa-east-1)",
-  "Deploy and infra roles trust only `repo:VoryxalSoftworks/forecasting-saas-project:environment:<env>`",
+  "Deploy and infra roles trust only `repo:VoryxalSoftworks/project-horizon:environment:<env>`",
   "GitHub environment variables set as listed in infra/terraform/README.md",
   "No long-lived AWS keys stored in GitHub",
 ]
@@ -668,7 +668,7 @@ area = "security"
 title = "security: replace sandbox CI API keys with GitHub OIDC token exchange"
 outcome = "sandbox and infra-sandbox workflows obtain short-lived OCI sessions from GitHub's OIDC tokens; no OCI private key is stored in GitHub (closes the ADR-0017 debt)."
 acceptance = [
-  "OCI identity domain trusts GitHub's OIDC issuer for exactly `repo:VoryxalSoftworks/forecasting-saas-project:environment:sandbox` and `:environment:infra-sandbox`",
+  "OCI identity domain trusts GitHub's OIDC issuer for exactly `repo:VoryxalSoftworks/project-horizon:environment:sandbox` and `:environment:infra-sandbox`",
   "`.github/actions/oci-login` exchanges the token for a session; `OCI_API_PRIVATE_KEY` secrets and API keys deleted",
   "A run from a non-`main` ref cannot obtain a session",
 ]

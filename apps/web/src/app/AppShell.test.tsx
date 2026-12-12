@@ -6,21 +6,29 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { axeViolations } from "../test/axe";
+import { ptBR, withIntl } from "../test/intl";
 import { AppShell } from "./AppShell";
-import { messages } from "./messages";
 
 const navigation = [
   { to: "/", label: "Início" },
   { to: "/other", label: "Outra" },
 ];
 
+const onLocaleChange = vi.fn();
+
 async function renderShell(path = "/") {
   const root = createRootRoute({
     component: () => (
-      <AppShell navigation={navigation} themeChoice="system" onThemeChange={vi.fn()}>
+      <AppShell
+        navigation={navigation}
+        themeChoice="system"
+        onThemeChange={vi.fn()}
+        locale="pt-BR"
+        onLocaleChange={onLocaleChange}
+      >
         <h1>Página</h1>
       </AppShell>
     ),
@@ -33,11 +41,15 @@ async function renderShell(path = "/") {
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   await router.load();
-  render(<RouterProvider router={router} />);
+  render(withIntl(<RouterProvider router={router} />));
   await screen.findByRole("main");
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    onLocaleChange.mockClear();
+  });
+
   it("shell has no axe violations", async () => {
     await renderShell();
     expect(await axeViolations()).toEqual([]);
@@ -46,7 +58,9 @@ describe("AppShell", () => {
   it("has the header, navigation and main landmarks", async () => {
     await renderShell();
     expect(screen.getByRole("banner")).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: messages.mainNavigation })).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: ptBR["shell.mainNavigation"] }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("main")).toContainElement(
       screen.getByRole("heading", { name: "Página" }),
     );
@@ -54,13 +68,13 @@ describe("AppShell", () => {
 
   it("skip link moves focus to main", async () => {
     await renderShell();
-    fireEvent.click(screen.getByRole("link", { name: messages.skipToContent }));
+    fireEvent.click(screen.getByRole("link", { name: ptBR["shell.skipToContent"] }));
     expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("navigation marks the current page", async () => {
     await renderShell("/other");
-    const nav = screen.getByRole("navigation", { name: messages.mainNavigation });
+    const nav = screen.getByRole("navigation", { name: ptBR["shell.mainNavigation"] });
     const links = Object.fromEntries(
       [...nav.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("aria-current")]),
     );
@@ -70,15 +84,29 @@ describe("AppShell", () => {
   it("shows the API version in the side navigation", async () => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ version: "1.2.3" })));
     await renderShell();
-    const version = await screen.findByText(`${messages.apiVersion} 1.2.3`);
+    const version = await screen.findByText("Versão da API 1.2.3");
     expect(screen.getByRole("navigation")).toContainElement(version);
   });
 
   it("offers the theme choice", async () => {
     await renderShell();
-    const group = screen.getByRole("group", { name: messages.theme.label });
+    const group = screen.getByRole("group", { name: ptBR["theme.label"] });
     expect(group).toContainElement(
-      screen.getByRole("button", { name: messages.theme.system, pressed: true }),
+      screen.getByRole("button", { name: ptBR["theme.system"], pressed: true }),
     );
+  });
+
+  it("offers each language in its own name and reports the choice", async () => {
+    await renderShell();
+    const select = screen.getByRole("combobox", { name: ptBR["shell.language"] });
+    expect(select).toHaveValue("pt-BR");
+    expect(
+      [...select.querySelectorAll("option")].map((option) => [option.value, option.textContent]),
+    ).toEqual([
+      ["pt-BR", "Português (Brasil)"],
+      ["en", "English"],
+    ]);
+    fireEvent.change(select, { target: { value: "en" } });
+    expect(onLocaleChange).toHaveBeenCalledWith("en");
   });
 });

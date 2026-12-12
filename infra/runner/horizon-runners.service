@@ -5,7 +5,7 @@ Description=Horizon self-hosted CI runners (autoscaler)
 After=default.target
 
 [Service]
-Environment=HORIZON_RUNNER_REPO=VoryxalSoftworks/forecasting-saas-project
+Environment=HORIZON_RUNNER_REPO=VoryxalSoftworks/project-horizon
 ExecStart=/usr/bin/python3 %h/horizon-runner/autoscale.py --repo ${HORIZON_RUNNER_REPO}
 Restart=always
 RestartSec=10
