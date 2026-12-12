@@ -1,4 +1,5 @@
-"""Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16).
+"""Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16), and
+the data quality report of each batch (issue #17).
 
 This is the only file other modules and entrypoints may import (repository-structure §2). Every service
 takes a `TenantContext` from a verified credential (ADR-0016).
@@ -8,7 +9,9 @@ The flow:
 2. `complete_upload` starts inspection on the worker (real size, type from the bytes, checksum, header).
 3. `find_mapping` returns the mapping saved for the file's columns, if any; `save_mapping` saves one.
 4. `start_ingestion` stages the file as one batch of a canonical dataset in `raw/`, once per upload.
-5. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
+5. The same workflow then checks the batch's quality: it ends `validated`, or `quarantined` when a finding
+   blocks. `get_report` and `list_series` return the report.
+6. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`), for the caller's verified tenant.
 """
@@ -18,6 +21,7 @@ from typing import Any, Protocol
 
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.ingestion.application.quality import get_report, list_series
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -39,11 +43,13 @@ from horizon.modules.ingestion.domain.errors import (
     InvalidMapping,
     MappingNotFound,
     Problem,
+    ReportNotFound,
     UnsupportedFile,
     UploadNotFound,
     UploadNotReady,
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
+from horizon.modules.ingestion.domain.quality import Finding, SeriesCounts, Severity, Totals
 from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
@@ -54,9 +60,11 @@ from horizon.modules.ingestion.domain.uploads import (
     UploadStatus,
 )
 from horizon.modules.ingestion.http.router import router
+from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 from horizon.modules.ingestion.workflows.uploads import (
     INGEST_TASK_QUEUE,
+    MAX_CONCURRENT_FILES,
     IngestionActivities,
     InspectUploadWorkflow,
     StageBatchWorkflow,
@@ -78,11 +86,12 @@ class WorkerResources(Protocol):
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
     activities = IngestionActivities(resources.unit_of_work, resources.storage)
-    return (activities.inspect, activities.stage)
+    return (activities.inspect, activities.stage, activities.validate)
 
 
 __all__ = [
     "INGEST_TASK_QUEUE",
+    "MAX_CONCURRENT_FILES",
     "UPLOAD_URL_TTL",
     "WORKFLOWS",
     "AlreadyIngested",
@@ -91,6 +100,7 @@ __all__ = [
     "BatchStatus",
     "ColumnMapping",
     "FileFormat",
+    "Finding",
     "IngestionError",
     "InvalidHeader",
     "InvalidMapping",
@@ -98,8 +108,13 @@ __all__ = [
     "MappingOptions",
     "Problem",
     "Rejection",
+    "ReportNotFound",
     "SavedMapping",
+    "SeriesCounts",
+    "Severity",
+    "StoredReport",
     "TemporalStarter",
+    "Totals",
     "UnsupportedFile",
     "Upload",
     "UploadNotFound",
@@ -111,7 +126,9 @@ __all__ = [
     "complete_upload",
     "find_mapping",
     "get_batch",
+    "get_report",
     "get_upload",
+    "list_series",
     "request_upload",
     "request_upload_in",
     "router",

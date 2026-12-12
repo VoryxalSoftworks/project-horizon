@@ -29,7 +29,7 @@ import pytest
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.worker import Worker
 
-from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, API, WORKER
@@ -69,6 +69,7 @@ SD2_MAPPING = ingestion.ColumnMapping(
     },
     constants={"observation_state": "observed"},
     options=ingestion.MappingOptions(date_format="%Y%m%d"),
+    grain=Grain(frozenset({"item_code", "location_code", "customer_code", "channel_code"}), "week"),
 )
 
 
@@ -194,6 +195,7 @@ def test_saving_a_mapping_again_bumps_its_version(migrated: str, sd2: bytes, ten
         columns={**SD2_MAPPING.columns, "value": "D2_PRCVEN"},
         constants=SD2_MAPPING.constants,
         options=SD2_MAPPING.options,
+        grain=SD2_MAPPING.grain,
     )
 
     async def scenario() -> tuple[ingestion.SavedMapping, ingestion.SavedMapping, ingestion.SavedMapping | None]:
@@ -496,6 +498,7 @@ def test_csv_and_xlsx_uploads_stage_canonical_demand_history(
         },
         constants={"observation_state": "observed"},
         options=ingestion.MappingOptions(date_format="%d/%m/%Y", decimal_separator=","),
+        grain=Grain(frozenset({"item_code", "location_code"}), "week"),
     )
 
     async def scenario(stack: Stack) -> tuple[ingestion.Batch, ingestion.Batch, Any, Any]:
@@ -512,10 +515,10 @@ def test_csv_and_xlsx_uploads_stage_canonical_demand_history(
 
     source = pacsv.read_csv(io.BytesIO(sd2))
     schema = arrow_schema(CONTRACTS["demand_history"])
-    assert csv_batch.status is ingestion.BatchStatus.STAGED and csv_batch.rows == source.num_rows
+    assert csv_batch.status is ingestion.BatchStatus.VALIDATED and csv_batch.rows == source.num_rows
     assert csv_table.schema.equals(schema, check_metadata=True)
     assert pc.sum(csv_table.column("quantity")).as_py() == pc.sum(source.column("D2_QUANT")).as_py()
-    assert xlsx_batch.status is ingestion.BatchStatus.STAGED and xlsx_batch.rows == 2
+    assert xlsx_batch.status is ingestion.BatchStatus.VALIDATED and xlsx_batch.rows == 2
     assert xlsx_table.column("period_start").to_pylist() == [date(2026, 1, 5), date(2026, 1, 12)]
     assert xlsx_table.column("value").to_pylist() == [1234.5, 0.0]
 
@@ -549,7 +552,7 @@ def test_starting_ingestion_twice_yields_one_batch(migrated: str, sd2: bytes, te
 
     first, again, latest = with_stack(scenario)
 
-    assert again.id == first.id and latest.status is ingestion.BatchStatus.STAGED
+    assert again.id == first.id and latest.status is ingestion.BatchStatus.VALIDATED
     assert latest.rows == first.rows and latest.finished_at == first.finished_at  # not staged a second time
 
 
@@ -586,7 +589,7 @@ def test_a_retried_stage_activity_rewrites_no_finished_table(
     settings = load_settings(local_database_role=ADMIN)
     admin = ObjectStorage.from_settings(settings)._client
     versions = admin.list_object_versions(Bucket=settings.s3_bucket, Prefix=prefix).get("Versions", [])
-    assert batch.status is ingestion.BatchStatus.STAGED and batch.rows == 0  # the table that was there
+    assert batch.status is ingestion.BatchStatus.VALIDATED and batch.rows == 0  # the table that was there
     assert sorted(v["Key"].rsplit("/", 1)[1] for v in versions) == ["_manifest.json", "part-00000.parquet"]
 
 

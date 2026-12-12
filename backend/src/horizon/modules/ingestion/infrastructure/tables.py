@@ -256,8 +256,18 @@ async def mark_staged(conn: AsyncConnection, batch_id: UUID, *, raw_prefix: str,
     await conn.execute(
         update(batches)
         .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
-        .values(status=BatchStatus.STAGED.value, raw_prefix=raw_prefix, rows=rows, finished_at=func.now())
+        .values(status=BatchStatus.STAGED.value, raw_prefix=raw_prefix, rows=rows)
     )
+
+
+async def mark_checked(conn: AsyncConnection, batch_id: UUID, status: BatchStatus) -> bool:
+    """Record the data quality verdict on a staged batch. False when it is no longer staged."""
+    result = await conn.execute(
+        update(batches)
+        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGED.value)
+        .values(status=status.value, finished_at=func.now())
+    )
+    return result.rowcount == 1
 
 
 async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> None:

@@ -199,6 +199,29 @@ def test_the_worker_refuses_to_start_without_a_grant_key(
     assert "HORIZON_GRANT_KEY" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("setting", "expected"), [("100", ingestion.MAX_CONCURRENT_FILES), ("2", 2)])
+def test_the_ingest_worker_takes_few_files_at_once(
+    monkeypatch: pytest.MonkeyPatch, setting: str, expected: int
+) -> None:
+    """Each activity holds a file in memory: the queue's own limit holds, and a lower setting still applies."""
+    from horizon.core.settings import load_settings
+    from horizon.entrypoints import worker as worker_module
+
+    monkeypatch.setenv("HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES", setting)
+    built: dict[str, object] = {}
+
+    async def nothing(*_: object, **__: object) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "connect", nothing)
+    monkeypatch.setattr(worker_module, "Worker", lambda _client, **options: built.update(options))
+    monkeypatch.setattr(worker_module, "serve", nothing)
+
+    asyncio.run(worker_module.run_worker(load_settings(), ingestion.INGEST_TASK_QUEUE))
+
+    assert built["max_concurrent_activities"] == expected
+
+
 def test_the_ingest_task_queue_runs_the_upload_workflows_with_resources() -> None:
     registration = REGISTRY[ingestion.INGEST_TASK_QUEUE]
 

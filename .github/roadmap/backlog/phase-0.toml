@@ -413,6 +413,21 @@ acceptance = [
 ]
 prereqs = ["p0-dq", "p0-lake"]
 
+# #211
+[[issue]]
+key = "p0-dq-history"
+milestone = "m0-data"
+area = "data"
+title = "data: quality rules that compare with earlier data, and the readiness score"
+outcome = "The data quality report also compares a batch with the data the tenant already has, and gives a data readiness score. #17 checks a batch on its own; these rules need earlier committed data."
+acceptance = [
+  "Referential integrity: codes that the tenant's master data does not have are reported, as a warning or as blocking (configurable per tenant).",
+  "Volume anomaly, distribution shift and freshness are warnings, computed against the tenant's earlier committed batches of the same dataset.",
+  "A tenant's first batch of a dataset raises none of the comparison warnings.",
+  "The data readiness score per tenant (coverage, history length, gaps, freshness) is available through the API, with the parts it is made of.",
+]
+prereqs = ["p0-dq", "p0-demand-snapshot"]
+
 
 # =========================================================================== M0.3 First local forecast
 

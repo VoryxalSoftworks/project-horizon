@@ -1,11 +1,13 @@
 """Mapping a tenant's file onto a canonical dataset: header signatures, mapping checks and type conversion."""
 
+import json
+from dataclasses import replace
 from datetime import date
 
 import pyarrow as pa
 import pytest
 
-from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.canonical.contracts import CONTRACTS, Grain, InvalidGrain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.modules.ingestion.domain.conform import conform
 from horizon.modules.ingestion.domain.errors import ConformFailed, InvalidHeader, InvalidMapping
@@ -19,6 +21,7 @@ from horizon.modules.ingestion.domain.mapping import (
 
 DEMAND = CONTRACTS["demand_history"]
 SD2 = ("D2_FILIAL", "D2_COD", "D2_EMISSAO", "D2_QUANT", "D2_TOTAL")
+SD2_GRAIN = Grain(frozenset({"item_code", "location_code"}), "week")
 
 
 def sd2_mapping(**options: str) -> ColumnMapping:
@@ -33,6 +36,7 @@ def sd2_mapping(**options: str) -> ColumnMapping:
         },
         constants={"observation_state": "observed"},
         options=MappingOptions(**options),
+        grain=SD2_GRAIN,
     )
 
 
@@ -69,6 +73,7 @@ def variant(**change: object) -> ColumnMapping:
         "columns": base.columns,
         "constants": base.constants,
         "options": base.options,
+        "grain": base.grain,
     }
     return ColumnMapping(**(fields | change))  # type: ignore[arg-type]
 
@@ -90,6 +95,48 @@ BASE_COLUMNS = dict(sd2_mapping().columns)
 def test_a_mapping_must_fit_the_contract_and_the_header(mapping: ColumnMapping, problem: str) -> None:
     with pytest.raises(InvalidMapping, match=problem):
         check_mapping(mapping, SD2)
+
+
+@pytest.mark.parametrize(
+    ("grain", "problem"),
+    [
+        (None, "declares its grain"),
+        (Grain(frozenset({"item_code", "warehouse"}), "week"), "no grain key"),
+        (Grain(frozenset({"location_code"}), "week"), "item_code"),
+    ],
+)
+def test_a_fact_mapping_declares_a_grain_its_dataset_can_have(grain: Grain | None, problem: str) -> None:
+    with pytest.raises(InvalidGrain, match=problem):
+        check_mapping(variant(grain=grain), SD2)
+
+
+@pytest.mark.parametrize(
+    ("keys", "problem"),
+    [
+        ({"item_code", "location_code", "channel_code"}, "channel_code: in the grain, neither"),
+        ({"item_code"}, "location_code: mapped or set, but not in the grain"),
+    ],
+)
+def test_the_grain_keys_are_the_mapped_keys(keys: set[str], problem: str) -> None:
+    with pytest.raises(InvalidMapping, match=problem):
+        check_mapping(variant(grain=Grain(frozenset(keys), "week")), SD2)
+
+
+def test_master_data_has_no_grain() -> None:
+    channels = ColumnMapping(dataset="channels", columns={"channel_code": "D2_COD", "name": "D2_COD"})
+    check_mapping(channels, SD2)
+
+    with pytest.raises(InvalidGrain, match="not a fact dataset"):
+        check_mapping(replace(channels, grain=SD2_GRAIN), SD2)
+
+
+def test_a_mapping_survives_storage_with_or_without_a_grain() -> None:
+    mapping = sd2_mapping()
+    assert ColumnMapping.from_dict(json.loads(json.dumps(mapping.as_dict()))) == mapping
+
+    before_grains = {key: value for key, value in mapping.as_dict().items() if key != "grain"}
+    assert ColumnMapping.from_dict(before_grains).grain is None
+    assert "grain" not in replace(mapping, grain=None).as_dict()  # so saving one again makes no new version
 
 
 @pytest.mark.parametrize("options", [{"decimal_separator": ";"}, {"date_format": "dd/mm/yyyy"}, {"date_format": ""}])
@@ -150,6 +197,13 @@ def test_values_that_do_not_fit_are_counted_without_their_contents() -> None:
         ("type", "quantity"): (1, (1,)),
     }
     assert "2026-13-40" not in str(failed.value) and "x" not in failed.value.summary()
+
+
+def test_there_is_no_year_zero() -> None:
+    with pytest.raises(ConformFailed) as failed:
+        conform(strings([("01", "A", "0000-01-03", "3", "1")]), sd2_mapping(), DEMAND)
+
+    assert [(p.rule, p.column) for p in failed.value.problems] == [("type", "period_start")]
 
 
 def test_integer_columns_take_whole_numbers_only() -> None:
