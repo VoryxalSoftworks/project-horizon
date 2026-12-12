@@ -1,4 +1,5 @@
-"""Demand snapshots: immutable versions of a tenant's demand history at one grain (02-data-platform §2.4).
+"""Snapshots: immutable versions of one fact dataset of a tenant at one grain, demand history or inventory
+(02-data-platform §2.4, §2.5).
 
 A batch replaces its window: between its first and its last period, its rows take the place of every earlier
 row of that grain; outside it, earlier rows stay. A snapshot is a list of files, each with rows of one month.
@@ -20,12 +21,9 @@ from uuid import UUID
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horizon.core.canonical.contracts import DEMAND_HISTORY, Grain
+from horizon.core.canonical.contracts import FactShape, Grain
 from horizon.core.lake_files import LakeFile
 
-assert DEMAND_HISTORY.fact is not None
-PERIOD = DEMAND_HISTORY.fact.period
-KEYS = DEMAND_HISTORY.fact.keys
 _MONTH = "__month"
 
 
@@ -48,8 +46,8 @@ class SnapshotFile:
 
 
 @dataclass(frozen=True, slots=True)
-class DemandSnapshot:
-    """One version of the demand history at `grain`, never modified. Its data quality report is the one of
+class Snapshot:
+    """One version of a fact dataset at `grain`, never modified. Its data quality report is the one of
     `batch_id`, the batch that made it."""
 
     id: UUID
@@ -68,6 +66,16 @@ class DemandSnapshot:
     def source_batches(self) -> tuple[UUID, ...]:
         """Every batch whose rows the snapshot may hold, the oldest first."""
         return tuple(sorted({batch_id for file in self.files for batch_id in file.batch_ids}))
+
+
+@dataclass(frozen=True, slots=True)
+class DemandSnapshot(Snapshot):
+    """One version of the demand history. A type of its own, so that no run takes stock for demand."""
+
+
+@dataclass(frozen=True, slots=True)
+class InventorySnapshot(Snapshot):
+    """One version of the stock balances."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,10 +107,10 @@ def month_of(day: date) -> date:
     return day.replace(day=1)
 
 
-def window_of(table: pa.Table) -> Window | None:
+def window_of(table: pa.Table, fact: FactShape) -> Window | None:
     if table.num_rows == 0:
         return None
-    period = table.column(PERIOD)
+    period = table.column(fact.period)
     return Window(pc.min(period).as_py(), pc.max(period).as_py())
 
 
@@ -125,9 +133,9 @@ def is_inside(periods: Window, window: Window) -> bool:
     return window.first <= periods.first and periods.last <= window.last
 
 
-def outside(table: pa.Table, window: Window) -> pa.Table:
+def outside(table: pa.Table, window: Window, fact: FactShape) -> pa.Table:
     """The rows the window does not replace."""
-    period = table.column(PERIOD)
+    period = table.column(fact.period)
     return table.filter(
         pc.or_(
             pc.less(period, pa.scalar(window.first, pa.date32())),
@@ -136,15 +144,15 @@ def outside(table: pa.Table, window: Window) -> pa.Table:
     )
 
 
-def by_month(table: pa.Table) -> list[tuple[date, pa.Table]]:
+def by_month(table: pa.Table, fact: FactShape) -> list[tuple[date, pa.Table]]:
     """The rows of each month present, months in order. Within a month, each series' rows are together and in
     time order: readers of one item skip row groups, and equal neighbours compress well."""
     if table.num_rows == 0:
         return []
-    month = pc.cast(pc.floor_temporal(table.column(PERIOD), unit="month"), pa.date32())
+    month = pc.cast(pc.floor_temporal(table.column(fact.period), unit="month"), pa.date32())
     order = pc.sort_indices(
-        table.select([*KEYS, PERIOD]).append_column(_MONTH, month),
-        sort_keys=[(name, "ascending") for name in (_MONTH, *KEYS, PERIOD)],
+        table.select([*fact.keys, fact.period]).append_column(_MONTH, month),
+        sort_keys=[(name, "ascending") for name in (_MONTH, *fact.keys, fact.period)],
     )
     ordered = table.take(order)
     # One pass, however many months: where each month ends in the sorted rows.

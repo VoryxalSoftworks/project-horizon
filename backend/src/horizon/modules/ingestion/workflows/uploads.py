@@ -1,5 +1,5 @@
 """The upload workflows: inspect a received file, then stage it as a canonical batch, check its quality and
-commit it into a demand snapshot (02-data-platform §2).
+commit it into a snapshot or into the catalog (02-data-platform §2).
 
 Both run on the `horizon-ingest` task queue, so the pods that parse tenants' files can be isolated from
 the rest (08-multi-tenancy-and-security §8). Each workflow id names the upload (`t-<tenant>:<kind>:<upload>`)
@@ -24,6 +24,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
     from horizon.modules.audit.api import Actor
+    from horizon.modules.catalog.api import CatalogError, InvalidAttributes, InvalidDataset, MasterDataRejected
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.snapshots import commit_batch
@@ -109,18 +110,24 @@ class IngestionActivities:
         return batch.status.value
 
     @activity.defn(name="ingestion.commit")
-    @audited("snapshot.created")
+    @audited("snapshot.created", "master_data.loaded")
     async def commit(self, arg: BatchInput) -> str:
         try:
             batch = await commit_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
-        except IngestionError as error:
+        except (IngestionError, InvalidAttributes, InvalidDataset) as error:
+            raise _final(error) from None
+        except MasterDataRejected as error:
+            # A row the database's checks refuse (SQLSTATE classes 22 and 23) is refused again; anything else, a
+            # lost connection or a deadlock, is worth another attempt.
+            if (error.sqlstate or "")[:2] not in ("22", "23"):
+                raise
             raise _final(error) from None
         return batch.status.value
 
 
-def _final(error: IngestionError) -> ApplicationError:
-    """An ingestion error as a failure Temporal does not retry: no upload or batch of this tenant has that id,
-    and asking again cannot change it. The message carries the error's code, nothing from the file."""
+def _final(error: IngestionError | CatalogError) -> ApplicationError:
+    """A domain error as a failure Temporal does not retry: asking again cannot change it (no upload or batch of
+    this tenant has that id, or the catalog refuses the batch's rows). The message carries nothing from the file."""
     return ApplicationError(str(error), type=error.code, non_retryable=True)
 
 
