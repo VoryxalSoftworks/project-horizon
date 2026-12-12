@@ -1224,3 +1224,18 @@ acceptance = [
   "Tests without network: the interceptor propagates the trace context, and the runtime is built with the OTLP exporter from settings",
 ]
 prereqs = ["p0-temporal", "p0-otel-local"]
+
+# #224
+[[issue]]
+key = "p0-merge-when-ready-adr"
+milestone = "m0-local"
+area = "infra"
+title = "infra: decide how approved, green PRs merge without a manual click"
+outcome = "An ADR records whether and how a workflow squash-merges pull requests into `main`, which conditions it checks while the `main` ruleset is not enforced on the current plan, and which identity it merges with, so the merge workflow can be built against an accepted decision."
+acceptance = [
+  "ADR-0019 states the conditions under which a PR is merged by workflow, and they match the `main` ruleset's required checks and review rules",
+  "ADR-0019 says why GitHub's native auto-merge and a `GITHUB_TOKEN` merge are not used, and names the identity the workflow merges with",
+  "ADR-0019 lists the docs and rules it amends (AGENTS.md rule 6, CONTRIBUTING, ai-workflow, work-management) and the human-only setup it needs",
+  "ADR-0019 is listed in the ADR index, and the docs checks pass",
+]
+prereqs = []
