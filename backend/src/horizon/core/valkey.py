@@ -4,10 +4,13 @@
   meanwhile goes in the next one. A burst costs one connection, not one per request.
 - **Capped pipelines.** A pipeline holds at most `MAX_COMMANDS`. Valkey's time grows with the pipeline, so one
   budget for a whole burst failed exactly under load; now a burst is answered from its front, and each pipeline
-  has a budget of its own.
+  has a budget of its own. The cap halves after a failed pipeline and grows back as they succeed: 100 values of
+  250 KB never fit the budget, and would keep the breaker open for every tenant.
 - **The budget is Valkey's time, not this process's.** It is counted in short waits, and one
   that the event loop was too busy to end on time counts as if it had ended on time. Replies that arrived
   while other requests used the CPU are read, not given up on.
+- **Bounded queue.** A command waits for its turn at most `max_wait` of Valkey's time, so a Valkey that is slow
+  but answers within the budget cannot delay every request without end.
 - **Breaker.** After `trip_after` failed pipelines in a row nothing is sent for `open_for` seconds: what is
   queued fails at once. Then one pipeline probes Valkey.
 - **Never cancelled.** A pipeline given up on ends in the background, within the client's socket timeout:
@@ -23,6 +26,7 @@ Any failure is `ValkeyUnavailable`, for the caller to go on without Valkey.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import logging
 import time
@@ -35,6 +39,8 @@ from redis.asyncio import Redis
 from redis.exceptions import NoScriptError, RedisError
 
 MAX_COMMANDS = 100  # per pipeline; measured: with every core busy, 200 still missed the 50 ms budget at times
+MIN_COMMANDS = 5  # per pipeline, however many fail
+GROWTH = 5  # commands the cap grows by after each pipeline that succeeds
 TRIP_AFTER = 3  # failed pipelines in a row that open the breaker
 OPEN_FOR = 1.0  # seconds nothing is sent once the breaker is open
 WARM_UP = 1.0  # seconds `warm_up` takes at most
@@ -95,6 +101,7 @@ class CommandBatcher:
         self._queue: deque[_Command] = deque()
         self._batch: list[_Command] = []  # in flight
         self._sender: asyncio.Task[None] | None = None
+        self._cap = MAX_COMMANDS  # commands the next pipeline may hold
         self._clock = 0.0  # Valkey time used so far
         self._failures = 0  # failed pipelines in a row
         self._open_until = 0.0  # monotonic time until which nothing is sent
@@ -118,7 +125,9 @@ class CommandBatcher:
         command = _Command(args, asyncio.get_running_loop().create_future(), self._clock)
         self._queue.append(command)
         if self._sender is None:  # it starts on the next turn of the loop, with all that this turn queues
-            self._sender = asyncio.create_task(self._drain())
+            # An empty context: the sender works for every request, so it must not carry the first one's trace or
+            # request id into the others' pipelines.
+            self._sender = asyncio.create_task(self._drain(), context=contextvars.Context())
             self._sender.add_done_callback(self._stopped)
         return await command.reply  # a request that leaves cancels its own reply, never the pipeline
 
@@ -145,7 +154,7 @@ class CommandBatcher:
 
     def _next_batch(self) -> list[_Command]:
         batch: list[_Command] = []
-        while self._queue and len(batch) < MAX_COMMANDS:
+        while self._queue and len(batch) < self._cap:
             command = self._queue.popleft()
             if command.reply.done():  # its request left
                 continue
@@ -162,11 +171,13 @@ class CommandBatcher:
             replies = await self._answer(exchange)
         except Exception as exc:  # noqa: BLE001 - whatever it is, every request goes on without Valkey
             self._failures += 1
+            self._cap = max(MIN_COMMANDS, self._cap // 2)
             if self._failures >= self._trip_after:
                 self._open_until = time.monotonic() + self._open_for
             _fail(batch, type(exc).__name__)
             return
         self._failures = 0
+        self._cap = min(MAX_COMMANDS, self._cap + GROWTH)
         for command, reply in zip(batch, replies, strict=True):
             if isinstance(reply, Exception):
                 _fail([command], type(reply).__name__)

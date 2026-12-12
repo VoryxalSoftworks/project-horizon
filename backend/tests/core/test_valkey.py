@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextvars import ContextVar
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from redis.exceptions import NoScriptError, ResponseError
 
-from horizon.core import valkey
+from horizon.core import cache, valkey
+from horizon.core.http import rate_limits
 from horizon.core.settings import load_settings
 from horizon.core.valkey import MAX_COMMANDS, CommandBatcher, Script, ValkeyUnavailable
 from horizon.entrypoints.api import create_app
 
 SCRIPT = Script("return 1")
 BUDGET = 0.05
+REQUEST: ContextVar[str] = ContextVar("request", default="none")
 
 
 class FakePipeline:
@@ -37,10 +40,11 @@ class FakePipeline:
         assert raise_on_error is False
         client = self._client
         client.pipelines.append(self._commands)
+        client.contexts.add(REQUEST.get())
         client.in_flight += 1
         client.most_in_flight = max(client.most_in_flight, client.in_flight)
         try:
-            await asyncio.sleep(client.delay)
+            await asyncio.sleep(client.delay + client.delay_per_command * len(self._commands))
         finally:
             client.in_flight -= 1
         client.finished += 1
@@ -52,6 +56,8 @@ class FakeClient:
 
     def __init__(self, delay: float = 0.0) -> None:
         self.delay = delay
+        self.delay_per_command = 0.0
+        self.contexts: set[str] = set()
         self.pipelines: list[list[tuple[Any, ...]]] = []
         self.in_flight = self.most_in_flight = self.finished = 0
         self.known_scripts = True
@@ -251,3 +257,60 @@ def test_the_api_warms_the_cache_and_the_limits_before_it_serves(monkeypatch: py
     monkeypatch.setattr(CommandBatcher, "warm_up", noted)
     with TestClient(create_app(load_settings())):
         assert len(warmed) == 2
+
+
+def test_slow_commands_get_smaller_pipelines_until_they_fit() -> None:
+    """Large values: 100 commands take four budgets, 10 take under half of one."""
+
+    async def scenario() -> tuple[list[Any], list[int], int]:
+        client = FakeClient()
+        commands = batcher(client, open_for=0.01)
+        client.delay_per_command = 4 * BUDGET / MAX_COMMANDS
+        for _ in range(4):
+            await outcomes(commands, MAX_COMMANDS)
+            await asyncio.sleep(0.05)
+        served = await outcomes(commands, 10)
+        client.delay_per_command = 0.0
+        client.pipelines.clear()
+        for _ in range(10):
+            await outcomes(commands, MAX_COMMANDS)
+        return served, [len(pipeline) for pipeline in client.pipelines], commands._cap
+
+    served, sizes, cap = asyncio.run(scenario())
+    assert served == [("GET", n) for n in range(10)]
+    assert sizes[0] < MAX_COMMANDS and cap == MAX_COMMANDS  # and it grows back
+
+
+def test_the_sender_carries_no_requests_context() -> None:
+    client = FakeClient()
+
+    async def scenario() -> None:
+        commands = batcher(client)
+
+        async def request(name: str) -> None:
+            REQUEST.set(name)
+            await commands.run("GET", name)
+
+        await asyncio.gather(request("a"), request("b"))
+
+    asyncio.run(scenario())
+    assert client.contexts == {"none"}
+
+
+@pytest.mark.parametrize("limit", [cache.WAIT_LIMIT, rate_limits.WAIT_LIMIT])
+def test_a_slow_valkey_delays_a_request_less_than_a_second(limit: float) -> None:
+    async def scenario() -> float:
+        commands = batcher(FakeClient(delay=0.03), timeout=0.1, max_wait=limit)
+        longest = 0.0
+
+        async def request() -> None:
+            nonlocal longest
+            started = time.perf_counter()
+            await asyncio.gather(commands.run("GET", 1), return_exceptions=True)
+            longest = max(longest, time.perf_counter() - started)
+
+        await asyncio.gather(*(request() for _ in range(60 * MAX_COMMANDS)))  # 2 s of work
+        return longest
+
+    assert limit <= 0.75
+    assert asyncio.run(scenario()) < 1.8

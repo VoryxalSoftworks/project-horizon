@@ -64,7 +64,7 @@ MAX_VALUE = 256 * 1024  # bytes of envelope
 TIMEOUT = 0.05  # seconds Valkey has to answer a pipeline; then its requests load from the source
 TRIP_AFTER = 3  # failed pipelines in a row that open the breaker
 OPEN_FOR = 1.0  # seconds the cache is skipped once the breaker is open
-WAIT_LIMIT = 1.0  # seconds of Valkey's time a command may wait for its turn to be sent
+WAIT_LIMIT = 0.75  # seconds of Valkey's time a command may wait for its turn (2,000 need 0.1; 0.5 on a busy machine)
 WARN_EVERY = 60.0  # seconds between warnings about a failing cache
 GENERATION_TTL = 86_400  # seconds; a lost generation is replaced by a new one, which only orphans old values
 

@@ -38,7 +38,7 @@ from horizon.core.http.identity import Identity, RequestIdentity
 from horizon.core.valkey import CommandBatcher, Script, ValkeyUnavailable
 
 TIMEOUT = 0.1  # seconds Valkey has to answer a pipeline
-WAIT_LIMIT = 2.0  # seconds of Valkey's time a check may wait for its turn to be sent
+WAIT_LIMIT = 0.75  # seconds of Valkey's time a check may wait for its turn (2,000 need 0.1; 0.6 on a busy machine)
 WARN_EVERY = 10.0  # seconds
 COST_KEY = "x-rate-cost"
 _STATE_HEADERS = "rate_limit_headers"
