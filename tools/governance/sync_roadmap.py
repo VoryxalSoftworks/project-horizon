@@ -28,11 +28,12 @@ import time
 import tomllib
 import urllib.parse
 
-from _common import ROOT, client, workbot
+from _common import DEFAULT_REPO, ROOT, client, workbot
 
 ROADMAP_DIR = ROOT / ".github" / "roadmap"
 MARK = "<!-- roadmap:{} -->"
-BLOB = "https://github.com/VoryxalSoftworks/forecasting-saas-project/blob/main"
+REPO_URL = f"https://github.com/{DEFAULT_REPO}"
+BLOB = f"{REPO_URL}/blob/main"
 MARK_RE = re.compile(r"<!-- roadmap:([\w-]+) -->")
 KEY_RE = re.compile(r"\b(p\d-[\w-]+)\b")
 ACTIVE = {"status:claimed", "status:in-progress", "status:in-review"}
@@ -126,7 +127,7 @@ def tracking_body(
         mine = [i for i in items if i["milestone"] == m["key"]]
         exit_lines = "\n".join(f"- [ ] {link_keys(e, numbers)}" for e in m["exit"])
         link = (
-            f"[{m['title']}](https://github.com/VoryxalSoftworks/forecasting-saas-project/milestone/{ms_number[m['key']]})"
+            f"[{m['title']}]({REPO_URL}/milestone/{ms_number[m['key']]})"
             if ms_number.get(m["key"], -1) > 0
             else m["title"]
         )

@@ -100,7 +100,7 @@ For demand history the report also counts the periods of each series, between it
 - Each listed series carries its codes (item, location, …), so the tenant knows where to look. Only that tenant can read them, and no log has them.
 - While the grain is broken the counts are left out: they would mislead.
 
-Referential integrity, volume anomaly, distribution shift and freshness compare a batch with earlier committed data. They and the score below follow in [#211](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/211).
+Referential integrity, volume anomaly, distribution shift and freshness compare a batch with earlier committed data. They and the score below follow in [#211](https://github.com/VoryxalSoftworks/project-horizon/issues/211).
 
 The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
 
@@ -144,7 +144,7 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
 - **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
-Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216).
+Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/project-horizon/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/project-horizon/issues/216).
 
 ## 3. Lake layout
 
@@ -158,8 +158,9 @@ s3://horizon-lake-{env}-{region}/
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
         forecasts.parquet          # series_id, period, quantiles…
-        backtest.parquet           # series_id, cutoff, model, horizon, actual, prediction
-        selection.parquet          # series_id, demand_class, champion, scores
+        backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
+        selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
+        backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         models/                    # serialised global models (LightGBM, NN)

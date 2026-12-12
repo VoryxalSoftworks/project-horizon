@@ -1,0 +1,384 @@
+"""Rolling-origin backtesting with an untouched holdout (04-forecasting-engine §6).
+
+The last `horizon` periods of the history are the holdout. Rolling origins before it choose the model of each
+series; the holdout then says how good the choice is. The order is in the types: everything up to the choice
+works on `before_holdout`, a panel that does not contain the holdout.
+
+At every origin the history up to it is classified and cleansed anew, so nothing later reaches a model. Errors
+are measured against the recorded demand. A period that is missing or limited by a stockout is not scored, since
+its true demand is unknown.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import partial
+from typing import Protocol
+
+import numpy as np
+import numpy.typing as npt
+
+from horizon.ml.baselines import Forecast, seasonal_naive
+from horizon.ml.classification import CLASSES, Classification, classify
+from horizon.ml.cleansing import CleansingSettings, Mask, cleanse, training_target
+from horizon.ml.metrics import Matrix, naive_scale
+from horizon.ml.panel import OBSERVED, SEASON_LENGTH, Panel, blocks
+
+METHOD = "rolling-origin-1"  # changes with any change to the numbers this module gives
+BENCHMARK = "seasonal_naive"
+_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")  # a model's name is part of a path in the lake
+CHOSEN = "chosen"  # in the holdout's scores: for each series, the model chosen for it
+VALUE_SHARE_A = 0.8
+ALL, UNCLASSIFIED, VALUE_A = "all", "unclassified", "value_a"  # scopes, next to the demand classes
+
+Indices = npt.NDArray[np.int64]
+Vector = npt.NDArray[np.float64]
+LagRange = tuple[int, int]  # first and last, both included; lag 1 is the first period after the origin
+
+
+class Model(Protocol):
+    """Forecasts every series of `history` (series, periods). NaN is an unknown period: before the series was
+    launched, or missing. Every series has at least one known period. Every forecast must be a number that is
+    not negative, and the quantiles of a period must not decrease. Parts of the series may run at the same time,
+    on other machines too: a model keeps no state, and is a function of a module so that it can be pickled."""
+
+    def __call__(
+        self, history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]
+    ) -> Forecast: ...
+
+
+class Runner(Protocol):
+    """Applies a function to every part of the series and gives the results in the same order. `map` runs them
+    one by one, and `ThreadPoolExecutor(n).map` on several cores: most of the time is in numpy, which lets other
+    threads run. A cluster's runner takes its place later (04-forecasting-engine §12)."""
+
+    def __call__(self, function: Callable[[Panel], Origin], parts: Iterable[Panel], /) -> Iterable[Origin]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestSettings:
+    horizon: int  # periods forecast at each origin, and the length of the holdout
+    step: int  # periods between rolling origins
+    decision_lag: LagRange  # the lead times that planners decide at: these choose the model
+    lag_ranges: tuple[LagRange, ...] = ()  # reported too, as is the whole horizon
+    origins: int = 4  # rolling; the holdout is one more
+    quantiles: tuple[float, ...] = (0.1, 0.5, 0.9)
+
+    def __post_init__(self) -> None:
+        if min(self.horizon, self.step, self.origins) < 1:
+            raise ValueError("horizon, step and origins must be positive")
+        for first, last in (self.decision_lag, *self.lag_ranges):
+            if not 1 <= first <= last <= self.horizon:
+                raise ValueError(f"lags {first} to {last} are not inside the horizon, 1 to {self.horizon}")
+        edges = (0.0, *self.quantiles, 1.0)
+        if not self.quantiles or any(not low < high for low, high in zip(edges, edges[1:], strict=False)):
+            raise ValueError("quantiles must be increasing, between 0 and 1")
+
+    @property
+    def reported_ranges(self) -> tuple[LagRange, ...]:
+        return tuple(dict.fromkeys((self.decision_lag, *self.lag_ranges, (1, self.horizon))))
+
+    def rolling_cuts(self, periods: int) -> tuple[int, ...]:
+        """How many of the `periods` each rolling origin knows, oldest first. The last window ends where the
+        holdout starts."""
+        latest = periods - 2 * self.horizon
+        earliest = latest - (self.origins - 1) * self.step
+        if earliest < 1:
+            raise ValueError(
+                f"{self.origins} origins need a history of more than {periods - earliest} periods, got {periods}"
+            )
+        return tuple(range(earliest, latest + 1, self.step))
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """The forecasts of one origin and what happened. Only series with a known period before it are in it."""
+
+    cut: int  # periods known
+    models: tuple[str, ...]
+    series: Indices  # rows of the panel
+    point: npt.NDArray[np.float64]  # (model, series, lag)
+    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile); not used by the scores
+    recorded: Matrix  # (series, lag); NaN where missing
+    scored: Mask  # (series, lag)
+    scale: Vector  # (series,): the error that MASE divides by; NaN or 0 for none
+
+
+@dataclass(frozen=True, slots=True)
+class Scopes:
+    """What the scores are broken out by, from the history before the holdout."""
+
+    demand_class: npt.NDArray[np.int8]  # (series,): a code of `classification`
+    value_a: Mask  # (series,)
+
+    def masks(self) -> dict[str, Mask]:
+        classes = {name: self.demand_class == code for code, name in enumerate(CLASSES)}
+        everything = np.ones(len(self.demand_class), dtype=bool)
+        return {ALL: everything, **classes, UNCLASSIFIED: self.demand_class >= len(CLASSES), VALUE_A: self.value_a}
+
+
+@dataclass(frozen=True, slots=True)
+class RollingErrors:
+    """All that a choice may depend on: the errors at the decision lag, over the rolling origins."""
+
+    models: tuple[str, ...]
+    absolute_error: Matrix  # (series, model)
+    demand: Vector  # (series,): recorded in the scored periods
+    scored: Indices  # (series,): periods scored; 0 says nothing about the series
+    scopes: Scopes
+
+
+Choose = Callable[[RollingErrors], Indices]  # for each series, the position of its model in `models`
+
+
+@dataclass(frozen=True, slots=True)
+class Score:
+    """One model on one scope and lag range, over every origin of the window. WAPE and bias are None when the
+    demand does not add up to more than zero: the absolute error and `share_above_zero` say what happened."""
+
+    window: str  # "rolling" or "holdout"
+    model: str
+    scope: str
+    lags: LagRange
+    series: int  # with a scored period
+    scored_periods: int
+    unscored_periods: int  # missing or limited by a stockout
+    demand: float
+    absolute_error: float
+    wape: float | None
+    bias: float | None
+    mase: float | None  # the mean over series and origins
+    share_above_zero: float | None  # of the scored periods, those with a forecast above zero
+
+
+def with_benchmark(models: Mapping[str, Model]) -> dict[str, Model]:
+    """`models` with seasonal naive, which is always computed, first."""
+    for name in models:
+        if name == CHOSEN or _NAME.fullmatch(name) is None:
+            raise ValueError(f"{name!r} is not a name for a model")
+    return {BENCHMARK: seasonal_naive, **{name: model for name, model in models.items() if name != BENCHMARK}}
+
+
+def choose_benchmark(errors: RollingErrors) -> Indices:
+    return np.full(len(errors.demand), errors.models.index(BENCHMARK), dtype=np.int64)
+
+
+def before_holdout(panel: Panel, settings: BacktestSettings) -> Panel:
+    return _until(panel, len(panel.periods) - settings.horizon)
+
+
+def forecast_origin(
+    panel: Panel,
+    cut: int,
+    settings: BacktestSettings,
+    models: Mapping[str, Model],
+    cleansing: CleansingSettings,
+    runner: Runner = map,
+) -> Origin:
+    """Forecast the `horizon` periods after the first `cut` of `panel` with every model."""
+    if not 1 <= cut <= len(panel.periods) - settings.horizon:
+        raise ValueError(f"an origin after {cut} periods leaves no {settings.horizon} periods to compare with")
+    parts = list(blocks(panel))
+    function = partial(_forecast_part, cut=cut, settings=settings, models=dict(models), cleansing=cleansing)
+    done = list(runner(function, (_rows(panel, part) for part in parts)))
+    return Origin(
+        cut,
+        tuple(models),
+        np.concatenate([origin.series + part.start for origin, part in zip(done, parts, strict=True)]),
+        np.concatenate([origin.point for origin in done], axis=1),
+        np.concatenate([origin.quantiles for origin in done], axis=1),
+        np.concatenate([origin.recorded for origin in done]),
+        np.concatenate([origin.scored for origin in done]),
+        np.concatenate([origin.scale for origin in done]),
+    )
+
+
+def known_series(panel: Panel, cut: int) -> Indices:
+    """The series with a known period before the origin: the ones `forecast_origin` forecasts."""
+    return np.flatnonzero(np.isfinite(panel.quantity[:, :cut]).any(axis=1))
+
+
+def outcomes(panel: Panel, cut: int, horizon: int, series: Indices) -> tuple[Matrix, Mask]:
+    """The recorded demand after the origin, and which of it is scored."""
+    recorded = panel.quantity[series, cut : cut + horizon]
+    return recorded, (panel.state[series, cut : cut + horizon] == OBSERVED) & np.isfinite(recorded)
+
+
+def value_class_a(value: Vector) -> Mask:
+    """The series that make the first 80 % of the value, largest first, with the one that crosses it."""
+    worth = np.maximum(np.nan_to_num(value), 0.0)
+    order = np.argsort(-worth, kind="stable")
+    before = np.cumsum(worth[order]) - worth[order]
+    top = np.zeros(len(worth), dtype=bool)
+    top[order] = (before < VALUE_SHARE_A * worth.sum()) & (worth[order] > 0)
+    return top
+
+
+def scopes_of(known: Panel, value: Vector) -> Scopes:
+    """`known` is the history before the holdout, `value` what each series was worth in its last season."""
+    classes: Classification = classify(known)
+    return Scopes(classes.code, value_class_a(value))
+
+
+def rolling_errors(
+    known: Panel, origins: Sequence[Origin], scopes: Scopes, settings: BacktestSettings
+) -> RollingErrors:
+    """What the choice gets to see. `known` is the history before the holdout, and an origin whose window goes
+    past it is refused: it would let the holdout into the choice."""
+    if any(origin.cut + settings.horizon > len(known.periods) for origin in origins):
+        raise ValueError("an origin that reaches the holdout cannot choose a model")
+    count = len(scopes.demand_class)
+    models = origins[0].models
+    absolute, demand, scored = np.zeros((count, len(models))), np.zeros(count), np.zeros(count, dtype=np.int64)
+    for origin in origins:
+        sums = _Sums.of(origin, settings.decision_lag)
+        absolute[origin.series] += sums.absolute.T
+        demand[origin.series] += sums.demand
+        scored[origin.series] += sums.scored
+    return RollingErrors(models, absolute, demand, scored, scopes)
+
+
+def check_choice(choice: Indices, errors: RollingErrors) -> Indices:
+    if choice.shape != errors.demand.shape or ((choice < 0) | (choice >= len(errors.models))).any():
+        raise ValueError("a choice is the position of one of the models for every series")
+    return choice
+
+
+def score_window(
+    window: str, origins: Sequence[Origin], scopes: Scopes, settings: BacktestSettings, choice: Indices | None = None
+) -> list[Score]:
+    """The scores of every model, lag range and scope over `origins`, and those of `choice` if given."""
+    if choice is not None:
+        origins = [_with_chosen(origin, choice) for origin in origins]
+    result = []
+    for lags in settings.reported_ranges:
+        sums = [_Sums.of(origin, lags) for origin in origins]
+        for scope, mask in scopes.masks().items():
+            inside = [mask[origin.series] for origin in origins]
+            for number, model in enumerate(origins[0].models):
+                result.append(_score(window, model, scope, lags, origins, sums, inside, number))
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class _Sums:
+    """Per series of an origin, over the scored periods of a lag range. Scores are ratios of their totals."""
+
+    absolute: Matrix  # (model, series)
+    error: Matrix  # (model, series)
+    above_zero: npt.NDArray[np.int64]  # (model, series)
+    demand: Vector
+    scored: Indices
+    periods: int
+
+    @staticmethod
+    def of(origin: Origin, lags: LagRange) -> _Sums:
+        span = slice(lags[0] - 1, lags[1])
+        scored = origin.scored[:, span]
+        recorded = np.where(scored, origin.recorded[:, span], 0.0)
+        error = np.where(scored, origin.point[:, :, span] - recorded, 0.0)
+        return _Sums(
+            np.abs(error).sum(axis=2),
+            error.sum(axis=2),
+            (scored & (origin.point[:, :, span] > 0)).sum(axis=2),
+            recorded.sum(axis=1),
+            scored.sum(axis=1),
+            scored.shape[1],
+        )
+
+
+def _score(
+    window: str,
+    model: str,
+    scope: str,
+    lags: LagRange,
+    origins: Sequence[Origin],
+    sums: Sequence[_Sums],
+    inside: Sequence[Mask],
+    number: int,
+) -> Score:
+    absolute = sum(float(s.absolute[number, i].sum()) for s, i in zip(sums, inside, strict=True))
+    error = sum(float(s.error[number, i].sum()) for s, i in zip(sums, inside, strict=True))
+    demand = sum(float(s.demand[i].sum()) for s, i in zip(sums, inside, strict=True))
+    scored = sum(int(s.scored[i].sum()) for s, i in zip(sums, inside, strict=True))
+    above = sum(int(s.above_zero[number, i].sum()) for s, i in zip(sums, inside, strict=True))
+    periods = sum(s.periods * int(i.sum()) for s, i in zip(sums, inside, strict=True))
+    scaled = []
+    for origin, s, i in zip(origins, sums, inside, strict=True):
+        usable = i & (s.scored > 0) & (origin.scale > 0)  # false for a NaN scale
+        scaled.append(s.absolute[number, usable] / s.scored[usable] / origin.scale[usable])
+    ratios = np.concatenate(scaled)
+    with_scores = np.concatenate([o.series[i & (s.scored > 0)] for o, s, i in zip(origins, sums, inside, strict=True)])
+    return Score(
+        window=window,
+        model=model,
+        scope=scope,
+        lags=lags,
+        series=len(np.unique(with_scores)),
+        scored_periods=scored,
+        unscored_periods=periods - scored,
+        demand=demand,
+        absolute_error=absolute,
+        wape=absolute / demand if demand > 0 else None,
+        bias=error / demand if demand > 0 else None,
+        mase=float(ratios.mean()) if len(ratios) else None,
+        share_above_zero=above / scored if scored else None,
+    )
+
+
+def _with_chosen(origin: Origin, choice: Indices) -> Origin:
+    number = choice[origin.series]
+    rows = np.arange(len(origin.series))
+    return Origin(
+        origin.cut,
+        (*origin.models, CHOSEN),
+        origin.series,
+        np.concatenate([origin.point, origin.point[number, rows][None]]),
+        origin.quantiles,
+        origin.recorded,
+        origin.scored,
+        origin.scale,
+    )
+
+
+def _forecast_part(
+    part: Panel, *, cut: int, settings: BacktestSettings, models: dict[str, Model], cleansing: CleansingSettings
+) -> Origin:
+    known = _until(part, cut)
+    target = training_target(known, cleanse(known, classify(known), cleansing))
+    series = known_series(part, cut)
+    history = target[series]
+    season = SEASON_LENGTH[part.bucket]
+    shape = (len(series), settings.horizon)
+    forecasts = []
+    for name, model in models.items():
+        made = model(history, horizon=settings.horizon, season_length=season, quantiles=settings.quantiles)
+        if made.point.shape != shape or made.quantiles.shape != (*shape, len(settings.quantiles)):
+            raise ValueError(f"{name} gave forecasts of the wrong shape")
+        if not (np.isfinite(made.point).all() and np.isfinite(made.quantiles).all()):
+            raise ValueError(f"{name} gave a forecast that is not a number")
+        if (made.point < 0).any() or (made.quantiles < 0).any() or (np.diff(made.quantiles, axis=2) < 0).any():
+            raise ValueError(f"{name} gave a negative forecast or quantiles that decrease")
+        forecasts.append(made)
+    recorded, scored = outcomes(part, cut, settings.horizon, series)
+    return Origin(
+        cut,
+        tuple(models),
+        series,
+        np.stack([made.point for made in forecasts]),
+        np.stack([made.quantiles for made in forecasts]),
+        recorded,
+        scored,
+        naive_scale(history, season),
+    )
+
+
+def _until(panel: Panel, cut: int) -> Panel:
+    return Panel(panel.series, panel.bucket, panel.periods[:cut], panel.quantity[:, :cut], panel.state[:, :cut])
+
+
+def _rows(panel: Panel, rows: slice) -> Panel:
+    series = panel.series.slice(rows.start, rows.stop - rows.start)
+    return Panel(series, panel.bucket, panel.periods, panel.quantity[rows], panel.state[rows])

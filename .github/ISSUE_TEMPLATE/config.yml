@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/VoryxalSoftworks/forecasting-saas-project/blob/main/SECURITY.md
+    url: https://github.com/VoryxalSoftworks/project-horizon/blob/main/SECURITY.md
     about: Report privately; do not open a public issue.

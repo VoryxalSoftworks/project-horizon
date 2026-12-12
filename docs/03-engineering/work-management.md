@@ -99,7 +99,7 @@ Views: filter issues by `label:status:ready`, `label:status:blocked`, etc., or b
   Changed: loader now validates column types; tests added
   Next: wire the DQ report endpoint
   Blockers: none
-  Links: #123, https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/130
+  Links: #123, https://github.com/VoryxalSoftworks/project-horizon/pull/130
   ```
 
   Workbot reacts 👍 and moves the deadline, or replies with what is missing (the deadline does not move). Updates by anyone other than the owner never count.
@@ -175,28 +175,28 @@ Agents follow the same flow as people, with a narrower identity and a fuller aud
 
 `tools/workbot/test_workbot.py` covers parsing, concurrent claims, refusals, the 48-hour clock, dependency gates, deployment gates and event dispatch against a fake GitHub. The clock can be simulated on one issue through `workbot-sweep` (`simulate_now` + `issue`, maintainers only).
 
-Live verification on 2026-12-10, on sandbox issues labelled [`verification`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=label%3Averification):
+Live verification on 2026-12-10, on sandbox issues labelled [`verification`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=label%3Averification):
 
 | Scenario | Expected | Observed |
 |---|---|---|
-| Two `/claim`s posted in the same second | One owner, one lock; the other told who owns it | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): one lock ref, one assignee, second claim answered “already claimed” |
-| `/update` without what changed or a link | Rejected, deadline unchanged | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): rejected with the missing fields |
-| Sweep 11 h before the deadline | One reminder to the owner | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471850617): reminder posted once |
-| Valid `/update` | Deadline reset to 48 h after it | [#62](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/62): 👍 and claim card deadline moved |
-| Sweep after the original deadline but before the reset one | Claim kept | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471951208) |
-| Sweep after the reset deadline | Released, reason recorded, back to Ready | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48471989571): unassigned, lock deleted, card “expired”, `status:ready` |
-| `/claim` on an issue with an open prerequisite | Refused, stays Blocked | [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61): refused, lists ⛔ #60 |
-| Manual `status:in-progress` label / manual assignment without a claim | Reverted | [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61): both reverted with a comment |
-| PR closing an unclaimed issue with an open prerequisite | `horizon/dependencies` fails | [PR #63](https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/63): failure, both reasons listed |
-| Prerequisite closed without its evidence | Reopened | [#60](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/60): reopened, “needs `/accept`” |
-| Prerequisite closed after a maintainer `/accept` | `evidence:verified`; dependent becomes Ready; PR gate re-evaluated | [#60](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/60) verified → [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61) Ready; PR status updated without a push |
-| Claim + PR on the now-ready issue | All checks green | [PR #63](https://github.com/VoryxalSoftworks/forecasting-saas-project/pull/63): `ci` (backend, workbot, docs, infra, secrets, preview) and `horizon/dependencies` pass |
-| Merge of that PR | Issue closed with verified `merged-pr` evidence; claim card “Done”; lock removed | [#61](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/61): verified after `/evidence`. The first check on close failed because the workflow token lacked `checks: read` (fixed in `009c279`) |
-| Push to `main` → deploy | Image built once; `dev` refused until its gate items are done | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472600294): build ✅, gate ⛔ #3, #5 |
-| Dispatch staging deploy | Refused: not live on dev, gate items open | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48473018146): ⛔ not deployed to dev, ⛔ #4, #5 |
-| Dispatch production deploy from `main` | Refused: not a tag, not live on staging, gate items open | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472628717) |
-| Run `infra-staging` from a feature branch | Refused by the environment's branch policy | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472632567): “not allowed to deploy to infra-staging due to environment protection rules” |
-| Run `infra-staging` from `main` | Stops before touching AWS while the account is not bootstrapped | [run](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/runs/48472636158): missing `AWS_INFRA_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_LOCK_TABLE` |
+| Two `/claim`s posted in the same second | One owner, one lock; the other told who owns it | [#62](https://github.com/VoryxalSoftworks/project-horizon/issues/62): one lock ref, one assignee, second claim answered “already claimed” |
+| `/update` without what changed or a link | Rejected, deadline unchanged | [#62](https://github.com/VoryxalSoftworks/project-horizon/issues/62): rejected with the missing fields |
+| Sweep 11 h before the deadline | One reminder to the owner | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48471850617): reminder posted once |
+| Valid `/update` | Deadline reset to 48 h after it | [#62](https://github.com/VoryxalSoftworks/project-horizon/issues/62): 👍 and claim card deadline moved |
+| Sweep after the original deadline but before the reset one | Claim kept | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48471951208) |
+| Sweep after the reset deadline | Released, reason recorded, back to Ready | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48471989571): unassigned, lock deleted, card “expired”, `status:ready` |
+| `/claim` on an issue with an open prerequisite | Refused, stays Blocked | [#61](https://github.com/VoryxalSoftworks/project-horizon/issues/61): refused, lists ⛔ #60 |
+| Manual `status:in-progress` label / manual assignment without a claim | Reverted | [#61](https://github.com/VoryxalSoftworks/project-horizon/issues/61): both reverted with a comment |
+| PR closing an unclaimed issue with an open prerequisite | `horizon/dependencies` fails | [PR #63](https://github.com/VoryxalSoftworks/project-horizon/pull/63): failure, both reasons listed |
+| Prerequisite closed without its evidence | Reopened | [#60](https://github.com/VoryxalSoftworks/project-horizon/issues/60): reopened, “needs `/accept`” |
+| Prerequisite closed after a maintainer `/accept` | `evidence:verified`; dependent becomes Ready; PR gate re-evaluated | [#60](https://github.com/VoryxalSoftworks/project-horizon/issues/60) verified → [#61](https://github.com/VoryxalSoftworks/project-horizon/issues/61) Ready; PR status updated without a push |
+| Claim + PR on the now-ready issue | All checks green | [PR #63](https://github.com/VoryxalSoftworks/project-horizon/pull/63): `ci` (backend, workbot, docs, infra, secrets, preview) and `horizon/dependencies` pass |
+| Merge of that PR | Issue closed with verified `merged-pr` evidence; claim card “Done”; lock removed | [#61](https://github.com/VoryxalSoftworks/project-horizon/issues/61): verified after `/evidence`. The first check on close failed because the workflow token lacked `checks: read` (fixed in `009c279`) |
+| Push to `main` → deploy | Image built once; `dev` refused until its gate items are done | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48472600294): build ✅, gate ⛔ #3, #5 |
+| Dispatch staging deploy | Refused: not live on dev, gate items open | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48473018146): ⛔ not deployed to dev, ⛔ #4, #5 |
+| Dispatch production deploy from `main` | Refused: not a tag, not live on staging, gate items open | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48472628717) |
+| Run `infra-staging` from a feature branch | Refused by the environment's branch policy | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48472632567): “not allowed to deploy to infra-staging due to environment protection rules” |
+| Run `infra-staging` from `main` | Stops before touching AWS while the account is not bootstrapped | [run](https://github.com/VoryxalSoftworks/project-horizon/actions/runs/48472636158): missing `AWS_INFRA_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_LOCK_TABLE` |
 
 Not verified live (no second account with repository access): a claim by a `read` user and a deployment triggered by a non-maintainer. Both are covered by unit tests (`test_read_only_user_cannot_claim`, `test_deploy_gate`).
 
