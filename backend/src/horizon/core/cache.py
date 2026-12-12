@@ -26,14 +26,12 @@ Scale and failure:
 - TTLs are jittered (±10 %) so values cached together do not expire together, and at most `MAX_TTL`: the
   cache holds rebuildable data only, briefly.
 - A value whose envelope exceeds `MAX_VALUE` bytes is not cached: Valkey serves commands one at a time.
-- The commands of one event-loop tick go to Valkey as one pipeline: a burst of requests costs one round trip
-  and one connection, not one each (per-request calls exhausted the pool, and every request bypassed the
-  cache exactly under load). A pipeline that fails or takes over `TIMEOUT` from its send is bypassed: the
-  values come from `load`, the span says so, and a warning is logged at most once per `WARN_EVERY`. Giving up
-  never cancels the pipeline (redis-py drops a connection cancelled mid-command: a slow Valkey would then get a
-  storm of reconnections); it ends within the client's socket timeout. After `TRIP_AFTER` failed pipelines in
-  a row the cache is skipped for `OPEN_FOR` (no 50 ms wait per request while Valkey is down), then one pipeline
-  probes it. A failed `invalidate` leaves the old value for at most its TTL.
+- Commands go to Valkey through one `CommandBatcher` (`horizon.core.valkey`): pipelines of at most 100 commands,
+  one after the other on one connection, so a burst of requests never exhausts the pool. A pipeline that fails or
+  takes over `TIMEOUT` of Valkey's time is bypassed: the values come from `load`, the span says so, and a warning
+  is logged at most once per `WARN_EVERY`. After `TRIP_AFTER` failed pipelines in a row the cache is skipped for
+  `OPEN_FOR` (no wait per request while Valkey is down), then one pipeline probes it. A failed `invalidate` leaves
+  the old value for at most its TTL.
 - Disabled (`HORIZON_CACHE_ENABLED=false`, or no cache configured), every `get` loads and `invalidate` does
   nothing; callers behave the same either way.
 
@@ -50,23 +48,23 @@ import random
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from opentelemetry import trace
 from pydantic import TypeAdapter
 from redis.asyncio import Redis
-from redis.exceptions import NoScriptError, RedisError
 
 from horizon.core.tenancy import TenantContext
+from horizon.core.valkey import CommandBatcher, Script, ValkeyUnavailable
 
 DEFAULT_TTL = 60.0  # seconds
 MAX_TTL = 3600.0  # seconds; longer is refused
 MAX_VALUE = 256 * 1024  # bytes of envelope
-TIMEOUT = 0.05  # seconds Valkey has to answer a pipeline, from its send; then the requests load from the source
+TIMEOUT = 0.05  # seconds Valkey has to answer a pipeline; then its requests load from the source
 TRIP_AFTER = 3  # failed pipelines in a row that open the breaker
 OPEN_FOR = 1.0  # seconds the cache is skipped once the breaker is open
-WAIT_LIMIT = 1.0  # seconds a request waits at most, whatever happens to its pipeline (a safety bound)
+WAIT_LIMIT = 1.0  # seconds of Valkey's time a command may wait for its turn to be sent
 WARN_EVERY = 60.0  # seconds between warnings about a failing cache
 GENERATION_TTL = 86_400  # seconds; a lost generation is replaced by a new one, which only orphans old values
 
@@ -74,22 +72,22 @@ logger = logging.getLogger("horizon.cache")
 
 # KEYS[1] generation key. ARGV: a fresh generation (used when none exists), the value key's prefix and suffix.
 # Returns {generation, value or false}.
-_READ = """
+_READ = Script("""
 local generation = redis.call('GET', KEYS[1])
 if not generation then
   generation = ARGV[1]
   redis.call('SET', KEYS[1], generation, 'EX', tonumber(ARGV[4]))
 end
 return {generation, redis.call('GET', ARGV[2] .. generation .. ARGV[3])}
-"""
+""")
 # KEYS[1] generation key. ARGV: the generation the value was loaded under, the value key, the value, TTL in ms.
-_STORE = """
+_STORE = Script("""
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
   return 0
 end
 redis.call('SET', ARGV[2], ARGV[3], 'PX', tonumber(ARGV[4]))
 return 1
-"""
+""")
 
 
 @dataclass(frozen=True)
@@ -107,28 +105,33 @@ class CachedResource[T]:
             raise ValueError(f"a cache TTL is above 0 and at most {MAX_TTL:.0f} s")
 
 
-@dataclass
-class _Scripts:
-    read: str = field(default_factory=lambda: hashlib.sha1(_READ.encode(), usedforsecurity=False).hexdigest())
-    store: str = field(default_factory=lambda: hashlib.sha1(_STORE.encode(), usedforsecurity=False).hexdigest())
-
-
 class TenantCache:
     """The process's tenant-scoped cache. `client` None or `enabled` False: a pass-through."""
 
     def __init__(self, client: Redis | None, *, enabled: bool = True) -> None:
-        self._client = client if enabled else None
-        self._scripts = _Scripts()
+        self._commands = (
+            CommandBatcher(
+                client,
+                scripts=(_READ, _STORE),
+                timeout=TIMEOUT,
+                max_wait=WAIT_LIMIT,
+                trip_after=TRIP_AFTER,
+                open_for=OPEN_FOR,
+            )
+            if client is not None and enabled
+            else None
+        )
         self._loading: dict[tuple[str, str, bytes], asyncio.Future[Any]] = {}
         self._warned_at: float | None = None
-        self._queued: list[_Command] = []
-        self._failures = 0  # failed pipelines in a row
-        self._open_until = 0.0  # monotonic time until which the cache is skipped
-        self._sending: set[asyncio.Task[None]] = set()
 
     @property
     def enabled(self) -> bool:
-        return self._client is not None
+        return self._commands is not None
+
+    async def warm_up(self) -> None:
+        """Open the connection to Valkey before the first requests (best effort)."""
+        if self._commands is not None:
+            await self._commands.warm_up()
 
     async def get[T](
         self, resource: CachedResource[T], context: TenantContext, *parts: str, load: Callable[[], Awaitable[T]]
@@ -137,7 +140,7 @@ class TenantCache:
         tenant = _tenant_of(context)
         span = trace.get_current_span()
         span.set_attribute("cache.resource", resource.name)
-        if self._client is None:
+        if self._commands is None:
             return await load()
         digest = hashlib.sha256(json.dumps(parts).encode()).digest()  # unambiguous: ("a,b",) is not ("a", "b")
         flight = (resource.name, tenant, digest)
@@ -151,7 +154,7 @@ class TenantCache:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._loading[flight] = future
         try:
-            value = await self._get(resource, tenant, digest, load, span)
+            value = await self._get(self._commands, resource, tenant, digest, load, span)
         except BaseException as exc:
             if not future.done():
                 future.set_exception(_LoaderGone() if isinstance(exc, asyncio.CancelledError) else exc)
@@ -166,13 +169,14 @@ class TenantCache:
     async def invalidate(self, resource: CachedResource[Any], context: TenantContext) -> None:
         """Drop every cached value of `resource` for the context's tenant. Call it after the write commits."""
         tenant = _tenant_of(context)
-        if self._client is None:
+        if self._commands is None:
             return
         generation_key = _prefix(tenant, resource) + "gen"
-        await self._run(_Command("SET", (generation_key, secrets.token_hex(8), "EX", GENERATION_TTL)))
+        await self._answer(self._commands.run("SET", generation_key, secrets.token_hex(8), "EX", GENERATION_TTL))
 
     async def _get[T](
         self,
+        commands: CommandBatcher,
         resource: CachedResource[T],
         tenant: str,
         digest: bytes,
@@ -181,8 +185,8 @@ class TenantCache:
     ) -> T:
         prefix = _prefix(tenant, resource)
         suffix = ":" + digest.hex()[:40]
-        reply = await self._run(
-            self._evalsha("read", [prefix + "gen"], [secrets.token_hex(8), prefix, suffix, GENERATION_TTL])
+        reply = await self._answer(
+            commands.evalsha(_READ, [prefix + "gen"], [secrets.token_hex(8), prefix, suffix, GENERATION_TTL])
         )
         if reply is None:
             span.set_attribute("cache.outcome", "bypass")
@@ -200,7 +204,7 @@ class TenantCache:
             return value
         ttl_ms = int(resource.ttl * random.uniform(0.9, 1.1) * 1000)  # noqa: S311 - jitter, not a secret
         key = prefix + _text(generation) + suffix
-        await self._run(self._evalsha("store", [prefix + "gen"], [_text(generation), key, envelope, ttl_ms]))
+        await self._answer(commands.evalsha(_STORE, [prefix + "gen"], [_text(generation), key, envelope, ttl_ms]))
         span.set_attribute("cache.outcome", "miss")
         return value
 
@@ -220,86 +224,16 @@ class TenantCache:
         except ValueError:  # an older shape of the value, or a corrupt one: load it again
             return _MISS
 
-    def _evalsha(self, name: str, keys: list[str], args: list[Any]) -> _Command:
-        sha = getattr(self._scripts, name)
-        return _Command("EVALSHA", (sha, len(keys), *keys, *args))
-
-    async def _run(self, command: _Command) -> Any:
-        """The command's reply, sent with the other commands of this tick; None when its pipeline failed or was
-        slower than TIMEOUT (then the caller bypasses the cache)."""
-        if time.monotonic() < self._open_until:  # Valkey is down: skip it without waiting
-            trace.get_current_span().set_attribute("cache.error", "breaker_open")
-            return None
-        loop = asyncio.get_running_loop()
-        command.reply = loop.create_future()
-        self._queued.append(command)
-        if len(self._queued) == 1:
-            loop.call_soon(self._flush)
+    async def _answer(self, reply: Awaitable[Any]) -> Any:
+        """The command's reply; None when Valkey did not give one (then the caller bypasses the cache)."""
         try:
-            async with asyncio.timeout(WAIT_LIMIT):
-                return await asyncio.shield(command.reply)  # a request giving up never cancels the pipeline
-        except (TimeoutError, RedisError, OSError) as exc:
-            self._warn(type(exc).__name__)
+            return await reply
+        except ValkeyUnavailable as exc:
+            trace.get_current_span().set_attribute("cache.error", exc.reason)
+            self._warn(exc.reason)
             return None
-
-    def _flush(self) -> None:
-        batch, self._queued = self._queued, []
-        task = asyncio.ensure_future(self._send(batch))
-        self._sending.add(task)  # keep a reference until it ends
-        task.add_done_callback(self._sending.discard)
-
-    async def _send(self, batch: list[_Command]) -> None:
-        exchange = asyncio.ensure_future(self._exchange(batch))
-        try:
-            async with asyncio.timeout(TIMEOUT):  # from the send: Valkey's time, not the event loop's backlog
-                replies = await asyncio.shield(exchange)  # not cancelled: that would drop its connection
-        except (TimeoutError, RedisError, OSError) as exc:
-            exchange.add_done_callback(_retrieve)
-            self._failed()
-            for command in batch:
-                if not command.reply.done():
-                    command.reply.set_exception(exc)
-                    command.reply.exception()  # retrieved: its waiter may have given up already
-            return
-        self._failures, self._open_until = 0, 0.0
-        for command, reply in zip(batch, replies, strict=True):
-            if command.reply.done():
-                continue
-            if isinstance(reply, Exception):
-                command.reply.set_exception(reply)
-                command.reply.exception()
-            else:
-                command.reply.set_result(reply)
-
-    async def _exchange(self, batch: list[_Command]) -> list[Any]:
-        """The batch's replies. A restarted or failed-over Valkey forgot the scripts: they are loaded again and
-        only the commands that got NOSCRIPT are resent (NOSCRIPT ran nothing, so resending is safe)."""
-        assert self._client is not None
-        replies = await self._execute(batch)
-        forgotten = [index for index, reply in enumerate(replies) if isinstance(reply, NoScriptError)]
-        if forgotten:
-            for source in (_READ, _STORE):
-                await self._client.script_load(source)
-            for index, reply in zip(forgotten, await self._execute([batch[i] for i in forgotten]), strict=True):
-                replies[index] = reply
-        return replies
-
-    def _failed(self) -> None:
-        self._failures += 1
-        if self._failures >= TRIP_AFTER:  # open; the first pipeline after OPEN_FOR probes Valkey
-            self._open_until = time.monotonic() + OPEN_FOR
-
-    async def _execute(self, batch: list[_Command]) -> list[Any]:
-        assert self._client is not None
-        # `execute_command` on the pipeline, not `pipe.evalsha` through Script objects: those make the pipeline
-        # send SCRIPT EXISTS first, one more round trip per batch.
-        pipe = self._client.pipeline(transaction=False)
-        for command in batch:
-            pipe.execute_command(command.name, *command.args)
-        return list(await pipe.execute(raise_on_error=False))
 
     def _warn(self, error: str) -> None:
-        trace.get_current_span().set_attribute("cache.error", error)
         now = time.monotonic()
         if self._warned_at is None or now - self._warned_at >= WARN_EVERY:
             self._warned_at = now
@@ -323,15 +257,6 @@ def _head(tenant: str) -> bytes:
     return _HEAD_START + tenant.encode() + b'","v":'
 
 
-@dataclass(eq=False)
-class _Command:
-    """One Valkey command of a pipeline, and the future its request waits on."""
-
-    name: str
-    args: tuple[Any, ...]
-    reply: asyncio.Future[Any] = field(init=False)
-
-
 class _LoaderGone(Exception):
     """The request loading a value was cancelled; the ones waiting on it load for themselves."""
 
@@ -348,8 +273,3 @@ def _prefix(tenant: str, resource: CachedResource[Any]) -> str:
 
 def _text(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
-
-
-def _retrieve(task: asyncio.Future[Any]) -> None:
-    if not task.cancelled():
-        task.exception()  # a late failure of a pipeline nobody waits for: not an unhandled-error warning

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import Any
 from uuid import UUID
 
@@ -45,6 +46,7 @@ def test_the_tenant_record_is_cached_until_invalidated(migrated: str, selects: l
         client = cache_client()
         cache = TenantCache(client)
         try:
+            await cache.warm_up()  # as the API does at start
             async with unit_of_work() as work:
                 created = await tenancy.create_tenant(work, slug="acme", name="Acme")
                 context = TenantContext(created.id)
@@ -63,18 +65,22 @@ def test_the_tenant_record_is_cached_until_invalidated(migrated: str, selects: l
 def test_a_missing_tenant_is_not_cached(migrated: str, selects: list[UUID]) -> None:
     missing = TenantContext(uuid7())
 
-    async def scenario() -> list[str]:
+    async def scenario() -> int:
         client = cache_client()
+        cache = TenantCache(client)
         try:
+            await cache.warm_up()
             async with unit_of_work() as work:
                 for _ in range(2):
                     with pytest.raises(tenancy.TenantNotFound):
-                        await tenancy.get_tenant(work, missing, TenantCache(client))
-            pattern = f"t:{{{missing.tenant_id}}}:c:tenancy.tenant:*"
-            return [key.decode() async for key in client.scan_iter(match=pattern)]
+                        await tenancy.get_tenant(work, missing, cache)
+            prefix = f"t:{{{missing.tenant_id}}}:c:tenancy.tenant:"
+            generation = (await client.get(prefix + "gen")).decode()
+            no_parts = hashlib.sha256(b"[]").hexdigest()[:40]
+            return int(await client.exists(f"{prefix}{generation}:{no_parts}"))
         finally:
             await client.aclose()
 
-    keys = asyncio.run(scenario())
+    values = asyncio.run(scenario())
     assert len(selects) == 2  # asked the database both times
-    assert all(key.endswith(":gen") for key in keys)  # no value stored, only the generation
+    assert values == 0  # no value stored, only the generation
