@@ -107,9 +107,10 @@ def decide(
     overloaded = resources.load1 > resources.cpus * 1.5
     allowed = 0 if overloaded else by_memory
     if not active and queued > 0:
-        allowed = max(
-            allowed, 1
-        )  # never starve: a pool with work and no runner always gets one
+        # Never starve: a pool with work and no runner always gets one.
+        allowed = max(allowed, 1)
+    # Warm runners are cheap and exist to answer at once, so load never holds them back.
+    allowed = max(allowed, pool.min_idle - len(waiting))
     for slot in free[: min(wanted, allowed)]:
         decision.start.append(slot.index)
 
