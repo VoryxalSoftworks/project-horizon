@@ -9,6 +9,12 @@ job, then it exits) for each job no idle runner is waiting for, within the pool'
 and load, retires runners idle past a timeout, and stops Docker daemons nobody used for a while. Their volumes stay,
 so the image cache stays warm.
 
+Hosted runners come first. While the `HORIZON_RUNNER` variable is unset, every job goes to GitHub's runners
+and the pools here only drain jobs already labelled for them, keeping no runner warm. When hosted runners are
+unavailable (GitHub refuses to start a job, as it does when the spending limit is reached, or a hosted job sits
+queued too long) the autoscaler fails over: it sets `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT` to the local
+labels and re-runs the jobs that could not start. Switching back to hosted is an operator's decision.
+
 Standard library only. GitHub is reached through the operator's `gh` login and Docker through its CLI; no token is
 stored or printed. `decide()` holds the policy and is unit-tested; the rest is plumbing.
 
@@ -18,12 +24,14 @@ stored or printed. `decide()` holds the policy and is unit-tested; the rest is p
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import logging
 import os
 import subprocess
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +42,21 @@ DIND_IMAGE = "docker:29-dind"
 DOCKER_GID = "123"  # the `docker` group in the runner image: the runner user may use the daemon's socket
 WORK = "/home/runner/_work"  # the same path in the runner and its daemon, so `docker run -v $PWD:…` works
 SOCKET_DIR = "/var/run/dind"
+
+HOSTED_LABELS = (
+    "ubuntu-",
+    "windows-",
+    "macos-",
+)  # runs-on values GitHub's own runners serve
+NOT_STARTED = "job was not started"  # GitHub's annotation when it refuses a job (billing, spending limit)
+STUCK_AFTER_S = (
+    900  # a hosted job queued this long counts as hosted runners being unavailable
+)
+CHECK_HOSTED_EVERY_S = 120
+LOCAL_VARIABLES = {
+    "HORIZON_RUNNER": "horizon-wsl",
+    "HORIZON_RUNNER_LIGHT": "horizon-wsl-light",
+}
 
 
 @dataclass(frozen=True)
@@ -135,6 +158,47 @@ def decide(
         if slot.dind_running and unused and slot.index not in decision.start:
             decision.stop_dind.append(slot.index)
     return decision
+
+
+def is_hosted(job: dict[str, object]) -> bool:
+    labels = job.get("labels")
+    return isinstance(labels, list) and any(
+        str(label).startswith(HOSTED_LABELS) for label in labels
+    )
+
+
+def never_started(job: dict[str, object]) -> bool:
+    """A hosted job that failed without a runner or a single step: GitHub may have refused to start it."""
+    return (
+        is_hosted(job)
+        and job.get("conclusion") == "failure"
+        and not job.get("runner_name")
+        and not job.get("steps")
+    )
+
+
+def is_stuck(job: dict[str, object], now: float) -> bool:
+    created = job.get("created_at")
+    if not (
+        is_hosted(job) and job.get("status") == "queued" and isinstance(created, str)
+    ):
+        return False
+    return now - dt.datetime.fromisoformat(created).timestamp() >= STUCK_AFTER_S
+
+
+def hosted_trouble(
+    jobs_by_run: dict[int, list[dict[str, object]]],
+    refused: Callable[[int], bool],
+    now: float,
+) -> tuple[list[int], list[int]]:
+    """Runs with hosted jobs GitHub refused to start, and runs with hosted jobs stuck in the queue."""
+    blocked, stuck = [], []
+    for run_id, jobs in jobs_by_run.items():
+        if any(never_started(job) and refused(int(str(job["id"]))) for job in jobs):
+            blocked.append(run_id)
+        elif any(is_stuck(job, now) for job in jobs):
+            stuck.append(run_id)
+    return blocked, stuck
 
 
 def name(pool: Pool, index: int, part: str) -> str:
@@ -273,6 +337,85 @@ class Autoscaler:
     dry_run: bool = False
     idle_since: dict[str, float] = field(default_factory=dict)
     free_since: dict[str, float] = field(default_factory=dict)
+    local: bool = False  # jobs are routed to the local pools (HORIZON_RUNNER is set)
+    checked_hosted_at: float = 0.0
+    to_rerun: dict[int, bool] = field(
+        default_factory=dict
+    )  # run id → re-run the whole run (it was cancelled)
+
+    def check_hosted(self, now: float) -> None:
+        """Fail over to the local pools when hosted runners are unavailable; re-run what could not start."""
+        if now - self.checked_hosted_at < CHECK_HOSTED_EVERY_S:
+            return
+        self.checked_hosted_at = now
+        self.local = succeeds(
+            ["gh", "variable", "get", "HORIZON_RUNNER", "--repo", self.repo]
+        )
+        if not self.local:
+            since = dt.datetime.fromtimestamp(now - 1800, dt.UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            runs = gh_json(
+                f"repos/{self.repo}/actions/runs?created=>={since}&per_page=50"
+            )
+            jobs_by_run: dict[int, list[dict[str, object]]] = {}
+            for workflow_run in (
+                runs.get("workflow_runs", []) if isinstance(runs, dict) else []
+            ):
+                if workflow_run.get("conclusion") in ("failure", None):
+                    jobs = gh_json(
+                        f"repos/{self.repo}/actions/runs/{workflow_run['id']}/jobs?filter=latest"
+                    )
+                    jobs_by_run[workflow_run["id"]] = (
+                        jobs.get("jobs", []) if isinstance(jobs, dict) else []
+                    )
+            blocked, stuck = hosted_trouble(jobs_by_run, self.refused, now)
+            if blocked or stuck:
+                self.fail_over(blocked, stuck)
+        self.rerun_pending()
+
+    def refused(self, job_id: int) -> bool:
+        notes = gh_json(f"repos/{self.repo}/check-runs/{job_id}/annotations")
+        return isinstance(notes, list) and any(
+            NOT_STARTED in str(n.get("message", "")) for n in notes
+        )
+
+    def fail_over(self, blocked: list[int], stuck: list[int]) -> None:
+        log.warning(
+            "hosted runners unavailable (%d runs refused, %d stuck in the queue); switching to the local runners",
+            len(blocked),
+            len(stuck),
+        )
+        if self.dry_run:
+            return
+        for variable, label in LOCAL_VARIABLES.items():
+            run(
+                [
+                    "gh",
+                    "variable",
+                    "set",
+                    variable,
+                    "--body",
+                    label,
+                    "--repo",
+                    self.repo,
+                ]
+            )
+        self.local = True
+        for run_id in stuck:
+            run(["gh", "run", "cancel", str(run_id), "--repo", self.repo], check=False)
+            self.to_rerun[run_id] = True
+        for run_id in blocked:
+            self.to_rerun[run_id] = False
+
+    def rerun_pending(self) -> None:
+        for run_id, whole in list(self.to_rerun.items()):
+            status = gh_json(f"repos/{self.repo}/actions/runs/{run_id}")
+            if isinstance(status, dict) and status.get("status") == "completed":
+                command = ["gh", "run", "rerun", str(run_id), "--repo", self.repo]
+                run(command if whole else [*command, "--failed"], check=False)
+                log.info("re-ran run %s on the local runners", run_id)
+                del self.to_rerun[run_id]
 
     def slots(
         self,
@@ -383,11 +526,16 @@ class Autoscaler:
 
     def step(self) -> None:
         now = time.time()
+        self.check_hosted(now)
         queued = queued_jobs(self.repo)
         runners = registered_runners(self.repo)
         states = containers()
         machine = resources()
         for pool in self.pools:
+            if not self.local:
+                pool = replace(
+                    pool, min_idle=0
+                )  # hosted runners take the jobs: keep nothing warm
             self.tidy(pool, states)
             decision = decide(
                 pool,

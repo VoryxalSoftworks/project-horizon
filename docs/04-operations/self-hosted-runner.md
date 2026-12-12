@@ -8,12 +8,14 @@
 
 ---
 
-While the repository is private, GitHub-hosted runners use paid Actions minutes. Instead, jobs can run on self-hosted runners in WSL2 on an operator's PC. Two repository variables switch between them:
+Jobs run on GitHub-hosted runners first. Self-hosted runners in WSL2 on an operator's PC are the fallback, for when hosted runners are unavailable: the Actions spending limit is reached, payments fail, or hosted jobs wait in the queue. Two repository variables say where jobs go:
 
-| Variable | Unset | Set |
+| Variable | Unset (the normal state) | Set (fallback) |
 |---|---|---|
-| `HORIZON_RUNNER` | CI, deploy and infra jobs on GitHub-hosted `ubuntu-latest` (quickstart also on Windows and macOS) | Those jobs on the self-hosted pool with that label, `horizon-wsl`. Quickstart runs only its Linux leg. |
+| `HORIZON_RUNNER` | CI, deploy and infra jobs on GitHub-hosted `ubuntu-latest` (quickstart also on Windows and macOS) | Those jobs on the self-hosted pool `horizon-wsl`. Quickstart runs only its Linux leg. |
 | `HORIZON_RUNNER_LIGHT` | Workbot, the workbot sweep, the roadmap report and AI review follow `HORIZON_RUNNER` | Those jobs on the light pool, `horizon-wsl-light` |
+
+**Failover is automatic, switching back is not.** Every 2 minutes the autoscaler looks at the last 30 minutes of runs. If GitHub refused to start a hosted job (the job failed with no runner and the annotation "The job was not started because…") or a hosted job has waited in the queue for 15 minutes, it sets both variables to the local labels and re-runs what could not start: the failed jobs of a refused run, or the whole of a stuck run, which it cancels first. Once hosted runners work again (a new billing month, a raised spending limit), the operator deletes both variables. While they are unset, the local pools only finish jobs already labelled for them and keep no runner warm.
 
 Every step below is an operator action (AGENTS.md rule 6): the runners register with the operator's `gh` login, which needs repository admin rights.
 
@@ -65,7 +67,7 @@ Every job runs on the PC, including deploy and infra jobs, which put the OCI API
    ```
 
    It builds the runner image (`infra/runner/Dockerfile`: GitHub's runner image plus make, build tools, zstd, pipx, kubectl and the AWS CLI), copies the autoscaler to `~/horizon-runner`, turns on linger so the service runs without an open shell (it asks for `sudo` once), and starts `horizon-runners.service`. Run it again after changing anything in `infra/runner/` or `tools/runner/`.
-5. **Switch.** Under Settings → Secrets and variables → Actions → Variables, set `HORIZON_RUNNER` to `horizon-wsl` and `HORIZON_RUNNER_LIGHT` to `horizon-wsl-light`.
+5. **Leave the variables unset.** The autoscaler sets them when it fails over (§1). To use the local runners on purpose, set `HORIZON_RUNNER` to `horizon-wsl` and `HORIZON_RUNNER_LIGHT` to `horizon-wsl-light` under Settings → Secrets and variables → Actions → Variables.
 
 ## 3. Operate
 
@@ -76,7 +78,8 @@ Every job runs on the PC, including deploy and infra jobs, which put the OCI API
 | Restart | `systemctl --user restart horizon-runners` |
 | Stop, keeping the image caches | `systemctl --user stop horizon-runners`, then `docker rm -f $(docker ps -aq --filter name=^hz-)` |
 | Free the image caches | `docker volume rm $(docker volume ls -q --filter name=^hz-)` |
-| Back to hosted runners | Delete both variables |
+| Back to hosted runners after a failover | Delete both variables |
+| See whether it failed over | `gh variable list`, or `journalctl --user -u horizon-runners \| grep switching` |
 
 **Keeping it up.** Jobs run only while Docker Desktop and WSL are up and the PC is awake; a queued job waits up to 24 hours, then fails. Docker Desktop starting at sign-in starts the WSL distribution, and with it the service. Set the Windows power plan so the PC doesn't sleep while plugged in.
 

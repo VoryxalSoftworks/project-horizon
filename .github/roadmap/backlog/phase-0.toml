@@ -178,6 +178,7 @@ acceptance = [
   "The light pool keeps one warm runner, so workbot never waits for a slot",
   "The autoscaler runs as a systemd user service that survives the session that started it",
   "Every non-light job reads `vars.HORIZON_RUNNER` again; `HORIZON_RUNNER_POOL` goes away",
+  "Hosted runners come first: the variables stay unset, and the autoscaler sets them to the local labels and re-runs what could not start when GitHub refuses hosted jobs or they wait 15 minutes in the queue",
   "Decision logic is unit-tested; the runbook covers install, operation and switching back to hosted runners",
   "A CI run on the new runners passes every job, the preview kind cluster included",
 ]

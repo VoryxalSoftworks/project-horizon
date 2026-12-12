@@ -138,3 +138,62 @@ def test_slots_follow_registration_and_container_state() -> None:
     slots = scaler.slots(POOL, states, runners, NOW)
     assert [s.runner for s in slots] == ["starting", "busy", "none"]
     assert slots[2].dind_running and slots[2].free_since == NOW
+
+
+# --- hosted first, local as fallback -------------------------------------------------------------------------
+
+REFUSED = {
+    "id": 1,
+    "labels": ["ubuntu-latest"],
+    "status": "completed",
+    "conclusion": "failure",
+    "runner_name": "",
+    "steps": [],
+}
+
+
+def queued_hosted(minutes_ago: float) -> dict[str, object]:
+    created = a.dt.datetime.fromtimestamp(NOW - minutes_ago * 60, a.dt.UTC).isoformat()
+    return {
+        "id": 2,
+        "labels": ["ubuntu-latest"],
+        "status": "queued",
+        "created_at": created,
+    }
+
+
+def test_a_job_github_refused_to_start_triggers_failover() -> None:
+    blocked, stuck = a.hosted_trouble(
+        {10: [REFUSED]}, refused=lambda job_id: job_id == 1, now=NOW
+    )
+    assert (blocked, stuck) == ([10], [])
+
+
+def test_an_ordinary_failure_does_not() -> None:
+    ran_and_failed = {
+        **REFUSED,
+        "runner_name": "GitHub Actions 7",
+        "steps": [{"name": "pytest"}],
+    }
+    assert a.hosted_trouble(
+        {10: [ran_and_failed]}, refused=lambda _: True, now=NOW
+    ) == ([], [])
+    # No runner and no steps, but not GitHub's refusal (cancelled before it started, say).
+    assert a.hosted_trouble({10: [REFUSED]}, refused=lambda _: False, now=NOW) == (
+        [],
+        [],
+    )
+
+
+def test_local_jobs_never_count() -> None:
+    local = {**REFUSED, "labels": ["horizon-wsl"]}
+    assert a.hosted_trouble({10: [local]}, refused=lambda _: True, now=NOW) == ([], [])
+
+
+def test_a_hosted_job_stuck_in_the_queue_triggers_failover() -> None:
+    assert a.hosted_trouble(
+        {11: [queued_hosted(16)]}, refused=lambda _: False, now=NOW
+    ) == ([], [11])
+    assert a.hosted_trouble(
+        {11: [queued_hosted(5)]}, refused=lambda _: False, now=NOW
+    ) == ([], [])
