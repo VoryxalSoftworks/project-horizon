@@ -3,6 +3,7 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"audit.events" = ["INSERT", "SELECT"]
 "catalog.items" = ["SELECT"]
 "catalog.locations" = ["SELECT"]
 "catalog.customers" = ["SELECT"]
@@ -15,10 +16,13 @@
 "ingestion.uploads" = ["INSERT", "SELECT"]
 "ingestion.column_mappings" = ["INSERT", "SELECT", "UPDATE"]
 "ingestion.batches" = ["INSERT", "SELECT"]
+"ingestion.dq_reports" = ["SELECT"]
+"ingestion.dq_series" = ["SELECT"]
 "platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
 [worker_rt]
+"audit.events" = ["INSERT"]
 "catalog.items" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.locations" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.customers" = ["INSERT", "SELECT", "UPDATE"]
@@ -31,4 +35,6 @@
 "ingestion.uploads" = ["SELECT", "UPDATE"]
 "ingestion.column_mappings" = ["SELECT"]
 "ingestion.batches" = ["SELECT", "UPDATE"]
+"ingestion.dq_reports" = ["INSERT", "SELECT"]
+"ingestion.dq_series" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]

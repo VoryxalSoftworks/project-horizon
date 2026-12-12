@@ -7,7 +7,7 @@ Every connector maps its source into these datasets, and everything after ingest
 - **Files** are Parquet. Their schema metadata names the contract: `horizon.contract` and `horizon.contract_version`.
 - **Columns** have exactly the listed names and types. A required column may not be null. An optional column may be left out, and is then all null. An unknown column is rejected, never dropped, so nothing is lost on the way in.
 - **Numbers** are finite: NaN and infinity are rejected, never read as a value. **Text** that is present is not empty or only whitespace; a missing value is null.
-- **Codes** (marked *code*) are 1 to 64 characters with no surrounding whitespace. Codes are the business keys. They never contain names or values.
+- **Codes** (marked *code*) are 1 to 64 characters with no surrounding whitespace and no NUL character. Codes are the business keys. They never contain names or values.
 - **Validation reports** give the rule, the column, how many rows break it and the first 10 row numbers. They never give values, which are the tenant's data.
 
 ## Versions

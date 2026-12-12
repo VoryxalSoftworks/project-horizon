@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -54,7 +54,7 @@ stateDiagram-v2
 
 1. **Receive.** The payload lands in `raw/` with a `batch_id`, source, entity type, checksum and row count. Raw objects are protected with S3 Object Lock (governance mode, 90 days), so even an operator mistake cannot delete them.
 2. **Conform.** A per-connector mapping (declarative YAML, versioned) maps source columns to the canonical model, converts units and normalises codes. Mappings are tenant-editable in the UI with a live preview.
-3. **Validate.** Data quality rules run with Polars (fast, in-process). Results are stored as a **DQ report** in PostgreSQL and shown to the user.
+3. **Validate.** Data quality rules run in-process with PyArrow compute, on the batch's table in `raw/` (§2.2). Results are stored as a **DQ report** in PostgreSQL and shown to the user.
 4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Merges are upserts by business key with `valid_from` / `ingested_at`, so the curated layer keeps history (SCD2 for master data, last-write-wins by `ingested_at` for facts).
 5. **Load.** The changed partitions are loaded into ClickHouse.
 
@@ -73,13 +73,34 @@ The **window replace** strategy (for example "re-send the last 8 weeks every day
 | Rule | Severity | Example |
 |---|---|---|
 | Schema / type conformance | Blocking | Quantity is not numeric |
+| Declared grain | Blocking | A weekly file has a date that is not a Monday, or a row without its location |
 | Referential integrity | Warning (auto-creates a placeholder) or blocking (configurable) | Sales row references an unknown item |
-| Duplicate business keys | Blocking | Same invoice line twice |
+| Duplicate business keys, or rows at the grain | Blocking | Same item, location and week twice |
 | Volume anomaly | Warning | Row count of the batch is 60 % below the trailing median |
 | Distribution shift | Warning | Total quantity of the week is outside 5 σ of the trailing 12 weeks |
 | Freshness | Warning → alert | No new demand data for 2 cycles |
 | Negative quantities | Info (treated as returns) | Credit notes |
 | Future-dated history | Blocking | Invoice dated next month |
+| Gaps in a series | Warning | No row for 3 weeks between two weeks with sales |
+
+A batch with a blocking finding ends `quarantined`; otherwise it ends `validated`, with its warnings in the report. The verdict and the report are stored in one transaction, so no batch has one without the other. Findings carry the rule, a count and row numbers, never a value.
+
+For demand history the report also counts the periods of each series, between its first and last row ([domain model §4.1](01-domain-model.md#41-grain-and-observation-states)):
+
+| Count | Meaning |
+|---|---|
+| `observed` | Recorded periods, recorded zeros included |
+| `zeros` | The part of `observed` recorded as zero |
+| `censored` | Periods limited by a stockout |
+| `missing` | Periods with no row, or marked missing. Never read as zero |
+| `longest_gap` | The most consecutive missing periods |
+
+- `observed + censored + missing` equals the periods of the series.
+- The totals cover every series. At most 50,000 series are listed, the most missing first.
+- Each listed series carries its codes (item, location, …), so the tenant knows where to look. Only that tenant can read them, and no log has them.
+- While the grain is broken the counts are left out: they would mislead.
+
+Referential integrity, volume anomaly, distribution shift and freshness compare a batch with earlier committed data. They and the score below follow in [#211](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/211).
 
 The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
 
@@ -94,16 +115,19 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
    - the header row.
 
    It records the file's SHA-256 and the header. If a check fails, it rejects the upload with a reason code. While the URL still works, a file that hasn't arrived yet is waited for. Once the URL has expired, the upload is rejected as not received.
-3. **Map.** A tenant's column mapping is saved per dataset and *header signature*, the set of the file's column names. The next file with the same columns reuses it. A mapping says, for each canonical column, which source column or constant it comes from. It also says how the file writes dates and decimals, because Brazilian exports use `dd/mm/yyyy` and `1.234,56`.
+3. **Map.** A tenant's column mapping is saved per dataset and *header signature*, the set of the file's column names. The next file with the same columns reuses it. A mapping says, for each canonical column, which source column or constant it comes from. It also says how the file writes dates and decimals, because Brazilian exports use `dd/mm/yyyy` and `1.234,56`. For demand history and inventory it declares the grain: the key columns and the period (day, week or month) of one row.
 4. **Stage.** A second workflow reads the file, which must still match its SHA-256. It never evaluates XLSX formulas. It conforms the file to the dataset's contract and writes it to `raw/{dataset}/ingest_date=…/batch={batch_id}/`.
    - The batch keeps the mapping it used and links to the original file. The file is never rewritten, and it follows the `uploads` retention (§6).
    - An upload has at most one batch, so starting ingestion again changes nothing.
    - Asking again for another dataset or mapping is refused.
    - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
+5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch ends `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
-A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch staging. For now the tenant uploads the file again; a way to resume is tracked separately.
+One ingest worker handles at most 4 files at once. A file is held in memory while it is staged or checked, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
-Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Validate, Commit and Load (steps 3–5 of §2) follow in later work.
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging` or `staged`. For now the tenant uploads the file again; a way to resume is tracked separately.
+
+The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Commit and Load (steps 4–5 of §2) follow in later work.
 
 ## 3. Lake layout
 
@@ -297,7 +321,7 @@ The first production cell is sized from the result of this test ([infrastructure
 - Schema per module (`catalog.*`, `planning.*`, …) to make ownership visible. One database.
 - **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
 - Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
-- Large tenant tables (`planning.adjustment`, `audit.event`) are **partitioned** by `tenant_id` hash (16 partitions), then by month for audit.
+- Large tenant tables are **partitioned**: `planning.adjustment` by `tenant_id` hash (16 partitions), `audit.events` by month. The audit months are created by migration, five years ahead, and the first and last are open-ended, so an insert always finds one and no job needs DDL rights. A migration adds the next months before the last one starts (November 2031).
 - Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID.
 
 ## 6. Data lifecycle and retention
@@ -311,7 +335,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
-| Audit log | 5 years | Append-only, tamper-evident hash chain |
+| Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing

@@ -19,6 +19,7 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor, record
 from horizon.modules.ingestion.domain.conform import conform
 from horizon.modules.ingestion.domain.errors import (
     BatchNotFound,
@@ -46,7 +47,7 @@ logger = logging.getLogger("horizon.ingestion")
 
 
 async def inspect_upload(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, upload_id: UUID
+    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, upload_id: UUID, *, actor: Actor
 ) -> Upload:
     """Check the received file against what was declared, record its checksum and header, or reject it.
 
@@ -79,18 +80,20 @@ async def inspect_upload(
             rejection = Rejection.INVALID_HEADER
         except TooManyRows:
             rejection = Rejection.TOO_MANY_ROWS
+    target = ("upload", upload_id)
     async with unit_of_work.transaction(context) as conn:
         if rejection is not None:
-            await tables.mark_rejected(conn, upload_id, rejection)
+            if await tables.mark_rejected(conn, upload_id, rejection):
+                reason = {"rejection": rejection.value}
+                await record(conn, context.tenant_id, actor, "upload.rejected", target=target, details=reason)
         else:
             assert data is not None
-            await tables.mark_inspected(
-                conn,
-                upload_id,
-                sha256=hashlib.sha256(data).hexdigest(),
-                header=header,
-                header_signature=header_signature(header),
-            )
+            sha256 = hashlib.sha256(data).hexdigest()
+            signature = header_signature(header)
+            if await tables.mark_inspected(conn, upload_id, sha256=sha256, header=header, header_signature=signature):
+                await record(
+                    conn, context.tenant_id, actor, "upload.inspected", target=target, details={"sha256": sha256}
+                )
         inspected = await tables.read_upload(conn, upload_id)
     assert inspected is not None
     logger.info(
@@ -101,7 +104,7 @@ async def inspect_upload(
 
 
 async def stage_batch(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID
+    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID, *, actor: Actor
 ) -> Batch:
     """Parse the batch's file with the mapping recorded on the batch, conform it to the dataset's contract,
     and write it to `raw/{dataset}/ingest_date=…/batch={batch_id}/`. The file itself is only read."""
@@ -142,11 +145,14 @@ async def stage_batch(
                 else:
                     await lake.write_table(prefix, table)
                     rows = table.num_rows
+    target = ("batch", batch_id)
     async with unit_of_work.transaction(context) as conn:
         if rows is not None:
-            await tables.mark_staged(conn, batch_id, raw_prefix=prefix.key, rows=rows)
-        else:
-            await tables.mark_failed(conn, batch_id, problems)
+            if await tables.mark_staged(conn, batch_id, raw_prefix=prefix.key, rows=rows):
+                await record(conn, context.tenant_id, actor, "batch.staged", target=target, details={"rows": rows})
+        elif await tables.mark_failed(conn, batch_id, problems):
+            count = {"problems": len(problems)}
+            await record(conn, context.tenant_id, actor, "batch.failed", target=target, details=count)
         staged = await tables.read_batch(conn, batch_id)
     assert staged is not None
     logger.info(

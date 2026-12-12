@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from http_support import as_caller, conventions_app
 
+from horizon.core.auditing import not_audited
 from horizon.core.http.conventions import api_router, convention_violations
 from horizon.core.http.idempotency import idempotency, not_idempotent
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -29,6 +30,7 @@ def test_routes_missing_a_convention_are_listed() -> None:
     async def create_thing() -> None: ...
 
     @router.post("/things:recount", dependencies=[Depends(not_idempotent("it creates nothing"))])
+    @not_audited("it changes nothing")
     async def recount() -> None: ...
 
     @router.post("/orders", dependencies=[Depends(idempotency)])
@@ -73,6 +75,8 @@ def test_routes_missing_a_convention_are_listed() -> None:
 
     assert convention_violations(app) == [
         "POST /v1/things: declares neither idempotency nor not_idempotent(reason)",
+        "POST /v1/things: marked neither audited(actions) nor not_audited(reason)",
+        "POST /v1/orders: marked neither audited(actions) nor not_audited(reason)",
         "GET /v1/things: lists without CursorPage",
         "GET /v1/maybe: lists without CursorPage",
         "GET /v1/seq: lists without CursorPage",

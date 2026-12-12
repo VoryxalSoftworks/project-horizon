@@ -72,6 +72,14 @@ class BatchNotFound(IngestionError):
     title = "Batch not found"
 
 
+class ReportNotFound(IngestionError):
+    """The batch has no data quality report: it is not checked yet, or it failed before the check."""
+
+    code = "dq_report_not_found"
+    status = 404
+    title = "Data quality report not found"
+
+
 class AlreadyIngested(IngestionError):
     """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
 

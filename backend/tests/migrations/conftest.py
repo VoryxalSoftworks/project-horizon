@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -14,7 +15,10 @@ from alembic import command
 from alembic.config import Config
 
 from horizon.core.db_roles import ADMIN, bootstrap_database, local_password, local_passwords
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext
+from horizon.synthetic import resolve, write_dataset
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -42,21 +46,80 @@ def connect() -> Connect:
     return connect_as
 
 
+def _new_name() -> str:
+    return f"horizon_migrations_{uuid.uuid4().hex[:12]}"
+
+
+def _create_database(monkeypatch: pytest.MonkeyPatch, name: str, template: str = "template1") -> None:
+    """A new database with the roles' grants, which HORIZON_* then names."""
+    asyncio.run(_as_admin(f'CREATE DATABASE "{name}" TEMPLATE "{template}"'))
+    monkeypatch.setenv("HORIZON_PG_DATABASE", name)
+    # On a copy too: what a role may do with a database, and its settings there, are not copied.
+    asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
+
+
+def _drop_database(name: str) -> None:
+    asyncio.run(_as_admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+
+
 @pytest.fixture
 def empty_database(monkeypatch: pytest.MonkeyPatch, database_roles: None) -> Iterator[str]:
     """A new database with the roles' grants and nothing else; the migrations target it. Dropped after the test."""
-    name = f"horizon_migrations_{uuid.uuid4().hex[:12]}"
-    asyncio.run(_as_admin(f'CREATE DATABASE "{name}"'))
-    monkeypatch.setenv("HORIZON_PG_DATABASE", name)
-    asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
-    yield name
-    asyncio.run(_as_admin(f'DROP DATABASE "{name}" WITH (FORCE)'))
+    name = _new_name()
+    try:
+        _create_database(monkeypatch, name)
+        yield name
+    finally:
+        _drop_database(name)
+
+
+@pytest.fixture(scope="session")
+def migrated_template(database_roles: None) -> Iterator[str]:
+    """A database at `alembic upgrade head`, run as the owner like `make migrate`. Migrated once: the tests that
+    need a migrated database copy it, which takes a tenth of the time. Nothing connects to it afterwards."""
+    name = _new_name()
+    try:
+        with pytest.MonkeyPatch.context() as monkeypatch:  # as `database_roles`: each test's own cleaning runs later
+            for variable in list(os.environ):
+                if variable.upper().startswith("HORIZON_") and variable != "HORIZON_OTLP_ENDPOINT":
+                    monkeypatch.delenv(variable)
+            _create_database(monkeypatch, name)
+            config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
+            config.attributes["configure_logging"] = False
+            command.upgrade(config, "head")
+        yield name
+    finally:
+        _drop_database(name)
 
 
 @pytest.fixture
-def migrated(empty_database: str) -> str:
-    """`empty_database` at `alembic upgrade head`, run as the owner like `make migrate`."""
-    config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
-    config.attributes["configure_logging"] = False
-    command.upgrade(config, "head")
-    return empty_database
+def migrated(monkeypatch: pytest.MonkeyPatch, migrated_template: str) -> Iterator[str]:
+    """A new database at the latest migration. Dropped after the test."""
+    name = _new_name()
+    try:
+        _create_database(monkeypatch, name, migrated_template)
+        yield name
+    finally:
+        _drop_database(name)
+
+
+@pytest.fixture(scope="module")
+def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """The synthetic Protheus sales extract (SD2), as a tenant would export it."""
+    out = tmp_path_factory.mktemp("synthetic")
+    write_dataset(resolve("tiny"), out)
+    return (Path(out) / "erp/SD2.csv").read_bytes()
+
+
+@pytest.fixture
+def tenants() -> Iterator[list[TenantContext]]:
+    """Tenants a test creates; their lake prefixes are emptied afterwards."""
+    created: list[TenantContext] = []
+    yield created
+    settings = load_settings(local_database_role=ADMIN)
+    admin = ObjectStorage.from_settings(settings)._client
+    for context in created:
+        root = f"tenant={context.tenant_id}/"
+        for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
+            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
+                admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])

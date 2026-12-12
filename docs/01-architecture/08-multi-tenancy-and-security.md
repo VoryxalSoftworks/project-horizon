@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -54,6 +54,7 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 | Viewer | Read |
 
 - **Data scopes** restrict any permission to a set of hierarchy nodes, for example "Contributor on `sales_input` for location region = South, channel = Key Accounts".
+- Until that engine exists, a `/v1` route names the roles that may call it (`horizon.core.http.roles`): any other caller, or a token with no role of the API, gets `403 forbidden`.
 - Permissions are evaluated in the `identity` module's policy engine (a pure function: user, action, resource, scope → allow / deny + reason), used by the API, workers, copilot tools and the grid query compiler (which injects scope filters into every query).
 - Stage-based permissions: the S&OP stage can narrow edit rights (for example `sales_input` is editable only during demand review).
 
@@ -84,7 +85,7 @@ Every other piece of code receives a `TenantContext` object. It never builds one
 | PostgreSQL | Repository base class requires a `TenantContext`; every query is built with it | **Row-level security** on all tenant tables, `ENABLE` and `FORCE`, with one policy for reads and writes: `USING` and `WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)`. `SET LOCAL app.tenant_id` per transaction from the context; without it, or with the empty value it leaves once the transaction ends, no row matches (`horizon.core.tenant_tables`). Runtime roles are not table owners and are `NOBYPASSRLS` (§4.3). |
 | ClickHouse | Query compiler injects `tenant_id = {param}` in every query; no raw SQL accepted from callers | **Tenant-scoped read identity**: the query layer connects as the tenant's own ClickHouse user `t_{tenant}`. That user's `SQL_tenant_id` setting is fixed by a `CONST` constraint, and a row policy on every tenant table (`USING tenant_id = toUUID(getSetting('SQL_tenant_id'))`) applies to all tenant users. A query that forgets its filter returns only that tenant's rows, and the setting cannot be changed from the session. |
 | S3 | Paths built only from `TenantContext` | Each runtime has its own IAM role (§4.3). Jobs get session policies limited to `tenant={id}/*` (ML jobs: to the run's inputs and outputs only); per-tenant **KMS keys**, so decryption fails outside the tenant's key grant |
-| Redis | Key prefix `t:{tenant_id}:` built from the context by the cache helper (`horizon.core.cache`, which takes a `TenantContext` and hashes the caller's key parts); cached values also carry the tenant ID and are checked on read | Cache only; short TTLs (60 s default, 1 h at most); no data that is not rebuildable. Invalidation replaces a per-tenant, per-resource generation after the write commits, so a read that raced the write cannot store the old value; a cache that fails or answers late is bypassed |
+| Redis | Key prefix `t:{tenant_id}:` built from the context by the cache helper (`horizon.core.cache`, which takes a `TenantContext` and hashes the caller's key parts); cached values also carry the tenant ID and are checked on read | Cache only; short TTLs (60 s default, 1 h at most); no data that is not rebuildable. Invalidation replaces a per-tenant, per-resource generation after the write commits, so a read that raced the write cannot store the old value; a cache that fails, or takes over 50 ms of its own time to answer a pipeline (at most 100 commands), is bypassed, and skipped for 1 s after three such pipelines in a row |
 | Temporal | Workflow IDs and search attributes include `tenant_id`; activities verify the signed tenant grant | Payload **encryption codec** with the tenant's data key, so Temporal Cloud stores only ciphertext, and a payload decrypted with the wrong tenant's key fails |
 | Exports | Downloads go through `GET /v1/exports/{id}/download`, which checks the session's tenant and the user's permission, then redirects to a pre-signed URL valid for 60 seconds | Object keys under the tenant prefix, encrypted with the tenant key |
 | Logs / traces | `tenant_id` attribute on every span and log; no row-level business data logged | Log pipeline redaction rules for known sensitive fields |
@@ -178,9 +179,14 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 
 ## 10. Audit log
 
-- Every security-relevant and plan-relevant action is written to `audit.event`: who, what, when, where (IP, user agent), before / after references, correlation ID.
-- Append-only (no UPDATE / DELETE grants), hash-chained per tenant per day; daily digest stored in S3 with Object Lock (compliance mode) so tampering is detectable.
-- Visible to tenant admins in the UI, exportable, and streamable to the customer's SIEM (Phase 3).
+- Every action that changes state is written to `audit.events`: who, what, when, where (IP, user agent), references to what changed, request ID and trace ID. A workflow's event has no request or trace ID until workers carry traces ([#171](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/171)); its actor, the workflow's id, names the upload that a user's event also names. Reads, refused requests and sign-ins are not.
+- An event holds references: ids, versions, counts and codes. It never holds a value that a tenant entered or sent, such as a file's name.
+- The event is written in the transaction of the change (`record`, [`horizon.modules.audit.api`](../../backend/src/horizon/modules/audit/api.py)), so both are kept or neither is. A request that changes nothing, such as a repeated one, leaves no event.
+- A service that changes state takes the actor as a required argument: a user (the token's subject), the system (the workflow's id) or an operator (the command). A route other than a `GET`, and every workflow activity, declares the actions it may record, or why it records none (`horizon.core.auditing`). A test fails for one that declares nothing.
+- Append-only: `api_rt` may insert and read, `worker_rt` may only insert. No runtime role may update, delete or truncate, on the table or on a partition.
+- Planned: a hash chain per tenant per day, with a daily digest in object storage under Object Lock (compliance mode), so that a change made by the table's owner can be detected too ([#213](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/213)).
+- Tenant admins, and no other role, read their tenant's log at `GET /v1/audit-events`. Later: a screen, an export, and streaming to the customer's SIEM (Phase 3).
+- The IP is the connection's. Behind a proxy, it is the one the proxy reports, only when the proxy's address is in `FORWARDED_ALLOW_IPS` (uvicorn). An environment with a gateway sets this to the gateway's addresses, never to `*` where pods can be reached another way. Without it, events hold the gateway's address.
 
 ## 11. Compliance roadmap
 

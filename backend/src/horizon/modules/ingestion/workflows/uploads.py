@@ -1,4 +1,5 @@
-"""The upload workflows: inspect a received file, then stage it as a canonical batch (02-data-platform §2).
+"""The upload workflows: inspect a received file, then stage it as a canonical batch and check its
+quality (02-data-platform §2).
 
 Both run on the `horizon-ingest` task queue, so the pods that parse tenants' files can be isolated from
 the rest (08-multi-tenancy-and-security §8). Each workflow id names the upload (`t-<tenant>:<kind>:<upload>`)
@@ -17,15 +18,22 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from horizon.core.auditing import audited
     from horizon.core.platform.object_storage import ObjectStorage
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
+    from horizon.modules.audit.api import Actor
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
+    from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
-    from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL
+    from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
 
 INGEST_TASK_QUEUE = "horizon-ingest"
+# Each activity holds a whole file in memory: up to about 1 GB for the largest one (MAX_ROWS rows, each its own
+# series). One process takes this many at once, so a burst of uploads waits in Temporal instead of ending the
+# process for lack of memory, which would fail every tenant's files in it. More load means more pods.
+MAX_CONCURRENT_FILES = 4
 # Each is the workflow's type and the `kind` of its id: a grant names both, and activities check them.
 INSPECT_KIND = "upload-inspect"
 STAGE_KIND = "upload-stage"
@@ -49,6 +57,11 @@ class BatchInput(TenantScoped):
     batch_id: str
 
 
+def _actor() -> Actor:
+    """Who an activity acts for: its workflow. The request that started it has its own event, by its user."""
+    return Actor.system(activity.info().workflow_id or "unknown")
+
+
 def _tenant() -> TenantContext:
     context = current_tenant()  # bound by the worker's interceptor from the verified grant
     if context is None:  # not an assert: `python -O` would drop it
@@ -64,17 +77,32 @@ class IngestionActivities:
         self._storage = storage
 
     @activity.defn(name="ingestion.inspect")
+    @audited("upload.inspected", "upload.rejected")
     async def inspect(self, arg: UploadInput) -> str:
         try:
-            upload = await inspect_upload(self._unit_of_work, self._storage, _tenant(), UUID(arg.upload_id))
+            upload = await inspect_upload(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.upload_id), actor=_actor()
+            )
         except IngestionError as error:
             raise _final(error) from None
         return upload.status.value
 
     @activity.defn(name="ingestion.stage")
+    @audited("batch.staged", "batch.failed")
     async def stage(self, arg: BatchInput) -> str:
         try:
-            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id))
+            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
+        except IngestionError as error:
+            raise _final(error) from None
+        return batch.status.value
+
+    @activity.defn(name="ingestion.validate")
+    @audited("batch.validated", "batch.quarantined")
+    async def validate(self, arg: BatchInput) -> str:
+        try:
+            batch = await validate_batch(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+            )
         except IngestionError as error:
             raise _final(error) from None
         return batch.status.value
@@ -103,6 +131,11 @@ class InspectUploadWorkflow:
 class StageBatchWorkflow:
     @workflow.run
     async def run(self, arg: BatchInput) -> str:
-        return await workflow.execute_activity_method(
+        status = await workflow.execute_activity_method(
             IngestionActivities.stage, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+        )
+        if status != BatchStatus.STAGED.value:
+            return status
+        return await workflow.execute_activity_method(
+            IngestionActivities.validate, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
         )

@@ -1,13 +1,14 @@
 """HTTP entrypoint of the `api` runtime role.
 
-Only operational endpoints exist so far. They are what deployments and Kubernetes probes use to verify a
-release (see docs/01-architecture/11-infrastructure.md). Settings are loaded when this module is imported,
-so an invalid configuration stops the process before it serves.
+Operational endpoints (what deployments and Kubernetes probes use to verify a release, see
+docs/01-architecture/11-infrastructure.md) and the modules' `/v1` routers. Settings are loaded when this
+module is imported, so an invalid configuration stops the process before it serves.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
@@ -19,14 +20,17 @@ from redis.asyncio import Redis
 from horizon import __version__
 from horizon.core.cache import TenantCache
 from horizon.core.database import create_database_engine
+from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
+from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
+from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import (
-    FAILED,
     NOT_CONFIGURED,
     OK,
+    UNAVAILABLE,
     CheckOutcome,
     ReadinessCheck,
     dependency_checks,
@@ -34,7 +38,13 @@ from horizon.core.readiness import (
 )
 from horizon.core.settings import Settings, load_settings
 from horizon.core.telemetry import configure_telemetry, instrument_app
+from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.modules.audit import api as audit
+from horizon.modules.ingestion import api as ingestion
+
+logger = logging.getLogger("horizon.api")
 
 
 @asynccontextmanager
@@ -62,11 +72,13 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
         settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
     )
     try:
-        yield RateLimiter(
+        limiter = RateLimiter(
             cache,
             user_per_minute=settings.rate_limit_user_per_minute,
             tenant_per_minute=settings.rate_limit_tenant_per_minute,
         )
+        await limiter.warm_up()
+        yield limiter
     finally:
         await cache.aclose()
 
@@ -82,9 +94,50 @@ async def _tenant_cache(settings: Settings) -> AsyncIterator[TenantCache]:
         settings.cache_url.get_secret_value(), socket_connect_timeout=0.2, socket_timeout=0.2, max_connections=256
     )
     try:
-        yield TenantCache(cache)
+        tenant_cache = TenantCache(cache)
+        await tenant_cache.warm_up()
+        yield tenant_cache
     finally:
         await cache.aclose()
+
+
+@asynccontextmanager
+async def _object_storage(settings: Settings) -> AsyncIterator[ObjectStorage | None]:
+    """The lake with the API's own credentials: it signs upload URLs under `uploads/` and reads nothing else."""
+    if not settings.object_storage_configured:
+        yield None
+        return
+    storage = ObjectStorage.from_settings(settings)
+    try:
+        yield storage
+    finally:
+        storage.close()
+
+
+async def _tenant_workflows(settings: Settings) -> TenantWorkflows | None:
+    """What starts tenant workflows, or None without Temporal or a grant key. The client connects on first use,
+    so the API starts while Temporal is down; readiness shows it."""
+    grants = tenant_grants_from_settings(settings)
+    if not settings.temporal_configured or grants is None:
+        return None
+    return TenantWorkflows(await connect(settings, lazy=True), grants)
+
+
+def _workflows_check(workflows: TenantWorkflows | None, *, timeout: float) -> ReadinessCheck:
+    """Temporal's state, shown but never gating: only the routes that start work need it, and they answer 503
+    on their own. If it counted, a Temporal outage would take every API pod out of rotation."""
+
+    async def check() -> CheckOutcome:
+        if workflows is None:
+            return NOT_CONFIGURED
+        try:
+            await asyncio.wait_for(workflows.client.service_client.check_health(), timeout)
+        except Exception as exc:  # any failure means the same here: work cannot be started now
+            logger.warning("temporal is not reachable", extra={"error": type(exc).__name__})
+            return UNAVAILABLE
+        return OK
+
+    return check
 
 
 @asynccontextmanager
@@ -108,7 +161,11 @@ def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
             return NOT_CONFIGURED
         if not verifier.has_keys:
             await verifier.refresh()
-        return OK if verifier.has_keys else FAILED
+        if not verifier.has_keys:
+            # Raised, not returned as FAILED: `run_checks` applies the preview rule (unreachable is ready) to
+            # exceptions, as it does for the other dependencies.
+            raise ConnectionError("the identity provider published no signing keys")
+        return OK
 
     return check
 
@@ -136,9 +193,18 @@ def create_app(
                 _rate_limiter(settings) as rate_limiter,
                 _token_verifier(settings) as token_verifier,
                 _tenant_cache(settings) as tenant_cache,
+                _object_storage(settings) as object_storage,
             ):
+                tenant_workflows = await _tenant_workflows(settings)
                 app.state.tenant_cache = tenant_cache
-                app.state.readiness_checks = {**checks, "identity": _identity_check(token_verifier)}
+                app.state.object_storage = object_storage
+                app.state.tenant_workflows = tenant_workflows
+                app.state.readiness_checks = {
+                    **checks,
+                    "identity": _identity_check(token_verifier),
+                    # within the probe's own timeout, which would count as not ready
+                    "workflows": _workflows_check(tenant_workflows, timeout=settings.readiness_timeout_seconds / 2),
+                }
                 app.state.token_verifier = token_verifier
                 app.state.unit_of_work = unit_of_work
                 app.state.rate_limiter = rate_limiter
@@ -154,10 +220,15 @@ def create_app(
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
     app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
+    app.state.object_storage = None  # set by the lifespan when object storage is configured
+    app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     app.add_middleware(RateLimitHeadersMiddleware)
+    app.add_middleware(BodyLimitMiddleware)  # before anything reads the body; inside the request context
     app.add_middleware(RequestContextMiddleware)
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
+    app.include_router(ingestion.router)
+    app.include_router(audit.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

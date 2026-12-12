@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -33,7 +33,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
-├── /batches, /batches/{id}/dq-report
+├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
+├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -46,6 +47,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
 ├── /webhooks, /webhook-deliveries
+├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
 
@@ -86,9 +88,12 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | Code | Status | Title | Defined in |
 |---|---|---|---|
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
+| `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
+| `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
+| `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
@@ -112,6 +117,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
+| `request_too_large` | 413 | Request body too large | `core.http.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -124,6 +130,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
+| `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 
 ### 3.4 Idempotency
 
@@ -149,17 +156,22 @@ Clients poll `/jobs/{id}` or, better, subscribe to WebSocket / webhook events. J
 
 Token buckets in Valkey, per user and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user and 6,000 per tenant (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API; 1,200 per API key when API keys arrive. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
 
-One Lua script checks and spends both buckets atomically with the server's clock; the keys share a hash tag per tenant, so it holds on a cluster. The checks of one event-loop tick go to Valkey as one pipeline, so a burst costs one round trip and one connection, not one per request (2,000 concurrent checks: about 100 ms, one connection, measured on the local stack). When Valkey does not answer a pipeline within 100 ms, counted from the send, its requests pass (fail open): the limits protect capacity, not isolation, and a cache outage must not stop the API. Counting from the send, not from the request's arrival, keeps a busy API (event-loop lag) from turning the limits off under load. The scripts run by `EVALSHA`: one round trip, and a Valkey that forgot the script after a restart gets it once more. The span records it, and a warning is logged at most every 10 seconds. Every `/v1` route is built with `api_router`, which applies the caller's identity and the limits.
+One Lua script checks and spends both buckets atomically with the server's clock; the keys share a hash tag per tenant, so it holds on a cluster. Checks go to Valkey in pipelines of at most 100, one after the other on one connection (`horizon.core.valkey`, shared with the cache), so a burst does not cost a connection per request. When Valkey does not answer a pipeline within 100 ms, its requests pass (fail open): the limits protect capacity, not isolation, and a cache outage must not stop the API. The 100 ms are Valkey's time: the wait in the queue and the time the API itself is busy (event-loop lag) do not count, so load does not turn the limits off. A check waits for its turn at most 0.75 s of Valkey's time, then passes; a pipeline that fails halves the size of the next ones, which grow back as they succeed. With every core busy, 2,000 concurrent checks all get an answer, where one pipeline for the whole burst let all 2,000 pass (measured on the local stack). After three failed pipelines in a row, checks are skipped for 1 second, then one pipeline probes Valkey. The API opens the connection and loads the scripts before it serves. The scripts run by `EVALSHA`: one round trip, and a Valkey that forgot the script after a restart gets it once more. The span records it, and a warning is logged at most every 10 seconds. Every `/v1` route is built with `api_router`, which applies the caller's identity and the limits.
 
 ## 4. Bulk data endpoints
 
-The ingestion API is built for volume:
+The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
-1. `POST /v1/imports` with entity, mode (`full` / `incremental` / `append`), window, format (`parquet`, `csv`, `jsonl`) → returns `import_id` and **pre-signed S3 multipart upload URLs**.
-2. The client uploads directly to S3 (no API bottleneck).
-3. `POST /v1/imports/{id}:complete` → starts the ingestion workflow → job.
+1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`; a replay returns the same URL, so after the expiry ask for a new upload.
+2. The client sends the file to the URL with one `PUT` (no API bottleneck).
+3. `POST /v1/uploads/{id}:complete` → `202`; a workflow inspects the file (size, type from its bytes, checksum, header). `GET /v1/uploads/{id}` returns the status, the rejection code and the header.
+4. `GET` / `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's column mapping for the file's columns. For demand history and inventory the mapping declares the grain (`keys` and `bucket`); without it the answer is `422 invalid_grain`.
+5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `validated`, `quarantined` or `failed`; `staging` and `staged` are still in progress.
+6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 
-Small pushes (≤ 10,000 rows) can use `POST /v1/imports:inline` with a JSON body.
+Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
+
+Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
 ## 5. Events: WebSocket and webhooks
 

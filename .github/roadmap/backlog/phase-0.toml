@@ -428,6 +428,21 @@ acceptance = [
 ]
 prereqs = ["p0-dq", "p0-lake"]
 
+# #211
+[[issue]]
+key = "p0-dq-history"
+milestone = "m0-data"
+area = "data"
+title = "data: quality rules that compare with earlier data, and the readiness score"
+outcome = "The data quality report also compares a batch with the data the tenant already has, and gives a data readiness score. #17 checks a batch on its own; these rules need earlier committed data."
+acceptance = [
+  "Referential integrity: codes that the tenant's master data does not have are reported, as a warning or as blocking (configurable per tenant).",
+  "Volume anomaly, distribution shift and freshness are warnings, computed against the tenant's earlier committed batches of the same dataset.",
+  "A tenant's first batch of a dataset raises none of the comparison warnings.",
+  "The data readiness score per tenant (coverage, history length, gaps, freshness) is available through the API, with the parts it is made of.",
+]
+prereqs = ["p0-dq", "p0-demand-snapshot"]
+
 
 # =========================================================================== M0.3 First local forecast
 
@@ -724,6 +739,21 @@ acceptance = [
   "Retrying a job with another tenant's context or grant fails closed",
 ]
 prereqs = ["p0-clickhouse", "p0-upload", "p0-cache", "p0-forecast-export", "p0-rbac"]
+
+# #204
+[[issue]]
+key = "p0-valkey-budgets"
+milestone = "m0-core"
+area = "platform"
+title = "platform: Valkey pipeline budgets that hold under bursts"
+outcome = "The tenant cache (#83) and the rate limiter (#78) keep working during a burst, when they matter most. Each sent the commands of an event-loop tick as one pipeline with a fixed budget, so a large burst on a busy machine missed the budget and every request bypassed the cache or passed unchecked."
+acceptance = [
+  "A pipeline's budget grows with its size (a base, plus a per-command allowance from measurement), or pipelines are capped in size, so a burst of 2,000 concurrent requests on a busy machine is served from the cache and checked by the limits.",
+  "The breaker and fail-open behaviour stay as documented: a Valkey that is down or slow is still bypassed quickly.",
+  "The tests read the keys they expect directly (no keyspace `SCAN`), so their time does not depend on what else is in Valkey.",
+  "08 §4.2 / 09 §3.5 and the module docstrings state the new budgets.",
+]
+prereqs = ["p0-cache", "p0-api-conventions"]
 
 
 # #184
