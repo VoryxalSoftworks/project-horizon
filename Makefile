@@ -63,8 +63,9 @@ fmt: ## Format the backend and apply safe lint fixes
 check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs for one)
 	$(UV) tools/check.py $(AREA)
 
-openapi: ## Regenerate api/openapi.yaml from the API
+openapi: ## Regenerate api/openapi.yaml from the API, then the TypeScript client's types
 	$(UV) python -m horizon.entrypoints.openapi
+	pnpm --filter @horizon/api-client-ts run generate
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src

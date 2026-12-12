@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -24,7 +24,7 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `integration` (unit and integration tests against PostgreSQL, ClickHouse, Valkey, MinIO and Temporal service containers, with the backend coverage posted on the PR), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. Locally, `uv run --project backend tools/check.py` runs the same checks. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `integration` (unit and integration tests against PostgreSQL, ClickHouse, Valkey, MinIO and Temporal service containers, with the backend coverage posted on the PR), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. The API contract is checked in these jobs: a `backend` test fails while `api/openapi.yaml` differs from the app, the `web` tests fail while the TypeScript client differs from the contract, and on pull requests `backend` runs [oasdiff](https://github.com/oasdiff/oasdiff) against the base branch's contract, failing a breaking change unless `info.version` (the backend's `__version__`) moves with it: major, or minor before 1.0. Regenerate both files with `make openapi`. Locally, `uv run --project backend tools/check.py` runs the same checks, except the comparison with the base branch. The table is the target pipeline; stages are added as the code they check appears.
 
 | Stage | Checks |
 |---|---|
@@ -60,6 +60,7 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 | — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check, types and module boundaries · format and safe fixes |
 | `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
+| `uv run --project backend python -m horizon.entrypoints.openapi`, then `pnpm --filter @horizon/api-client-ts run generate` | `make openapi` | Regenerate `api/openapi.yaml` and the TypeScript client's types |
 | `pnpm --filter @horizon/web dev` | `make web` | Web app dev server on `127.0.0.1:5173`; proxies `/api/*` to the API ([apps/web](../../apps/web/README.md)) |
 
 `tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy, the import-linter contracts and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
