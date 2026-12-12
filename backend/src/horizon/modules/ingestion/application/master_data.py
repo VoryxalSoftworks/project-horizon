@@ -32,8 +32,8 @@ async def commit_master_batch(
         found = await read_existing_batch(conn, batch.id)
         if found.status is not BatchStatus.VALIDATED:  # another attempt committed it
             return found
-        await tables.mark_committed(conn, batch.id)
         await replace_master_data_in(conn, context, batch.dataset, rows, batch_id=batch.id, actor=actor)
+        await tables.mark_committed(conn, batch.id)  # last: `finished_at` is after the versions it made
         found = await read_existing_batch(conn, batch.id)
     logger.info("batch committed", extra={"batch_id": str(batch.id), "dataset": batch.dataset})
     return found

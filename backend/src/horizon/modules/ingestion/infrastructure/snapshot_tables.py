@@ -1,5 +1,5 @@
 """The snapshot tables of each fact dataset (migrations 20261212_1900_demand_snapshots and
-20261212_2300_inventory_snapshots), inside a tenant transaction. Nothing updates or deletes their rows: the
+20261212_2300_inventory_and_master_history), inside a tenant transaction. Nothing updates or deletes their rows: the
 runtimes hold no such privilege."""
 
 from __future__ import annotations

@@ -228,20 +228,31 @@ async def upsert_entities(
 
 
 async def deactivate_missing(connection: AsyncConnection, dataset: str, rows: pa.Table, *, batch_id: UUID) -> int:
-    """Mark the active entities whose code is not in `rows` inactive: nothing is deleted. Returns how many."""
+    """Mark the active entities whose code is not in `rows` inactive: nothing is deleted. Returns how many.
+
+    Call it under `lock_entities`. A short file for a large catalog misses most of it, so the writes go in
+    statements of BATCH_ROWS, each well inside the statement timeout."""
     table, code = ENTITY_TABLES[dataset]
+    missing = text(
+        f"""
+        SELECT t.id FROM catalog.{table.name} AS t
+        WHERE t.active AND NOT EXISTS (SELECT FROM unnest(CAST(:codes AS text[])) AS u(code) WHERE u.code = t.{code})
+        ORDER BY t.{code}
+        """  # noqa: S608
+    )
+    ids = list((await connection.execute(missing, {"codes": rows.column(code).to_pylist()})).scalars())
     statement = text(
         _with_history(
             dataset,
             f"""
             UPDATE catalog.{table.name} AS t SET active = false, updated_at = now()
-            WHERE t.active
-                AND NOT EXISTS (SELECT FROM unnest(CAST(:codes AS text[])) AS u(code) WHERE u.code = t.{code})
+            WHERE t.id = ANY(CAST(:ids AS uuid[]))
             """,  # noqa: S608
         )
     )
-    result = await connection.execute(statement, {"codes": rows.column(code).to_pylist(), "batch_id": batch_id})
-    return int(result.rowcount)
+    for start in range(0, len(ids), BATCH_ROWS):
+        await connection.execute(statement, {"ids": ids[start : start + BATCH_ROWS], "batch_id": batch_id})
+    return len(ids)
 
 
 async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:

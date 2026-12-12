@@ -13,6 +13,7 @@ from typing import Any
 import asyncpg
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from test_data_quality import staged
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_upload_routes import Api, ingested, uploaded, with_api
@@ -23,6 +24,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
 from horizon.modules.catalog import api as catalog
 from horizon.modules.catalog.application import master_data
+from horizon.modules.catalog.infrastructure import master_tables
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.application.quality import validate_batch
 from horizon.modules.ingestion.application.snapshots import commit_batch
@@ -136,6 +138,45 @@ def test_a_code_missing_from_a_full_load_is_inactive_not_deleted(migrated: str, 
         async with runtime(API) as (work, _):
             read = await catalog.read_master_data(work, acme)
         assert read["items"].column("item_code").to_pylist() == ["A"]
+
+    asyncio.run(scenario())
+
+
+def test_many_missing_codes_are_deactivated_a_bounded_statement_at_a_time(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A short file for a large catalog: one statement over every missing code would pass the statement timeout."""
+    sizes: list[int] = []
+    execute = AsyncConnection.execute
+
+    async def watched(self: AsyncConnection, statement: Any, parameters: Any = None, **kwargs: Any) -> Any:  # noqa: ANN401
+        if isinstance(parameters, dict) and "ids" in parameters:
+            sizes.append(len(parameters["ids"]))
+        return await execute(self, statement, parameters, **kwargs)
+
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await committed(acme, items(*((f"C{n}", "Item") for n in range(6))))
+        with monkeypatch.context() as patch:  # not undo(): the database's name is patched by the fixture
+            patch.setattr(master_tables, "BATCH_ROWS", 2)
+            patch.setattr(AsyncConnection, "execute", watched)
+            last = await committed(acme, items(("C0", "Item")))
+
+        assert sizes == [2, 2, 1]
+        assert {code for code, (_, active) in (await current(acme)).items() if active} == {"C0"}
+        assert [row[3] for row in await history(acme) if not row[2]] == [last.id] * 5
+
+    asyncio.run(scenario())
+
+
+def test_a_committed_load_is_finished_after_the_versions_it_made(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await committed(acme, items(("A", "Anvil"), ("B", "Bolt")))
+        batch = await committed(acme, items(("A", "Anvil XL")))  # one row written, one deactivated
+        made = await query(acme, f"SELECT valid_from FROM catalog.items_history WHERE batch_id = '{batch.id}'")  # noqa: S608
+        assert len(made) == 2 and batch.finished_at is not None
+        assert batch.finished_at >= max(row["valid_from"] for row in made)
 
     asyncio.run(scenario())
 

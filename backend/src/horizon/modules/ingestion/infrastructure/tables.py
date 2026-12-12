@@ -292,15 +292,15 @@ async def mark_checked(conn: AsyncConnection, batch_id: UUID, status: BatchStatu
 
 
 async def mark_committed(conn: AsyncConnection, batch_id: UUID) -> None:
-    """Call it right after the batch's snapshot is inserted: the database takes one snapshot per batch, so the
-    batch is still `validated`."""
+    """Call it in the transaction that commits the batch, which holds the lock of what it commits into and has
+    seen it `validated`. `finished_at` is the time of this call, not of the transaction's start."""
     result = await conn.execute(
         update(batches)
         .where(batches.c.id == batch_id, batches.c.status == BatchStatus.VALIDATED.value)
-        .values(status=BatchStatus.COMMITTED.value, finished_at=func.now())
+        .values(status=BatchStatus.COMMITTED.value, finished_at=func.clock_timestamp())
     )
     if result.rowcount != 1:
-        raise RuntimeError("a batch with a new snapshot was not validated")
+        raise RuntimeError("a batch being committed was not validated")
 
 
 async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
