@@ -33,6 +33,16 @@ from temporalio.common import (
 from horizon.core.grants import DEFAULT_TTL, TenantGrant, TenantGrants
 from horizon.core.tenancy import TenantContext
 
+
+@dataclass(frozen=True, slots=True)
+class TenantWorkflows:
+    """What starts tenant workflows: a client of the Temporal server and the grants that sign each start. The
+    API process holds one; only the API's identity may start workflows (08 §4.1)."""
+
+    client: Client
+    grants: TenantGrants
+
+
 # Must be registered (type Keyword) on every namespace: the Compose dev server registers it at start; sandbox's
 # server in #91 and Temporal Cloud's namespaces in #94 must too, or starting a workflow fails.
 TENANT_ID = SearchAttributeKey.for_keyword("TenantId")

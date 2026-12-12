@@ -6,10 +6,13 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.platform.object_storage import BucketState, ObjectStorage
 from horizon.core.readiness import OK, CheckOutcome, ReadinessCheck, object_storage_check
 from horizon.core.settings import load_settings
-from horizon.entrypoints.api import create_app
+from horizon.core.temporal import connect
+from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.entrypoints.api import _workflows_check, create_app
 
 
 async def ok() -> CheckOutcome:
@@ -181,5 +184,21 @@ def test_deployed_environment_reports_unset_dependencies_as_not_configured(deplo
             "cache": "not_configured",
             "object_storage": "not_configured",
             "identity": "not_configured",
+            "workflows": "not_configured",
         },
     }
+
+
+def test_an_unreachable_temporal_is_shown_but_does_not_take_the_api_out() -> None:
+    """Only the routes that start work need Temporal, and they answer 503 themselves: gating on it would turn a
+    Temporal outage into an outage of the whole API."""
+
+    async def outcome() -> CheckOutcome:
+        settings = load_settings().model_copy(update={"temporal_address": "127.0.0.1:1"})
+        grants = tenant_grants_from_settings(settings)
+        assert grants is not None
+        workflows = TenantWorkflows(await connect(settings, lazy=True), grants)
+        return await _workflows_check(workflows, timeout=0.5)()
+
+    found = asyncio.run(outcome())
+    assert (found.status, found.ready) == ("unavailable", True)

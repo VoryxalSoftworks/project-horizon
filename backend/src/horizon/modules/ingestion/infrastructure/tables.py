@@ -154,7 +154,8 @@ async def upsert_mapping(
     conn: AsyncConnection, tenant_id: UUID, *, dataset: str, header_signature: str, mapping: Mapping[str, object]
 ) -> tuple[UUID, int]:
     """Save the tenant's mapping for this dataset and header: a new one at version 1, or the existing one
-    replaced at its next version. Returns its id and version."""
+    replaced at its next version. Saving the same mapping again changes nothing (a retried PUT must not make a
+    version). Returns its id and version."""
     values = insert(column_mappings).values(
         tenant_id=tenant_id, id=uuid7(), dataset=dataset, header_signature=header_signature, mapping=dict(mapping)
     )
@@ -165,8 +166,19 @@ async def upsert_mapping(
             "version": column_mappings.c.version + 1,
             "updated_at": func.now(),
         },
+        where=column_mappings.c.mapping.is_distinct_from(values.excluded.mapping),
     ).returning(column_mappings.c.id, column_mappings.c.version)
-    row = (await conn.execute(statement)).one()
+    row = (await conn.execute(statement)).first()
+    if row is None:  # the same mapping was already saved
+        row = (
+            await conn.execute(
+                select(column_mappings.c.id, column_mappings.c.version).where(
+                    column_mappings.c.tenant_id == tenant_id,
+                    column_mappings.c.dataset == dataset,
+                    column_mappings.c.header_signature == header_signature,
+                )
+            )
+        ).one()
     return row.id, row.version
 
 
