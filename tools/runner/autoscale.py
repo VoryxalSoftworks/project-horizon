@@ -54,7 +54,8 @@ class Pool:
 
 
 POOLS = (
-    Pool("horizon-wsl", max_slots=3),
+    # Two at most: three saturated a 4-core PC until WSL stopped answering.
+    Pool("horizon-wsl", max_slots=2),
     Pool(
         "horizon-wsl-light", max_slots=2, min_idle=1, docker=False, mem_per_job_mb=300
     ),
@@ -104,7 +105,7 @@ def decide(
 
     wanted = max(queued - len(waiting), pool.min_idle - len(waiting), 0)
     by_memory = max(resources.mem_available_mb // pool.mem_per_job_mb, 0)
-    overloaded = resources.load1 > resources.cpus * 1.5
+    overloaded = resources.load1 > resources.cpus * 1.25
     allowed = 0 if overloaded else by_memory
     if not active and queued > 0:
         # Never starve: a pool with work and no runner always gets one.

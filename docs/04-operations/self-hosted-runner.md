@@ -38,14 +38,14 @@ flowchart LR
 
 - **Slots.** A slot of the `horizon-wsl` pool is two containers: a Docker-in-Docker daemon and a runner joined to its network. A job's service containers and its kind cluster start in the slot's own daemon and answer on `localhost`, as on a hosted runner, so two jobs never clash on ports. The work folder is mounted at the same path in both, so `docker run -v "$PWD:/repo"` works. A light slot is the runner alone, without Docker.
 - **Runners.** Each runner is just-in-time: GitHub issues a one-time configuration for one job, the runner takes it and exits, and the autoscaler removes the container and empties the work folder (the tool cache stays). Nothing a job leaves behind reaches the next one, except the slot's image cache.
-- **Scaling.** Every 15 seconds the autoscaler counts the queued jobs for each label and starts a runner for each job no idle runner is waiting for. It stays within the pool's maximum, starts a `horizon-wsl` job only if 1.5 GB of memory is available, and starts none while the load average is above 1.5 per CPU, except that a pool with work and no runner always gets one. Idle runners are retired after 5 minutes and idle daemons stopped after 15. Their volumes stay, so the next job finds its images cached.
+- **Scaling.** Every 15 seconds the autoscaler counts the queued jobs for each label and starts a runner for each job no idle runner is waiting for. It stays within the pool's maximum, starts a `horizon-wsl` job only if 1.5 GB of memory is available, and starts none while the load average is above 1.25 per CPU, except that a pool with work and no runner always gets one. Idle runners are retired after 5 minutes and idle daemons stopped after 15. Their volumes stay, so the next job finds its images cached.
 
 | Pool | Label | Maximum | Kept warm | Docker |
 |---|---|---|---|---|
-| CI, deploy, infra | `horizon-wsl` | 3 | 0 | yes |
+| CI, deploy, infra | `horizon-wsl` | 2 | 0 | yes |
 | Workbot, roadmap, AI review | `horizon-wsl-light` | 2 | 1 | no |
 
-The limits are in `POOLS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise the maximum only with the memory to match (§3).
+The limits are in `POOLS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise the maximum only with the processors and memory to match (§3): on a 4-core PC, three CI jobs at once saturated the CPU until WSL stopped answering.
 
 ### The risk
 
