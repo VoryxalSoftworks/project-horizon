@@ -4,6 +4,7 @@ new tenants, so tests never share keys."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -53,13 +54,24 @@ class Source:
 def run(scenario: Callable[[TenantCache, Redis], Awaitable[Any]], *, enabled: bool = True) -> Any:
     async def main() -> Any:
         async with valkey() as client:
-            return await scenario(TenantCache(client, enabled=enabled), client)
+            cache = TenantCache(client, enabled=enabled)
+            await cache.warm_up()  # as the API does at start
+            return await scenario(cache, client)
 
     return asyncio.run(main())
 
 
-async def keys_of(client: Redis, context: TenantContext) -> list[str]:
-    return sorted([key.decode() async for key in client.scan_iter(match=f"t:{{{context.tenant_id}}}:*")])
+async def keys_of(
+    client: Redis, context: TenantContext, *parts: str, resource: CachedResource[Any] = THING
+) -> tuple[str, str] | None:
+    """The generation and value keys of `parts`, when Valkey holds both. Built here as documented and read
+    directly: a SCAN takes as long as the whole keyspace is large, whatever the test wrote."""
+    prefix = f"t:{{{context.tenant_id}}}:c:{resource.name}:"
+    generation = await client.get(prefix + "gen")
+    if generation is None:
+        return None
+    value_key = f"{prefix}{generation.decode()}:{hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:40]}"
+    return (prefix + "gen", value_key) if await client.exists(value_key) else None
 
 
 @pytest.mark.integration
@@ -70,7 +82,12 @@ def test_a_tenant_never_sees_another_tenants_value() -> None:
         mine, theirs = Source({"first": 1}), Source({"second": 2})
         await cache.get(THING, first, "same", "key", load=mine.load)  # warm as the first tenant
         read = await cache.get(THING, second, "same", "key", load=theirs.load)
-        return read, theirs.loads, await keys_of(client, first), await keys_of(client, second)
+        return (
+            read,
+            theirs.loads,
+            await keys_of(client, first, "same", "key"),
+            await keys_of(client, second, "same", "key"),
+        )
 
     read, loads, first_keys, second_keys = run(scenario)
     assert (read, loads) == ({"second": 2}, 1)  # a miss for the second tenant, never the first one's value
@@ -85,7 +102,7 @@ def test_a_value_naming_another_tenant_is_a_miss(caplog: pytest.LogCaptureFixtur
     async def scenario(cache: TenantCache, client: Redis) -> tuple[Any, int]:
         source = Source({"real": 1})
         await cache.get(THING, victim, "k", load=source.load)
-        (value_key,) = [key for key in await keys_of(client, victim) if not key.endswith(":gen")]
+        _, value_key = await keys_of(client, victim, "k") or ("", "")
         forged = json.dumps({"t": str(other.tenant_id), "v": {"forged": 1}})
         await client.set(value_key, forged)  # a value written for another tenant under this tenant's key
         return await cache.get(THING, victim, "k", load=source.load), source.loads
@@ -185,7 +202,7 @@ def test_ttls_are_bounded_and_jittered() -> None:
         ttls = []
         for context in contexts:
             await cache.get(THING, context, "k", load=Source({"v": 1}).load)
-            (key,) = [key for key in await keys_of(client, context) if not key.endswith(":gen")]
+            _, key = await keys_of(client, context, "k") or ("", "")
             ttls.append(await client.pttl(key))
         return ttls
 
@@ -214,12 +231,13 @@ def test_caller_text_never_appears_in_a_key() -> None:
     context, other = tenant(), tenant()
     hostile = f"x:}}t:{{{other.tenant_id}}}:c:test.thing:gen"
 
-    async def scenario(cache: TenantCache, client: Redis) -> tuple[list[str], list[str]]:
+    async def scenario(cache: TenantCache, client: Redis) -> tuple[tuple[str, str] | None, int]:
         await cache.get(THING, context, hostile, load=Source({"v": 1}).load)
-        return await keys_of(client, context), await keys_of(client, other)
+        return await keys_of(client, context, hostile), await client.exists(f"t:{{{other.tenant_id}}}:c:test.thing:gen")
 
     mine, theirs = run(scenario)
-    assert theirs == [] and all(hostile not in key and "x:}" not in key for key in mine)
+    assert mine is not None  # the value is at the key built from the hash of the caller's text...
+    assert theirs == 0 and all("x:}" not in key for key in mine)  # ...and the text reached no key
 
 
 @pytest.mark.integration
@@ -238,7 +256,8 @@ def test_a_lost_generation_never_brings_an_old_value_back() -> None:
 
 
 @pytest.mark.integration
-def test_a_cache_that_forgot_its_scripts_learns_them_again() -> None:
+def test_a_cache_that_forgot_its_scripts_learns_them_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_module, "TIMEOUT", 0.5)  # about the scripts, not the four round trips' latency
     context = tenant()
 
     async def scenario(cache: TenantCache, client: Redis) -> list[Any]:
@@ -263,7 +282,7 @@ def test_the_cache_on_or_off_gives_the_same_answers(enabled: bool) -> None:
         await cache.invalidate(THING, context)
         answers.append(await cache.get(THING, context, "k", load=source.load))
         answers.append(await cache.get(THING, context, "k", load=source.load))
-        answers.append(await keys_of(client, context) == [])
+        answers.append(await client.exists(f"t:{{{context.tenant_id}}}:c:test.thing:gen") == 0)
         return answers
 
     answers = run(scenario, enabled=enabled)
@@ -422,3 +441,24 @@ def test_a_cache_that_is_down_is_skipped_until_a_probe(monkeypatch: pytest.Monke
     assert tripped == cache_module.TRIP_AFTER
     assert during == 0 and skipped_in < 0.05  # 50 requests, no Valkey call, no 50 ms wait each
     assert probes == 1
+
+
+@pytest.mark.integration
+def test_a_burst_on_a_busy_process_is_served_from_the_cache() -> None:
+    """2,000 requests, whose own work after the cache answers keeps the event loop busy past the budget."""
+    contexts = [tenant() for _ in range(2000)]
+
+    async def scenario(cache: TenantCache, client: Redis) -> int:
+        source = Source({"v": 1})
+
+        async def request(number: int) -> None:
+            await cache.get(THING, contexts[number], "k", load=source.load)
+            if number % 100 == 0:
+                time.sleep(2 * cache_module.TIMEOUT)  # noqa: ASYNC251 - blocks the loop on purpose
+
+        await asyncio.gather(*(cache.get(THING, context, "k", load=source.load) for context in contexts))
+        source.loads = 0
+        await asyncio.gather(*(request(number) for number in range(len(contexts))))
+        return source.loads
+
+    assert run(scenario) <= 400  # a saturated machine can make a few of the pipelines late, never the whole burst

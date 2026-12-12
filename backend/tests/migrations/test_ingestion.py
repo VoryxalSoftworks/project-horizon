@@ -16,11 +16,10 @@ import io
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -30,7 +29,7 @@ import pytest
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.worker import Worker
 
-from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, API, WORKER
@@ -43,6 +42,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.application import processing
 from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
@@ -51,8 +51,8 @@ from horizon.modules.ingestion.infrastructure import parsing, tables
 from horizon.modules.ingestion.tests.xlsx import workbook
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND
 from horizon.modules.tenancy import api as tenancy
-from horizon.synthetic import resolve, write_dataset
 
+ACTOR = audit.Actor.operator("test")
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 CSV = "text/csv"
@@ -71,15 +71,8 @@ SD2_MAPPING = ingestion.ColumnMapping(
     },
     constants={"observation_state": "observed"},
     options=ingestion.MappingOptions(date_format="%Y%m%d"),
+    grain=Grain(frozenset({"item_code", "location_code", "customer_code", "channel_code"}), "week"),
 )
-
-
-@pytest.fixture(scope="module")
-def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    """The synthetic Protheus sales extract (SD2), as a tenant would export it."""
-    out = tmp_path_factory.mktemp("synthetic")
-    write_dataset(resolve("tiny"), out)
-    return (Path(out) / "erp/SD2.csv").read_bytes()
 
 
 @dataclass
@@ -108,23 +101,9 @@ async def runtime(role: str) -> AsyncIterator[tuple[UnitOfWork, ObjectStorage]]:
         storage.close()
 
 
-@pytest.fixture
-def tenants() -> Iterator[list[TenantContext]]:
-    """Tenants a test creates; their lake prefixes are emptied afterwards."""
-    created: list[TenantContext] = []
-    yield created
-    settings = load_settings(local_database_role=ADMIN)
-    admin = ObjectStorage.from_settings(settings)._client
-    for context in created:
-        root = f"tenant={context.tenant_id}/"
-        for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
-            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
-                admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])
-
-
 async def new_tenant(tenants: list[TenantContext], slug: str) -> TenantContext:
     async with runtime(API) as (work, _):
-        tenant = await tenancy.create_tenant(work, slug=slug, name=slug.title())
+        tenant = await tenancy.create_tenant(work, slug=slug, name=slug.title(), actor=ACTOR)
     tenants.append(TenantContext(tenant.id))
     return tenants[-1]
 
@@ -142,11 +121,18 @@ async def uploaded(context: TenantContext, body: bytes, filename: str = "vendas.
     """Request a URL as the API, send the file as the tenant would, and inspect it as the worker."""
     async with runtime(API) as (work, storage):
         ticket = await ingestion.request_upload(
-            work, storage, context, filename=filename, content_type=CSV, size=len(body), max_bytes=50 * MB
+            work,
+            storage,
+            context,
+            filename=filename,
+            content_type=CSV,
+            size=len(body),
+            max_bytes=50 * MB,
+            actor=ACTOR,
         )
     assert http_put(ticket.url, body, ticket.headers) == 200
     async with runtime(WORKER) as (work, storage):
-        return await inspect_upload(work, storage, context, ticket.upload_id)
+        return await inspect_upload(work, storage, context, ticket.upload_id, actor=ACTOR)
 
 
 def reordered(csv: bytes) -> bytes:
@@ -178,9 +164,11 @@ def test_saved_mapping_is_reused_for_a_matching_header(migrated: str, sd2: bytes
         acme = await new_tenant(tenants, "acme")
         first, second = await uploaded(acme, sd2), await uploaded(acme, reordered(sd2), "vendas-fevereiro.csv")
         async with runtime(API) as (work, _):
-            saved = await ingestion.save_mapping(work, acme, first.id, SD2_MAPPING)
+            saved = await ingestion.save_mapping(work, acme, first.id, SD2_MAPPING, actor=ACTOR)
             found = await ingestion.find_mapping(work, acme, second.id, "demand_history")
-            batch = await ingestion.start_ingestion(work, starter, acme, second.id, dataset="demand_history")
+            batch = await ingestion.start_ingestion(
+                work, starter, acme, second.id, dataset="demand_history", actor=ACTOR
+            )
         return saved, found, batch
 
     saved, found, batch = asyncio.run(scenario())
@@ -198,10 +186,12 @@ def test_a_file_with_other_columns_needs_its_own_mapping(
         first = await uploaded(acme, sd2)
         other = await uploaded(acme, b"sku,day,qty\nA,2026-01-05,3\n")
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, first.id, SD2_MAPPING)
+            await ingestion.save_mapping(work, acme, first.id, SD2_MAPPING, actor=ACTOR)
             found = await ingestion.find_mapping(work, acme, other.id, "demand_history")
             try:
-                await ingestion.start_ingestion(work, RecordingStarter(), acme, other.id, dataset="demand_history")
+                await ingestion.start_ingestion(
+                    work, RecordingStarter(), acme, other.id, dataset="demand_history", actor=ACTOR
+                )
             except ingestion.IngestionError as error:
                 return found, error
         raise AssertionError("ingestion started without a mapping")
@@ -218,14 +208,15 @@ def test_saving_a_mapping_again_bumps_its_version(migrated: str, sd2: bytes, ten
         columns={**SD2_MAPPING.columns, "value": "D2_PRCVEN"},
         constants=SD2_MAPPING.constants,
         options=SD2_MAPPING.options,
+        grain=SD2_MAPPING.grain,
     )
 
     async def scenario() -> tuple[ingestion.SavedMapping, ingestion.SavedMapping, ingestion.SavedMapping | None]:
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(acme, sd2)
         async with runtime(API) as (work, _):
-            first = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
-            second = await ingestion.save_mapping(work, acme, upload.id, corrected)
+            first = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
+            second = await ingestion.save_mapping(work, acme, upload.id, corrected, actor=ACTOR)
             return first, second, await ingestion.find_mapping(work, acme, upload.id, "demand_history")
 
     first, second, found = asyncio.run(scenario())
@@ -243,7 +234,7 @@ def test_a_mapping_that_does_not_fit_the_file_is_refused(
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(acme, sd2)
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, upload.id, wrong)
+            await ingestion.save_mapping(work, acme, upload.id, wrong, actor=ACTOR)
 
     with pytest.raises(ingestion.InvalidMapping, match="DATA"):
         asyncio.run(scenario())
@@ -256,10 +247,18 @@ def test_one_batch_per_upload(migrated: str, sd2: bytes, tenants: list[TenantCon
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(acme, sd2)
         async with runtime(API) as (work, _):
-            saved = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
-            first = await ingestion.start_ingestion(work, starter, acme, upload.id, dataset="demand_history")
+            saved = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
+            first = await ingestion.start_ingestion(
+                work, starter, acme, upload.id, dataset="demand_history", actor=ACTOR
+            )
             again = await ingestion.start_ingestion(
-                work, starter, acme, upload.id, dataset="demand_history", mapping_id=saved.id
+                work,
+                starter,
+                acme,
+                upload.id,
+                dataset="demand_history",
+                mapping_id=saved.id,
+                actor=ACTOR,
             )
             async with work.transaction(acme) as conn:
                 count = (await conn.exec_driver_sql("SELECT count(*) FROM ingestion.batches")).scalar_one()
@@ -277,9 +276,18 @@ def test_ingestion_waits_for_an_inspected_upload(migrated: str, tenants: list[Te
         acme = await new_tenant(tenants, "acme")
         async with runtime(API) as (work, storage):
             ticket = await ingestion.request_upload(
-                work, storage, acme, filename="a.csv", content_type=CSV, size=10, max_bytes=50 * MB
+                work,
+                storage,
+                acme,
+                filename="a.csv",
+                content_type=CSV,
+                size=10,
+                max_bytes=50 * MB,
+                actor=ACTOR,
             )
-            await ingestion.start_ingestion(work, RecordingStarter(), acme, ticket.upload_id, dataset="demand_history")
+            await ingestion.start_ingestion(
+                work, RecordingStarter(), acme, ticket.upload_id, dataset="demand_history", actor=ACTOR
+            )
 
     with pytest.raises(ingestion.UploadNotReady, match="awaiting_file"):
         asyncio.run(scenario())
@@ -291,11 +299,18 @@ def test_a_file_that_differs_from_its_declaration_is_rejected(migrated: str, ten
         pdf = b"%PDF-1.7\n\x00\x01binary"
         async with runtime(API) as (work, storage):
             ticket = await ingestion.request_upload(
-                work, storage, acme, filename="a.csv", content_type=CSV, size=len(pdf), max_bytes=50 * MB
+                work,
+                storage,
+                acme,
+                filename="a.csv",
+                content_type=CSV,
+                size=len(pdf),
+                max_bytes=50 * MB,
+                actor=ACTOR,
             )
         assert http_put(ticket.url, pdf, ticket.headers) == 200
         async with runtime(WORKER) as (work, storage):
-            return await inspect_upload(work, storage, acme, ticket.upload_id)
+            return await inspect_upload(work, storage, acme, ticket.upload_id, actor=ACTOR)
 
     upload = asyncio.run(scenario())
 
@@ -309,14 +324,21 @@ def test_a_missing_file_is_waited_for_until_its_url_expires(
         acme = await new_tenant(tenants, "acme")
         async with runtime(API) as (work, storage):
             ticket = await ingestion.request_upload(
-                work, storage, acme, filename="a.csv", content_type=CSV, size=10, max_bytes=50 * MB
+                work,
+                storage,
+                acme,
+                filename="a.csv",
+                content_type=CSV,
+                size=10,
+                max_bytes=50 * MB,
+                actor=ACTOR,
             )
         async with runtime(WORKER) as (work, storage):
             with pytest.raises(FileNotYetReceived):  # the URL still works: Temporal retries the activity
-                await inspect_upload(work, storage, acme, ticket.upload_id)
+                await inspect_upload(work, storage, acme, ticket.upload_id, actor=ACTOR)
             waiting = await ingestion.get_upload(work, acme, ticket.upload_id)
             monkeypatch.setattr(processing, "UPLOAD_URL_TTL", timedelta(0))  # the URL has expired
-            return waiting, await inspect_upload(work, storage, acme, ticket.upload_id)
+            return waiting, await inspect_upload(work, storage, acme, ticket.upload_id, actor=ACTOR)
 
     waiting, expired = asyncio.run(scenario())
 
@@ -334,11 +356,18 @@ def test_a_spreadsheet_with_too_many_rows_is_rejected_at_inspection(
         acme = await new_tenant(tenants, "acme")
         async with runtime(API) as (work, storage):
             ticket = await ingestion.request_upload(
-                work, storage, acme, filename="a.xlsx", content_type=XLSX, size=len(sheet), max_bytes=50 * MB
+                work,
+                storage,
+                acme,
+                filename="a.xlsx",
+                content_type=XLSX,
+                size=len(sheet),
+                max_bytes=50 * MB,
+                actor=ACTOR,
             )
         assert http_put(ticket.url, sheet, ticket.headers) == 200
         async with runtime(WORKER) as (work, storage):
-            return await inspect_upload(work, storage, acme, ticket.upload_id)
+            return await inspect_upload(work, storage, acme, ticket.upload_id, actor=ACTOR)
 
     upload = asyncio.run(scenario())
 
@@ -352,10 +381,12 @@ def test_a_file_with_a_header_and_no_rows_fails_as_empty(migrated: str, tenants:
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(acme, header_only)
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
-            batch = await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset="demand_history")
+            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
+            batch = await ingestion.start_ingestion(
+                work, RecordingStarter(), acme, upload.id, dataset="demand_history", actor=ACTOR
+            )
         async with runtime(WORKER) as (work, storage):
-            return await stage_batch(work, storage, acme, batch.id)
+            return await stage_batch(work, storage, acme, batch.id, actor=ACTOR)
 
     batch = asyncio.run(scenario())
 
@@ -371,18 +402,26 @@ def test_another_dataset_or_mapping_for_an_ingested_upload_is_refused(
         upload = await uploaded(acme, sd2)
         refused: list[type[Exception]] = []
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
+            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
             items = ingestion.ColumnMapping(
                 dataset="items",
                 columns={"item_code": "D2_COD", "description": "D2_COD", "uom": "D2_LOJA"},
                 constants={"lifecycle_status": "active"},
             )
-            other = await ingestion.save_mapping(work, acme, upload.id, items)
-            await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset="demand_history")
+            other = await ingestion.save_mapping(work, acme, upload.id, items, actor=ACTOR)
+            await ingestion.start_ingestion(
+                work, RecordingStarter(), acme, upload.id, dataset="demand_history", actor=ACTOR
+            )
             for dataset, mapping_id in (("items", other.id), ("demand_history", other.id)):
                 try:
                     await ingestion.start_ingestion(
-                        work, RecordingStarter(), acme, upload.id, dataset=dataset, mapping_id=mapping_id
+                        work,
+                        RecordingStarter(),
+                        acme,
+                        upload.id,
+                        dataset=dataset,
+                        mapping_id=mapping_id,
+                        actor=ACTOR,
                     )
                 except ingestion.IngestionError as error:
                     refused.append(type(error))
@@ -400,12 +439,16 @@ def test_another_tenant_sees_no_uploads_mappings_or_batches(
         upload = await uploaded(acme, sd2)
         errors: list[type[Exception]] = []
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
-            batch = await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset="demand_history")
+            await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
+            batch = await ingestion.start_ingestion(
+                work, RecordingStarter(), acme, upload.id, dataset="demand_history", actor=ACTOR
+            )
             for attempt in (
                 ingestion.get_upload(work, globex, upload.id),
                 ingestion.get_batch(work, globex, batch.id),
-                ingestion.start_ingestion(work, RecordingStarter(), globex, upload.id, dataset="demand_history"),
+                ingestion.start_ingestion(
+                    work, RecordingStarter(), globex, upload.id, dataset="demand_history", actor=ACTOR
+                ),
             ):
                 try:
                     await attempt
@@ -478,6 +521,7 @@ async def send(stack: Stack, context: TenantContext, body: bytes, content_type: 
         content_type=content_type,
         size=len(body),
         max_bytes=50 * MB,
+        actor=ACTOR,
     )
     assert http_put(ticket.url, body, ticket.headers) == 200
     await ingestion.complete_upload(stack.api, stack.starter, context, ticket.upload_id)
@@ -493,8 +537,10 @@ async def finished(stack: Stack, context: TenantContext, kind: str, upload_id: u
 async def ingest(
     stack: Stack, context: TenantContext, upload: ingestion.Upload, mapping: ingestion.ColumnMapping
 ) -> ingestion.Batch:
-    await ingestion.save_mapping(stack.api, context, upload.id, mapping)
-    batch = await ingestion.start_ingestion(stack.api, stack.starter, context, upload.id, dataset=mapping.dataset)
+    await ingestion.save_mapping(stack.api, context, upload.id, mapping, actor=ACTOR)
+    batch = await ingestion.start_ingestion(
+        stack.api, stack.starter, context, upload.id, dataset=mapping.dataset, actor=ACTOR
+    )
     await finished(stack, context, STAGE_KIND, upload.id)
     return await ingestion.get_batch(stack.api, context, batch.id)
 
@@ -520,6 +566,7 @@ def test_csv_and_xlsx_uploads_stage_canonical_demand_history(
         },
         constants={"observation_state": "observed"},
         options=ingestion.MappingOptions(date_format="%d/%m/%Y", decimal_separator=","),
+        grain=Grain(frozenset({"item_code", "location_code"}), "week"),
     )
 
     async def scenario(stack: Stack) -> tuple[ingestion.Batch, ingestion.Batch, Any, Any]:
@@ -536,10 +583,10 @@ def test_csv_and_xlsx_uploads_stage_canonical_demand_history(
 
     source = pacsv.read_csv(io.BytesIO(sd2))
     schema = arrow_schema(CONTRACTS["demand_history"])
-    assert csv_batch.status is ingestion.BatchStatus.STAGED and csv_batch.rows == source.num_rows
+    assert csv_batch.status is ingestion.BatchStatus.VALIDATED and csv_batch.rows == source.num_rows
     assert csv_table.schema.equals(schema, check_metadata=True)
     assert pc.sum(csv_table.column("quantity")).as_py() == pc.sum(source.column("D2_QUANT")).as_py()
-    assert xlsx_batch.status is ingestion.BatchStatus.STAGED and xlsx_batch.rows == 2
+    assert xlsx_batch.status is ingestion.BatchStatus.VALIDATED and xlsx_batch.rows == 2
     assert xlsx_table.column("period_start").to_pylist() == [date(2026, 1, 5), date(2026, 1, 12)]
     assert xlsx_table.column("value").to_pylist() == [1234.5, 0.0]
 
@@ -567,13 +614,15 @@ def test_starting_ingestion_twice_yields_one_batch(migrated: str, sd2: bytes, te
         acme = await new_tenant(tenants, "acme")
         upload = await send(stack, acme, sd2)
         first = await ingest(stack, acme, upload, SD2_MAPPING)
-        again = await ingestion.start_ingestion(stack.api, stack.starter, acme, upload.id, dataset="demand_history")
+        again = await ingestion.start_ingestion(
+            stack.api, stack.starter, acme, upload.id, dataset="demand_history", actor=ACTOR
+        )
         await ingestion.complete_upload(stack.api, stack.starter, acme, upload.id)  # inspected: starts nothing
         return first, again, await ingestion.get_batch(stack.api, acme, first.id)
 
     first, again, latest = with_stack(scenario)
 
-    assert again.id == first.id and latest.status is ingestion.BatchStatus.STAGED
+    assert again.id == first.id and latest.status is ingestion.BatchStatus.VALIDATED
     assert latest.rows == first.rows and latest.finished_at == first.finished_at  # not staged a second time
 
 
@@ -585,9 +634,9 @@ def test_a_retried_stage_activity_rewrites_no_finished_table(
     async def scenario(stack: Stack) -> tuple[ingestion.Batch, str]:
         acme = await new_tenant(tenants, "acme")
         upload = await send(stack, acme, sd2)
-        await ingestion.save_mapping(stack.api, acme, upload.id, SD2_MAPPING)
+        await ingestion.save_mapping(stack.api, acme, upload.id, SD2_MAPPING, actor=ACTOR)
         async with stack.api.transaction(acme) as conn:  # the batch, as start_ingestion records it, not started
-            batch = await tables.insert_batch(
+            batch, _ = await tables.insert_batch(
                 conn,
                 acme.tenant_id,
                 upload_id=upload.id,
@@ -610,7 +659,7 @@ def test_a_retried_stage_activity_rewrites_no_finished_table(
     settings = load_settings(local_database_role=ADMIN)
     admin = ObjectStorage.from_settings(settings)._client
     versions = admin.list_object_versions(Bucket=settings.s3_bucket, Prefix=prefix).get("Versions", [])
-    assert batch.status is ingestion.BatchStatus.STAGED and batch.rows == 0  # the table that was there
+    assert batch.status is ingestion.BatchStatus.VALIDATED and batch.rows == 0  # the table that was there
     assert sorted(v["Key"].rsplit("/", 1)[1] for v in versions) == ["_manifest.json", "part-00000.parquet"]
 
 
@@ -640,11 +689,11 @@ def test_a_grant_for_one_tenant_cannot_ingest_another_tenants_upload(
         acme = await new_tenant(tenants, "acme")
         globex = await new_tenant(tenants, "globex")
         upload = await send(stack, acme, sd2)
-        await ingestion.save_mapping(stack.api, acme, upload.id, SD2_MAPPING)
+        await ingestion.save_mapping(stack.api, acme, upload.id, SD2_MAPPING, actor=ACTOR)
         async with stack.api.transaction(acme) as conn:
             saved = await ingestion.find_mapping(stack.api, acme, upload.id, "demand_history")
             assert saved is not None
-            batch = await tables.insert_batch(
+            batch, _ = await tables.insert_batch(
                 conn,
                 acme.tenant_id,
                 upload_id=upload.id,

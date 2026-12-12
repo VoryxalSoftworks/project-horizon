@@ -1,7 +1,8 @@
 """Column mappings: how one tenant's file layout maps onto a canonical dataset (02-data-platform §2).
 
 A mapping names, for each canonical column, the source column it comes from or a constant, plus how the file
-writes dates and decimals. It is saved per tenant under the dataset and the *header signature*, the set of
+writes dates and decimals. For a fact dataset it also declares the grain: which keys and period one row is. It
+is saved per tenant under the dataset and the *header signature*, the set of
 the file's column names, so the next file with the same columns reuses it without asking again.
 """
 
@@ -11,8 +12,9 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
-from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.canonical.contracts import CONTRACTS, Bucket, Grain, InvalidGrain
 from horizon.modules.ingestion.domain.errors import InvalidHeader, InvalidMapping
 
 MAX_COLUMN_NAME = 128
@@ -70,24 +72,31 @@ class ColumnMapping:
     columns: Mapping[str, str]  # canonical column → source column
     constants: Mapping[str, str] = field(default_factory=dict)  # canonical column → value for every row
     options: MappingOptions = field(default_factory=MappingOptions)
+    grain: Grain | None = None  # what one row of a fact dataset is; none for master data
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        content: dict[str, object] = {
             "dataset": self.dataset,
             "columns": dict(self.columns),
             "constants": dict(self.constants),
             "options": self.options.as_dict(),
         }
+        if self.grain is not None:
+            content["grain"] = {"keys": sorted(self.grain.keys), "bucket": self.grain.bucket}
+        return content
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> ColumnMapping:
         options = data["options"]
         assert isinstance(options, Mapping)
+        grain = data.get("grain")  # absent for master data, and in mappings saved before grains were declared
+        assert grain is None or isinstance(grain, Mapping)
         return cls(
             dataset=str(data["dataset"]),
             columns=_strings(data["columns"]),
             constants=_strings(data["constants"]),
             options=MappingOptions(**_strings(options)),
+            grain=None if grain is None else Grain(frozenset(grain["keys"]), cast(Bucket, grain["bucket"])),
         )
 
 
@@ -98,7 +107,8 @@ def _strings(value: object) -> dict[str, str]:
 
 def check_mapping(mapping: ColumnMapping, header: Sequence[str]) -> None:
     """Raises `InvalidMapping`, listing every problem, unless the mapping fits its dataset and this header:
-    known canonical columns, existing source columns, and every required column mapped or set."""
+    known canonical columns, existing source columns, and every required column mapped or set. Raises
+    `InvalidGrain` unless a fact dataset declares a grain it can have, and no other dataset declares one."""
     contract = CONTRACTS.get(mapping.dataset)
     if contract is None:
         raise InvalidMapping("unknown dataset")
@@ -118,5 +128,19 @@ def check_mapping(mapping: ColumnMapping, header: Sequence[str]) -> None:
     for target, value in sorted(mapping.constants.items()):
         if not value.strip() or len(value) > MAX_CONSTANT:
             problems.append(f"{target}: a constant is 1 to {MAX_CONSTANT} characters")
+    if problems:
+        raise InvalidMapping("; ".join(problems))
+    if contract.fact is None and mapping.grain is None:
+        return
+    if mapping.grain is None:
+        raise InvalidGrain(f"a {contract.name} mapping declares its grain: keys and bucket")
+    mapping.grain.check(contract)
+    assert contract.fact is not None  # check() refuses a grain on any other dataset
+    given = set(mapping.columns) | set(mapping.constants)
+    for key in contract.fact.keys:
+        if key in mapping.grain.keys and key not in given:
+            problems.append(f"{key}: in the grain, neither mapped nor set")
+        elif key not in mapping.grain.keys and key in given:
+            problems.append(f"{key}: mapped or set, but not in the grain")
     if problems:
         raise InvalidMapping("; ".join(problems))

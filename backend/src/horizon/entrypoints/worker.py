@@ -54,13 +54,18 @@ class Registration:
     activities: Sequence[Callable[..., Any]] = ()
     # Activities built around the worker's resources; a queue without them opens no database or lake client.
     activity_factories: Sequence[Callable[[Resources], Sequence[Callable[..., Any]]]] = ()
+    # The most activities one process runs at once, below HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES, for a queue
+    # whose activities are heavy. The rest wait in Temporal, where no timeout of an attempt runs.
+    max_concurrent_activities: int | None = None
 
 
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(workflows=[SampleWorkflow], activities=[greet]),
     ingestion.INGEST_TASK_QUEUE: Registration(
-        workflows=ingestion.WORKFLOWS, activity_factories=[ingestion.worker_activities]
+        workflows=ingestion.WORKFLOWS,
+        activity_factories=[ingestion.worker_activities],
+        max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
 }
 
@@ -113,6 +118,9 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     await grants.check_key()  # a missing or forbidden grant key stops the worker here, not in every activity
     client = await connect(settings)
     activities = list(registration.activities)
+    slots = settings.worker_max_concurrent_activities
+    if registration.max_concurrent_activities is not None:
+        slots = min(slots, registration.max_concurrent_activities)
     resources: Resources | None = None
     if registration.activity_factories:
         resources = Resources(UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings))
@@ -120,7 +128,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             activities.extend(factory(resources))
     try:
         # Plain `def` activities (CPU-heavy or blocking work) run here, one thread per activity slot.
-        with ThreadPoolExecutor(max_workers=settings.worker_max_concurrent_activities) as executor:
+        with ThreadPoolExecutor(max_workers=slots) as executor:
             worker = Worker(
                 client,
                 task_queue=task_queue,
@@ -129,7 +137,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
                 activity_executor=executor,
                 interceptors=[TenantGrantInterceptor(grants)],
                 graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
-                max_concurrent_activities=settings.worker_max_concurrent_activities,
+                max_concurrent_activities=slots,
                 max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
             )
             stop = asyncio.Event()

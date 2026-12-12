@@ -4,7 +4,8 @@ Module routers are built with `api_router`, which puts every route behind the ca
 limits. Then each route declares the rest:
 - a `POST` takes `Depends(idempotency)` (it creates a resource or starts a job) or
   `Depends(not_idempotent("reason"))`;
-- a `GET` that lists answers a `CursorPage`, never a bare list.
+- a `GET` that lists answers a `CursorPage`, never a bare list;
+- any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing).
 
 `convention_violations(app)` lists the routes that miss any of this; a test runs it on the real app, so a new
 endpoint without the conventions fails CI.
@@ -22,6 +23,7 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel
 
+from horizon.core.auditing import audited_actions
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
 from horizon.core.http.pagination import CursorPage
@@ -86,6 +88,8 @@ def convention_violations(app: FastAPI) -> list[str]:
                 and not any(hasattr(call, "not_idempotent_reason") for call in calls)
             ):
                 problems.append(f"{where}: declares neither idempotency nor not_idempotent(reason)")
+            if method not in ("GET", "HEAD") and audited_actions(original.endpoint) is None:
+                problems.append(f"{where}: marked neither audited(actions) nor not_audited(reason)")
             model = route.response_model
             if method == "GET" and _is_list(model):
                 problems.append(f"{where}: lists without CursorPage")

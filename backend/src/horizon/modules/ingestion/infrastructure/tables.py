@@ -109,10 +109,11 @@ async def read_upload(conn: AsyncConnection, upload_id: UUID) -> Upload | None:
 
 async def mark_inspected(
     conn: AsyncConnection, upload_id: UUID, *, sha256: str, header: Sequence[str], header_signature: str
-) -> None:
-    await conn.execute(
+) -> bool:
+    """Record what inspection found. False when another attempt already decided."""
+    result = await conn.execute(
         update(uploads)
-        .where(uploads.c.id == upload_id)
+        .where(uploads.c.id == upload_id, uploads.c.status == UploadStatus.AWAITING_FILE.value)
         .values(
             status=UploadStatus.INSPECTED.value,
             sha256=sha256,
@@ -121,14 +122,17 @@ async def mark_inspected(
             updated_at=func.now(),
         )
     )
+    return result.rowcount == 1
 
 
-async def mark_rejected(conn: AsyncConnection, upload_id: UUID, rejection: Rejection) -> None:
-    await conn.execute(
+async def mark_rejected(conn: AsyncConnection, upload_id: UUID, rejection: Rejection) -> bool:
+    """Record why the file is refused. False when another attempt already decided."""
+    result = await conn.execute(
         update(uploads)
-        .where(uploads.c.id == upload_id)
+        .where(uploads.c.id == upload_id, uploads.c.status == UploadStatus.AWAITING_FILE.value)
         .values(status=UploadStatus.REJECTED.value, rejection=rejection.value, updated_at=func.now())
     )
+    return result.rowcount == 1
 
 
 def _upload(row: RowMapping) -> Upload:
@@ -152,9 +156,10 @@ def _upload(row: RowMapping) -> Upload:
 
 async def upsert_mapping(
     conn: AsyncConnection, tenant_id: UUID, *, dataset: str, header_signature: str, mapping: Mapping[str, object]
-) -> tuple[UUID, int]:
+) -> tuple[UUID, int, bool]:
     """Save the tenant's mapping for this dataset and header: a new one at version 1, or the existing one
-    replaced at its next version. Returns its id and version."""
+    replaced at its next version. Saving the same mapping again changes nothing (a retried PUT must not make a
+    version). Returns its id and version, and whether this call changed anything."""
     values = insert(column_mappings).values(
         tenant_id=tenant_id, id=uuid7(), dataset=dataset, header_signature=header_signature, mapping=dict(mapping)
     )
@@ -165,9 +170,21 @@ async def upsert_mapping(
             "version": column_mappings.c.version + 1,
             "updated_at": func.now(),
         },
+        where=column_mappings.c.mapping.is_distinct_from(values.excluded.mapping),
     ).returning(column_mappings.c.id, column_mappings.c.version)
-    row = (await conn.execute(statement)).one()
-    return row.id, row.version
+    row = (await conn.execute(statement)).first()
+    changed = row is not None
+    if row is None:  # the same mapping was already saved
+        row = (
+            await conn.execute(
+                select(column_mappings.c.id, column_mappings.c.version).where(
+                    column_mappings.c.tenant_id == tenant_id,
+                    column_mappings.c.dataset == dataset,
+                    column_mappings.c.header_signature == header_signature,
+                )
+            )
+        ).one()
+    return row.id, row.version, changed
 
 
 async def read_mapping(conn: AsyncConnection, mapping_id: UUID) -> tuple[str, Mapping[str, object], int] | None:
@@ -210,9 +227,9 @@ async def insert_batch(
     mapping_version: int,
     mapping: Mapping[str, object],
     ingest_date: date,
-) -> Batch:
-    """The upload's batch: a new one, or the one it already has. One upload, one batch."""
-    await conn.execute(
+) -> tuple[Batch, bool]:
+    """The upload's batch: a new one (True), or the one it already has. One upload, one batch."""
+    result = await conn.execute(
         insert(batches)
         .values(
             tenant_id=tenant_id,
@@ -228,7 +245,7 @@ async def insert_batch(
         .on_conflict_do_nothing(index_elements=["tenant_id", "upload_id"])
     )
     row = (await conn.execute(select(batches).where(batches.c.upload_id == upload_id))).mappings().one()
-    return _batch(row)
+    return _batch(row), result.rowcount == 1
 
 
 async def read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch | None:
@@ -240,20 +257,34 @@ async def read_batch_mapping(conn: AsyncConnection, batch_id: UUID) -> Mapping[s
     return (await conn.execute(select(batches.c.mapping).where(batches.c.id == batch_id))).scalar_one()  # type: ignore[no-any-return]
 
 
-async def mark_staged(conn: AsyncConnection, batch_id: UUID, *, raw_prefix: str, rows: int) -> None:
-    await conn.execute(
+async def mark_staged(conn: AsyncConnection, batch_id: UUID, *, raw_prefix: str, rows: int) -> bool:
+    """False when another attempt already decided."""
+    result = await conn.execute(
         update(batches)
         .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
-        .values(status=BatchStatus.STAGED.value, raw_prefix=raw_prefix, rows=rows, finished_at=func.now())
+        .values(status=BatchStatus.STAGED.value, raw_prefix=raw_prefix, rows=rows)
     )
+    return result.rowcount == 1
 
 
-async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> None:
-    await conn.execute(
+async def mark_checked(conn: AsyncConnection, batch_id: UUID, status: BatchStatus) -> bool:
+    """Record the data quality verdict on a staged batch. False when it is no longer staged."""
+    result = await conn.execute(
+        update(batches)
+        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGED.value)
+        .values(status=status.value, finished_at=func.now())
+    )
+    return result.rowcount == 1
+
+
+async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
+    """False when another attempt already decided."""
+    result = await conn.execute(
         update(batches)
         .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
         .values(status=BatchStatus.FAILED.value, problems=[dict(p) for p in problems], finished_at=func.now())
     )
+    return result.rowcount == 1
 
 
 def _batch(row: RowMapping) -> Batch:

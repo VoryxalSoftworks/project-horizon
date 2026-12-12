@@ -13,12 +13,15 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor, record
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
     BatchNotFound,
@@ -77,20 +80,53 @@ async def request_upload(
     content_type: str,
     size: int,
     max_bytes: int,
+    actor: Actor,
 ) -> UploadTicket:
     """Record an upload and return a write-once URL for exactly `size` bytes of `content_type` (CSV or XLSX).
 
     Signed with the API's lake credentials, which may write `uploads/` and nothing else; the object is named
     `source.<ext>`, never after the tenant's file name.
     """
+    async with unit_of_work.transaction(context) as conn:
+        return await request_upload_in(
+            conn,
+            storage,
+            context,
+            filename=filename,
+            content_type=content_type,
+            size=size,
+            max_bytes=max_bytes,
+            actor=actor,
+        )
+
+
+async def request_upload_in(
+    connection: AsyncConnection,
+    storage: ObjectStorage,
+    context: TenantContext,
+    *,
+    filename: str,
+    content_type: str,
+    size: int,
+    max_bytes: int,
+    actor: Actor,
+) -> UploadTicket:
+    """`request_upload` in the caller's tenant transaction: an idempotent HTTP create records its key in it."""
     fmt = format_of(content_type)
     name = check_upload(filename, size, max_bytes)
     upload_id = uuid7()
     key, put = TenantLake(storage, context).presign_upload(
         upload_id, stored_name(fmt), content_type=CONTENT_TYPE_OF[fmt], size=size, expires=UPLOAD_URL_TTL
     )
-    async with unit_of_work.transaction(context) as conn:
-        await tables.insert_upload(conn, context.tenant_id, upload_id, filename=name, fmt=fmt, size=size, key=key)
+    await tables.insert_upload(connection, context.tenant_id, upload_id, filename=name, fmt=fmt, size=size, key=key)
+    await record(
+        connection,
+        context.tenant_id,
+        actor,
+        "upload.requested",
+        target=("upload", upload_id),
+        details={"file_format": fmt.value, "size": size},
+    )
     return UploadTicket(upload_id=upload_id, url=put.url, headers=put.headers, expires_at=put.expires_at)
 
 
@@ -113,7 +149,7 @@ async def get_upload(unit_of_work: UnitOfWork, context: TenantContext, upload_id
 
 
 async def save_mapping(
-    unit_of_work: UnitOfWork, context: TenantContext, upload_id: UUID, mapping: ColumnMapping
+    unit_of_work: UnitOfWork, context: TenantContext, upload_id: UUID, mapping: ColumnMapping, *, actor: Actor
 ) -> SavedMapping:
     """Save `mapping` for the inspected upload's header, so files with the same columns reuse it. Saving for a
     dataset and header that already have one replaces it at the next version."""
@@ -121,13 +157,22 @@ async def save_mapping(
     assert upload.header is not None and upload.header_signature is not None
     check_mapping(mapping, upload.header)
     async with unit_of_work.transaction(context) as conn:
-        mapping_id, version = await tables.upsert_mapping(
+        mapping_id, version, changed = await tables.upsert_mapping(
             conn,
             context.tenant_id,
             dataset=mapping.dataset,
             header_signature=upload.header_signature,
             mapping=mapping.as_dict(),
         )
+        if changed:
+            await record(
+                conn,
+                context.tenant_id,
+                actor,
+                "mapping.saved",
+                target=("mapping", mapping_id),
+                details={"dataset": mapping.dataset, "version": version},
+            )
     return SavedMapping(id=mapping_id, version=version, mapping=mapping)
 
 
@@ -154,6 +199,7 @@ async def start_ingestion(
     *,
     dataset: str,
     mapping_id: UUID | None = None,
+    actor: Actor,
 ) -> Batch:
     """Stage the inspected upload as a batch of `dataset`, with the named mapping or, by default, the one saved
     for its columns. Idempotent per upload: asking again returns the upload's batch and nothing runs twice;
@@ -175,7 +221,7 @@ async def start_ingestion(
                 raise MappingNotFound("no such mapping for this dataset")
             _, content, version = named
         check_mapping(ColumnMapping.from_dict(content), upload.header)
-        batch = await tables.insert_batch(
+        batch, created = await tables.insert_batch(
             conn,
             context.tenant_id,
             upload_id=upload_id,
@@ -186,6 +232,20 @@ async def start_ingestion(
             mapping=content,
             ingest_date=datetime.now(UTC).date(),
         )
+        if created:
+            await record(
+                conn,
+                context.tenant_id,
+                actor,
+                "batch.created",
+                target=("batch", batch.id),
+                details={
+                    "upload_id": str(upload_id),
+                    "dataset": dataset,
+                    "mapping_id": str(mapping_id),
+                    "mapping_version": version,
+                },
+            )
     if (batch.dataset, batch.mapping_id) != (dataset, mapping_id):
         raise AlreadyIngested("the upload is already ingested as another dataset or with another mapping")
     if batch.status is BatchStatus.STAGING:  # also restarts a start that failed after the batch was recorded

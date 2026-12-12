@@ -21,9 +21,11 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.tenant_tables import TENANT_SETTING
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.entrypoints import admin
+from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.infrastructure.tenants_table import tenants
 
+ACTOR = audit.Actor.operator("test")
 pytestmark = pytest.mark.integration
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]  # the `connect` fixture
@@ -45,7 +47,7 @@ async def unit_of_work(**settings: str) -> AsyncIterator[UnitOfWork]:
 def test_a_tenant_is_created_and_read_in_its_own_context(migrated: str) -> None:
     async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant]:
         async with unit_of_work() as work:
-            created = await tenancy.create_tenant(work, slug="acme", name="  Acme Foods ")
+            created = await tenancy.create_tenant(work, slug="acme", name="  Acme Foods ", actor=ACTOR)
             return created, await tenancy.get_tenant(work, TenantContext(created.id))
 
     created, read = asyncio.run(scenario())
@@ -57,8 +59,8 @@ def test_a_tenant_is_created_and_read_in_its_own_context(migrated: str) -> None:
 def test_a_tenant_sees_only_its_own_row(migrated: str) -> None:
     async def scenario() -> tuple[list[UUID], UUID]:
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
-            await tenancy.create_tenant(work, slug="globex", name="Globex")
+            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            await tenancy.create_tenant(work, slug="globex", name="Globex", actor=ACTOR)
             async with work.transaction(TenantContext(acme.id)) as connection:
                 return list((await connection.execute(select(tenants.c.id))).scalars()), acme.id
 
@@ -69,7 +71,7 @@ def test_a_tenant_sees_only_its_own_row(migrated: str) -> None:
 def test_another_tenants_id_is_not_found(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme")
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
             await tenancy.get_tenant(work, TenantContext(uuid7()))
 
     with pytest.raises(tenancy.TenantNotFound):
@@ -79,8 +81,8 @@ def test_another_tenants_id_is_not_found(migrated: str) -> None:
 def test_a_taken_slug_is_refused(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme")
-            await tenancy.create_tenant(work, slug="acme", name="Acme again")
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            await tenancy.create_tenant(work, slug="acme", name="Acme again", actor=ACTOR)
 
     with pytest.raises(tenancy.TenantSlugTaken):
         asyncio.run(scenario())
@@ -91,7 +93,7 @@ def test_a_query_without_tenant_context_fails_closed(migrated: str, connect: Con
 
     async def scenario() -> int:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme")
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
         connection = await connect(API, migrated)
         try:
             with pytest.raises(asyncpg.InsufficientPrivilegeError, match="row-level security"):
@@ -109,7 +111,7 @@ def test_the_tenant_ends_with_the_transaction_on_a_pooled_connection(migrated: s
     async def scenario() -> list[str | None]:
         seen = []
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
+            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
             async with work.transaction(TenantContext(acme.id)):
                 pass
             async with work.engine.connect() as connection:  # the same, only connection of the pool
@@ -129,7 +131,7 @@ def test_a_connection_the_server_closed_is_replaced_without_a_failure(migrated: 
 
     async def scenario() -> list[UUID]:
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
+            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
             async with work.engine.connect() as connection:  # the pool's only connection
                 pid = await connection.scalar(text("SELECT pg_backend_pid()"))
             admin_connection = await connect(ADMIN, migrated)  # only a superuser may end another role's backend

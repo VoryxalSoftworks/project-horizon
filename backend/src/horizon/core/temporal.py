@@ -44,6 +44,8 @@ def temporal_target(settings: Settings) -> TemporalTarget:
     return TemporalTarget(settings.temporal_address, settings.temporal_namespace, tls)
 
 
-async def connect(settings: Settings) -> Client:
+async def connect(settings: Settings, *, lazy: bool = False) -> Client:
+    """A client of the configured server. `lazy`: connect on the first call instead of now, so a process that
+    only sometimes starts workflows (the API) starts while Temporal is down; that call then fails instead."""
     target = temporal_target(settings)
-    return await Client.connect(target.address, namespace=target.namespace, tls=target.tls or False)
+    return await Client.connect(target.address, namespace=target.namespace, tls=target.tls or False, lazy=lazy)

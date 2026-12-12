@@ -197,7 +197,8 @@ def _bad_code(values: Any) -> Any:  # noqa: ANN401
     length = pc.utf8_length(values)
     too_short_or_long = pc.or_(pc.less(length, pa.scalar(1)), pc.greater(length, pa.scalar(CODE_MAX_LENGTH)))
     padded = pc.not_equal(pc.utf8_trim_whitespace(values), values)
-    return _known(pc.or_(too_short_or_long, padded))
+    nul = pc.match_substring(values, "\x00")  # valid text that PostgreSQL cannot store
+    return _known(pc.or_(pc.or_(too_short_or_long, padded), nul))
 
 
 def _out_of_range(values: Any, minimum: float | None, maximum: float | None) -> Any:  # noqa: ANN401
