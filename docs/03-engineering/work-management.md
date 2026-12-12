@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [CONTRIBUTING](../../CONTRIBUTING.md) · [Development workflow](development-workflow.md) · [Roadmap](../00-product/roadmap.md) · [Infrastructure §4–5](../01-architecture/11-infrastructure.md#4-environments) |
 
 How roadmap work is planned, owned, tracked, proven done and released. The rules are enforced by **workbot** (`tools/workbot/workbot.py`, run by `.github/workflows/workbot*.yml`) and by GitHub environments. Where GitHub cannot enforce a rule on the current plan, §9 says so.
@@ -229,7 +229,7 @@ Items closed as *not planned* are listed but left out of every total. **% comple
 py tools/governance/roadmap_progress.py
 ```
 
-The **`roadmap-progress` workflow** runs it daily and on demand (*Actions → roadmap-progress → Run workflow*). When the result differs from `main`, it force-updates the branch `bot/roadmap-progress` and opens or updates one PR. It never pushes to `main`. The PR links no work item, so workbot blocks it until a maintainer applies `governance:no-issue`. Then the maintainer merges it.
+The **`roadmap-progress` workflow** runs it on every push to `main`, daily at 05:23 UTC, and on demand (*Actions → roadmap-progress → Run workflow*). It then deploys the `docs/` folder, with the fresh status files, to GitHub Pages. So the site shows `main` and the work items' state within one run of each merge, and the daily run catches issue changes that no merge brings. The workflow commits nothing and opens no PR: the copies in `docs/status/` on `main` change only when someone commits a local run. While Pages is off, or set to build from a branch, the deploy job is skipped and the run summary says why. The run doesn't fail.
 
 ### Contributor leaderboard
 
@@ -250,6 +250,5 @@ Offline runs (`--issues FILE`, used by the tests) read no contributions unless `
 
 These are repository settings and secrets, so a maintainer does them (AGENTS.md rule 6):
 
-1. **Let the workflow open PRs.** *Settings → Actions → General → Workflow permissions*: tick **Allow GitHub Actions to create and approve pull requests**. Without it, `gh pr create` fails in the workflow.
-2. **Optional: CI on the bot PR.** A PR opened with `GITHUB_TOKEN` doesn't trigger other workflows, so CI doesn't run on it. Add a fine-grained token or GitHub App token as the secret `ROADMAP_PR_TOKEN`, with *Contents* and *Pull requests* read and write on this repository, and the workflow uses it instead. Without one, close and reopen the PR to run CI.
-3. **Publish the dashboard on GitHub Pages.** *Settings → Pages → Build and deployment*: choose *Deploy from a branch*, branch `main`, folder `/docs`. The dashboard is then at `https://<owner>.github.io/<repo>/status/`. `docs/.nojekyll` makes Pages serve the files as they are, with no Jekyll build. Pages on a private repository needs a paid plan (§9), and the site is public unless the plan is Enterprise, which can restrict it to members. Until then, open `docs/status/index.html` from a clone, or read the Markdown report on GitHub.
+1. **Deploy Pages from GitHub Actions.** *Settings → Pages → Build and deployment*: set *Source*: **GitHub Actions**. GitHub creates the `github-pages` environment, which accepts deployments from `main`. Then run the workflow once (*Run workflow*) instead of waiting for the next merge. The dashboard is at `<site URL>/status/`, and the site root forwards there. Pages on a private repository needs a paid plan (§9), and the site is public unless the plan is Enterprise, which can restrict it to members. Until then, open `docs/status/index.html` from a clone, or read the Markdown report on GitHub.
+2. **Clean up the old PR flow.** The workflow used to propose its output as a PR. Close any open PR from the branch `bot/roadmap-progress` and delete that branch. Delete the secret `ROADMAP_PR_TOKEN` if it exists. You can untick *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests* if nothing else needs it.

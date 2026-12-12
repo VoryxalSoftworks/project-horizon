@@ -264,26 +264,59 @@ def test_committed_files_are_consistent() -> None:
 # --------------------------------------------------------------------------- workflow and docs
 
 
-def test_workflow_schedule_and_dispatch() -> None:
+def workflow_jobs() -> dict[str, str]:
+    """The workflow's jobs, each as its block of text, keyed by job id."""
+    jobs = WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    return {m.group(1): m.group(0) for m in re.finditer(r"^  ([\w-]+):\n(?:(?:    .*)?\n)*", jobs, re.M)}
+
+
+def test_workflow_triggers() -> None:
     wf = WORKFLOW.read_text(encoding="utf-8")
+    assert re.search(r"^  push:\n    branches: \[main\]\n", wf, re.M)  # every merge to main
     assert re.search(r"^  schedule:\n    - cron: \"\d+ \d+ \* \* \*\"", wf, re.M)  # daily
     assert re.search(r"^  workflow_dispatch:", wf, re.M)
-    assert "tools/governance/roadmap_progress.py" in wf
+    assert not re.search(r"^  pull_request", wf, re.M)
 
 
-def test_workflow_never_pushes_main() -> None:
+def test_workflow_deploys_to_pages() -> None:
+    jobs = workflow_jobs()
+    build, deploy = jobs["build"], jobs["deploy"]
+    assert "python tools/governance/roadmap_progress.py" in build
+    assert "uses: actions/upload-pages-artifact@" in build and "path: docs" in build
+    assert "needs: build" in deploy and "uses: actions/deploy-pages@" in deploy
+    assert re.search(r"environment:\n\s+name: github-pages\n", deploy)
+    assert re.search(r"permissions:\n\s+pages: write\n\s+id-token: write\n", deploy)
+
+
+def test_workflow_commits_nothing() -> None:
     wf = WORKFLOW.read_text(encoding="utf-8")
-    pushes = re.findall(r"git push[^\n]*", wf)
-    assert pushes and all("bot/roadmap-progress" in p or "$BRANCH" in p for p in pushes)
-    assert "BRANCH: bot/roadmap-progress" in wf
-    assert not re.search(r"git push[^\n]*\bmain\b", wf)
-    assert "gh pr create" in wf and "gh pr edit" in wf  # opens one PR, or updates it
-    assert re.search(r"^permissions:\n  contents: write\n  issues: read\n  pull-requests: write\n", wf, re.M)
+    for command in ("git commit", "git push", "gh pr ", "git switch"):
+        assert command not in wf, command
+    assert not re.search(r"^\s+(contents|pull-requests|issues): write", wf, re.M)
+    assert re.search(r"^permissions:\n  contents: read\n", wf, re.M)
+
+
+def test_deploy_skipped_without_pages() -> None:
+    jobs = workflow_jobs()
+    build, deploy = jobs["build"], jobs["deploy"]
+    # The build asks whether Pages is on and sourced from Actions; otherwise it says so and uploads nothing.
+    assert "repos/$GITHUB_REPOSITORY/pages" in build and "build_type" in build
+    assert re.search(r"permissions:\n(?:\s+[\w-]+: read\n)*\s+pages: read\n", build)  # without it the check reads 404
+    assert '"$GITHUB_REF" != "refs/heads/main"' in build  # the github-pages environment only takes main
+    assert '"$GITHUB_STEP_SUMMARY"' in build and "::notice" in build
+    assert re.search(r"outputs:\n\s+pages: \$\{\{ steps\.pages\.outputs\.enabled \}\}", build)
+    assert "if: steps.pages.outputs.enabled == 'true'" in build
+    assert "if: needs.build.outputs.pages == 'true'" in deploy  # skipped, not failed
+    assert "continue-on-error" not in build + deploy
 
 
 def test_pages_step_documented() -> None:
     doc = (ROOT / "docs" / "03-engineering" / "work-management.md").read_text(encoding="utf-8")
     section = doc.split("## 10. Roadmap progress", 1)[1]
-    assert "GitHub Pages" in section and "/docs" in section and "operator" in section.lower()
-    assert "Allow GitHub Actions to create and approve pull requests" in section
+    assert "*Source*: **GitHub Actions**" in section  # the Pages source
+    assert "every push to `main`" in section and "daily" in section  # when the site refreshes
+    assert "### Operator steps" in section
+    assert "paid plan" in section and "public unless the plan is Enterprise" in section
+    assert "bot/roadmap-progress" in section  # what to clean up from the old PR flow
+    assert "Deploy from a branch" not in section
     assert (ROOT / "docs" / ".nojekyll").exists()
