@@ -6,6 +6,7 @@ export const messages = {
   productName: "Horizon",
   skipToContent: "Pular para o conteúdo",
   mainNavigation: "Navegação principal",
+  apiVersion: "Versão da API",
   theme: { label: "Tema", light: "Claro", dark: "Escuro", system: "Sistema" },
   home: {
     navLabel: "Início",

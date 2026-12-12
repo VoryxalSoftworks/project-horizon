@@ -18,6 +18,10 @@ You need Node 24 or later and pnpm. Corepack ships with Node and installs the pn
 
 The dev server proxies `/api/*` to the local API (`make api`) and drops the prefix, so `/api/healthz` reaches `/healthz`. The target is `http://127.0.0.1:8000`; set `HORIZON_API_URL` to use another one. Deployed environments serve the API on its own origin, so `/api` exists only in development.
 
+## API client
+
+Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-client-ts`](../../packages/api-client-ts/README.md): the types come from `api/openapi.yaml`, so don't write `fetch` calls by hand.
+
 ## Design system
 
 `src/design-system/` holds the tokens and the shared components ([10 Frontend §2](../../docs/01-architecture/10-frontend.md#2-application-structure)). Screens import from `src/design-system/index.ts`.

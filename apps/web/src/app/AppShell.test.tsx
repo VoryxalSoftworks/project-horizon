@@ -67,6 +67,13 @@ describe("AppShell", () => {
     expect(links).toEqual({ Início: null, Outra: "page" });
   });
 
+  it("shows the API version in the side navigation", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ version: "1.2.3" })));
+    await renderShell();
+    const version = await screen.findByText(`${messages.apiVersion} 1.2.3`);
+    expect(screen.getByRole("navigation")).toContainElement(version);
+  });
+
   it("offers the theme choice", async () => {
     await renderShell();
     const group = screen.getByRole("group", { name: messages.theme.label });
