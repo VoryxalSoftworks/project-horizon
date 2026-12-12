@@ -35,6 +35,23 @@ jobs:
         working-directory: backend
       - run: uv run pytest
         working-directory: backend
+      # 09-api-design §1: a breaking change to api/openapi.yaml fails unless info.version moves with it
+      # (major, or minor before 1.0). In this job because the `main` ruleset requires it.
+      - name: Breaking changes in the API contract
+        if: ${{ !cancelled() && github.event_name != 'push' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_SHA:?}"
+          if ! git cat-file -e "$BASE_SHA:api/openapi.yaml" 2>/dev/null; then
+            echo "::notice::the base branch has no API contract yet: nothing to compare with"
+            exit 0
+          fi
+          git show "$BASE_SHA:api/openapi.yaml" > "$RUNNER_TEMP/openapi-base.yaml"
+          cp api/openapi.yaml "$RUNNER_TEMP/openapi-head.yaml"
+          docker run --rm -v "$RUNNER_TEMP:/specs:ro" \
+            tufin/oasdiff:v1.43.0@sha256:ffd1d130c021f7bbde609ae96a2e037a2dba9ca765027aeb4b42a721f3ff4214 \
+            breaking /specs/openapi-base.yaml /specs/openapi-head.yaml --fail-on MISSING-VERSION-BUMP
 
   migrations:
     # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
