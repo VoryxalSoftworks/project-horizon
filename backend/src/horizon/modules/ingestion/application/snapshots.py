@@ -1,5 +1,4 @@
-"""Use cases of demand and inventory snapshots: commit a validated batch into a new one (on the worker), and
-read one."""
+"""Commit a validated batch (on the worker), and read the demand and inventory snapshots."""
 
 from __future__ import annotations
 
@@ -11,7 +10,6 @@ from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
-from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import FactShape
 from horizon.core.ids import uuid7
@@ -20,7 +18,10 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.ingestion.domain.errors import BatchNotFound, SnapshotNotFound
+from horizon.modules.catalog.api import ENTITY_DATASETS
+from horizon.modules.ingestion.application.master_data import commit_master_batch
+from horizon.modules.ingestion.application.quality import read_existing_batch
+from horizon.modules.ingestion.domain.errors import SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
 from horizon.modules.ingestion.domain.snapshots import (
     DemandSnapshot,
@@ -54,9 +55,11 @@ class SnapshotContended(Exception):  # noqa: N818 - a condition to wait for, not
 async def commit_batch(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID, *, actor: Actor
 ) -> Batch:
-    """Merge a validated demand or inventory batch into the latest snapshot of its dataset and grain, as a new
-    snapshot, and mark the batch `committed`. A batch in any other state, or of another dataset, is returned as it
-    is.
+    """Commit a validated batch and mark it `committed`: a fact batch into a new snapshot, a master data batch
+    into the catalog. A batch in any other state, or of a dataset with no commit (the hierarchies), is returned as
+    it is.
+
+    A fact batch is merged into the latest snapshot of its dataset and grain, as a new snapshot.
 
     Files are written first, under a snapshot id that no other merge uses, and count for nothing until the
     snapshot's row lists them. The row, its files' list, the batch's state and the audit event are one
@@ -64,10 +67,14 @@ async def commit_batch(
     committed during the merge, the files already written still serve, unless it changed the months they came from.
     """
     async with unit_of_work.transaction(context) as conn:
-        batch = await _read_batch(conn, batch_id)
+        batch = await read_existing_batch(conn, batch_id)
         store = snapshot_tables.STORES.get(batch.dataset)
-        if batch.status is not BatchStatus.VALIDATED or store is None:
+        master = batch.dataset in ENTITY_DATASETS
+        if batch.status is not BatchStatus.VALIDATED or (store is None and not master):
             return batch
+    if store is None:
+        return await commit_master_batch(unit_of_work, storage, context, batch, actor=actor)
+    async with unit_of_work.transaction(context) as conn:
         mapping = ColumnMapping.from_dict(await tables.read_batch_mapping(conn, batch_id))
         assert mapping.grain is not None  # a fact batch without a grain never validates
         base: Snapshot | None = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
@@ -79,7 +86,7 @@ async def commit_batch(
         merged = await merge(lake, prefix, batch_id, table, () if base is None else base.files, store.fact)
         async with unit_of_work.transaction(context) as conn:
             await snapshot_tables.lock_grain(conn, store, context.tenant_id, mapping.grain)
-            batch = await _read_batch(conn, batch_id)
+            batch = await read_existing_batch(conn, batch_id)
             if batch.status is not BatchStatus.VALIDATED:  # another attempt committed it
                 return batch
             base = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
@@ -106,17 +113,10 @@ async def commit_batch(
             await record(
                 conn, context.tenant_id, actor, "snapshot.created", target=("snapshot", snapshot_id), details=details
             )
-            batch = await _read_batch(conn, batch_id)
+            batch = await read_existing_batch(conn, batch_id)
         logger.info("batch committed", extra={"batch_id": str(batch_id), "snapshot_id": str(snapshot_id), "rows": rows})
         return batch
     raise SnapshotContended("other batches changed the same months first")
-
-
-async def _read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch:
-    batch = await tables.read_batch(conn, batch_id)
-    if batch is None:
-        raise BatchNotFound("no such batch")
-    return batch
 
 
 async def get_snapshot(unit_of_work: UnitOfWork, context: TenantContext, snapshot_id: UUID) -> DemandSnapshot:
@@ -137,9 +137,7 @@ async def get_inventory_snapshot(
     return snapshot
 
 
-async def read_snapshot(
-    storage: ObjectStorage, context: TenantContext, snapshot: Snapshot
-) -> AsyncGenerator[pa.Table]:
+async def read_snapshot(storage: ObjectStorage, context: TenantContext, snapshot: Snapshot) -> AsyncGenerator[pa.Table]:
     """The snapshot's rows, in the canonical shape of its dataset, one file at a time, months in order.
     Fails when a file is not the one the snapshot lists, so a run never reads changed data."""
     files = [file.file for file in snapshot.files]

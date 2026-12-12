@@ -159,9 +159,7 @@ def test_inventory_batches_that_commit_at_once_lose_no_rows(migrated: str, tenan
             done = await asyncio.gather(
                 *(commit_batch(work, storage, acme, batch.id, actor=ACTOR) for batch in batches * 2)
             )
-            found = [
-                await ingestion.get_inventory_snapshot(work, acme, i) for i in {b.snapshot_id for b in done} if i
-            ]
+            found = [await ingestion.get_inventory_snapshot(work, acme, i) for i in {b.snapshot_id for b in done} if i]
         found.sort(key=lambda snapshot: snapshot.version)
 
         assert [snapshot.version for snapshot in found] == [1, 2, 3, 4]
@@ -217,9 +215,7 @@ def test_each_inventory_grain_has_its_own_line(migrated: str, tenants: list[Tena
     asyncio.run(scenario())
 
 
-def test_inventory_and_demand_at_the_same_grain_never_share_a_line(
-    migrated: str, tenants: list[TenantContext]
-) -> None:
+def test_inventory_and_demand_at_the_same_grain_never_share_a_line(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
         stock = await committed(acme, body(("A", "2026-01-05", 1)))
@@ -241,9 +237,7 @@ def test_inventory_and_demand_at_the_same_grain_never_share_a_line(
     asyncio.run(scenario())
 
 
-def test_nobody_can_change_an_inventory_snapshot(
-    migrated: str, tenants: list[TenantContext], connect: Connect
-) -> None:
+def test_nobody_can_change_an_inventory_snapshot(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
         await committed(acme, body(("A", "2026-01-05", 1)))

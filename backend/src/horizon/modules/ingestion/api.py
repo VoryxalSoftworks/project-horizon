@@ -14,7 +14,8 @@ The flow:
    blocks. `get_report` and `list_series` return the report.
 6. A validated demand or inventory batch is merged into a new snapshot of its dataset and ends `committed`.
    `get_snapshot` and `get_inventory_snapshot` return it by id and `read_snapshot` its rows: a run keeps the id
-   and reads the same rows later.
+   and reads the same rows later. A validated batch of items, locations, customers or channels replaces that
+   dataset in the catalog, which keeps the history, and ends `committed`. A hierarchy batch ends `validated`.
 7. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`), for the caller's verified tenant.

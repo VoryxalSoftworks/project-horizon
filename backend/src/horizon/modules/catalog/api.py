@@ -4,7 +4,14 @@ This is the only file other modules may import (repository-structure §2, enforc
 Every public function takes a `TenantContext`.
 """
 
-from horizon.modules.catalog.application.master_data import MasterDataLoad, load_master_data, read_master_data
+from horizon.modules.catalog.application.master_data import (
+    ENTITY_DATASETS,
+    MasterDataLoad,
+    load_master_data,
+    lock_master_data_in,
+    read_master_data,
+    replace_master_data_in,
+)
 from horizon.modules.catalog.domain.errors import (
     CatalogError,
     InvalidAttributes,
@@ -14,6 +21,7 @@ from horizon.modules.catalog.domain.errors import (
 )
 
 __all__: list[str] = [
+    "ENTITY_DATASETS",
     "CatalogError",
     "InvalidAttributes",
     "InvalidDataset",
@@ -21,5 +29,7 @@ __all__: list[str] = [
     "MasterDataLoad",
     "MasterDataRejected",
     "load_master_data",
+    "lock_master_data_in",
     "read_master_data",
+    "replace_master_data_in",
 ]

@@ -33,6 +33,7 @@ from horizon.modules.ingestion.domain.snapshots import (
 )
 from horizon.modules.ingestion.infrastructure.tables import metadata
 
+
 def _snapshots(name: str) -> Table:
     return Table(
         name,
@@ -85,9 +86,7 @@ class SnapshotStore[S: Snapshot]:
         return self.contract.fact
 
 
-DEMAND = SnapshotStore(
-    DEMAND_HISTORY, _snapshots("demand_snapshots"), _files("demand_snapshot_files"), DemandSnapshot
-)
+DEMAND = SnapshotStore(DEMAND_HISTORY, _snapshots("demand_snapshots"), _files("demand_snapshot_files"), DemandSnapshot)
 INVENTORY = SnapshotStore(
     INVENTORY_SNAPSHOT, _snapshots("inventory_snapshots"), _files("inventory_snapshot_files"), InventorySnapshot
 )

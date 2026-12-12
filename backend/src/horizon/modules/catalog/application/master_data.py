@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from uuid import UUID
 
 import pyarrow as pa
 import pyarrow.compute as pc
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES
 from horizon.core.canonical.validation import arrow_schema, validate
@@ -18,12 +20,15 @@ from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataReje
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
+    deactivate_missing,
     insert_hierarchy_version,
+    lock_entities,
     read_entities,
     read_hierarchy,
     upsert_entities,
 )
 
+ENTITY_DATASETS = tuple(ENTITY_TABLES)
 HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
 
@@ -48,9 +53,7 @@ async def load_master_data(
     if present and present != set(HIERARCHY_DATASETS):
         raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
     for name, table in datasets.items():
-        report = validate(table, CONTRACTS[name])
-        if not report.ok:
-            raise InvalidDataset(f"{name} does not pass its contract", report)
+        _check_contract(name, table)
     named = {value for name in present for value in datasets[name].column("hierarchy").unique().to_pylist()}
     split = {
         hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
@@ -84,10 +87,50 @@ async def load_master_data(
                 target = ("tenant", context.tenant_id)
                 await record(connection, context.tenant_id, actor, "master_data.loaded", target=target, details=changed)
     except DBAPIError as error:
-        # The driver's message and DETAIL can quote the failing row, which is the tenant's data: keep the code.
-        orig = error.orig
-        raise MasterDataRejected(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)) from None
+        raise _rejected(error) from None
     return MasterDataLoad(rows, versions)
+
+
+async def lock_master_data_in(connection: AsyncConnection, context: TenantContext, dataset: str) -> None:
+    """Hold the dataset for one full load until the caller's transaction ends. Take it before deciding whether
+    the load still has to run."""
+    await lock_entities(connection, context.tenant_id, dataset)
+
+
+async def replace_master_data_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    dataset: str,
+    rows: pa.Table,
+    *,
+    batch_id: UUID,
+    actor: Actor,
+) -> None:
+    """A full load of one entity dataset, in the caller's transaction, under `lock_master_data_in`: upsert every
+    row, and mark the active codes that are not among them inactive. Each entity that changes gets a history row
+    with `batch_id`. Raises InvalidDataset, InvalidAttributes or MasterDataRejected."""
+    _check_contract(dataset, rows)
+    try:
+        written = await upsert_entities(connection, context.tenant_id, dataset, rows, batch_id=batch_id)
+        deactivated = await deactivate_missing(connection, dataset, rows, batch_id=batch_id)
+    except DBAPIError as error:
+        raise _rejected(error) from None
+    details: dict[str, str | int | None] = {dataset: written, "deactivated": deactivated}
+    await record(
+        connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
+    )
+
+
+def _check_contract(name: str, table: pa.Table) -> None:
+    report = validate(table, CONTRACTS[name])
+    if not report.ok:
+        raise InvalidDataset(f"{name} does not pass its contract", report)
+
+
+def _rejected(error: DBAPIError) -> MasterDataRejected:
+    # The driver's message and DETAIL can quote the failing row, which is the tenant's data: keep the code.
+    orig = error.orig
+    return MasterDataRejected(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None))
 
 
 async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> dict[str, pa.Table]:

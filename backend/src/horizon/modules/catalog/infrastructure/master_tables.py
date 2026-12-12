@@ -159,30 +159,57 @@ def _no_constant(name: str) -> None:
     raise ValueError(name)
 
 
-async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table) -> int:
+def _with_history(dataset: str, change: str) -> str:
+    """`change`, a statement on the dataset's table aliased `t`, and a history row for every row it writes, in
+    one statement: an entity cannot change without its history. The time is taken as each history row is written,
+    after the entity's row lock, so an entity's versions are in the order they committed."""
+    table, _ = ENTITY_TABLES[dataset]
+    names = ", ".join(c.name for c in CONTRACTS[dataset].columns)
+    # Identifiers come from the contracts and the table definitions, never from the upload; values are bound.
+    return f"""
+        WITH changed AS (
+            {change}
+            RETURNING t.tenant_id, t.id, t.active, {", ".join(f"t.{c.name}" for c in CONTRACTS[dataset].columns)}
+        )
+        INSERT INTO catalog.{table.name}_history (tenant_id, entity_id, active, {names}, valid_from, batch_id)
+        SELECT tenant_id, id, active, {names}, clock_timestamp(), CAST(:batch_id AS uuid) FROM changed
+    """  # noqa: S608
+
+
+async def lock_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str) -> None:
+    """Let one full load of the dataset at a time run, until this transaction ends."""
+    key = f"catalog.master_data:{tenant_id}:{dataset}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+async def upsert_entities(
+    connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table, *, batch_id: UUID | None = None
+) -> int:
     """Insert new codes and update known ones whose values changed; ids of known codes never change.
 
     Each batch is one statement over `unnest` of column arrays: no per-row round trips, and a row that is
-    already identical is not rewritten (no dead tuple, `updated_at` keeps meaning "last change"). Returns
-    the rows inserted or changed.
+    already identical is not rewritten (no dead tuple, no history row, `updated_at` keeps meaning "last change").
+    Returns the rows inserted or changed.
     """
     table, code = ENTITY_TABLES[dataset]
     columns = [c for c in CONTRACTS[dataset].columns if c.name != "attributes"]
     names = [c.name for c in columns]
     changed = [*(n for n in names if n != code), "attributes"]
     arrays = ", ".join(f"CAST(:{c.name} AS {_SQL_TYPES[c.type]}[])" for c in columns)
-    # Identifiers come from the contracts and the table definitions, never from the upload; values are bound.
     statement = text(
-        f"""
-        INSERT INTO catalog.{table.name} AS t (tenant_id, id, {", ".join(names)}, attributes)
-        SELECT CAST(:tenant_id AS uuid), u.id, {", ".join(f"u.{n}" for n in names)}, CAST(u.attributes AS jsonb)
-        FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
-            AS u(id, {", ".join(names)}, attributes)
-        ON CONFLICT (tenant_id, {code}) DO UPDATE
-        SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, updated_at = now()
-        WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active)
-            IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true)
-        """  # noqa: S608
+        _with_history(
+            dataset,
+            f"""
+            INSERT INTO catalog.{table.name} AS t (tenant_id, id, {", ".join(names)}, attributes)
+            SELECT CAST(:tenant_id AS uuid), u.id, {", ".join(f"u.{n}" for n in names)}, CAST(u.attributes AS jsonb)
+            FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
+                AS u(id, {", ".join(names)}, attributes)
+            ON CONFLICT (tenant_id, {code}) DO UPDATE
+            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, updated_at = now()
+            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active)
+                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true)
+            """,  # noqa: S608
+        )
     )
     written = 0
     # Every load writes codes in the same order, so two concurrent loads never wait on each other in a cycle.
@@ -190,6 +217,7 @@ async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset:
         attributes = _values(batch, "attributes")
         parameters: dict[str, Any] = {
             "tenant_id": tenant_id,
+            "batch_id": batch_id,
             "id": [uuid7() for _ in range(batch.num_rows)],
             **{name: _values(batch, name) for name in names},
             "attributes": [json.dumps(_attributes(value)) for value in attributes],
@@ -197,6 +225,23 @@ async def upsert_entities(connection: AsyncConnection, tenant_id: UUID, dataset:
         result = await connection.execute(statement, parameters)
         written += result.rowcount
     return written
+
+
+async def deactivate_missing(connection: AsyncConnection, dataset: str, rows: pa.Table, *, batch_id: UUID) -> int:
+    """Mark the active entities whose code is not in `rows` inactive: nothing is deleted. Returns how many."""
+    table, code = ENTITY_TABLES[dataset]
+    statement = text(
+        _with_history(
+            dataset,
+            f"""
+            UPDATE catalog.{table.name} AS t SET active = false, updated_at = now()
+            WHERE t.active
+                AND NOT EXISTS (SELECT FROM unnest(CAST(:codes AS text[])) AS u(code) WHERE u.code = t.{code})
+            """,  # noqa: S608
+        )
+    )
+    result = await connection.execute(statement, {"codes": rows.column(code).to_pylist(), "batch_id": batch_id})
+    return int(result.rowcount)
 
 
 async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:

@@ -55,7 +55,7 @@ stateDiagram-v2
 1. **Receive.** The payload lands in `raw/` with a `batch_id`, source, entity type, checksum and row count. Raw objects are protected with S3 Object Lock (governance mode, 90 days), so even an operator mistake cannot delete them.
 2. **Conform.** A per-connector mapping (declarative YAML, versioned) maps source columns to the canonical model, converts units and normalises codes. Mappings are tenant-editable in the UI with a live preview.
 3. **Validate.** Data quality rules run in-process with PyArrow compute, on the batch's table in `raw/` (§2.2). Results are stored as a **DQ report** in PostgreSQL and shown to the user.
-4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Facts use window replace (§2.1): the batch committed last wins. Master data keeps its history (SCD2, `valid_from`). Demand history is built (§2.4); inventory and master data follow.
+4. **Commit.** Valid rows are merged into the curated table, producing a new **data snapshot** (`snapshot_id`). Facts use window replace (§2.1): the batch committed last wins. Master data keeps its history (SCD2, `valid_from`). Demand history (§2.4), inventory, items, locations, customers and channels are built (§2.5); hierarchies follow.
 5. **Load.** The changed partitions are loaded into ClickHouse.
 
 ### 2.1 Load modes
@@ -123,11 +123,11 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
    - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
 5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch becomes `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
-6. **Commit.** A validated demand history batch is merged into a new demand snapshot (§2.4) and ends `committed`. Batches of other datasets end `validated` for now.
+6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers and channels in the catalog (§2.5). A hierarchy batch ends `validated` for now: the three hierarchy datasets load together, and a file holds one of them ([#242](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/242)).
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
-A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or, for demand history, `validated`. For now the tenant uploads the file again; a way to resume is tracked separately.
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. For now the tenant uploads the file again; a way to resume is tracked separately.
 
 The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Load (step 5 of §2) follows in later work.
 
@@ -144,7 +144,18 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
 - **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
-Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216).
+Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218).
+
+### 2.5 Inventory and master data
+
+An **inventory snapshot** is one version of a tenant's stock balances at one grain. It has every guarantee of a demand snapshot (§2.4), with `snapshot_date` as the period. Its lines, tables (`ingestion.inventory_snapshots`, `ingestion.inventory_snapshot_files`) and files are its own, so it never mixes with demand history of the same grain.
+
+A batch of items, locations, customers or channels is loaded into the catalog's tables (PostgreSQL) as a `full` load (§2.1):
+
+- **Send the whole list.** The file replaces the dataset. An active code that is not in it becomes inactive. Nothing is deleted, and a later file that has the code makes it active again.
+- **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time; nothing reads it as of a date yet.
+- **Order and retries.** Loads of a dataset apply one at a time, under a lock, and the one committed last wins. The rows, their history, the batch's state and the audit event are one transaction, so a retried commit applies once.
+- **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, stays `validated` and changes nothing.
 
 ## 3. Lake layout
 

@@ -97,9 +97,9 @@ _SNAPSHOTS = tuple(
 )
 _SELECT_BATCH = select(
     batches,
-    func.coalesce(
-        *(select(t.c.id).where(t.c.batch_id == batches.c.id).scalar_subquery() for t in _SNAPSHOTS)
-    ).label("snapshot_id"),
+    func.coalesce(*(select(t.c.id).where(t.c.batch_id == batches.c.id).scalar_subquery() for t in _SNAPSHOTS)).label(
+        "snapshot_id"
+    ),
 )
 
 

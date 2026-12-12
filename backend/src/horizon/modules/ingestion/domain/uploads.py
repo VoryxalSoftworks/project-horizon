@@ -46,7 +46,7 @@ class BatchStatus(StrEnum):
     STAGING = "staging"
     STAGED = "staged"  # the canonical table is in raw/; its data quality is being checked
     VALIDATED = "validated"  # no blocking finding; warnings are in the report. Demand goes on to `committed`
-    COMMITTED = "committed"  # its rows are in a demand snapshot
+    COMMITTED = "committed"  # its rows are in a snapshot, or in the catalog
     QUARANTINED = "quarantined"  # a blocking finding; the tenant fixes the file or the mapping and uploads again
     FAILED = "failed"  # see `problems`; the tenant fixes the file and uploads it again
 
@@ -136,4 +136,4 @@ class Batch:
     problems: tuple[dict[str, object], ...]
     created_at: datetime
     finished_at: datetime | None
-    snapshot_id: UUID | None  # the demand snapshot this batch made
+    snapshot_id: UUID | None  # the snapshot this batch made; master data makes none
