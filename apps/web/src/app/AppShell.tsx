@@ -24,10 +24,15 @@ export interface AppShellProps {
 const MAIN_ID = "main";
 
 /** Each language in its own name ("Português (Brasil)", "English"), so anyone can find theirs. */
-function languageName(locale: Locale): string {
+function nameOf(locale: Locale): string {
   const name = new Intl.DisplayNames([locale], { type: "language" }).of(locale) ?? locale;
   return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
 }
+
+/** Computed once: the names don't change with the UI language. */
+const languageNames = Object.fromEntries(
+  LOCALES.map((locale) => [locale, nameOf(locale)]),
+) as Record<Locale, string>;
 
 function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
   // Move focus ourselves: following "#main" would also change the router's location.
@@ -83,7 +88,7 @@ export function AppShell({
           >
             {LOCALES.map((option) => (
               <option key={option} value={option} lang={option}>
-                {languageName(option)}
+                {languageNames[option]}
               </option>
             ))}
           </select>

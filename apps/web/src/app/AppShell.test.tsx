@@ -6,11 +6,11 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { axeViolations } from "../test/axe";
-import { AppShell } from "./AppShell";
 import { ptBR, withIntl } from "../test/intl";
+import { AppShell } from "./AppShell";
 
 const navigation = [
   { to: "/", label: "Início" },
@@ -46,6 +46,10 @@ async function renderShell(path = "/") {
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    onLocaleChange.mockClear();
+  });
+
   it("shell has no axe violations", async () => {
     await renderShell();
     expect(await axeViolations()).toEqual([]);
