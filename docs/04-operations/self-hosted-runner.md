@@ -13,7 +13,7 @@ Jobs run on GitHub-hosted runners first. Self-hosted runners in WSL2 on an opera
 | Variable | Unset (the normal state) | Set (fallback) |
 |---|---|---|
 | `HORIZON_RUNNER` | CI, deploy and infra jobs on GitHub-hosted `ubuntu-latest` (quickstart also on Windows and macOS) | Those jobs on the self-hosted pool `horizon-wsl`. Quickstart runs only its Linux leg. |
-| `HORIZON_RUNNER_LIGHT` | Workbot, the workbot sweep, the roadmap report and AI review follow `HORIZON_RUNNER` | Those jobs on the light pool, `horizon-wsl-light` |
+| `HORIZON_RUNNER_LIGHT` | Workbot, the workbot sweep, the roadmap report, AI review and merge-when-ready follow `HORIZON_RUNNER` | Those jobs on the light pool, `horizon-wsl-light` |
 
 **Failover is automatic, switching back is not.** Every 2 minutes the autoscaler looks at the last 30 minutes of runs. If GitHub refused to start a hosted job (the job failed with no runner and the annotation "The job was not started because…") or a hosted job has waited in the queue for 15 minutes, it sets both variables to the local labels and re-runs what could not start: the failed jobs of a refused run, or the whole of a stuck run, which it cancels first. Once hosted runners work again (a new billing month, a raised spending limit), the operator deletes both variables. While they are unset, the local pools only finish jobs already labelled for them and keep no runner warm.
 

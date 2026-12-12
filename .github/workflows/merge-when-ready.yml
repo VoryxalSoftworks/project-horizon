@@ -1,0 +1,85 @@
+name: merge-when-ready
+
+# Squash-merges every open pull request to main whose head commit passed every check, is up to date
+# with main, is not a draft and has no `merge:hold` label (ADR-0019). No review approval is needed.
+# It merges as a GitHub App, so the merge starts ci, deploy, roadmap-progress and workbot like a human
+# merge. Without the App it does nothing and says so. It runs default-branch code only: never PR code.
+# Operator setup: docs/03-engineering/work-management.md §6.
+on:
+  workflow_run:
+    workflows: [ci, workbot]
+    types: [completed]
+  pull_request_target:
+    types: [labeled, unlabeled, ready_for_review, reopened]
+  # Statuses posted with GITHUB_TOKEN (workbot's horizon/*) start no workflow: the sweep catches them.
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number (empty = every open PR to main)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-when-ready
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Is the merge App configured?
+        id: app
+        env:
+          APP_ID: ${{ vars.MERGE_APP_ID }}
+          HAS_KEY: ${{ secrets.MERGE_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -n "$APP_ID" ] && [ "$HAS_KEY" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Nothing merged::The merge App is not configured (MERGE_APP_ID, MERGE_APP_PRIVATE_KEY)."
+          {
+            echo "### merge-when-ready skipped"
+            echo
+            echo "The variable \`MERGE_APP_ID\` or the secret \`MERGE_APP_PRIVATE_KEY\` is missing, so no PR was merged."
+            echo "See [work management §6]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/03-engineering/work-management.md#6-delivery-path)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: App token
+        id: token
+        if: steps.app.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.MERGE_APP_ID }}
+          private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+          # Only what merging needs, whatever else the App was granted.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-checks: read
+          permission-statuses: read
+          permission-actions: read
+      - uses: actions/checkout@v4
+        if: steps.app.outputs.ready == 'true'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/governance
+            tools/workbot
+            .github/governance
+      - uses: actions/setup-python@v5
+        if: steps.app.outputs.ready == 'true'
+        with:
+          python-version: "3.12"
+      - name: Merge green pull requests
+        if: steps.app.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python tools/governance/merge_when_ready.py ${PR:+--pr "$PR"}

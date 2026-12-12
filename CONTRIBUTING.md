@@ -32,7 +32,7 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 2. Use [Conventional Commits](https://www.conventionalcommits.org/).
 3. Write `Closes #<issue>` in the PR description. The `horizon/dependencies` check passes only if you own that issue and its prerequisites are done. The `horizon/approval` check passes for Tier 2–3 changes only once a maintainer has applied `plan:approved` to the issue ([risk tiers](docs/03-engineering/ai-workflow.md#3-risk-tiers)). Run `uv run --project backend tools/check.py` before pushing.
 4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
-5. All `ci` checks must be green and a code owner must approve. Maintainers squash-merge.
+5. When every check on the latest commit is green and the branch is up to date with `main`, the `merge-when-ready` workflow squash-merges the PR, usually within 15 minutes. No approval is needed. To keep a PR open, for a review or for timing, add the `merge:hold` label ([ADR-0019](docs/02-adr/0019-merge-when-ready-workflow.md)).
 
 ### Optional: pre-commit
 
@@ -50,7 +50,7 @@ Merges to `main` deploy to `sandbox` (zero-cost, OCI). Once AWS delivery is enab
 
 ## 6. AI agents
 
-Most work is done by AI agents through the same commands and gates. Operators run Claude Code with `/work <issue>`; risk tiers decide when a human approves the plan or reviews the diff; agents never merge, tag, approve or apply infrastructure. See the [AI contribution workflow](docs/03-engineering/ai-workflow.md) and [AGENTS.md](AGENTS.md).
+Most work is done by AI agents through the same commands and gates. Operators run Claude Code with `/work <issue>`; risk tiers decide when a human approves the plan or reviews the diff; green PRs are merged by the `merge-when-ready` workflow; agents never merge by hand, tag, approve or apply infrastructure. See the [AI contribution workflow](docs/03-engineering/ai-workflow.md) and [AGENTS.md](AGENTS.md).
 
 ## Documentation style
 

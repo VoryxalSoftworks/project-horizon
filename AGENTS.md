@@ -11,7 +11,7 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 3. Tenant safety: everything runs in a tenant context. Never bypass RLS. A new tenant table gets forced RLS and a cross-tenant test.
 4. Only synthetic or public data. Never read or print `.env*`, `*.pem`, `*.key`, `*.tfvars` or tokens.
 5. Provider SDKs (`boto3`, `oci`, …) are imported only in `horizon.core.platform` (ADR-0017).
-6. Humans only: merge, tag, approve, `terraform apply`, `infra-*` and deploy workflows, secrets, cloud accounts, GitHub settings, `/accept`.
+6. Humans only: tag, approve, `plan:approved`, `merge:hold`, `terraform apply`, `infra-*` and deploy workflows, secrets, cloud accounts, GitHub settings, `/accept`. Never merge by hand: the `merge-when-ready` workflow squash-merges a PR once every check is green (ADR-0019).
 7. A change that contradicts an ADR or an architecture doc: stop and ask (rule 9). Propose an ADR; don't decide alone.
 8. Commits follow Conventional Commits and are authored by the operator. Add no AI co-author trailer and no "generated with" line.
 9. Stop and ask when acceptance is ambiguous, a prerequisite is wrong, or the same failure survives 2 fixes. Label the issue `needs:human` and post the question with your diagnosis.

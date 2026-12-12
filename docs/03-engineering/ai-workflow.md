@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-11 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [Work management](work-management.md) · [Development workflow](development-workflow.md) · [AGENTS.md](../../AGENTS.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
-Horizon is built mostly by AI agents. **Agents do the work and humans make the decisions**: priorities, plan approvals for risky changes, merges, money, secrets, accounts and acceptance. This page defines who does what, the loop every work item follows, and how token use stays low.
+Horizon is built mostly by AI agents. **Agents do the work and humans make the decisions**: priorities, plan approvals for risky changes, holding a PR for review, money, secrets, accounts and acceptance. This page defines who does what, the loop every work item follows, and how token use stays low.
 
 ---
 
@@ -22,7 +22,7 @@ Horizon is built mostly by AI agents. **Agents do the work and humans make the d
 
 | Role | Who | Does | Never |
 |---|---|---|---|
-| **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), applies `plan:approved`, answers `needs:human`, merges, comments `/accept` | Skips CI or the gates |
+| **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), applies `plan:approved`, answers `needs:human`, adds `merge:hold` to review a PR first, comments `/accept` | Skips CI or the gates |
 | **Implementer** | The main Claude Code session | Claims, plans, writes tests and code, opens the PR, posts `/update` | Merges, deploys, applies infra, touches secrets |
 | **Verifier** | `verifier` subagent (Haiku) | Runs every check and returns only the failures | Edits files |
 | **Reviewer** | `reviewer` subagent (Sonnet); optionally the `ai-review` workflow on the PR | Checks the diff against the acceptance criteria and the review checklist | Approves PRs |
@@ -36,9 +36,9 @@ The highest tier among the issue's area and the paths the change touches wins. *
 
 | Tier | Typical scope | Before code | Before merge |
 |---|---|---|---|
-| **1 · Routine** | Docs (`docs/03-*`, `docs/04-*`), tests, a bug fix with a failing test, refactors inside one module, UI components | Plan posted (no approval) | Green CI and `reviewer` clean; the operator skims and merges |
-| **2 · Feature** | New endpoint, module, migration, workflow, UI flow, or a new dependency | Operator applies `plan:approved` | Green CI; the operator reviews the PR's acceptance mapping and tests |
-| **3 · Critical** | `area:security` or `area:infra`; tenancy, RLS, auth, RBAC, audit, crypto; `infra/`, `.github/`, `tools/`, `AGENTS.md`, `.claude/`; ADRs and `docs/00-*` / `docs/01-*`; destructive migrations; anything touching cost, secrets or production | `plan:approved`, and Opus writes the plan | The operator reviews the whole diff; infra changes are applied by a human |
+| **1 · Routine** | Docs (`docs/03-*`, `docs/04-*`), tests, a bug fix with a failing test, refactors inside one module, UI components | Plan posted (no approval) | Green CI and `reviewer` clean; `merge-when-ready` merges it |
+| **2 · Feature** | New endpoint, module, migration, workflow, UI flow, or a new dependency | Operator applies `plan:approved` | Green CI; `merge-when-ready` merges it. To read the acceptance mapping first, add `merge:hold` |
+| **3 · Critical** | `area:security` or `area:infra`; tenancy, RLS, auth, RBAC, audit, crypto; `infra/`, `.github/`, `tools/`, `AGENTS.md`, `.claude/`; ADRs and `docs/00-*` / `docs/01-*`; destructive migrations; anything touching cost, secrets or production | `plan:approved`, and Opus writes the plan | Green CI; `merge-when-ready` merges it. To review the whole diff first, add `merge:hold`. Infra changes are applied by a human |
 
 ## 4. The loop
 
@@ -57,7 +57,7 @@ flowchart LR
     H -->|findings| F
     H -->|clean| I[Commit, push,<br/>PR Closes #N]
     I --> J[/update with links/]
-    J --> K[Operator merges]
+    J --> K[merge-when-ready<br/>squash-merges when green]
     K --> L[workbot verifies<br/>evidence]
 ```
 
@@ -73,7 +73,7 @@ flowchart LR
 | 8. Review | The `reviewer` subagent reads `git diff main...` against the issue. Fix the findings. | Clean review |
 | 9. PR | Push, then open the PR from the template: `Closes #N`, an acceptance → test mapping, and how it was tested | PR |
 | 10. Report | `/update` with the PR link. The issue moves to `status:in-review` automatically. Each follow-up issue filed along the way is mapped to the roadmap and its milestone. | — |
-| 11. Merge | The operator merges a green PR (squash). Workbot checks the evidence and unblocks dependents. | `evidence:verified` |
+| 11. Merge | The `merge-when-ready` workflow squash-merges the PR once every check is green and the branch is up to date, unless it has `merge:hold` ([ADR-0019](../02-adr/0019-merge-when-ready-workflow.md)). Workbot checks the evidence and unblocks dependents. | `evidence:verified` |
 
 ### Plan template (posted as one comment)
 
@@ -104,7 +104,7 @@ A session ends with `/handoff`, never mid-thought. It pushes the work in progres
 | Choose the milestone and its order | Start of each milestone | 10 min |
 | `plan:approved` | Tier 2–3 items | 2–5 min each |
 | Answer a `needs:human` question | When an agent stops | 2–10 min |
-| Review and merge | Every PR (Tier 3: full diff) | 2–30 min |
+| Review a held PR, then remove `merge:hold` | PRs a human chose to hold | 2–30 min |
 | `/accept` | Items with `acceptance` evidence | 5 min |
 | Secrets, accounts, `terraform apply`, releases | Infra and release items | as needed |
 

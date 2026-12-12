@@ -1269,3 +1269,19 @@ acceptance = [
   "A test fails when a `/v1` operation misses one of these declarations, and the contract and the client types are regenerated",
 ]
 prereqs = ["p0-openapi-contract"]
+
+# #238
+[[issue]]
+key = "p0-merge-when-ready"
+milestone = "m0-local"
+area = "infra"
+title = "infra: squash-merge pull requests to main when every check passes"
+outcome = "A pull request to `main` is squash-merged by a workflow as soon as every check on its head commit passes, with no human click and no review approval. Tier 2–3 changes still need `plan:approved` before they can go green (the `horizon/approval` check), and a `merge:hold` label keeps any PR open."
+acceptance = [
+  "ADR-0019 is amended and accepted: a PR merges on green checks alone, without a maintainer's approval of the diff. It says why (the `plan:approved` gate on Tier 2–3), what `merge:hold` does, and that agents still never merge by hand",
+  "A `merge-when-ready` workflow squash-merges a PR into `main` when it is open, not a draft, has no `merge:hold` label, is up to date with `main`, and every check run and commit status on its head commit has passed (the `main` ruleset's required checks among them). It merges with `sha` set to the commit it checked, and does nothing otherwise",
+  "The workflow merges as a GitHub App through a short-lived installation token, so the merge triggers `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge. While the App's secrets are missing, it skips with a notice in the run summary instead of failing",
+  "Tests without network cover the merge decision: each unmet condition blocks the merge, a pending or failed check blocks it, and all conditions met merges the checked commit",
+  "AGENTS.md rule 6, CONTRIBUTING, ai-workflow and work-management say that green PRs merge automatically, how to hold one, and the operator steps for the App; `merge:hold` is in the governance labels",
+]
+prereqs = ["p0-merge-when-ready-adr"]
