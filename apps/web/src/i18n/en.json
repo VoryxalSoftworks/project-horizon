@@ -1,0 +1,14 @@
+{
+  "app.productName": "Horizon",
+  "shell.skipToContent": "Skip to content",
+  "shell.mainNavigation": "Main navigation",
+  "shell.apiVersion": "API version {version}",
+  "shell.language": "Language",
+  "theme.label": "Theme",
+  "theme.light": "Light",
+  "theme.dark": "Dark",
+  "theme.system": "System",
+  "home.navLabel": "Home",
+  "home.title": "Welcome to Horizon",
+  "home.intro": "Demand forecasting and S&OP for your business. The data, forecasting and planning screens arrive here."
+}

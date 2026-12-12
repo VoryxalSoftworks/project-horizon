@@ -1,0 +1,14 @@
+{
+  "app.productName": "Horizon",
+  "shell.skipToContent": "Pular para o conteúdo",
+  "shell.mainNavigation": "Navegação principal",
+  "shell.apiVersion": "Versão da API {version}",
+  "shell.language": "Idioma",
+  "theme.label": "Tema",
+  "theme.light": "Claro",
+  "theme.dark": "Escuro",
+  "theme.system": "Sistema",
+  "home.navLabel": "Início",
+  "home.title": "Bem-vindo ao Horizon",
+  "home.intro": "Previsão de demanda e S&OP para o seu negócio. As telas de dados, previsão e planejamento chegam aqui."
+}
