@@ -103,7 +103,7 @@ def test_the_report_matches_the_synthetic_answer_key(
         expected[key] = (len(states), known - censored, zeros, censored, len(states) - known)
     names = ("periods", "observed", "zeros", "censored", "missing")
     assert {tuple(s["keys"][k] for k in KEYS): tuple(s[n] for n in names) for s in series} == expected
-    assert report["status"] == "validated" and report["series_listed"] == len(expected)
+    assert report["status"] == "committed" and report["series_listed"] == len(expected)
     assert tuple(report["totals"][name] for name in names) == tuple(map(sum, zip(*expected.values(), strict=True)))
     assert [(s["missing"], s["longest_gap"]) for s in series] == sorted(
         ((s["missing"], s["longest_gap"]) for s in series), reverse=True
@@ -120,7 +120,7 @@ def test_a_gap_validates_and_a_duplicate_quarantines(migrated: str, tenants: lis
 
     gap, duplicate = with_api(scenario)
 
-    assert gap["status"] == "validated"
+    assert gap["status"] == "committed"
     assert [(f["rule"], f["severity"], f["count"]) for f in gap["findings"]] == [
         ("negative_quantity", "info", 1),
         ("gaps", "warning", 1),

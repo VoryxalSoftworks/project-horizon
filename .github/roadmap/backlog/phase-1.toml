@@ -290,6 +290,22 @@ acceptance = [
 ]
 prereqs = ["p1-forecast-run", "p0-audit"]
 
+# #218
+[[issue]]
+key = "p1-snapshot-retention"
+milestone = "m1-integrations"
+area = "data"
+title = "data: retention of demand snapshots and their files"
+outcome = "Demand snapshots and their files take bounded space. #149 makes a snapshot per accepted batch and deletes nothing, so a tenant that sends data daily adds some every day, and files that a failed or outrun commit leaves behind are never removed."
+acceptance = [
+  "Per tenant and grain, the last 26 snapshots and every snapshot that a forecast run or a published plan references are kept (02-data-platform §6). Older ones are removed.",
+  "A file is deleted only when no remaining snapshot lists it and no commit in progress can still list it. A test removes a snapshot that shares files with a newer one, and reads the newer one whole.",
+  "Files that no snapshot ever listed are deleted once no commit can still use them.",
+  "The job runs with its own database privileges: the API and worker roles still cannot update or delete a snapshot.",
+  "A removal is an audit event.",
+]
+prereqs = ["p0-demand-snapshot", "p1-forecast-run"]
+
 
 # =========================================================================== M1.3 Planning v1
 
