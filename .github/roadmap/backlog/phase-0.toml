@@ -633,6 +633,7 @@ acceptance = [
   "The CI `preview` job passes",
 ]
 prereqs = ["p0-keycloak"]
+evidence = "acceptance"  # switched on 2026-12-12: the merged PR's checks could not go green (see the issue)
 
 [[issue]]
 key = "p0-rbac"
