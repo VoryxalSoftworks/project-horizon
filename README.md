@@ -2,9 +2,9 @@
 
 > **Horizon** is the working codename for Voryxal Softworks' B2B SaaS for demand forecasting, inventory optimization and S&OP. The name is a placeholder; it lives in this README, [`docs/glossary.md`](docs/glossary.md) and the UI copy, so changing it later is cheap.
 
-[![CI](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/ci.yml)
-[![Quickstart](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/quickstart.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/quickstart.yml)
-[![Roadmap progress](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/roadmap-progress.yml/badge.svg)](https://github.com/VoryxalSoftworks/forecasting-saas-project/actions/workflows/roadmap-progress.yml)
+[![CI](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/ci.yml)
+[![Quickstart](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/quickstart.yml/badge.svg?branch=main)](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/quickstart.yml)
+[![Roadmap progress](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/roadmap-progress.yml/badge.svg)](https://github.com/VoryxalSoftworks/project-horizon/actions/workflows/roadmap-progress.yml)
 
 **Status:** Phase 0, Foundations. M0.1 Local foundation is done; the current milestone is **M0.2 Data foundation**. Live numbers, regenerated daily from the roadmap and the work items:
 
@@ -27,8 +27,8 @@
 You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
 ```bash
-git clone https://github.com/VoryxalSoftworks/forecasting-saas-project.git
-cd forecasting-saas-project
+git clone https://github.com/VoryxalSoftworks/project-horizon.git
+cd project-horizon
 uv sync --project backend --all-groups --locked     # install the backend from the lock file
 uv run --project backend tools/check.py             # every check; prints only failures
 uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
@@ -71,7 +71,7 @@ For the web app, run `make web` next to `make api` and open <http://127.0.0.1:51
 
 ### First workflow to try
 
-Pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [Contributing](#contributing) below. With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
+Pick an issue labelled [`status:ready`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=is%3Aopen+label%3Astatus%3Aready), comment `/claim`, and follow [Contributing](#contributing) below. With Claude Code, run `/work` ([AI contribution workflow](docs/03-engineering/ai-workflow.md)).
 
 The rest of this README describes the **target** product and architecture. The [roadmap](docs/00-product/roadmap.md) says what is built when.
 

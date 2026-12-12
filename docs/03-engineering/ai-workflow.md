@@ -108,7 +108,7 @@ A session ends with `/handoff`, never mid-thought. It pushes the work in progres
 | `/accept` | Items with `acceptance` evidence | 5 min |
 | Secrets, accounts, `terraform apply`, releases | Infra and release items | as needed |
 
-Find everything waiting on a human: issues labelled [`needs:human`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Aneeds%3Ahuman) or `status:in-review`.
+Find everything waiting on a human: issues labelled [`needs:human`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=is%3Aopen+label%3Aneeds%3Ahuman) or `status:in-review`.
 
 ## 6. Token budget
 

@@ -72,8 +72,8 @@ Cleansing changes the **training target**, never the stored history. Both raw an
 
 | Issue | Method |
 |---|---|
-| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/231)). |
-| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
+| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/project-horizon/issues/231)). |
+| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/project-horizon/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
 | **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |

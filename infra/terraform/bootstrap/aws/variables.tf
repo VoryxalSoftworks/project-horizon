@@ -7,7 +7,7 @@ variable "region" {
 variable "github_repository" {
   description = "owner/name of the repository whose environments may assume the roles."
   type        = string
-  default     = "VoryxalSoftworks/forecasting-saas-project"
+  default     = "VoryxalSoftworks/project-horizon"
 }
 
 variable "environments" {

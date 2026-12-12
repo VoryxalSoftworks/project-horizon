@@ -1298,3 +1298,19 @@ acceptance = [
   "AGENTS.md rule 6, CONTRIBUTING, ai-workflow and work-management say that green PRs merge automatically, how to hold one, and the operator steps for the App; `merge:hold` is in the governance labels",
 ]
 prereqs = ["p0-merge-when-ready-adr"]
+
+# #243
+[[issue]]
+key = "p0-repo-rename"
+milestone = "m0-local"
+area = "infra"
+title = "infra: code, infra and docs use the renamed repository project-horizon"
+outcome = "Code, infrastructure and docs name the repository by its new name, `VoryxalSoftworks/project-horizon`, so the governance tools, the runner and the AWS deploy roles target the right repository instead of relying on GitHub's redirect from `forecasting-saas-project`."
+acceptance = [
+  "`tools/governance/_common.py` (`DEFAULT_REPO`) and `tools/governance/sync_roadmap.py` (blob links and milestone links) use `VoryxalSoftworks/project-horizon`",
+  "The AWS bootstrap's `github_repository` default is `VoryxalSoftworks/project-horizon`, so the deploy and infra roles trust `repo:VoryxalSoftworks/project-horizon:environment:<env>`; `terraform fmt -check -recursive` and `terraform validate` pass (no apply)",
+  "`infra/runner/horizon-runners.service` registers runners against `VoryxalSoftworks/project-horizon`",
+  "The issue templates, the backlog files and every Markdown link and badge point to `project-horizon`; `git grep forecasting-saas-project` finds only `docs/status/`, which the `roadmap-progress` workflow regenerates, and this item's own backlog entry",
+  "The PR lists the human follow-ups: `terraform apply` of `infra/terraform/bootstrap/aws` (until then deploys can't assume the AWS roles) and a redeploy of the runner unit on the runner host",
+]
+prereqs = []
