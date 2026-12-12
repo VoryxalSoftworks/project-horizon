@@ -6,9 +6,9 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { fireEvent, render, screen } from "@testing-library/react";
-import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 
+import { axeViolations } from "../test/axe";
 import { AppShell } from "./AppShell";
 import { messages } from "./messages";
 
@@ -40,11 +40,7 @@ async function renderShell(path = "/") {
 describe("AppShell", () => {
   it("shell has no axe violations", async () => {
     await renderShell();
-    const result = await axe.run(document.body, {
-      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
-      rules: { "color-contrast": { enabled: false } },
-    });
-    expect(result.violations.map((v) => v.id)).toEqual([]);
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("has the header, navigation and main landmarks", async () => {

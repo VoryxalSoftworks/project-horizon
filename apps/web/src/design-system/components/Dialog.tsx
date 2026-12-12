@@ -36,6 +36,7 @@ export function Dialog({
             "rounded-card border border-line-subtle bg-surface p-6 text-fg shadow-lg",
             "focus:outline-none",
           )}
+          // Without a description, say so explicitly: Radix otherwise points aria-describedby at nothing.
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
         >
           <div className="flex items-start justify-between gap-4">

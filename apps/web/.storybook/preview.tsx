@@ -4,6 +4,8 @@ import type { Preview, ReactRenderer } from "@storybook/react-vite";
 import "../src/index.css";
 
 const preview: Preview = {
+  // A docs page with the props table for every component.
+  tags: ["autodocs"],
   decorators: [
     // The toolbar switches data-theme on <html>, as app/theme.ts does in the app.
     withThemeByDataAttribute<ReactRenderer>({
