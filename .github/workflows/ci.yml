@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -182,7 +182,7 @@ jobs:
 
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +198,7 @@ jobs:
       - run: pnpm -r run build
 
   workbot:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -209,7 +209,7 @@ jobs:
       - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -220,7 +220,7 @@ jobs:
           fail: true
 
   infra:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -252,7 +252,7 @@ jobs:
           python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4

@@ -165,6 +165,23 @@ acceptance = [
 prereqs = ["p0-self-hosted-runner"]
 
 
+# #217
+[[issue]]
+key = "p0-self-hosted-runner-pool"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a pool of self-hosted runners for jobs that bind no host ports"
+outcome = "A CI run on the self-hosted setup finishes in about the time its longest chain of jobs takes, instead of queueing every job from every run behind one runner. Main's last run took 41 minutes, of which 14 were jobs running."
+acceptance = [
+  "Jobs that bind fixed host ports (`migrations`, `integration`, `preview`, `quickstart`) stay on `vars.HORIZON_RUNNER`, one at a time",
+  "Every other job runs on `vars.HORIZON_RUNNER_POOL`, then `vars.HORIZON_RUNNER`, then `ubuntu-latest`",
+  "The runner script can run several instances with one label, each with its own name and directory",
+  "The runbook covers running the pool next to the main and light runners",
+  "A CI run on the pool finishes in under half the time of the single-runner run",
+]
+prereqs = ["p0-self-hosted-light-runner"]
+
+
 # #153
 [[issue]]
 key = "p0-web-path"

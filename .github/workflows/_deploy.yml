@@ -31,7 +31,7 @@ permissions:
 jobs:
   gate:
     name: gate (${{ inputs.environment }})
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -60,7 +60,7 @@ jobs:
   deploy:
     name: deploy (${{ inputs.environment }})
     needs: gate
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_RUNNER_POOL || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     environment:
       name: ${{ inputs.environment }}

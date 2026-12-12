@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Self-hosted GitHub Actions runner, one job per registration (docs/04-operations/self-hosted-runner.md).
 #   runner-ephemeral.sh <owner/repo> [label]
+# Several instances can share a label (the pool): give each its own RUNNER_DIR and RUNNER_NAME.
 # Each pass fetches a short-lived registration token with the operator's own `gh` login, registers an
 # ephemeral runner, runs one job, then clears the job workspace. Tokens are never printed.
 set -euo pipefail
 repo="${1:?usage: runner-ephemeral.sh <owner/repo> [label]}"
 label="${2:-horizon-wsl}"
 dir="${RUNNER_DIR:-$HOME/actions-runner}"
+name="${RUNNER_NAME:-$label-$(hostname)}"
 cd "$dir"
 
 stop() {
@@ -42,7 +44,7 @@ while true; do
   forget
   token="$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)"
   ./config.sh --unattended --ephemeral --replace --url "https://github.com/$repo" --token "$token" \
-    --name "$label-$(hostname)" --labels "$label" --work _work >/dev/null
+    --name "$name" --labels "$label" --work _work >/dev/null
   unset token
   ./run.sh || echo "run.sh exited with $?; re-registering"
   clean
