@@ -3,9 +3,12 @@
 ADR-0019 (issue #238). A pull request is merged when all of these hold, and left alone otherwise:
     open, based on `main`, not a draft, no `merge:hold` label
     up to date with `main` (the ruleset's strict status checks): a PR that is behind waits
-    the newest check run of each name on the head commit completed as success, neutral or skipped
+    every check run on the head commit completed as success, neutral or skipped; a re-run replaces
+      the earlier run of the same name in the same check suite, but a passing run elsewhere never hides
+      a failing one
     the newest status of each context on the head commit is success
-    every context the `main` ruleset requires (.github/governance/rulesets/main.json) is among them
+    every context the `main` ruleset requires (.github/governance/rulesets/main.json) is among them:
+      `horizon/*` as a commit status (workbot posts those), every other one as a check run
 No review approval is needed: Tier 2-3 changes can't pass `horizon/approval` without `plan:approved`.
 This workflow's own check run is ignored. The merge passes `sha`, so a push after the check makes
 GitHub refuse it instead of landing unchecked code.
@@ -35,6 +38,7 @@ RULESET = ROOT / ".github" / "governance" / "rulesets" / "main.json"
 OWN_WORKFLOW = ".github/workflows/merge-when-ready.yml"
 OWN_JOB = "merge"
 HOLD_LABEL = "merge:hold"
+STATUS_PREFIX = "horizon/"  # required contexts workbot posts as commit statuses, never as check runs
 PASSED = ("success", "neutral", "skipped")
 
 
@@ -59,21 +63,25 @@ def decide(pr: dict, check_runs: list[dict], statuses: list[dict], required: Seq
     if behind_by:
         reasons.append(f"behind main by {behind_by} commit(s): update the branch")
 
-    newest: dict[str, dict] = {}
+    # A re-run is a newer run of the same name in the same check suite. A run of the same name in another
+    # suite (another workflow, perhaps one the PR added) is judged on its own, so it can't hide a failure.
+    newest: dict[tuple[Any, str], dict] = {}
     for check in check_runs:
-        if check["name"] not in newest or check["id"] > newest[check["name"]]["id"]:
-            newest[check["name"]] = check
-    seen = set(newest)
-    for name, check in sorted(newest.items()):
+        key = ((check.get("check_suite") or {}).get("id"), check["name"])
+        if key not in newest or check["id"] > newest[key]["id"]:
+            newest[key] = check
+    for check in sorted(newest.values(), key=lambda c: c["name"]):
         if check["status"] != "completed":
-            reasons.append(f"{name} is {check['status']}")
+            reasons.append(f"{check['name']} is {check['status']}")
         elif check["conclusion"] not in PASSED:
-            reasons.append(f"{name} {check['conclusion']}")
+            reasons.append(f"{check['name']} {check['conclusion']}")
     for s in statuses:  # the combined status already holds the newest one per context
-        seen.add(s["context"])
         if s["state"] != "success":
             reasons.append(f"{s['context']} {s['state']}")
-    reasons += [f"{name} has not run" for name in required if name not in seen]
+    run_names = {name for _, name in newest}
+    status_names = {s["context"] for s in statuses}
+    reasons += [f"{name} has not run" for name in required
+                if name not in (status_names if name.startswith(STATUS_PREFIX) else run_names)]
     return reasons
 
 
@@ -118,6 +126,8 @@ def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bo
                 line = f"#{n}: merged {sha[:7]}"
             except GitHubError as exc:  # e.g. 409 head moved, 405 not mergeable: the next run tries again
                 line = f"#{n}: merge refused ({exc})"
+                if os.environ.get("GITHUB_ACTIONS"):
+                    print(f"::warning title=Merge refused::{line}")
         print(line)
         lines.append(line)
     if not prs:
@@ -135,7 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pr", type=int, help="evaluate this pull request only")
     parser.add_argument("--dry-run", action="store_true", help="report what would merge, merge nothing")
     args = parser.parse_args(argv)
-    return run(client(args.repo), required_contexts(), number=args.pr, dry_run=args.dry_run)
+    # GH_TOKEN is the App token in the workflow. Prefer it, so a GITHUB_TOKEN in the environment (whose
+    # merges start no workflow) is never used by mistake.
+    token = os.environ.get("GH_TOKEN")
+    gh = workbot.GitHub(token, args.repo or os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO)) if token else client(args.repo)
+    return run(gh, required_contexts(), number=args.pr, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

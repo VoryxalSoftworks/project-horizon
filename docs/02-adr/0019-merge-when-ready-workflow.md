@@ -28,7 +28,7 @@ The first version of this ADR (proposed in #224) also required a maintainer's ap
 The `merge-when-ready` workflow ([`tools/governance/merge_when_ready.py`](../../tools/governance/merge_when_ready.py)) squash-merges a pull request into `main` when **all** of these hold, and does nothing otherwise:
 
 1. The PR targets `main`, is open, is not a draft and has no `merge:hold` label.
-2. Every check on the head commit passed: the newest check run of each name completed as `success`, `neutral` or `skipped`, and the newest status of each context is `success`. Every required check of the `main` ruleset (`backend`, `workbot`, `docs`, `infra`, `secrets`, `preview`, `horizon/dependencies`, `horizon/approval`) is among them. The list is read from the ruleset file, so it cannot drift.
+2. Every check on the head commit passed: every check run completed as `success`, `neutral` or `skipped`, and the newest status of each context is `success`. A re-run replaces the earlier run of the same name only within the same check suite, so a passing job of the same name in another workflow can't hide a failing one. Every required check of the `main` ruleset (`backend`, `workbot`, `docs`, `infra`, `secrets`, `preview`, `horizon/dependencies`, `horizon/approval`) is among them: `horizon/*` as commit statuses, the rest as check runs. The list is read from the ruleset file, so it cannot drift.
 3. The head branch is up to date with `main` (`strict_required_status_checks_policy`). If it is behind, the workflow does not merge and does not update the branch.
 
 **No review approval is required.** The human decisions are made earlier:
@@ -40,6 +40,10 @@ The `merge-when-ready` workflow ([`tools/governance/merge_when_ready.py`](../../
 The workflow runs on `workflow_run` (`ci` and `workbot` completed), on `pull_request_target` (`labeled`, `unlabeled`, `ready_for_review`, `reopened`), every 15 minutes and on dispatch. It does not use `check_suite` or `status`: GitHub starts no workflow for check suites created by Actions, or for statuses posted with `GITHUB_TOKEN` such as workbot's `horizon/*`. The 15-minute sweep catches those. Each run re-reads the state of every open PR to `main` from the API, checks out the default branch only and never runs PR code. It merges with `merge_method: squash` and `sha` set to the head commit it checked, so a push between check and merge makes the merge fail instead of landing unchecked code.
 
 It authenticates as a dedicated GitHub App through a short-lived installation token (`actions/create-github-app-token`), so the merge triggers `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge does. Without the App's variable and secret it merges nothing and says so in the run summary.
+
+The token asks only for what merging needs (contents, pull requests and workflows write; checks, statuses and actions read), whatever else the App holds.
+
+The `main` ruleset's pull request rule is aligned with this decision: no approving review, no code-owner review, no last-push approval. Squash stays the only merge method, so the App's merges pass once the ruleset is enforced.
 
 Agents still never merge by hand, approve, or apply `plan:approved`. Only the App merges.
 
@@ -57,6 +61,7 @@ Agents still never merge by hand, approve, or apply `plan:approved`. Only the Ap
 
 - **Positive:** a green PR lands within minutes with no human click. The ruleset's required checks are enforced by code even on the Free plan.
 - **Negative:** code reaches `main` without anyone reading the final diff. A Tier 1 change (docs, tests, a module's internals) needs no human at all, and a Tier 2–3 change is checked against its approved plan only by CI and the agent's own `reviewer`. A hand-written gate replaces GitHub's enforcement and can have bugs; it is covered by `tools/tests/test_merge_when_ready.py`. A GitHub App and its private key become one more secret to rotate. A PR that falls behind `main` waits until someone updates its branch.
+- **Residual risks:** the gate trusts what has write access. A PR can change `ci.yml` so that its own checks pass, and anyone with write can post a commit status. Neither is new: on the Free plan anyone with write can merge directly, and a PR that changes `.github/` is Tier 3, so it needs `plan:approved` first. `main` can also move between the up-to-date check and the merge. Runs are serialised and the App is the only merger, so the window is a few milliseconds; the ruleset's strict check closes it once enforced.
 - **Follow-ups:**
   - A human creates the GitHub App, installs it on the repository and stores `MERGE_APP_ID` and `MERGE_APP_PRIVATE_KEY` (AGENTS.md rule 6, [work management §6](../03-engineering/work-management.md#6-delivery-path)).
   - Revisit when the organisation moves to GitHub Team: then turn on `allow_auto_merge` with the enforced ruleset and remove this workflow.

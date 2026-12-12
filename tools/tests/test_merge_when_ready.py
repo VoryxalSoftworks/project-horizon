@@ -28,8 +28,8 @@ def pr(**over) -> dict:
     return {**base, **over}
 
 
-def run(name: str, status: str = "completed", conclusion: str | None = "success", rid: int = 1) -> dict:
-    return {"id": rid, "name": name, "status": status, "conclusion": conclusion,
+def run(name: str, status: str = "completed", conclusion: str | None = "success", rid: int = 1, suite: int = 1) -> dict:
+    return {"id": rid, "name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite},
             "app": {"slug": "github-actions"}, "details_url": f"https://github.com/o/r/actions/runs/{rid}/job/1"}
 
 
@@ -96,6 +96,22 @@ def test_newest_run_of_a_check_wins() -> None:
     assert decide(check_runs=failed_again)
 
 
+def test_same_name_run_elsewhere_cannot_hide_a_failure() -> None:
+    # A PR could add a workflow with a job named like a required check; it must not mask the real one.
+    real_fails = [run("backend", conclusion="failure", rid=2, suite=1), run("workbot", rid=3, suite=1)]
+    spoof = run("backend", rid=9, suite=2)
+    assert any("backend failure" in r for r in decide(check_runs=[*real_fails, spoof]))
+    real_pending = [run("backend", status="queued", conclusion=None, rid=2, suite=1), run("workbot", rid=3, suite=1)]
+    assert any("backend is queued" in r for r in decide(check_runs=[*real_pending, spoof]))
+
+
+def test_horizon_checks_count_only_as_statuses() -> None:
+    # workbot posts horizon/* as commit statuses; a check run of that name proves nothing.
+    reasons = decide(check_runs=[*GREEN_RUNS, run("horizon/approval", rid=8, suite=3)], statuses=[])
+    assert "horizon/approval has not run" in reasons
+    assert any("backend has not run" in r for r in decide(check_runs=[], statuses=[status("backend")]))
+
+
 # --------------------------------------------------------------------------- the client
 
 
@@ -159,6 +175,12 @@ def test_one_pr_only() -> None:
     assert [p for p, _ in gh.merged] == [f"{gh.r}/pulls/7/merge"]
 
 
+def test_one_pr_is_still_judged() -> None:
+    gh = FakeGitHub([pr(draft=True)], GREEN_RUNS, GREEN_STATUSES)
+    mwr.run(gh, REQUIRED, number=7)
+    assert gh.merged == []
+
+
 def test_own_check_run_is_ignored() -> None:
     own = {**run(mwr.OWN_JOB, status="in_progress", conclusion=None, rid=5)}
     gh = FakeGitHub([pr()], [*GREEN_RUNS, own], GREEN_STATUSES, workflows={"5": mwr.OWN_WORKFLOW})
@@ -192,7 +214,10 @@ def test_workflow_uses_app_token() -> None:
     wf = WORKFLOW.read_text(encoding="utf-8")
     assert "uses: actions/create-github-app-token@" in wf
     assert "app-id: ${{ vars.MERGE_APP_ID }}" in wf and "private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}" in wf
-    assert "GH_TOKEN: ${{ steps.token.outputs.token }}" in wf
+    assert "GH_TOKEN: ${{ steps.token.outputs.token }}" in wf and "GITHUB_TOKEN:" not in wf
+    scopes = dict(re.findall(r"^\s+permission-([\w-]+): (\w+)$", wf, re.M))
+    assert scopes == {"contents": "write", "pull-requests": "write", "workflows": "write",
+                      "checks": "read", "statuses": "read", "actions": "read"}
     assert "python tools/governance/merge_when_ready.py" in wf
     assert re.search(r"^permissions:\n  contents: read\n\n", wf, re.M)  # GITHUB_TOKEN can't merge
 
@@ -238,6 +263,16 @@ def test_docs_say_green_prs_merge() -> None:
     assert "merge-when-ready" in ai and "Operator merges" not in ai
     wm = (ROOT / "docs" / "03-engineering" / "work-management.md").read_text(encoding="utf-8")
     assert "MERGE_APP_ID" in wm and "MERGE_APP_PRIVATE_KEY" in wm and "merge:hold" in wm
+
+
+def test_ruleset_requires_no_review() -> None:
+    import json
+
+    ruleset = json.loads((ROOT / ".github" / "governance" / "rulesets" / "main.json").read_text(encoding="utf-8"))
+    review = next(r["parameters"] for r in ruleset["rules"] if r["type"] == "pull_request")
+    assert review["required_approving_review_count"] == 0  # ADR-0019: green is enough
+    assert not review["require_code_owner_review"] and not review["require_last_push_approval"]
+    assert review["allowed_merge_methods"] == ["squash"]
 
 
 def test_merge_hold_label_declared() -> None:

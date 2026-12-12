@@ -53,10 +53,17 @@ jobs:
       - name: App token
         id: token
         if: steps.app.outputs.ready == 'true'
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.MERGE_APP_ID }}
           private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+          # Only what merging needs, whatever else the App was granted.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+          permission-checks: read
+          permission-statuses: read
+          permission-actions: read
       - uses: actions/checkout@v4
         if: steps.app.outputs.ready == 'true'
         with:
