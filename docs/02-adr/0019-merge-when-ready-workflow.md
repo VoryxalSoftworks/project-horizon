@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amended in #245: the merge token also asks for Issues write, so an App merge closes the PR's linked issues |
+| **Status** | Accepted |
 | **Date** | 2026-12-12 |
 | **Deciders** | Maintainers |
 | **Related** | [Work management §6, §7, §9](../03-engineering/work-management.md#9-what-github-does-not-enforce-on-the-current-plan) · [AI contribution workflow §3–4](../03-engineering/ai-workflow.md#3-risk-tiers) · [`main` ruleset](../../.github/governance/rulesets/main.json) · [AGENTS.md rule 6](../../AGENTS.md) · [`merge-when-ready.yml`](../../.github/workflows/merge-when-ready.yml) |
