@@ -19,14 +19,17 @@ import pytest
 
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API, WORKER
+from horizon.core.http.pagination import PageParams
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit import api as audit
 from horizon.modules.catalog import api as catalog
 from horizon.modules.tenancy import api as tenancy
 from horizon.synthetic import resolve, write_dataset
 from horizon.synthetic.output import CANONICAL_MASTER
 
+ACTOR = audit.Actor.operator("test")
 pytestmark = pytest.mark.integration
 
 Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
@@ -50,8 +53,8 @@ async def unit_of_work(role: str) -> AsyncIterator[UnitOfWork]:
 
 async def two_tenants() -> tuple[TenantContext, TenantContext]:
     async with unit_of_work(API) as work:
-        acme = await tenancy.create_tenant(work, slug="acme", name="Acme")
-        globex = await tenancy.create_tenant(work, slug="globex", name="Globex")
+        acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+        globex = await tenancy.create_tenant(work, slug="globex", name="Globex", actor=ACTOR)
     return TenantContext(acme.id), TenantContext(globex.id)
 
 
@@ -71,7 +74,7 @@ def test_the_synthetic_master_data_loads_without_loss(migrated: str, synthetic: 
     async def scenario() -> tuple[catalog.MasterDataLoad, dict[str, pa.Table]]:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            loaded = await catalog.load_master_data(work, acme, synthetic)
+            loaded = await catalog.load_master_data(work, acme, synthetic, actor=ACTOR)
         async with unit_of_work(API) as work:
             return loaded, await catalog.read_master_data(work, acme)
 
@@ -95,11 +98,14 @@ def test_a_reload_rewrites_only_what_changed(migrated: str, synthetic: dict[str,
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
             loads = [
-                await catalog.load_master_data(work, acme, synthetic),
-                await catalog.load_master_data(work, acme, synthetic),  # identical: nothing to write
-                await catalog.load_master_data(work, acme, {**synthetic, "items": renamed}),
+                await catalog.load_master_data(work, acme, synthetic, actor=ACTOR),
+                await catalog.load_master_data(work, acme, synthetic, actor=ACTOR),  # identical: nothing to write
+                await catalog.load_master_data(work, acme, {**synthetic, "items": renamed}, actor=ACTOR),
                 await catalog.load_master_data(
-                    work, acme, {**synthetic, "items": renamed, "hierarchy_nodes": retitled}
+                    work,
+                    acme,
+                    {**synthetic, "items": renamed, "hierarchy_nodes": retitled},
+                    actor=ACTOR,
                 ),
             ]
         async with unit_of_work(API) as work:
@@ -116,11 +122,27 @@ def test_a_reload_rewrites_only_what_changed(migrated: str, synthetic: dict[str,
     assert set(read["hierarchy_nodes"].filter(level_two).column("node_name").to_pylist()) == {"New name"}
 
 
+def test_a_load_is_recorded_only_when_it_changes_something(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    async def scenario() -> list[audit.Event]:
+        acme, _ = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            for _ in range(2):  # the second changes nothing
+                await catalog.load_master_data(work, acme, synthetic, actor=ACTOR)
+        async with unit_of_work(API) as work:
+            wanted = audit.EventFilter(action="master_data.loaded")
+            events, _ = await audit.list_events(work, acme, wanted, PageParams(10, None))
+        return events
+
+    (event,) = asyncio.run(scenario())
+    assert event.details["items"] == synthetic["items"].num_rows
+    assert event.details["product_hierarchy_version"] == 1
+
+
 def test_another_tenant_sees_no_master_data(migrated: str, synthetic: dict[str, pa.Table]) -> None:
     async def scenario() -> dict[str, pa.Table]:
         acme, globex = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, synthetic)
+            await catalog.load_master_data(work, acme, synthetic, actor=ACTOR)
         async with unit_of_work(API) as work:
             return await catalog.read_master_data(work, globex)
 
@@ -131,7 +153,7 @@ def test_the_api_cannot_write_master_data(migrated: str, synthetic: dict[str, pa
     async def scenario() -> None:
         acme, _ = await two_tenants()
         async with unit_of_work(API) as work:
-            await catalog.load_master_data(work, acme, {"channels": synthetic["channels"]})
+            await catalog.load_master_data(work, acme, {"channels": synthetic["channels"]}, actor=ACTOR)
 
     with pytest.raises(catalog.MasterDataRejected) as error:
         asyncio.run(scenario())
@@ -147,7 +169,9 @@ def test_a_dataset_that_breaks_its_contract_is_refused_before_writing(
         doubled = pa.concat_tables([synthetic["channels"], synthetic["channels"]])
         async with unit_of_work(WORKER) as work:
             with pytest.raises(catalog.InvalidDataset) as error:
-                await catalog.load_master_data(work, acme, {"items": synthetic["items"], "channels": doubled})
+                await catalog.load_master_data(
+                    work, acme, {"items": synthetic["items"], "channels": doubled}, actor=ACTOR
+                )
             assert error.value.report.counts() == {("duplicate_key", None): synthetic["channels"].num_rows}
         async with unit_of_work(API) as work:
             return await catalog.read_master_data(work, acme)
@@ -159,7 +183,7 @@ def test_hierarchy_versions_cannot_be_changed(migrated: str, connect: Connect, s
     async def scenario() -> None:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, synthetic)
+            await catalog.load_master_data(work, acme, synthetic, actor=ACTOR)
         connection = await connect(WORKER, migrated)
         try:
             async with connection.transaction():
@@ -180,7 +204,7 @@ def test_attributes_round_trip_as_json(migrated: str, synthetic: dict[str, pa.Ta
     async def scenario() -> pa.Table:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, {"channels": with_attributes})
+            await catalog.load_master_data(work, acme, {"channels": with_attributes}, actor=ACTOR)
         async with unit_of_work(API) as work:
             return (await catalog.read_master_data(work, acme))["channels"]
 
@@ -202,7 +226,7 @@ def test_attributes_the_database_cannot_hold_are_refused_first(
     async def scenario() -> None:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, {"channels": bad})
+            await catalog.load_master_data(work, acme, {"channels": bad}, actor=ACTOR)
 
     with pytest.raises(catalog.InvalidAttributes):
         asyncio.run(scenario())
@@ -218,7 +242,7 @@ def test_a_leaf_must_name_a_known_entity(migrated: str, synthetic: dict[str, pa.
     async def scenario() -> None:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            await catalog.load_master_data(work, acme, datasets)
+            await catalog.load_master_data(work, acme, datasets, actor=ACTOR)
 
     with pytest.raises(catalog.InvalidHierarchy, match="1 leaves name no known items code"):
         asyncio.run(scenario())
@@ -231,7 +255,10 @@ def test_nodes_and_leaves_without_levels_are_refused_not_dropped(synthetic: dict
     async def scenario() -> None:
         work = UnitOfWork(None)  # type: ignore[arg-type]  # refused before any database access
         await catalog.load_master_data(
-            work, TenantContext(uuid4()), {**synthetic, "hierarchy_levels": without_customer}
+            work,
+            TenantContext(uuid4()),
+            {**synthetic, "hierarchy_levels": without_customer},
+            actor=ACTOR,
         )
 
     with pytest.raises(catalog.InvalidHierarchy, match="customer: levels"):
@@ -248,6 +275,6 @@ def test_a_hierarchy_without_leaves_loads(migrated: str, synthetic: dict[str, pa
     async def scenario() -> catalog.MasterDataLoad:
         acme, _ = await two_tenants()
         async with unit_of_work(WORKER) as work:
-            return await catalog.load_master_data(work, acme, datasets)
+            return await catalog.load_master_data(work, acme, datasets, actor=ACTOR)
 
     assert asyncio.run(scenario()).hierarchy_versions["channel"] == 1

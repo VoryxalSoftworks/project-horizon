@@ -3,6 +3,7 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"audit.events" = ["INSERT", "SELECT"]
 "catalog.items" = ["SELECT"]
 "catalog.locations" = ["SELECT"]
 "catalog.customers" = ["SELECT"]
@@ -21,6 +22,7 @@
 "tenancy.tenants" = ["INSERT", "SELECT"]
 
 [worker_rt]
+"audit.events" = ["INSERT"]
 "catalog.items" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.locations" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.customers" = ["INSERT", "SELECT", "UPDATE"]

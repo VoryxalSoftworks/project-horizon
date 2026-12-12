@@ -585,6 +585,21 @@ acceptance = [
 ]
 prereqs = ["p0-cross-tenant", "p1-api-export"]
 
+# #213
+[[issue]]
+key = "p1-audit-digest"
+milestone = "m1-production"
+area = "security"
+title = "security: tamper-evident audit log (hash chain and locked daily digest)"
+outcome = "A change to a past audit event, even by the owner of the table, can be detected. #10 makes the log append-only for the application's roles; it does not show a change made with the owner's or an administrator's credentials."
+acceptance = [
+  "Each tenant's events of a UTC day form a hash chain, and the day closes with a digest that covers every event and the previous day's digest. Writing an event does not wait for another transaction of the same tenant.",
+  "The daily digest is stored in object storage under Object Lock in compliance mode, for as long as the audit log is kept.",
+  "A check recomputes a period from the log and compares it with the stored digests. It names the tenant and the day of a changed, missing or added event, and a test covers each of the three.",
+  "A day without a digest, and a failed check, raise an alert.",
+]
+prereqs = ["p0-audit"]
+
 [[issue]]
 key = "p1-sandbox-oidc"
 milestone = "m1-production"

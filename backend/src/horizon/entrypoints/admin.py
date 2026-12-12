@@ -16,13 +16,16 @@ from collections.abc import Sequence
 from horizon.core.database import create_database_engine
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
 
 
 async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
     engine = create_database_engine(settings)
     try:
-        return await tenancy.create_tenant(UnitOfWork(engine), slug=slug, name=name)
+        return await tenancy.create_tenant(
+            UnitOfWork(engine), slug=slug, name=name, actor=Actor.operator("create-tenant")
+        )
     finally:
         await engine.dispose()
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from horizon.core.auditing import audited_actions
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.entrypoints.worker import DEFAULT_TASK_QUEUE, REGISTRY, main, serve
 from horizon.modules.ingestion import api as ingestion
@@ -87,6 +88,16 @@ def test_every_registered_input_is_tenant_scoped() -> None:
             assert issubclass(first_parameter_after_self(run), TenantScoped), (queue, workflow_class)
         for activity in registration.activities:
             assert issubclass(first_parameter(activity), TenantScoped), (queue, activity)
+
+
+def test_every_activity_says_what_it_leaves_in_the_audit_log() -> None:
+    unmarked = [
+        (queue, activity)
+        for queue, registration in REGISTRY.items()
+        for activity in registration.activities
+        if audited_actions(activity) is None
+    ]
+    assert unmarked == [], "mark it audited(actions) or not_audited(reason), from horizon.core.auditing"
 
 
 def first_parameter_after_self(method: object) -> type:

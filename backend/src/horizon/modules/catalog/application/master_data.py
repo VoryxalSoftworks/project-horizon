@@ -13,6 +13,7 @@ from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES
 from horizon.core.canonical.validation import arrow_schema, validate
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataRejected
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
@@ -33,7 +34,7 @@ class MasterDataLoad:
 
 
 async def load_master_data(
-    unit_of_work: UnitOfWork, context: TenantContext, datasets: Mapping[str, pa.Table]
+    unit_of_work: UnitOfWork, context: TenantContext, datasets: Mapping[str, pa.Table], *, actor: Actor
 ) -> MasterDataLoad:
     """Upsert entities and add a new version of every hierarchy present, in one transaction.
 
@@ -66,15 +67,22 @@ async def load_master_data(
 
     rows: dict[str, int] = {}
     versions: dict[str, int] = {}
+    added: dict[str, int] = {}
     try:
         async with unit_of_work.transaction(context) as connection:
             for name in ENTITY_TABLES:
                 if name in datasets:
                     rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
             for hierarchy, tables in split.items():
-                versions[hierarchy] = await insert_hierarchy_version(
+                versions[hierarchy], new = await insert_hierarchy_version(
                     connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
                 )
+                if new:
+                    added[f"{hierarchy}_hierarchy_version"] = versions[hierarchy]
+            changed = {name: count for name, count in rows.items() if count} | added
+            if changed:
+                target = ("tenant", context.tenant_id)
+                await record(connection, context.tenant_id, actor, "master_data.loaded", target=target, details=changed)
     except DBAPIError as error:
         # The driver's message and DETAIL can quote the failing row, which is the tenant's data: keep the code.
         orig = error.orig

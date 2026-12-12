@@ -14,6 +14,7 @@ from temporalio import activity, workflow
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from horizon.core.auditing import not_audited
     from horizon.core.tenancy import current_tenant
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
 
@@ -32,6 +33,7 @@ class SampleResult:
 
 
 @activity.defn(name="sample.greet")
+@not_audited("it changes nothing")
 async def greet(arg: SampleInput) -> SampleResult:
     context = current_tenant()  # bound by the interceptor from the verified grant
     if context is None:  # not an assert: `python -O` would drop it

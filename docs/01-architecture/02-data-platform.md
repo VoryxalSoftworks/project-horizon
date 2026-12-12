@@ -321,7 +321,7 @@ The first production cell is sized from the result of this test ([infrastructure
 - Schema per module (`catalog.*`, `planning.*`, …) to make ownership visible. One database.
 - **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
 - Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
-- Large tenant tables (`planning.adjustment`, `audit.event`) are **partitioned** by `tenant_id` hash (16 partitions), then by month for audit.
+- Large tenant tables are **partitioned**: `planning.adjustment` by `tenant_id` hash (16 partitions), `audit.events` by month. The audit months are created by migration, five years ahead, and the first and last are open-ended, so an insert always finds one and no job needs DDL rights. A migration adds the next months before the last one starts (November 2031).
 - Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID.
 
 ## 6. Data lifecycle and retention
@@ -335,7 +335,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Curated snapshots | Last 26 snapshots + every snapshot referenced by a published plan | Unreferenced snapshots are compacted |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
-| Audit log | 5 years | Append-only, tamper-evident hash chain |
+| Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing

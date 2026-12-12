@@ -254,8 +254,9 @@ _INSERT_LEAVES = text(
 
 async def insert_hierarchy_version(
     connection: AsyncConnection, tenant_id: UUID, dimension: str, levels: pa.Table, nodes: pa.Table, leaves: pa.Table
-) -> int:
-    """A new version of one hierarchy, unless its content equals the latest. Returns the version number."""
+) -> tuple[int, bool]:
+    """A new version of one hierarchy, unless its content equals the latest. Returns the version number, and
+    whether this call added it."""
     # One load at a time per tenant and hierarchy, so version numbers never collide.
     await connection.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
@@ -277,7 +278,7 @@ async def insert_hierarchy_version(
         )
     ).one_or_none()
     if latest is not None and latest.content_sha256 == digest:
-        return int(latest.version)  # a reload of the same tree adds nothing: versions grow only with change
+        return int(latest.version), False  # a reload of the same tree adds nothing: versions grow only with change
     version, version_id = (latest.version if latest is not None else 0) + 1, uuid7()
     await connection.execute(
         insert(hierarchy_versions).values(
@@ -324,7 +325,7 @@ async def insert_hierarchy_version(
             _INSERT_LEAVES, {**scope, "member_code": batch.column("member_code").to_pylist(), "node_id": parents}
         )
     await _check_members(connection, dimension, version_id)
-    return version
+    return version, True
 
 
 MEMBER_TABLES = {"product": "items", "location": "locations", "customer": "customers", "channel": "channels"}

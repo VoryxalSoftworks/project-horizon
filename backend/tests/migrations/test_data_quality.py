@@ -21,7 +21,7 @@ import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from test_ingestion import SD2_MAPPING, RecordingStarter, new_tenant, runtime
+from test_ingestion import ACTOR, SD2_MAPPING, RecordingStarter, new_tenant, runtime
 from test_ingestion import uploaded as uploaded_file
 from test_upload_routes import VIEWER, Api, ingested, mapping_body, uploaded, with_api
 
@@ -182,10 +182,12 @@ async def staged(context: TenantContext, body: bytes, mapping: ingestion.ColumnM
     """A batch whose table is in `raw/` and that no workflow checks."""
     upload = await uploaded_file(context, body)
     async with runtime(API) as (work, _):
-        await ingestion.save_mapping(work, context, upload.id, mapping)
-        batch = await ingestion.start_ingestion(work, RecordingStarter(), context, upload.id, dataset=mapping.dataset)
+        await ingestion.save_mapping(work, context, upload.id, mapping, actor=ACTOR)
+        batch = await ingestion.start_ingestion(
+            work, RecordingStarter(), context, upload.id, dataset=mapping.dataset, actor=ACTOR
+        )
     async with runtime(WORKER) as (work, storage):
-        batch = await stage_batch(work, storage, context, batch.id)
+        batch = await stage_batch(work, storage, context, batch.id, actor=ACTOR)
     assert batch.status is ingestion.BatchStatus.STAGED and batch.finished_at is None
     return batch
 
@@ -197,9 +199,11 @@ def test_checking_a_batch_again_or_twice_at_once_writes_one_report(
         acme = await new_tenant(tenants, "acme")
         batch = await staged(acme, sd2, SD2_MAPPING)
         async with runtime(WORKER) as (work, storage):
-            checked = await asyncio.gather(*(validate_batch(work, storage, acme, batch.id) for _ in range(3)))
+            checked = await asyncio.gather(
+                *(validate_batch(work, storage, acme, batch.id, actor=ACTOR) for _ in range(3))
+            )
             _, first = await ingestion.get_report(work, acme, batch.id)
-            checked.append(await validate_batch(work, storage, acme, batch.id))
+            checked.append(await validate_batch(work, storage, acme, batch.id, actor=ACTOR))
             _, again = await ingestion.get_report(work, acme, batch.id)
             async with work.transaction(acme) as conn:
                 count = (await conn.exec_driver_sql("SELECT count(*) FROM ingestion.dq_series")).scalar_one()
@@ -226,8 +230,10 @@ def test_a_report_that_cannot_be_stored_leaves_the_batch_staged(
             with monkeypatch.context() as patch:
                 patch.setattr("horizon.modules.ingestion.infrastructure.quality_tables.insert_report", broken)
                 with pytest.raises(ConnectionError):
-                    await validate_batch(work, storage, acme, batch.id)
-            return await ingestion.get_batch(work, acme, batch.id), await validate_batch(work, storage, acme, batch.id)
+                    await validate_batch(work, storage, acme, batch.id, actor=ACTOR)
+            return await ingestion.get_batch(work, acme, batch.id), await validate_batch(
+                work, storage, acme, batch.id, actor=ACTOR
+            )
 
     failed, retried = asyncio.run(scenario())
 
@@ -242,9 +248,9 @@ def test_a_batch_with_a_mapping_from_before_grains_is_quarantined(
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded_file(acme, sd2)
         async with runtime(API) as (work, _):
-            saved = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING)
+            saved = await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
             async with work.transaction(acme) as conn:
-                batch = await tables.insert_batch(
+                batch, _ = await tables.insert_batch(
                     conn,
                     acme.tenant_id,
                     upload_id=upload.id,
@@ -256,8 +262,8 @@ def test_a_batch_with_a_mapping_from_before_grains_is_quarantined(
                     ingest_date=date(2026, 12, 11),
                 )
         async with runtime(WORKER) as (work, storage):
-            await stage_batch(work, storage, acme, batch.id)
-            batch = await validate_batch(work, storage, acme, batch.id)
+            await stage_batch(work, storage, acme, batch.id, actor=ACTOR)
+            batch = await validate_batch(work, storage, acme, batch.id, actor=ACTOR)
             return batch, (await ingestion.get_report(work, acme, batch.id))[1]
 
     batch, report = asyncio.run(scenario())
@@ -273,7 +279,7 @@ def test_no_other_tenant_reads_or_writes_a_report(migrated: str, sd2: bytes, ten
         counts: list[dict[str, int]] = []
         refused: list[str] = []
         async with runtime(WORKER) as (work, storage):
-            await validate_batch(work, storage, acme, batch.id)
+            await validate_batch(work, storage, acme, batch.id, actor=ACTOR)
             for context in (acme, globex):
                 async with work.transaction(context) as conn:
                     counts.append(
@@ -323,13 +329,15 @@ def test_the_largest_report_is_stored_and_paged(migrated: str, tenants: list[Ten
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded_file(acme, b"sku,week,qty\nA,2026-01-05,3\n")
         async with runtime(API) as (work, _):
-            await ingestion.save_mapping(work, acme, upload.id, SMALL)
-            batch = await ingestion.start_ingestion(work, RecordingStarter(), acme, upload.id, dataset=SMALL.dataset)
+            await ingestion.save_mapping(work, acme, upload.id, SMALL, actor=ACTOR)
+            batch = await ingestion.start_ingestion(
+                work, RecordingStarter(), acme, upload.id, dataset=SMALL.dataset, actor=ACTOR
+            )
         async with runtime(WORKER) as (work, storage):
             lake = TenantLake(storage, acme)  # the table, as if staged from a large file
             await lake.write_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id), table)
-            await stage_batch(work, storage, acme, batch.id)
-            await validate_batch(work, storage, acme, batch.id)
+            await stage_batch(work, storage, acme, batch.id, actor=ACTOR)
+            await validate_batch(work, storage, acme, batch.id, actor=ACTOR)
         async with runtime(API) as (work, _):
             _, report = await ingestion.get_report(work, acme, batch.id)
             page, cursor = await ingestion.list_series(work, acme, batch.id, PageParams(1_000, None))
