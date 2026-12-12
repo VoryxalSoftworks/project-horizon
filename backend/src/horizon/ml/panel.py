@@ -19,6 +19,7 @@ from horizon.core.canonical.contracts import BUCKETS, Bucket, Grain
 from horizon.ml.metrics import Matrix
 
 MISSING, OBSERVED, CENSORED = 0, 1, 2
+SEASON_LENGTH: dict[Bucket, int] = {"day": 7, "week": 52, "month": 12}  # periods
 Periods = npt.NDArray[np.datetime64]
 States = npt.NDArray[np.int8]
 _STATE_NAMES = pa.array(["missing", "observed", "censored"])  # by code

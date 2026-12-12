@@ -1,0 +1,261 @@
+"""A backtest of a demand snapshot, stored per run (issue #25), on a migrated throwaway database and the local
+stack. Run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import date, timedelta
+from functools import partial
+
+import numpy as np
+import pyarrow as pa
+import pytest
+from test_demand_snapshots import committed
+from test_ingestion import new_tenant
+from test_series_profiles import run
+
+from horizon.core.lake import InvalidLakePath, TenantLake
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml import backtest
+from horizon.ml.baselines import Forecast
+from horizon.ml.metrics import Matrix
+from horizon.modules.forecasting import api as forecasting
+from horizon.modules.ingestion import api as ingestion
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
+
+FIRST = date(2026, 1, 5)
+WEEKS = 30
+SETTINGS = forecasting.BacktestSettings(horizon=4, step=4, decision_lag=(2, 3), origins=3)
+CUTS = (14, 18, 22, 26)  # three rolling origins and the holdout
+
+
+def week(number: int) -> date:
+    return FIRST + timedelta(days=7 * number)
+
+
+def history(holdout: int = 10, until: int = WEEKS) -> bytes:
+    """A is 14 in one week of four, the last before every origin, so its mean beats its last value.
+    B sells every third week; C starts in week 20."""
+    rows = ["sku,week,qty"]
+    for number in range(until):
+        rows.append(f"A,{week(number)},{holdout if number >= 26 else 14 if number % 4 == 1 else 10}")
+        rows.append(f"B,{week(number)},{0 if number % 3 else 6}")
+        if number >= 20:
+            rows.append(f"C,{week(number)},7")
+    return ("\n".join(rows) + "\n").encode()
+
+
+RESUMED = {(14, 1), (18, 3), (22, 5), (26, 8)}  # cuts with one model of two written, by writes that succeeded
+
+
+def inputs(snapshot_id: uuid.UUID) -> forecasting.BacktestInputs:
+    return forecasting.BacktestInputs(snapshot_id, as_of=week(WEEKS), window=WEEKS, settings=SETTINGS)
+
+
+def mean(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    point = np.repeat(np.nanmean(history, axis=1)[:, None], horizon, axis=1)
+    return Forecast(point, np.repeat(point[:, :, None], len(quantiles), axis=2))
+
+
+def lowest(errors: forecasting.RollingErrors) -> np.ndarray:
+    return np.argmin(errors.absolute_error, axis=1)
+
+
+async def everything(
+    storage: ObjectStorage,
+    tenant: TenantContext,
+    run_id: uuid.UUID,
+    shift: int = 0,
+    models: Sequence[str] = ("seasonal_naive", "mean"),
+) -> list[pa.Table]:
+    """The table of every origin, with the rows of `models` one after the other, the selection and the scores."""
+    origins = []
+    for cut in CUTS:
+        day = week(cut - shift)
+        origins.append(
+            pa.concat_tables([await forecasting.read_backtest(storage, tenant, run_id, day, name) for name in models])
+        )
+    selection = await forecasting.read_selection(storage, tenant, run_id)
+    return [*origins, selection, await forecasting.read_backtest_scores(storage, tenant, run_id)]
+
+
+def test_results_are_stored_per_series_model_origin_and_lag(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history())
+        run_id = uuid.uuid4()
+        await forecasting.backtest_series(
+            work, storage, acme, run_id, inputs(snapshot.id), models={"mean": mean}, choose=lowest
+        )
+        *origins, selection, scores = await everything(storage, acme, run_id)
+
+        for cut, table in zip(CUTS, origins, strict=True):
+            names = ["A", "B"] if cut < 20 else ["A", "B", "C"]
+            rows = table.to_pylist()
+            assert [(r["model"], r["item_code"], r["lag"]) for r in rows] == [
+                (model, item, lag) for model in ("seasonal_naive", "mean") for item in names for lag in (1, 2, 3, 4)
+            ]
+            assert {r["origin"] for r in rows} == {week(cut)} and all(r["scored"] for r in rows)
+            assert [r["period_start"] for r in rows[:4]] == [week(cut + lag) for lag in range(4)]
+        naive = origins[0].to_pylist()[0]  # A after 14 weeks: not a season yet, so the last value, 14
+        assert (naive["forecast"], naive["recorded_quantity"], naive["location_code"]) == (14.0, 10.0, None)
+        assert naive["p10"] <= naive["p50"] <= naive["p90"] and naive["mase_scale"] == pytest.approx(28 / 13)
+
+        chosen = {r["item_code"]: r for r in selection.to_pylist()}
+        assert [chosen[item]["model"] for item in "ABC"] == ["mean", "seasonal_naive", "seasonal_naive"]
+        assert [chosen[item]["demand_class"] for item in "ABC"] == ["smooth", "intermittent", "smooth"]
+        assert [chosen[item]["value_class"] for item in "ABC"] == ["A", "A", None]
+        assert chosen["A"]["value_basis"] == "quantity"  # this file has no values
+        assert chosen["A"]["scored_periods"] == 6  # lags 2 and 3 of three origins
+
+        found = {(s["window"], s["model"], s["scope"], s["lag_first"], s["lag_last"]): s for s in scores.to_pylist()}
+        assert {key[1] for key in found if key[0] == "rolling"} == {"seasonal_naive", "mean"}
+        assert {key[1] for key in found if key[0] == "holdout"} == {"seasonal_naive", "mean", "chosen"}
+        final = [r for r in origins[-1].to_pylist() if r["model"] == chosen[r["item_code"]]["model"]]
+        error = sum(abs(r["forecast"] - r["recorded_quantity"]) for r in final if r["lag"] in (2, 3))
+        demand = sum(r["recorded_quantity"] for r in final if r["lag"] in (2, 3))
+        assert found["holdout", "chosen", "all", 2, 3]["wape"] == pytest.approx(error / demand)
+
+    run(tenants, scenario)
+
+
+def test_another_holdout_changes_neither_the_choice_nor_what_led_to_it(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        results = []
+        for body in (history(), history(holdout=5000)):
+            snapshot, run_id = await committed(acme, body), uuid.uuid4()
+            await forecasting.backtest_series(
+                work, storage, acme, run_id, inputs(snapshot.id), models={"mean": mean}, choose=lowest
+            )
+            results.append(await everything(storage, acme, run_id))
+        one, two = results
+        assert [a.equals(b) for a, b in zip(one, two, strict=True)] == [True, True, True, False, True, False]
+        assert one[3].drop_columns(["recorded_quantity"]).equals(two[3].drop_columns(["recorded_quantity"]))
+
+    run(tenants, scenario)
+
+
+@pytest.mark.parametrize("writes", range(10))
+def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, writes: int
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history())
+        whole, broken = uuid.uuid4(), uuid.uuid4()
+        asked = inputs(snapshot.id)
+        await forecasting.backtest_series(work, storage, acme, whole, asked, models={"mean": mean}, choose=lowest)
+
+        real_write, real_forecast, done = TenantLake.write_table, backtest.forecast_origin, []
+        chosen_times, forecast_cuts = [], []
+
+        async def fails_after(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
+            if len(done) == writes:
+                raise ConnectionError
+            done.append(prefix)
+            return await real_write(lake, prefix, table)  # type: ignore[arg-type]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(TenantLake, "write_table", fails_after)
+            with pytest.raises(ConnectionError):
+                await forecasting.backtest_series(
+                    work, storage, acme, broken, asked, models={"mean": mean}, choose=lowest
+                )
+
+        def counted(panel: object, cut: int, settings: object, models: dict[str, object], *rest: object) -> object:
+            forecast_cuts.append(cut)
+            # A model whose table is there is not computed again.
+            assert list(models) == (["mean"] if (cut, writes) in RESUMED else ["seasonal_naive", "mean"])
+            return real_forecast(panel, cut, settings, models, *rest)  # type: ignore[arg-type]
+
+        real_check = backtest.check_choice
+        with monkeypatch.context() as patch:
+            patch.setattr(backtest, "forecast_origin", counted)
+            patch.setattr(backtest, "check_choice", lambda *args: chosen_times.append(1) or real_check(*args))
+            for _ in range(2):  # the second one finds nothing to do
+                await forecasting.backtest_series(
+                    work, storage, acme, broken, asked, models={"mean": mean}, choose=lowest
+                )
+        # Writes: two models at three rolling origins, the selection, two models at the holdout, the scores.
+        assert forecast_cuts == [*CUTS[min(writes // 2, 3) : 3], *([26] if writes < 9 else [])]
+        assert len(chosen_times) == 1
+        for one, two in zip(
+            await everything(storage, acme, whole), await everything(storage, acme, broken), strict=True
+        ):
+            assert one.equals(two)
+
+    run(tenants, scenario)
+
+
+def test_the_choice_is_stored_before_the_holdout_is_forecast(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot, run_id = await committed(acme, history()), uuid.uuid4()
+        real = backtest.forecast_origin
+
+        def stops_at_the_holdout(panel: object, cut: int, *rest: object) -> backtest.Origin:
+            if cut == 26:
+                raise ConnectionError
+            return real(panel, cut, *rest)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(backtest, "forecast_origin", stops_at_the_holdout)
+        with pytest.raises(ConnectionError):
+            await forecasting.backtest_series(work, storage, acme, run_id, inputs(snapshot.id))
+        assert (await forecasting.read_selection(storage, acme, run_id)).num_rows == 3
+
+    run(tenants, scenario)
+
+
+def test_other_inputs_for_the_same_run_are_refused(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot, run_id = await committed(acme, history()), uuid.uuid4()
+        asked = inputs(snapshot.id)
+        await forecasting.backtest_series(work, storage, acme, run_id, asked)
+        with pytest.raises(forecasting.RunInputsChanged):
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean})
+        with pytest.raises(forecasting.RunInputsChanged):
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, choose=lowest)
+        with pytest.raises(forecasting.RunInputsChanged):
+            other = replace(asked, settings=replace(SETTINGS, decision_lag=(1, 1)))
+            await forecasting.backtest_series(work, storage, acme, run_id, other)
+        for unnamed in (partial(lowest), lambda errors: lowest(errors)):
+            with pytest.raises(ValueError, match="function of a module"):
+                await forecasting.backtest_series(work, storage, acme, uuid.uuid4(), asked, choose=unnamed)
+        with pytest.raises(ValueError, match="periods"):
+            await forecasting.backtest_series(work, storage, acme, uuid.uuid4(), replace(asked, window=16))
+
+    run(tenants, scenario)
+
+
+def test_a_short_history_has_no_rows_at_the_origins_before_it(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot, run_id = await committed(acme, history(until=3)), uuid.uuid4()
+        await forecasting.backtest_series(work, storage, acme, run_id, replace(inputs(snapshot.id), as_of=week(3)))
+        *origins, selection, scores = await everything(storage, acme, run_id, WEEKS - 3, ["seasonal_naive"])
+        assert [table.num_rows for table in origins] == [0, 0, 0, 0]  # the holdout is longer than the history
+        assert selection["model"].to_pylist() == ["seasonal_naive"] * 2
+        assert set(scores["scored_periods"].to_pylist()) == {0}
+
+    run(tenants, scenario)
+
+
+def test_another_tenant_reads_and_backtests_nothing_of_it(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        globex = await new_tenant(tenants, "globex")
+        snapshot, run_id = await committed(acme, history()), uuid.uuid4()
+        await forecasting.backtest_series(work, storage, acme, run_id, inputs(snapshot.id))
+        for read in (forecasting.read_selection, forecasting.read_backtest_scores):
+            with pytest.raises(InvalidLakePath, match="no finished table"):
+                await read(storage, globex, run_id)
+        with pytest.raises(InvalidLakePath, match="no finished table"):
+            await forecasting.read_backtest(storage, globex, run_id, week(26), "seasonal_naive")
+        with pytest.raises(ingestion.SnapshotNotFound):
+            await forecasting.backtest_series(work, storage, globex, run_id, inputs(snapshot.id))
+
+    run(tenants, scenario)
