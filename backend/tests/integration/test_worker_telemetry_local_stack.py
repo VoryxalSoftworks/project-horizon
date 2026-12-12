@@ -4,22 +4,27 @@ then `uv run --directory backend pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import threading
 import uuid
-from typing import Any
+from collections.abc import Iterator
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from opentelemetry import trace
+from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from temporalio import workflow
 from temporalio.client import Client, WorkflowFailureError
-from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
+from temporalio.runtime import Runtime
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.settings import load_settings
-from horizon.core.temporal import connect
+from horizon.core.temporal import connect, runtime_telemetry
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext
-from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleInput, SampleWorkflow, greet
 
@@ -65,17 +70,60 @@ async def run_sample(client: Client, queue: str, context: TenantContext) -> None
     await handle.result()
 
 
-def test_worker_metrics_carry_task_queue_and_namespace() -> None:
+@pytest.fixture
+def collector() -> Iterator[tuple[str, list[bytes]]]:
+    """A stand-in OTLP collector: its URL, and the metric requests it received."""
+    bodies: list[bytes] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            bodies.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", bodies
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def exported(bodies: list[bytes]) -> Iterator[tuple[str, dict[str, str], list[float]]]:
+    """Every exported data point: metric name, labels and, for a histogram, its bucket bounds."""
+    for body in list(bodies):
+        for resource in ExportMetricsServiceRequest.FromString(body).resource_metrics:
+            for scope in resource.scope_metrics:
+                for metric in scope.metrics:
+                    for point in getattr(metric, metric.WhichOneof("data")).data_points:
+                        labels = {a.key: a.value.string_value for a in point.attributes}
+                        yield metric.name, labels, list(getattr(point, "explicit_bounds", []))
+
+
+def otlp_runtime(endpoint: str) -> Runtime:
+    """The worker's runtime, exporting every second instead of every minute."""
+    telemetry = runtime_telemetry(load_settings().model_copy(update={"otlp_endpoint": endpoint}))
+    assert telemetry.metrics is not None
+    metrics = dataclasses.replace(telemetry.metrics, metric_periodicity=timedelta(seconds=1))
+    return Runtime(telemetry=dataclasses.replace(telemetry, metrics=metrics))
+
+
+def test_worker_metrics_carry_task_queue_and_namespace(collector: tuple[str, list[bytes]]) -> None:
+    endpoint, bodies = collector
     queue = f"test-{uuid.uuid4().hex[:8]}"
     broken = f"{queue}-broken"
-    buffer = MetricBuffer(100_000)
 
     async def scenario() -> None:
-        client = await connect(load_settings(), runtime=Runtime(telemetry=TelemetryConfig(metrics=buffer)))
+        client = await connect(load_settings(), runtime=otlp_runtime(endpoint))
         async with worker(client, queue):
             await run_sample(client, queue, TenantContext(uuid.uuid4()))
-            # A grant issued for another workflow: the activity fails.
-            stolen = await grants().issue(TenantContext(uuid.uuid4()), "t-other:sample:x")
+            # A grant replayed on another workflow: the activity fails.
+            victim = TenantContext(uuid.uuid4())
+            stolen = await grants().issue(victim, workflow_id(str(victim.tenant_id), "sample", "a"))
             with pytest.raises(WorkflowFailureError):
                 await client.execute_workflow(
                     SampleWorkflow.run,
@@ -87,17 +135,14 @@ def test_worker_metrics_carry_task_queue_and_namespace() -> None:
             client, task_queue=broken, workflows=[BrokenWorkflow], workflow_runner=UnsandboxedWorkflowRunner()
         ):
             handle = await client.start_workflow(BrokenWorkflow.run, id=f"test-{uuid.uuid4().hex}", task_queue=broken)
-            await asyncio.sleep(2)
+            await asyncio.sleep(3)  # long enough for the failed task to be exported
             await handle.terminate()
 
     asyncio.run(scenario())
 
     namespace = load_settings().temporal_namespace
-    seen: set[tuple[str, Any]] = {
-        (update.metric.name, update.attributes.get("task_queue"))
-        for update in buffer.retrieve_updates()
-        if update.attributes.get("namespace") == namespace
-    }
+    points = list(exported(bodies))
+    seen = {(name, labels.get("task_queue")) for name, labels, _ in points if labels.get("namespace") == namespace}
     for name in (
         "temporal_worker_task_slots_used",
         "temporal_worker_task_slots_available",
@@ -106,9 +151,9 @@ def test_worker_metrics_carry_task_queue_and_namespace() -> None:
         "temporal_sticky_cache_size",
         "temporal_activity_execution_failed",
     ):
-        assert (name, queue) in seen or name == "temporal_sticky_cache_size", name
+        assert (name, queue) in seen, name
     assert ("temporal_workflow_task_execution_failed", broken) in seen
-    assert any(name == "temporal_sticky_cache_size" for name, _ in seen)
+    assert all(30 in bounds for name, _, bounds in points if name == "temporal_activity_schedule_to_start_latency")
 
 
 def test_one_trace_from_start_to_activity(spans: InMemorySpanExporter) -> None:

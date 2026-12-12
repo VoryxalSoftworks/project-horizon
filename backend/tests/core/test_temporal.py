@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from temporalio.contrib.opentelemetry import TracingInterceptor
-from temporalio.runtime import OpenTelemetryConfig, Runtime
+from temporalio.runtime import OpenTelemetryConfig
 
 from horizon.core.settings import SettingsError, load_settings
 from horizon.core.temporal import build_runtime, runtime_telemetry, temporal_target
@@ -137,7 +137,21 @@ def test_the_worker_runtime_exports_sdk_metrics_over_otlp_http(monkeypatch: pyte
     assert isinstance(metrics, OpenTelemetryConfig)
     assert (metrics.url, metrics.http) == ("http://127.0.0.1:4318/v1/metrics", True)  # the SDK defaults to gRPC
     assert metrics.durations_as_seconds and metrics.metric_periodicity == timedelta(seconds=60)
-    assert isinstance(build_runtime(settings), Runtime)  # builds without a collector
+    assert metrics.histogram_bucket_overrides is not None
+    assert 30 in metrics.histogram_bucket_overrides["activity_schedule_to_start_latency"]  # the scaling threshold
+
+
+def test_the_runtime_is_built_with_the_exporter_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    import horizon.core.temporal as temporal_module
+
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    settings = load_settings()
+    built: list[object] = []
+    monkeypatch.setattr(temporal_module, "Runtime", lambda *, telemetry: built.append(telemetry))
+
+    build_runtime(settings)
+
+    assert built == [runtime_telemetry(settings)]
 
 
 def test_without_an_endpoint_the_runtime_exports_no_metrics(monkeypatch: pytest.MonkeyPatch) -> None:

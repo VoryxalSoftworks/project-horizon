@@ -53,6 +53,9 @@ def temporal_target(settings: Settings) -> TemporalTarget:
 
 
 METRIC_PERIOD = timedelta(seconds=60)  # as often as the process's own metrics
+# Seconds. The SDK's own buckets jump from 10 to 100, too coarse for the 30 s at which workers are added
+# (12-observability-and-reliability §6). The core takes the metric's name without its `temporal_` prefix.
+LATENCY_BUCKETS = {"activity_schedule_to_start_latency": (0.1, 0.5, 1, 5, 10, 20, 30, 45, 60, 120, 300, 1000)}
 
 
 def runtime_telemetry(settings: Settings) -> TelemetryConfig:
@@ -65,6 +68,7 @@ def runtime_telemetry(settings: Settings) -> TelemetryConfig:
         http=True,
         durations_as_seconds=True,
         metric_periodicity=METRIC_PERIOD,
+        histogram_bucket_overrides=LATENCY_BUCKETS,
     )
     return TelemetryConfig(metrics=metrics)
 
