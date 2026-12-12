@@ -102,7 +102,7 @@ For demand history the report also counts the periods of each series, between it
 
 #### Rules that compare with what the tenant has
 
-**Referential integrity** (`unknown_code`, one finding per key column) is checked on demand history and inventory. A code is known when master data has it, active or not. A key whose master data is empty is not checked: there is nothing to compare with. It is a warning until a tenant admin makes it blocking (`PUT /v1/dq-settings`), and the choice applies to batches checked from then on. It applies to a first batch too. Placeholders for unknown codes are not created yet ([#246](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/246)).
+**Referential integrity** (`unknown_code`, one finding per key column) is checked on demand history and inventory. A code is known when master data has it, active or not. A key whose master data is empty is not checked: there is nothing to compare with. It is a warning until a tenant admin makes it blocking (`PUT /v1/dq-settings`), and the choice applies to batches checked from then on. It applies to a first batch too. Placeholders for unknown codes are not created yet ([#246](https://github.com/VoryxalSoftworks/project-horizon/issues/246)).
 
 The other three compare a batch with the **committed** batches of the same dataset and grain. They are always warnings, and a first batch raises none. They are skipped while the grain is broken.
 
@@ -114,7 +114,7 @@ The other three compare a batch with the **committed** batches of the same datas
 
 - A *bucket* is the grain's day, week or month.
 - Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Of those they read the totals only of batches with periods in the 12 buckets that newer batches did not replace, so sending the whole history every day costs one profile, not all of them. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
-- Only demand history is committed today, so the comparisons run on it alone until the other datasets are ([#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216)).
+- Only demand history is committed today, so the comparisons run on it alone until the other datasets are ([#216](https://github.com/VoryxalSoftworks/project-horizon/issues/216)).
 - Two batches checked at the same time do not see each other.
 - Daily increments after a large initial load raise `volume_anomaly` until the median follows.
 - A tenant that stops sending files raises nothing: the alert for that needs a scheduler and follows later.
@@ -162,7 +162,7 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
 - **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
-Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/216).
+Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/project-horizon/issues/218), and the commit of the other datasets in [#216](https://github.com/VoryxalSoftworks/project-horizon/issues/216).
 
 ### 2.5 Data readiness score
 

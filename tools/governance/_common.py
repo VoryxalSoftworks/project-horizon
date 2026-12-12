@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tools" / "workbot"))
 
 import workbot  # noqa: E402
 
-DEFAULT_REPO = "VoryxalSoftworks/forecasting-saas-project"
+DEFAULT_REPO = "VoryxalSoftworks/project-horizon"
 
 
 def client(repo: str | None = None) -> workbot.GitHub:

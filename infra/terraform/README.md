@@ -62,9 +62,9 @@ When it succeeds, move this bootstrap state into the bucket it created. Add `bac
 **4. GitHub environment secrets.** You set these yourself. Piping the file, or typing at the prompt `gh` shows, keeps the value out of shell history.
 
 ```powershell
-Get-Content $HOME\.oci\horizon-gha-deploy-sandbox.pem -Raw | gh secret set OCI_API_PRIVATE_KEY --env sandbox -R VoryxalSoftworks/forecasting-saas-project
-Get-Content $HOME\.oci\horizon-gha-infra-sandbox.pem -Raw | gh secret set OCI_API_PRIVATE_KEY --env infra-sandbox -R VoryxalSoftworks/forecasting-saas-project
-gh secret set GHCR_PULL_TOKEN --env sandbox -R VoryxalSoftworks/forecasting-saas-project
+Get-Content $HOME\.oci\horizon-gha-deploy-sandbox.pem -Raw | gh secret set OCI_API_PRIVATE_KEY --env sandbox -R VoryxalSoftworks/project-horizon
+Get-Content $HOME\.oci\horizon-gha-infra-sandbox.pem -Raw | gh secret set OCI_API_PRIVATE_KEY --env infra-sandbox -R VoryxalSoftworks/project-horizon
+gh secret set GHCR_PULL_TOKEN --env sandbox -R VoryxalSoftworks/project-horizon
 ```
 
 Then delete the private `.pem` files from your machine, or keep them in a password manager. Rotate both keys every 90 days: add the new public key, update the secret, then delete the old key.

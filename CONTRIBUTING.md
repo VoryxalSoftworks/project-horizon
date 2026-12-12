@@ -6,7 +6,7 @@ The full rules are in [Work management](docs/03-engineering/work-management.md);
 
 ## 1. Pick work
 
-1. Find a work item labelled [`status:ready`](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues?q=is%3Aopen+label%3Astatus%3Aready) in the current milestone. Blocked items show their prerequisites under *Prerequisites* and in GitHub's *blocked by* panel.
+1. Find a work item labelled [`status:ready`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=is%3Aopen+label%3Astatus%3Aready) in the current milestone. Blocked items show their prerequisites under *Prerequisites* and in GitHub's *blocked by* panel.
 2. Comment `/claim`. You are now the single owner; the claim card on the issue shows your deadline.
 3. Comment `/start` when you begin.
 
