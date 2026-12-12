@@ -340,6 +340,11 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Snapshot Id
+             * @description The demand snapshot the batch made, once it is committed
+             */
+            snapshot_id: string | null;
         };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {

@@ -40,7 +40,7 @@ jobs:
       - name: Breaking changes in the API contract
         if: ${{ !cancelled() && github.event_name != 'push' }}
         env:
-          BASE_SHA: ${{ '9cda97fe261340ebf9fc94453d766773bc5e54c8' || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           git fetch --no-tags --depth=1 origin "${BASE_SHA:?}"
           if ! git cat-file -e "$BASE_SHA:api/openapi.yaml" 2>/dev/null; then
