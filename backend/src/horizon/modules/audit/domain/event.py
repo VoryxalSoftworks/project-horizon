@@ -1,0 +1,81 @@
+"""What the audit log holds: who did what to which thing, when and from where.
+
+References only, never values: `details` carries ids, versions and counts, so the log can be kept for years
+and read by a tenant's administrators without copying business data into it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from ipaddress import IPv4Address, IPv6Address, ip_address
+from uuid import UUID
+
+MAX_USER_AGENT = 256
+
+Detail = str | int | None
+
+
+class ActorType(StrEnum):
+    USER = "user"  # id: the identity provider's subject
+    SYSTEM = "system"  # id: the workflow's id
+    OPERATOR = "operator"  # id: the command an operator of the platform ran
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """Who acts. Made by `user`, `system` or `operator`, and passed to every service that changes state."""
+
+    type: ActorType
+    id: str
+    ip: IPv4Address | IPv6Address | None = None
+    user_agent: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id:
+            raise ValueError("an actor has an id")
+
+    @classmethod
+    def user(cls, user_id: str, *, host: str | None = None, user_agent: str | None = None) -> Actor:
+        return cls(ActorType.USER, user_id, _ip(host), _clean(user_agent))
+
+    @classmethod
+    def system(cls, workflow_id: str) -> Actor:
+        return cls(ActorType.SYSTEM, workflow_id)
+
+    @classmethod
+    def operator(cls, command: str) -> Actor:
+        return cls(ActorType.OPERATOR, command)
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    id: UUID
+    occurred_at: datetime
+    actor_type: ActorType
+    actor_id: str
+    action: str
+    target_type: str
+    target_id: str
+    details: Mapping[str, Detail] = field(default_factory=dict)
+    request_id: str | None = None
+    trace_id: str | None = None
+    ip: str | None = None
+    user_agent: str | None = None
+
+
+def _ip(host: str | None) -> IPv4Address | IPv6Address | None:
+    """The peer's address; None for a peer that has none (a Unix socket, a test client)."""
+    try:
+        return None if host is None else ip_address(host)
+    except ValueError:
+        return None
+
+
+def _clean(text: str | None) -> str | None:
+    """A header the caller wrote, as text that is safe to store and show: printable, and of bounded length."""
+    if text is None:
+        return None
+    return "".join(ch for ch in text if ch.isprintable())[:MAX_USER_AGENT] or None

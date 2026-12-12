@@ -47,6 +47,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
 ├── /webhooks, /webhook-deliveries
+├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
 
@@ -87,6 +88,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | Code | Status | Title | Defined in |
 |---|---|---|---|
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
+| `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |

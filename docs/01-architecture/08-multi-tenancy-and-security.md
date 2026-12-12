@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-12 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -179,9 +179,14 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 
 ## 10. Audit log
 
-- Every security-relevant and plan-relevant action is written to `audit.event`: who, what, when, where (IP, user agent), before / after references, correlation ID.
-- Append-only (no UPDATE / DELETE grants), hash-chained per tenant per day; daily digest stored in S3 with Object Lock (compliance mode) so tampering is detectable.
-- Visible to tenant admins in the UI, exportable, and streamable to the customer's SIEM (Phase 3).
+- Every action that changes state is written to `audit.events`: who, what, when, where (IP, user agent), references to what changed, request ID and trace ID. Reads, refused requests and sign-ins are not.
+- An event holds references: ids, versions, counts and codes. It never holds a value that a tenant entered or sent, such as a file's name.
+- The event is written in the transaction of the change (`record`, [`horizon.modules.audit.api`](../../backend/src/horizon/modules/audit/api.py)), so both are kept or neither is. A request that changes nothing, such as a repeated one, leaves no event.
+- A service that changes state takes the actor as a required argument: a user (the token's subject), the system (the workflow's id) or an operator (the command). A route other than a `GET`, and every workflow activity, declares the actions it may record, or why it records none (`horizon.core.auditing`). A test fails for one that declares nothing.
+- Append-only: `api_rt` may insert and read, `worker_rt` may only insert. No runtime role may update, delete or truncate, on the table or on a partition.
+- Planned: a hash chain per tenant per day, with a daily digest in object storage under Object Lock (compliance mode), so that a change made by the table's owner can be detected too ([#213](https://github.com/VoryxalSoftworks/forecasting-saas-project/issues/213)).
+- Tenant admins, and no other role, read their tenant's log at `GET /v1/audit-events`. Later: a screen, an export, and streaming to the customer's SIEM (Phase 3).
+- The IP is the connection's. Behind a proxy, it is the one the proxy reports, only when the proxy's address is in `FORWARDED_ALLOW_IPS` (uvicorn). An environment with a gateway sets this to the gateway's addresses, never to `*` where pods can be reached another way. Without it, events hold the gateway's address.
 
 ## 11. Compliance roadmap
 

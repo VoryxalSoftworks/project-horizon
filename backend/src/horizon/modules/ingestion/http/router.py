@@ -20,6 +20,7 @@ from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from horizon.core.auditing import audited, not_audited
 from horizon.core.canonical.contracts import Bucket, Grain
 from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
@@ -27,6 +28,7 @@ from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, Workflows
 from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.modules.audit.api import Caller
 from horizon.modules.ingestion.application import quality
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.errors import MappingNotFound
@@ -265,10 +267,12 @@ class SeriesOut(BaseModel):
     response_model=UploadTicketOut,
     dependencies=[Depends(require_roles(*WRITERS, action="upload files"))],
 )
+@audited("upload.requested")
 async def create_upload(
     body: UploadRequest,
     request: Request,
     identity: Identity,
+    actor: Caller,
     idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
     database: Database,
     lake: Lake,
@@ -287,6 +291,7 @@ async def create_upload(
                 content_type=body.content_type,
                 size=body.size,
                 max_bytes=max_bytes,
+                actor=actor,
             )
             out = UploadTicketOut(
                 upload_id=ticket.upload_id, url=ticket.url, headers=dict(ticket.headers), expires_at=ticket.expires_at
@@ -306,6 +311,7 @@ async def create_upload(
         Depends(not_idempotent("safe to repeat: inspection starts once per upload")),
     ],
 )
+@not_audited("it starts the inspection, which records its result")
 async def complete_upload(upload_id: UUID, identity: Identity, database: Database, starter: Starter) -> UploadOut:
     """The file is sent: inspect it (size, type from its bytes, checksum, header). Poll the upload for the result."""
     return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
@@ -329,8 +335,9 @@ async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, da
     "/uploads/{upload_id}/mappings/{dataset}",
     dependencies=[Depends(require_roles(*WRITERS, action="save mappings"))],
 )
+@audited("mapping.saved")
 async def save_mapping(
-    upload_id: UUID, dataset: Dataset, body: MappingIn, identity: Identity, database: Database
+    upload_id: UUID, dataset: Dataset, body: MappingIn, identity: Identity, actor: Caller, database: Database
 ) -> MappingOut:
     """Save the mapping for this file's columns; the next file with the same columns reuses it. Another mapping
     replaces it at the next version; the same one again changes nothing."""
@@ -341,7 +348,7 @@ async def save_mapping(
         options=MappingOptions(**body.options.model_dump()),
         grain=None if body.grain is None else Grain(frozenset(body.grain.keys), body.grain.bucket),
     )
-    return MappingOut.of(await service.save_mapping(database, identity.tenant, upload_id, mapping))
+    return MappingOut.of(await service.save_mapping(database, identity.tenant, upload_id, mapping, actor=actor))
 
 
 @router.post(
@@ -353,13 +360,14 @@ async def save_mapping(
         Depends(not_idempotent("safe to repeat: one batch per upload")),
     ],
 )
+@audited("batch.created")
 async def ingest_upload(
-    upload_id: UUID, body: IngestRequest, identity: Identity, database: Database, starter: Starter
+    upload_id: UUID, body: IngestRequest, identity: Identity, actor: Caller, database: Database, starter: Starter
 ) -> BatchOut:
     """Stage the inspected file as one batch of `dataset`. Asking again returns the same batch; asking for
     another dataset or mapping is refused (409)."""
     batch = await service.start_ingestion(
-        database, starter, identity.tenant, upload_id, dataset=body.dataset, mapping_id=body.mapping_id
+        database, starter, identity.tenant, upload_id, dataset=body.dataset, mapping_id=body.mapping_id, actor=actor
     )
     return BatchOut.of(batch)
 

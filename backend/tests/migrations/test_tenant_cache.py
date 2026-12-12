@@ -15,11 +15,13 @@ from horizon.core.cache import TenantCache
 from horizon.core.ids import uuid7
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
+from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import tenants as application
 from horizon.modules.tenancy.application.tenants import TENANT
 from horizon.modules.tenancy.infrastructure.tenants_table import select_tenant
 
+ACTOR = audit.Actor.operator("test")
 pytestmark = pytest.mark.integration
 
 
@@ -48,7 +50,7 @@ def test_the_tenant_record_is_cached_until_invalidated(migrated: str, selects: l
         try:
             await cache.warm_up()  # as the API does at start
             async with unit_of_work() as work:
-                created = await tenancy.create_tenant(work, slug="acme", name="Acme")
+                created = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
                 context = TenantContext(created.id)
                 reads = [await tenancy.get_tenant(work, context, cache) for _ in range(3)]
                 await cache.invalidate(TENANT, context)  # what a change to the record does after commit

@@ -1,0 +1,79 @@
+"""HTTP routes of the audit module, and the actor of a request for the routes that change something.
+
+Only `tenant-admin` reads the log: an event can hold the IP address and browser of a person. The tenant comes
+from the verified access token only.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import Depends, Query, Request
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from horizon.core.http.conventions import api_router
+from horizon.core.http.identity import Identity
+from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.resources import Database
+from horizon.core.http.roles import TENANT_ADMIN, require_roles
+from horizon.modules.audit.application.log import list_events
+from horizon.modules.audit.domain.event import Actor, Event
+from horizon.modules.audit.infrastructure.events_table import EventFilter
+
+router = api_router(tags=["audit"])
+
+
+async def request_actor(request: Request, identity: Identity) -> Actor:
+    """The caller. The address is the connection's; behind a proxy, uvicorn replaces it with the one the proxy
+    reports, and only for the proxies in `FORWARDED_ALLOW_IPS`, so a caller cannot choose it."""
+    return Actor.user(
+        identity.user_id,
+        host=request.client.host if request.client is not None else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+
+Caller = Annotated[Actor, Depends(request_actor)]
+
+
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    occurred_at: datetime
+    actor_type: Literal["user", "system", "operator"]
+    actor_id: str = Field(description="The user's id in the identity provider, the workflow's id, or the command")
+    action: str = Field(description="For example upload.requested")
+    target_type: str
+    target_id: str
+    details: dict[str, str | int | None] = Field(description="Ids, versions and counts; never business values")
+    request_id: str | None = Field(description="The X-Request-ID of the request")
+    trace_id: str | None
+    ip: str | None
+    user_agent: str | None
+
+    @classmethod
+    def of(cls, event: Event) -> AuditEventOut:
+        return cls.model_validate(event)
+
+
+Text = Annotated[str | None, Query(min_length=1, max_length=255)]
+
+
+@router.get("/audit-events", dependencies=[Depends(require_roles(TENANT_ADMIN, action="read the audit log"))])
+async def read_audit_events(
+    identity: Identity,
+    database: Database,
+    page: Annotated[PageParams, Depends(page_params)],
+    since: Annotated[AwareDatetime | None, Query(alias="from", description="From this time on")] = None,
+    until: Annotated[AwareDatetime | None, Query(alias="to", description="Before this time")] = None,
+    action: Text = None,
+    actor_id: Text = None,
+    target_id: Text = None,
+) -> CursorPage[AuditEventOut]:
+    """What was changed in the tenant, by whom and from where, the newest first."""
+    wanted = EventFilter(since=since, until=until, action=action, actor_id=actor_id, target_id=target_id)
+    events, cursor = await list_events(database, identity.tenant, wanted, page)
+    return CursorPage(items=[AuditEventOut.of(event) for event in events], next_cursor=cursor)

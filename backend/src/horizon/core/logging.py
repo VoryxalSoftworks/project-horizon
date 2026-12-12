@@ -83,15 +83,20 @@ class _StdoutHandler(logging.StreamHandler[TextIO]):
         super().emit(record)
 
 
+def current_trace_id() -> str | None:
+    """The trace id that log lines carry now: the running span's, or the request's without telemetry."""
+    span_context = trace.get_current_span().get_span_context()
+    return format(span_context.trace_id, "032x") if span_context.is_valid else trace_id_var.get()
+
+
 class _ContextFilter(logging.Filter):
     """Copies the request, trace and tenant ids onto the record. Only ids that exist: OTLP rejects null values."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        span_context = trace.get_current_span().get_span_context()
         tenant = current_tenant()
         ids = {
             "request_id": request_id_var.get(),
-            "trace_id": format(span_context.trace_id, "032x") if span_context.is_valid else trace_id_var.get(),
+            "trace_id": current_trace_id(),
             "tenant_id": str(tenant.tenant_id) if tenant is not None else tenant_id_var.get(),
         }
         for name, value in ids.items():

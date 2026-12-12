@@ -16,6 +16,7 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor, record
 from horizon.modules.ingestion.domain.errors import BatchNotFound, ReportNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
 from horizon.modules.ingestion.domain.quality import SeriesCounts, assess
@@ -27,7 +28,7 @@ logger = logging.getLogger("horizon.ingestion")
 
 
 async def validate_batch(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID
+    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID, *, actor: Actor
 ) -> Batch:
     """Check the batch's table in `raw/`, store its report and move it on from `staged`. A batch in any other
     state (failed, or already checked) is returned as it is."""
@@ -47,6 +48,9 @@ async def validate_batch(
         # First, since it takes the batch's row lock: of two attempts at once, one writes the report.
         if await tables.mark_checked(conn, batch_id, status):
             await quality_tables.insert_report(conn, context.tenant_id, batch_id, mapping.grain, report)
+            action = "batch.quarantined" if report.blocked else "batch.validated"
+            count = {"findings": len(report.findings)}
+            await record(conn, context.tenant_id, actor, action, target=("batch", batch_id), details=count)
         checked = await tables.read_batch(conn, batch_id)
     assert checked is not None
     logger.info(

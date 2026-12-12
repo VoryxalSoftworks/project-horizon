@@ -18,10 +18,12 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from horizon.core.auditing import audited
     from horizon.core.platform.object_storage import ObjectStorage
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
+    from horizon.modules.audit.api import Actor
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
@@ -55,6 +57,11 @@ class BatchInput(TenantScoped):
     batch_id: str
 
 
+def _actor() -> Actor:
+    """Who an activity acts for: its workflow. The request that started it has its own event, by its user."""
+    return Actor.system(activity.info().workflow_id or "unknown")
+
+
 def _tenant() -> TenantContext:
     context = current_tenant()  # bound by the worker's interceptor from the verified grant
     if context is None:  # not an assert: `python -O` would drop it
@@ -70,25 +77,32 @@ class IngestionActivities:
         self._storage = storage
 
     @activity.defn(name="ingestion.inspect")
+    @audited("upload.inspected", "upload.rejected")
     async def inspect(self, arg: UploadInput) -> str:
         try:
-            upload = await inspect_upload(self._unit_of_work, self._storage, _tenant(), UUID(arg.upload_id))
+            upload = await inspect_upload(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.upload_id), actor=_actor()
+            )
         except IngestionError as error:
             raise _final(error) from None
         return upload.status.value
 
     @activity.defn(name="ingestion.stage")
+    @audited("batch.staged", "batch.failed")
     async def stage(self, arg: BatchInput) -> str:
         try:
-            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id))
+            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
         except IngestionError as error:
             raise _final(error) from None
         return batch.status.value
 
     @activity.defn(name="ingestion.validate")
+    @audited("batch.validated", "batch.quarantined")
     async def validate(self, arg: BatchInput) -> str:
         try:
-            batch = await validate_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id))
+            batch = await validate_batch(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+            )
         except IngestionError as error:
             raise _final(error) from None
         return batch.status.value
