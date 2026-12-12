@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check api worker web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -62,6 +62,9 @@ fmt: ## Format the backend and apply safe lint fixes
 
 check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs for one)
 	$(UV) tools/check.py $(AREA)
+
+openapi: ## Regenerate api/openapi.yaml from the API
+	$(UV) python -m horizon.entrypoints.openapi
 
 api: ## Run the API with reload on http://localhost:8000
 	$(UV) uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src
