@@ -710,6 +710,21 @@ acceptance = [
 ]
 prereqs = ["p0-tenancy", "p0-local-stack"]
 
+
+# #203
+[[issue]]
+key = "p0-cache-burst-runner"
+milestone = "m0-core"
+area = "platform"
+title = "platform: cache burst test misses the 50 ms Valkey deadline on the self-hosted runner"
+outcome = "The cache burst integration test passes on the self-hosted WSL runner as it does on GitHub-hosted runners, without weakening what the cache guarantees under load."
+acceptance = [
+  "`tests/core/test_cache.py::test_a_burst_is_served_from_the_cache_on_one_connection` passes on the `horizon-wsl` runner in two CI runs in a row",
+  "The cache's production `TIMEOUT` stays at most 50 ms, or an ADR or architecture note says why it changes",
+  "The runner runbook says which Docker setup the timing needs, if the fix is on the runner side",
+]
+prereqs = ["p0-cache", "p0-self-hosted-runner"]
+
 [[issue]]
 key = "p0-cross-tenant"
 milestone = "m0-core"
