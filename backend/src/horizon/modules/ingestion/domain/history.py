@@ -1,0 +1,133 @@
+"""The rules that need what the tenant already has (02-data-platform §2.2): codes its master data lacks, and a
+batch that differs from the committed batches before it.
+
+A committed batch is remembered as a `BatchProfile`, a few numbers, so checking a batch never reads earlier
+rows. The history the comparisons see is rebuilt from the profiles with the snapshot's window replace (§2.4):
+a batch takes the place of every earlier period between its first and its last.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from statistics import fmean, median, pstdev
+from typing import Any, cast
+
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from horizon.core.canonical.contracts import Bucket, DatasetContract
+
+VOLUME_BATCHES = 8  # the trailing batches whose median row count a batch is compared with
+VOLUME_FLOOR = 0.4  # of that median: below it, the batch is more than 60 % smaller
+SHIFT_PERIODS = 12  # the periods before one that give its mean and sigma
+SHIFT_MIN_PERIODS = 4  # fewer say nothing about what is normal
+SHIFT_SIGMAS = 5.0
+STALE_PERIODS = 2  # buckets without new data before it is stale
+MEASURES = {"demand_history": "quantity", "inventory_snapshot": "on_hand"}  # what a period's total adds up
+
+
+@dataclass(frozen=True, slots=True)
+class BatchProfile:
+    """What later batches are compared with. `totals` has the periods with at least one value: a period that is
+    only missing has none, never zero. `first_rows` locates each period in the batch being checked and is not
+    stored."""
+
+    rows: int
+    first_period: date | None
+    last_period: date | None
+    totals: Mapping[date, float]
+    first_rows: Mapping[date, int] = field(default_factory=dict, compare=False)
+
+
+def profile(table: pa.Table, contract: DatasetContract) -> BatchProfile:
+    if contract.fact is None or table.num_rows == 0:
+        return BatchProfile(table.num_rows, None, None, {})
+    period = contract.fact.period
+    grouped = (
+        pa.table(
+            {
+                "period": table.column(period),
+                "value": table.column(MEASURES[contract.name]),
+                "row": pa.array(range(table.num_rows), pa.int64()),
+            }
+        )
+        .group_by("period")
+        .aggregate([("value", "sum"), ("row", "min")])
+        .sort_by("period")
+    )
+    periods = cast(list[date], grouped.column("period").to_pylist())
+    values: list[float | None] = grouped.column("value_sum").to_pylist()
+    rows = cast(list[int], grouped.column("row_min").to_pylist())
+    return BatchProfile(
+        table.num_rows,
+        periods[0],
+        periods[-1],
+        {day: value for day, value in zip(periods, values, strict=True) if value is not None},
+        dict(zip(periods, rows, strict=True)),
+    )
+
+
+def unknown_rows(column: Any, known: pa.StringArray) -> Any:  # noqa: ANN401 - pyarrow arrays
+    """A mask of the rows whose code master data does not have. A row without a code is another rule's."""
+    return pc.and_(pc.is_valid(column), pc.invert(pc.is_in(column, value_set=known)))
+
+
+def is_small(rows: int, earlier: Sequence[BatchProfile]) -> bool:
+    """Whether a batch of `rows` is far below the trailing median. `earlier` is the oldest first."""
+    return bool(earlier) and rows < VOLUME_FLOOR * median(before.rows for before in earlier[-VOLUME_BATCHES:])
+
+
+def shifted_periods(current: BatchProfile, earlier: Sequence[BatchProfile], bucket: Bucket) -> list[date]:
+    """The batch's periods whose total is outside `SHIFT_SIGMAS` of the `SHIFT_PERIODS` buckets before them."""
+    history = {bucket_number(day, bucket): total for day, total in _history(earlier).items()}
+    shifted: list[date] = []
+    for period, total in sorted(current.totals.items()):
+        number = bucket_number(period, bucket)
+        before = [history[n] for n in range(number - SHIFT_PERIODS, number) if n in history]
+        if len(before) < SHIFT_MIN_PERIODS:
+            continue
+        mean = fmean(before)
+        # The second term is for equal totals, whose sum and mean may differ in the last bits.
+        allowed = max(SHIFT_SIGMAS * pstdev(before), 1e-9 * max(1.0, abs(mean)))
+        if abs(total - mean) > allowed:
+            shifted.append(period)
+    return shifted
+
+
+def stale_periods(current: BatchProfile, earlier: Sequence[BatchProfile], bucket: Bucket, today: date) -> int | None:
+    """How many buckets behind `today` the newest data is, when that is stale. A first batch is never."""
+    before = [known.last_period for known in earlier if known.last_period is not None]
+    if not before or current.last_period is None:
+        return None
+    behind = bucket_number(today, bucket) - bucket_number(max(*before, current.last_period), bucket)
+    return behind if behind >= STALE_PERIODS else None
+
+
+def history_start(first: date, bucket: Bucket) -> date:
+    """The earliest day a batch starting at `first` can be compared with: `SHIFT_PERIODS` buckets before."""
+    number = bucket_number(first, bucket) - SHIFT_PERIODS
+    if bucket == "month":
+        return date(number // 12, number % 12 + 1, 1)
+    return date.fromordinal(max(1, number if bucket == "day" else number * 7 + 1))
+
+
+def _history(earlier: Sequence[BatchProfile]) -> dict[date, float]:
+    history: dict[date, float] = {}
+    for batch in earlier:
+        first, last = batch.first_period, batch.last_period
+        if first is None or last is None:
+            continue
+        history = {day: total for day, total in history.items() if not first <= day <= last}
+        history.update(batch.totals)
+    return history
+
+
+def bucket_number(day: date, bucket: Bucket) -> int:
+    """Consecutive numbers for consecutive buckets; weeks start on a Monday."""
+    if bucket == "month":
+        return day.year * 12 + day.month - 1
+    if bucket == "day":
+        return day.toordinal()
+    return (day.toordinal() - 1) // 7  # ordinal 1 is a Monday
