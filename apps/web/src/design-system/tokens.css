@@ -1,0 +1,72 @@
+/*
+ * Design tokens (10-frontend §2). This file is the only place colour values live: components use
+ * the Tailwind classes mapped below (bg-surface, text-fg, border-line, …), never raw colours.
+ * Light values sit on :root, dark values on [data-theme="dark"]; app/theme.ts sets data-theme on
+ * <html>. tokens.test.ts checks that both themes define the same tokens and meet WCAG 2.2 AA.
+ */
+
+@theme {
+  --color-*: initial; /* no default palette: colours come from the tokens below */
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius-control: 0.375rem;
+  --radius-card: 0.5rem;
+}
+
+@theme inline {
+  --color-surface: var(--hz-surface);
+  --color-surface-raised: var(--hz-surface-raised);
+  --color-fg: var(--hz-fg);
+  --color-fg-muted: var(--hz-fg-muted);
+  --color-line: var(--hz-line);
+  --color-line-subtle: var(--hz-line-subtle);
+  --color-accent: var(--hz-accent);
+  --color-accent-hover: var(--hz-accent-hover);
+  --color-on-accent: var(--hz-on-accent);
+  --color-danger: var(--hz-danger);
+  --color-danger-hover: var(--hz-danger-hover);
+  --color-on-danger: var(--hz-on-danger);
+  --color-success: var(--hz-success);
+  --color-warning: var(--hz-warning);
+  --color-focus: var(--hz-focus);
+  --color-overlay: var(--hz-overlay);
+}
+
+:root {
+  color-scheme: light;
+  --hz-surface: #ffffff;
+  --hz-surface-raised: #f5f6f8;
+  --hz-fg: #14171f;
+  --hz-fg-muted: #4a5263;
+  --hz-line: #7c8595;
+  --hz-line-subtle: #e3e6eb;
+  --hz-accent: #1f4fd1;
+  --hz-accent-hover: #1a41ad;
+  --hz-on-accent: #ffffff;
+  --hz-danger: #b42318;
+  --hz-danger-hover: #912018;
+  --hz-on-danger: #ffffff;
+  --hz-success: #067647;
+  --hz-warning: #8f4c00;
+  --hz-focus: #1f4fd1;
+  --hz-overlay: #14171f99;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --hz-surface: #12151b;
+  --hz-surface-raised: #1b1f27;
+  --hz-fg: #e7eaf0;
+  --hz-fg-muted: #a7afbd;
+  --hz-line: #6c7585;
+  --hz-line-subtle: #2a2f3a;
+  --hz-accent: #7aa5ff;
+  --hz-accent-hover: #9dbcff;
+  --hz-on-accent: #0c0f14;
+  --hz-danger: #ff8b7f;
+  --hz-danger-hover: #ffaaa1;
+  --hz-on-danger: #0c0f14;
+  --hz-success: #5fd49d;
+  --hz-warning: #f3b55a;
+  --hz-focus: #9dbcff;
+  --hz-overlay: #000000b3;
+}
