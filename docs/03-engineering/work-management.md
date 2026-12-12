@@ -14,7 +14,7 @@ How roadmap work is planned, owned, tracked, proven done and released. The rules
 
 | Role | Who | Can |
 |---|---|---|
-| **Maintainer** | Team `horizon-maintainers` (repository role `maintain`) | Everything a contributor can, plus: merge to `main`, accept evidence (`/accept`), claim for someone else, release anyone's claim, approve production releases, exempt a PR from linking an issue |
+| **Maintainer** | Team `horizon-maintainers` (repository role `maintain`) | Everything a contributor can, plus: merge to `main` by hand (green PRs merge on their own, §6), accept evidence (`/accept`), claim for someone else, release anyone's claim, approve production releases, exempt a PR from linking an issue |
 | **Contributor** | Teams `software-engineering`, `data-analytics-bi`, `cloud-devops`, `monitoring-operation` (role `write`) | Claim and own work items, push branches, open PRs, review PRs in their area |
 | **Agent** | Team `horizon-agents` (role `write`) or a GitHub App listed in `.github/workbot.toml` | Same as a contributor, through structured commands only (§7). Never code owner, reviewer of record, merger or release approver |
 | **Reader** | Role `read` | Comment; cannot claim |
@@ -133,7 +133,7 @@ Dependencies are enforced at four points:
 flowchart LR
     A[/claim/] --> B[branch + PR<br/>Closes #n]
     B --> C{PR checks<br/>ci + horizon/dependencies<br/>+ horizon/approval}
-    C -->|green + review| D[squash merge to main]
+    C -->|all green, up to date,<br/>no merge:hold| D[merge-when-ready<br/>squash-merges to main]
     D --> E[build image once<br/>by digest]
     E --> F[gate → dev<br/>helm --atomic + smoke]
     F --> G[gate → staging<br/>same digest + smoke]
@@ -142,11 +142,22 @@ flowchart LR
 ```
 
 - **PR checks** (`ci.yml`): backend lint / format / types / tests, workbot tests, docs links, `terraform fmt` + `validate`, Helm lint, gitleaks, and a **preview** deployment of the built image to a throwaway kind cluster with the same smoke checks as the cloud environments.
+- **Merge** (`merge-when-ready.yml`, [ADR-0019](../02-adr/0019-merge-when-ready-workflow.md)): squash-merges every open PR to `main` that isn't a draft, has no `merge:hold` label, is up to date with `main`, and whose head commit passed every check, the ruleset's required ones among them. No review approval is needed: Tier 2–3 PRs can't pass `horizon/approval` without `plan:approved`. It runs when `ci` or `workbot` finishes, when a PR is labelled or made ready, and every 15 minutes. It merges as a GitHub App, so the merge starts `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge. A PR that is behind `main` waits until someone updates its branch. To review a PR before it lands, add `merge:hold`; remove it to let the PR merge.
 - **Infrastructure** (`infra-<env>.yml` → `_infra.yml`): Terraform apply through the `infra-<env>` environment, then cluster smoke checks.
 - **Deployments** (`deploy.yml` → `_deploy.yml`): gate, OIDC to AWS (no stored cloud keys), `helm upgrade --atomic` (automatic rollback), then `infra/scripts/smoke.sh` verifies health, readiness and that the running build is the expected commit in the expected environment.
 - **Environment permissions**: `dev` and `staging` deploy only from `main`; `production` only from `v*` tags. Each AWS role trusts exactly one GitHub environment (`infra/terraform/bootstrap`).
-- **Secrets**: no cloud keys in GitHub. Environment-scoped secrets only (`GHCR_PULL_TOKEN`); application secrets come from AWS Secrets Manager. gitleaks runs on every PR.
+- **Secrets**: no cloud keys in GitHub. Environment-scoped secrets only (`GHCR_PULL_TOKEN`), apart from the merge App's key below; application secrets come from AWS Secrets Manager. gitleaks runs on every PR.
 - Until Argo CD and Argo Rollouts are installed (Phase 0 infrastructure work), the rollout is push-based Helm with `--atomic`, and the canary in [infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) is not yet active. The gates and promotion by digest are already the target behaviour.
+
+### The merge App
+
+Until a maintainer sets it up, `merge-when-ready` merges nothing and says so in its run summary. These are GitHub settings and secrets, so a maintainer does them (AGENTS.md rule 6):
+
+1. **Create the App.** *Organisation settings → Developer settings → GitHub Apps → New GitHub App*, for example `horizon-merge`, with no webhook. Repository permissions: *Contents*, *Pull requests* and *Workflows* read and write (merging a PR that changes `.github/workflows/` needs *Workflows*), *Checks*, *Commit statuses* and *Actions* read. No other permission, and no *Administration* or *Environments*.
+2. **Install it** on this repository only.
+3. **Store its credentials.** *Settings → Secrets and variables → Actions*: the variable `MERGE_APP_ID` (the App ID) and the secret `MERGE_APP_PRIVATE_KEY` (a private key generated on the App's page). Rotate the key like any other secret.
+4. **Create the `merge:hold` label**: `py tools/governance/apply_governance.py`.
+5. **Check it.** *Actions → merge-when-ready → Run workflow*. The run summary lists every open PR to `main` as merged or waiting, with the reason.
 
 ## 7. AI agents
 
@@ -157,7 +168,7 @@ Agents follow the same flow as people, with a narrower identity and a fuller aud
 - **Identity.** Each agent runs as a GitHub App (preferred; short-lived installation tokens, permissions: contents write, issues write, pull requests write, no administration, no environments) or as a machine user in `horizon-agents`. App logins are listed in `agent_logins` in `.github/workbot.toml`. Never use a person's token.
 - **Structured work.** Agents pick only `status:ready` items, claim with `/claim`, post `/update` in the format of §4 at least every 48 hours, and open PRs that say `Closes #n`. PRs from agents are labelled `agent-authored`.
 - **Audit.** Every claim, update, release, expiry and gate decision is a comment, a label event or a commit status on GitHub; the claim lock commit records who claimed and when.
-- **Limits.** Agents never approve PRs, merge, push tags, run `infra-*` workflows or approve deployments. A human maintainer merges and releases. `horizon-agents` is not a code owner, so an agent's review cannot satisfy code-owner review.
+- **Limits.** Agents never approve PRs, merge by hand, push tags, run `infra-*` workflows or approve deployments. The `merge-when-ready` App merges green PRs (§6); a human maintainer releases. `horizon-agents` is not a code owner, so an agent's review cannot satisfy code-owner review.
 
 ## 8. Verification
 
@@ -195,10 +206,10 @@ The organisation is on GitHub Free and the repository is private. These controls
 
 | Control | Status | Mitigation now | To enable |
 |---|---|---|---|
-| Required PR checks, code-owner review, no direct pushes to `main`, squash only (`.github/governance/rulesets/main.json`) | Not enforced (rulesets need Team or Pro) | Checks still run and are visible; `horizon/dependencies` fails loudly; maintainers merge only green, reviewed PRs | Upgrade to GitHub Team, rerun `apply_governance.py` |
+| Required PR checks, code-owner review, no direct pushes to `main`, squash only (`.github/governance/rulesets/main.json`) | Not enforced (rulesets need Team or Pro) | Checks still run and are visible; `horizon/dependencies` fails loudly; `merge-when-ready` merges only PRs whose every check, the ruleset's required ones among them, passed and that are up to date (ADR-0019). Code-owner review is not required | Upgrade to GitHub Team, rerun `apply_governance.py` |
 | Only maintainers create `v*` tags (`release-tags.json`) | Not enforced | Production gate rejects tags pushed by non-maintainers | Same |
 | Required reviewers on `production`, `infra-staging`, `infra-production` | Not enforced (private repos need Enterprise for environment reviewers) | Branch / tag policies on every environment; actor role check in the deploy gate; AWS roles trust one environment each | GitHub Enterprise, or make the deploy gate the approval record |
-| Agent merges | Agents with `write` could merge (no ruleset) | Agent App permissions exclude merging where possible; maintainers watch `agent-authored` PRs | Rulesets with bypass only for maintainers |
+| Agent merges | Agents with `write` could merge (no ruleset) | Agent App permissions exclude merging where possible; green PRs are merged by `merge-when-ready`, so no agent needs to; maintainers watch `agent-authored` PRs | Rulesets with bypass only for maintainers |
 | Project board view | Not created (token lacks the `project` scope) | Status labels + milestones | `gh auth refresh -s project`, then create the board |
 
 ## 10. Roadmap progress
