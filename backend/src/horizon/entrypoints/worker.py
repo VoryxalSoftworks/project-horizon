@@ -26,7 +26,8 @@ from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings
-from horizon.core.temporal import connect
+from horizon.core.telemetry import configure_telemetry
+from horizon.core.temporal import build_runtime, connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleWorkflow, greet
@@ -116,7 +117,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
     await grants.check_key()  # a missing or forbidden grant key stops the worker here, not in every activity
-    client = await connect(settings)
+    client = await connect(settings, runtime=build_runtime(settings))
     activities = list(registration.activities)
     slots = settings.worker_max_concurrent_activities
     if registration.max_concurrent_activities is not None:
@@ -163,7 +164,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
-    configure_logging(level=settings.log_level, environment=settings.environment)
+    telemetry = configure_telemetry(settings, role="worker")
+    log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
+    configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)
     try:
         asyncio.run(run_worker(settings, args.task_queue))
     except Exception:  # unreachable server, failed worker: one JSON line, then the orchestrator restarts the pod

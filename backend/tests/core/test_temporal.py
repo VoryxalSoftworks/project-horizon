@@ -1,12 +1,15 @@
 """Temporal connection settings: dev server locally, in-cluster on sandbox, Temporal Cloud with mTLS."""
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from temporalio.contrib.opentelemetry import TracingInterceptor
+from temporalio.runtime import OpenTelemetryConfig, Runtime
 
 from horizon.core.settings import SettingsError, load_settings
-from horizon.core.temporal import temporal_target
+from horizon.core.temporal import build_runtime, runtime_telemetry, temporal_target
 
 CERT = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
 KEY = "-----BEGIN PRIVATE KEY-----\nMIIEfake-private-material\n-----END PRIVATE KEY-----\n"
@@ -117,7 +120,27 @@ def test_connect_passes_the_target_to_the_client(
     assert asyncio.run(connect(load_settings())) == "client"
     ((address, kwargs),) = calls
     assert (address, kwargs["namespace"]) == ("temporal.example:7233", "horizon-x")
+    assert [type(interceptor) for interceptor in kwargs["interceptors"]] == [TracingInterceptor]  # type: ignore[attr-defined]
+    assert kwargs["runtime"] is None  # the SDK default, unless the process brings its own
     if mtls:
         assert kwargs["tls"] == temporal_target(load_settings()).tls
     else:
         assert kwargs["tls"] is False
+
+
+def test_the_worker_runtime_exports_sdk_metrics_over_otlp_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "http://127.0.0.1:4318/")
+    settings = load_settings()
+
+    metrics = runtime_telemetry(settings).metrics
+
+    assert isinstance(metrics, OpenTelemetryConfig)
+    assert (metrics.url, metrics.http) == ("http://127.0.0.1:4318/v1/metrics", True)  # the SDK defaults to gRPC
+    assert metrics.durations_as_seconds and metrics.metric_periodicity == timedelta(seconds=60)
+    assert isinstance(build_runtime(settings), Runtime)  # builds without a collector
+
+
+def test_without_an_endpoint_the_runtime_exports_no_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "")  # local environments default to the stack's collector
+
+    assert runtime_telemetry(load_settings()).metrics is None

@@ -8,10 +8,14 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+from temporalio.contrib.opentelemetry import TracingInterceptor
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import ExecuteActivityInput
@@ -19,7 +23,7 @@ from temporalio.worker import ExecuteActivityInput
 from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.logging import configure_logging
 from horizon.core.platform.local_keys import LocalKeyService
-from horizon.core.tenancy import TenantContext, current_tenant
+from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant
 from horizon.core.workflows.conventions import TENANT_ID, TenantScoped, start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
@@ -98,16 +102,27 @@ def test_the_input_must_carry_the_issued_grant() -> None:
 # The interceptor, run the way the worker runs it: inside an activity context, around the activity.
 
 
-def run_activity(arg: object, *, workflow: str, grants: TenantGrants = GRANTS) -> Any:  # noqa: ANN401
+def run_activity(
+    arg: object,
+    *,
+    workflow: str,
+    grants: TenantGrants = GRANTS,
+    headers: dict[str, Any] | None = None,
+    tracing: TracingInterceptor | None = None,
+) -> Any:  # noqa: ANN401
     environment = ActivityEnvironment()
-    environment.info = replace(environment.info, workflow_id=workflow, workflow_type="sample")
+    environment.info = replace(
+        environment.info, workflow_id=workflow, workflow_type="sample", activity_type="sample.greet"
+    )
 
     class _Next:
         async def execute_activity(self, input: ExecuteActivityInput) -> Any:  # noqa: ANN401
             return await input.fn(*input.args)
 
     interceptor = TenantGrantInterceptor(grants).intercept_activity(_Next())  # type: ignore[arg-type]
-    call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers={})
+    if tracing is not None:  # outermost, as the worker orders the client's interceptors before its own
+        interceptor = tracing.intercept_activity(interceptor)
+    call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers=headers or {})
     return asyncio.run(environment.run(interceptor.execute_activity, call))
 
 
@@ -202,3 +217,47 @@ def test_a_grant_is_a_plain_payload() -> None:
     grant = asyncio.run(GRANTS.issue(CONTEXT, f"t-{TENANT}:sample:run-1"))
     assert set(vars(grant)) == {"version", "tenant_id", "workflow_id", "issued_at", "expires_at", "mac"}
     assert isinstance(grant, TenantGrant)
+
+
+# Tracing, chained as on the worker: the SDK's interceptor around the grant interceptor.
+
+
+def traced_start(tracing: TracingInterceptor) -> tuple[dict[str, Any], int]:
+    """The headers a start carries when a request starts a workflow, and that request's trace id."""
+
+    class _Sent:
+        async def start_workflow(self, input: Any) -> Any:  # noqa: ANN401
+            return input.headers
+
+    start_input = SimpleNamespace(workflow="sample", id=f"t-{TENANT}:sample:run-1", headers={}, start_signal=None)
+    client = tracing.intercept_client(_Sent())  # type: ignore[arg-type]
+    with trace.get_tracer("test").start_as_current_span("request") as request:
+        headers = asyncio.run(client.start_workflow(start_input))  # type: ignore[arg-type]
+    return headers, request.get_span_context().trace_id  # type: ignore[return-value]
+
+
+def activity_span(spans: InMemorySpanExporter) -> Any:  # noqa: ANN401 - ReadableSpan
+    (span,) = [span for span in spans.get_finished_spans() if span.name == "RunActivity:sample.greet"]
+    return span
+
+
+def test_the_trace_runs_from_the_starter_to_the_activity(spans: InMemorySpanExporter) -> None:
+    tracing = TracingInterceptor()
+    headers, trace_id = traced_start(tracing)
+
+    run_activity(sample(), workflow=f"t-{TENANT}:sample:run-1", headers=headers, tracing=tracing)
+
+    assert activity_span(spans).context.trace_id == trace_id
+
+
+def test_the_activity_span_carries_the_verified_tenant(spans: InMemorySpanExporter) -> None:
+    run_activity(sample(), workflow=f"t-{TENANT}:sample:run-1", tracing=TracingInterceptor())
+
+    assert activity_span(spans).attributes[TENANT_ID_ATTRIBUTE] == TENANT
+
+
+def test_a_rejected_grant_leaves_no_tenant_on_the_span(spans: InMemorySpanExporter) -> None:
+    with pytest.raises(ApplicationError):
+        run_activity(sample(), workflow=f"t-{TENANT}:sample:run-2", tracing=TracingInterceptor())
+
+    assert TENANT_ID_ATTRIBUTE not in activity_span(spans).attributes
