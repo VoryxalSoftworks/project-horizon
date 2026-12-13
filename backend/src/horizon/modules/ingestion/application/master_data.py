@@ -84,8 +84,8 @@ async def commit_hierarchy_batch(
             found = await read_existing_batch(conn, batch.id)
         logger.info("hierarchy batches committed", extra={"batch_id": str(batch.id)})
         return found
-    async with unit_of_work.transaction(context) as conn:
-        return await with_waiting_for(conn, await read_existing_batch(conn, batch.id))
+    # Newer files kept validating while these were read: fail, so that Temporal tries again later.
+    raise RuntimeError("hierarchy batches kept changing while the set was read")
 
 
 async def with_waiting_for(conn: AsyncConnection, batch: Batch) -> Batch:

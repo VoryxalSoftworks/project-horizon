@@ -10,7 +10,7 @@ from temporalio.exceptions import ApplicationError
 
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Actor
-from horizon.modules.catalog.api import InvalidAttributes, MasterDataRejected
+from horizon.modules.catalog.api import InvalidAttributes, InvalidHierarchy, MasterDataRejected
 from horizon.modules.ingestion.domain.errors import BatchNotFound
 from horizon.modules.ingestion.workflows import uploads
 
@@ -36,6 +36,7 @@ def failure(error: Exception, monkeypatch: pytest.MonkeyPatch) -> BaseException:
     [
         (BatchNotFound("no such batch"), "batch_not_found"),
         (InvalidAttributes("attributes must be a JSON object"), "invalid_attributes"),
+        (InvalidHierarchy("product: 1 nodes are not one level below their parent"), "invalid_hierarchy"),
         (MasterDataRejected("23514"), "master_data_rejected"),  # a check constraint
         (MasterDataRejected("22003"), "master_data_rejected"),  # a value out of range
     ],
