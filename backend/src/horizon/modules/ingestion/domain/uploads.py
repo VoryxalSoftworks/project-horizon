@@ -131,7 +131,7 @@ class Batch:
     mapping_version: int
     status: BatchStatus
     ingest_date: date
-    raw_prefix: str | None
+    raw_prefix: str | None  # set from `staged` on; a batch the catalog refuses keeps it when it fails
     rows: int | None
     problems: tuple[dict[str, object], ...]
     created_at: datetime

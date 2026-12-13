@@ -13,6 +13,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Actor
 from horizon.modules.catalog.api import InvalidAttributes, MasterDataRejected
 from horizon.modules.ingestion.domain.errors import BatchNotFound
+from horizon.modules.ingestion.domain.uploads import BatchStatus
 from horizon.modules.ingestion.workflows import uploads
 
 
@@ -56,5 +57,14 @@ def test_a_commit_the_database_may_accept_later_is_retried(
     assert failure(error, monkeypatch) is error
 
 
-def test_a_commit_may_record_a_batch_the_catalog_refuses_as_failed() -> None:
+def test_a_batch_the_catalog_refuses_ends_failed_without_a_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refused(*_: Any, **__: Any) -> SimpleNamespace:  # noqa: ANN401
+        return SimpleNamespace(status=BatchStatus.FAILED)
+
+    monkeypatch.setattr(uploads, "commit_batch", refused)
+    monkeypatch.setattr(uploads, "_tenant", lambda: TenantContext(uuid.uuid4()))
+    monkeypatch.setattr(uploads, "_actor", lambda: Actor.operator("test"))
+    activities = uploads.IngestionActivities(None, None)  # type: ignore[arg-type]  # the commit is replaced
+    argument = SimpleNamespace(batch_id=str(uuid.uuid4()))
+    assert asyncio.run(activities.commit(argument)) == "failed"  # type: ignore[arg-type]
     assert "batch.failed" in (audited_actions(uploads.IngestionActivities.commit) or ())

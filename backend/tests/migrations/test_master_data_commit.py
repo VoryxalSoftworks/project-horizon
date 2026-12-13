@@ -82,11 +82,9 @@ async def history(context: TenantContext) -> list[tuple[str, str, bool, uuid.UUI
     return [(row["item_code"], row["description"], row["active"], row["batch_id"]) for row in rows]
 
 
-async def events(context: TenantContext) -> list[audit.Event]:
+async def events(context: TenantContext, action: str = "master_data.loaded") -> list[audit.Event]:
     async with runtime(API) as (work, _):
-        found, _cursor = await audit.list_events(
-            work, context, audit.EventFilter(action="master_data.loaded"), PageParams(50, None)
-        )
+        found, _cursor = await audit.list_events(work, context, audit.EventFilter(action=action), PageParams(50, None))
     return found
 
 
@@ -258,6 +256,20 @@ def test_master_data_the_catalog_refuses_fails_with_why_and_changes_nothing(
         assert await current(acme) == {}
         assert await history(acme) == []
         assert await events(acme) == []
+        assert len(await events(acme, "batch.failed")) == 1  # once, though committed twice
+
+    asyncio.run(scenario())
+
+
+def test_a_hierarchy_batch_stays_validated(migrated: str, tenants: list[TenantContext]) -> None:
+    mapping = ingestion.ColumnMapping(
+        dataset="hierarchy_levels", columns={name: name for name in ("hierarchy", "level", "level_name")}
+    )
+
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        batch = await validated(acme, b"hierarchy,level,level_name\nproduct,1,item\n", mapping)
+        assert (await commit(acme, batch.id)).status is ingestion.BatchStatus.VALIDATED
 
     asyncio.run(scenario())
 
