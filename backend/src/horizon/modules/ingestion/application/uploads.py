@@ -22,6 +22,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
+from horizon.modules.ingestion.application.master_data import with_waiting_for
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
     BatchNotFound,
@@ -256,9 +257,9 @@ async def start_ingestion(
 async def get_batch(unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID) -> Batch:
     async with unit_of_work.transaction(context) as conn:
         batch = await tables.read_batch(conn, batch_id)
-    if batch is None:
-        raise BatchNotFound("no such batch")
-    return batch
+        if batch is None:
+            raise BatchNotFound("no such batch")
+        return await with_waiting_for(conn, batch)
 
 
 async def _inspected(unit_of_work: UnitOfWork, context: TenantContext, upload_id: UUID) -> Upload:

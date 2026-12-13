@@ -24,7 +24,13 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
     from horizon.modules.audit.api import Actor
-    from horizon.modules.catalog.api import CatalogError, InvalidAttributes, InvalidDataset, MasterDataRejected
+    from horizon.modules.catalog.api import (
+        CatalogError,
+        InvalidAttributes,
+        InvalidDataset,
+        InvalidHierarchy,
+        MasterDataRejected,
+    )
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
@@ -115,7 +121,7 @@ class IngestionActivities:
     async def commit(self, arg: BatchInput) -> str:
         try:
             batch = await commit_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
-        except (IngestionError, InvalidAttributes, InvalidDataset) as error:
+        except (IngestionError, InvalidAttributes, InvalidDataset, InvalidHierarchy) as error:
             raise _final(error) from None
         except MasterDataRejected as error:
             # A row the database's checks refuse (SQLSTATE classes 22 and 23) is refused again; anything else, a

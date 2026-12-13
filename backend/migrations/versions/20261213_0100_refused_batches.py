@@ -5,7 +5,7 @@ and no `rows`. A master data batch whose rows the catalog refuses fails after it
 the tenant sees how many rows the file had and the problem names them by row number.
 
 Revision ID: 55a66d58f770
-Revises: 3c8a51d7e9b2
+Revises: 2a7c5e9d1f48
 Create Date: 2026-12-13 01:00:00
 """
 
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "55a66d58f770"
-down_revision: str | Sequence[str] | None = "3c8a51d7e9b2"
+down_revision: str | Sequence[str] | None = "2a7c5e9d1f48"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

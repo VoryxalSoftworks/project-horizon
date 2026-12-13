@@ -178,6 +178,11 @@ class BatchOut(_Model):
     snapshot_id: UUID | None = Field(
         description="The demand or inventory snapshot the batch made, once it is committed"
     )
+    waiting_for: list[str] = Field(
+        default_factory=list,
+        description="For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, "
+        "nodes and leaves load together once each has one",
+    )
 
     @classmethod
     def of(cls, batch: Batch) -> BatchOut:
@@ -195,6 +200,7 @@ class BatchOut(_Model):
             created_at=batch.created_at,
             finished_at=batch.finished_at,
             snapshot_id=batch.snapshot_id,
+            waiting_for=list(batch.waiting_for),
         )
 
 

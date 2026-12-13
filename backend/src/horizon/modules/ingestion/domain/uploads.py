@@ -137,3 +137,6 @@ class Batch:
     created_at: datetime
     finished_at: datetime | None
     snapshot_id: UUID | None  # the snapshot this batch made; master data makes none
+    # A validated hierarchy batch: the hierarchy datasets that have no validated batch yet, so the three
+    # cannot load together. Filled when the batch is read for the tenant; empty otherwise.
+    waiting_for: tuple[str, ...] = ()

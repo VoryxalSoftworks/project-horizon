@@ -386,6 +386,11 @@ export interface components {
              * @description The demand or inventory snapshot the batch made, once it is committed
              */
             snapshot_id: string | null;
+            /**
+             * Waiting For
+             * @description For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one
+             */
+            waiting_for?: string[];
         };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {
