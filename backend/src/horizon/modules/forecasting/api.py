@@ -4,12 +4,21 @@
 forecast run (issue #24). `backtest_series` measures the models on the same history: rolling origins choose one
 per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB) compete
 with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
-and the defaults stay seasonal naive alone. The run itself, which gives the run id, passes them and calls both
-from a workflow, is #101.
+and the defaults stay seasonal naive alone.
 
-Both need the `ml` dependency group, which the API's image does not have.
+A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`: it registers the run and its
+manifest, profiles, backtests with the challengers, forecasts each series with its chosen model, verifies the
+outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
+`cancel_forecast_run` are the API's side; `published_run` is what planners see.
+
+All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol
+
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
@@ -23,6 +32,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_backtest_scores,
     read_selection,
 )
+from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -31,10 +41,85 @@ from horizon.modules.forecasting.application.profiling import (
     read_corrections,
     read_profiles,
 )
+from horizon.modules.forecasting.application.runs import (
+    COMPLETED_TOPIC,
+    OUTPUT_MANIFEST,
+    ProjectionsNotReady,
+    RunSettings,
+    get_run,
+    published_run,
+)
 from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
+from horizon.modules.forecasting.domain.runs import (
+    DEFAULT_SCOPE,
+    OutputsInvalid,
+    RunManifest,
+    RunNotCompleted,
+    RunNotFound,
+    RunNotRunning,
+    RunRecord,
+    RunStatus,
+)
+from horizon.modules.forecasting.workflows.forecast_run import (
+    FORECAST_TASK_QUEUE,
+    RUN_BUDGET,
+    RUN_KIND,
+    ForecastActivities,
+    ForecastRunWorkflow,
+)
+from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
+
+WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
+
+
+class WorkerResources(Protocol):
+    """What the worker gives activities (horizon.entrypoints.worker.Resources)."""
+
+    @property
+    def unit_of_work(self) -> UnitOfWork: ...
+
+    @property
+    def storage(self) -> ObjectStorage: ...
+
+    @property
+    def code_version(self) -> str: ...
+
+
+def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `FORECAST_TASK_QUEUE`, bound to the worker's clients and code version."""
+    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
+    return (made.register, made.compute, made.verify, made.complete, made.publish, made.end)
+
 
 __all__ = [
     "CHALLENGERS",
+    "COMPLETED_TOPIC",
+    "DEFAULT_SCOPE",
+    "FORECAST",
+    "FORECAST_TASK_QUEUE",
+    "OUTPUT_MANIFEST",
+    "RUN_BUDGET",
+    "RUN_KIND",
+    "WORKFLOWS",
+    "ForecastInputs",
+    "ForecastRunWorkflow",
+    "OutputsInvalid",
+    "ProjectionsNotReady",
+    "RunManifest",
+    "RunNotCompleted",
+    "RunNotFound",
+    "RunNotRunning",
+    "RunRecord",
+    "RunSettings",
+    "RunStatus",
+    "WorkerResources",
+    "cancel_forecast_run",
+    "forecast_schema",
+    "get_run",
+    "published_run",
+    "read_forecast",
+    "start_forecast_run",
+    "worker_activities",
     "CORRECTIONS_SCHEMA",
     "PROFILES_SCHEMA",
     "SCORES_SCHEMA",

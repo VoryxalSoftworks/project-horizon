@@ -122,6 +122,11 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
+| `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
+| `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
+| `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
+| `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
+| `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |

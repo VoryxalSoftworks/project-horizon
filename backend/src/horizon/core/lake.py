@@ -146,9 +146,9 @@ class TableManifest:
 class TenantLake:
     """Reads and writes one tenant's lake. Every key is checked to stay under the tenant's prefix.
 
-    A table write ends with a manifest listing its parts, their row counts and SHA-256; readers read only what a manifest
-    lists, so they never see a write in progress, a failed write or a stray file. A prefix with a manifest is
-    final. One without is an unfinished write, and writing it again replaces it: a retried job (Temporal retries
+    A table write ends with a manifest listing its parts, their row counts and SHA-256; readers read only what a
+    manifest lists, so they never see a write in progress, a failed write or a stray file. A prefix with a manifest
+    is final. One without is an unfinished write, and writing it again replaces it: a retried job (Temporal retries
     activities) writes the same part names over the same keys.
 
     Parquet encoding and decoding run in threads (pyarrow releases the GIL), so a large table never blocks the

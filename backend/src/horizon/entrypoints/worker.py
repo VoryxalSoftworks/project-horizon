@@ -31,6 +31,7 @@ from horizon.core.temporal import build_runtime, connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.modules.forecasting import api as forecasting
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.worker")
@@ -47,6 +48,7 @@ class Resources:
 
     unit_of_work: UnitOfWork
     storage: ObjectStorage
+    code_version: str = "unknown"  # the commit the image was built from (settings.commit)
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,10 @@ REGISTRY: dict[str, Registration] = {
         workflows=ingestion.WORKFLOWS,
         activity_factories=[ingestion.worker_activities],
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
+    ),
+    # Needs the `ml` dependency group. One run holds a tenant's panel in memory: one at a time per process.
+    forecasting.FORECAST_TASK_QUEUE: Registration(
+        workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities], max_concurrent_activities=1
     ),
 }
 
@@ -124,7 +130,9 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
         slots = min(slots, registration.max_concurrent_activities)
     resources: Resources | None = None
     if registration.activity_factories:
-        resources = Resources(UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings))
+        resources = Resources(
+            UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings), settings.commit
+        )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
     try:

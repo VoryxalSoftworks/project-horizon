@@ -20,7 +20,13 @@ QUANTILES = (0.1, 0.5, 0.9)
 
 def future(whole: Panel, choice: np.ndarray, **how: object) -> fc.Future:
     return fc.forecast_future(
-        whole, choice, MODELS, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING, **how  # type: ignore[arg-type]
+        whole,
+        choice,
+        MODELS,
+        horizon=4,
+        quantiles=QUANTILES,
+        cleansing=CLEANSING,
+        **how,  # type: ignore[arg-type]
     )
 
 
