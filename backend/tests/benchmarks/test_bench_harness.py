@@ -45,8 +45,9 @@ def test_split_is_the_frozen_one(first: tuple[Result, Path]) -> None:
     assert split.series == 200
 
 
-def test_seasonal_naive_scores_every_metric(first: tuple[Result, Path]) -> None:
-    scores = first[0].models["seasonal_naive"]
+@pytest.mark.parametrize("model", ["seasonal_naive", "ets", "tsb"])
+def test_every_model_scores_every_metric(first: tuple[Result, Path], model: str) -> None:
+    scores = first[0].models[model]
     assert scores.seconds >= 0
     for name in ("wape", "bias", "mase", "pinball", "coverage_80"):
         value = scores.metrics[name]

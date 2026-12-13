@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -29,11 +29,11 @@ from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, Workflows
 from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
 from horizon.modules.audit.api import Caller
-from horizon.modules.ingestion.application import quality
+from horizon.modules.ingestion.application import quality, readiness
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.errors import MappingNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
-from horizon.modules.ingestion.domain.quality import SeriesCounts
+from horizon.modules.ingestion.domain.quality import SeriesCounts, Severity
 from horizon.modules.ingestion.domain.uploads import Batch, Upload
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
@@ -271,6 +271,62 @@ class SeriesOut(BaseModel):
 # ---- routes ----------------------------------------------------------------------------------------------- #
 
 
+class DqSettings(_Model):
+    referential_integrity: Literal["warning", "blocking"] = Field(
+        description="How codes missing from master data count: reported, or the batch is quarantined"
+    )
+
+
+class GrainOut(_Model):
+    keys: list[str]
+    bucket: Bucket
+
+
+class ReadinessPartOut(_Model):
+    name: str = Field(description="history_length, coverage, gaps or freshness")
+    weight: int = Field(description="Its share of 100 points")
+    value: float | None = Field(description="From 0 to 1; null when it cannot be measured, and the others share it")
+
+
+class GrainReadinessOut(_Model):
+    grain: GrainOut
+    snapshot_id: UUID
+    version: int
+    score: int | None = Field(description="From 0 to 100")
+    parts: list[ReadinessPartOut]
+    first_period: date | None
+    last_period: date | None
+    series: int
+    periods: int = Field(description="Of every series, between its first and last row")
+    missing: int = Field(description="Periods with no row, or marked missing")
+    items_with_history: int = Field(description="Active items with at least one recorded period")
+    active_items: int = Field(description="Active items in master data when the snapshot was made")
+
+    @classmethod
+    def of(cls, one: readiness.GrainReadiness) -> GrainReadinessOut:
+        snapshot, stats = one.snapshot, one.snapshot.stats
+        return cls(
+            grain=GrainOut(keys=sorted(snapshot.grain.keys), bucket=snapshot.grain.bucket),
+            snapshot_id=snapshot.snapshot_id,
+            version=snapshot.version,
+            score=one.readiness.score,
+            parts=[ReadinessPartOut(name=p.name, weight=p.weight, value=p.value) for p in one.readiness.parts],
+            first_period=stats.first_period,
+            last_period=stats.last_period,
+            series=stats.series,
+            periods=stats.periods,
+            missing=stats.missing,
+            items_with_history=stats.items_with_history,
+            active_items=stats.active_items,
+        )
+
+
+class DataReadinessOut(_Model):
+    score: int | None = Field(description="The score of the grain committed last; null until there is one")
+    as_of: date = Field(description="The day freshness was measured at (UTC)")
+    grains: list[GrainReadinessOut] = Field(description="Each grain of demand history, the one committed last first")
+
+
 @router.post(
     "/uploads",
     status_code=201,
@@ -400,3 +456,28 @@ async def list_dq_series(
     """What is known about each series' periods, the most missing first."""
     series, cursor = await quality.list_series(database, identity.tenant, batch_id, page)
     return CursorPage(items=[SeriesOut.of(one) for one in series], next_cursor=cursor)
+
+
+@router.get("/dq-settings", dependencies=[Depends(require_any_role(action="read data quality settings"))])
+async def read_dq_settings(identity: Identity, database: Database) -> DqSettings:
+    severity = await quality.get_severity(database, identity.tenant)
+    return DqSettings(referential_integrity="blocking" if severity is Severity.BLOCKING else "warning")
+
+
+@router.put("/dq-settings", dependencies=[Depends(require_roles(TENANT_ADMIN, action="change data quality settings"))])
+@audited("dq_settings.changed")
+async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller, database: Database) -> DqSettings:
+    """Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload."""
+    severity = Severity(body.referential_integrity)
+    await quality.set_severity(database, identity.tenant, severity, actor=actor)
+    return body
+
+
+@router.get("/data-readiness", dependencies=[Depends(require_any_role(action="read data readiness"))])
+async def read_data_readiness(identity: Identity, database: Database) -> DataReadinessOut:
+    """How ready the tenant's demand history is for forecasting, and the parts of the score."""
+    today = datetime.now(UTC).date()
+    grains = [
+        GrainReadinessOut.of(one) for one in await readiness.get_readiness(database, identity.tenant, today=today)
+    ]
+    return DataReadinessOut(score=grains[0].score if grains else None, as_of=today, grains=grains)

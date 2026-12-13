@@ -19,6 +19,7 @@ from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, ModelResult, Result, Split
 from horizon.ml import metrics
 from horizon.ml.baselines import Forecast, seasonal_naive
+from horizon.ml.challengers import ets, tsb
 from horizon.ml.metrics import Matrix
 
 QUANTILES = (0.1, 0.5, 0.9)
@@ -29,8 +30,16 @@ def _seasonal_naive(history: Matrix, horizon: int, season_length: int, quantiles
     return seasonal_naive(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
 
 
+def _ets(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    return ets(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+
+def _tsb(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    return tsb(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+
 # Every model the suite scores. A challenger is added here with its own name; seasonal naive stays.
-MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive}
+MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive, "ets": _ets, "tsb": _tsb}
 
 
 def _git(root: Path, *args: str) -> str | None:

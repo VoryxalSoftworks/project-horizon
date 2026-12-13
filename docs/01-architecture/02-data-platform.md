@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-13 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -74,7 +74,7 @@ The **window replace** strategy (for example "re-send the last 8 weeks every day
 |---|---|---|
 | Schema / type conformance | Blocking | Quantity is not numeric |
 | Declared grain | Blocking | A weekly file has a date that is not a Monday, or a row without its location |
-| Referential integrity | Warning (auto-creates a placeholder) or blocking (configurable) | Sales row references an unknown item |
+| Referential integrity | Warning or blocking (configurable per tenant) | Sales row references an unknown item |
 | Duplicate business keys, or rows at the grain | Blocking | Same item, location and week twice |
 | Volume anomaly | Warning | Row count of the batch is 60 % below the trailing median |
 | Distribution shift | Warning | Total quantity of the week is outside 5 σ of the trailing 12 weeks |
@@ -100,9 +100,26 @@ For demand history the report also counts the periods of each series, between it
 - Each listed series carries its codes (item, location, …), so the tenant knows where to look. Only that tenant can read them, and no log has them.
 - While the grain is broken the counts are left out: they would mislead.
 
-Referential integrity, volume anomaly, distribution shift and freshness compare a batch with earlier committed data. They and the score below follow in [#211](https://github.com/VoryxalSoftworks/project-horizon/issues/211).
+#### Rules that compare with what the tenant has
 
-The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
+**Referential integrity** (`unknown_code`, one finding per key column) is checked on demand history and inventory. A code is known when master data has it, active or not. A key whose master data is empty is not checked: there is nothing to compare with. It is a warning until a tenant admin makes it blocking (`PUT /v1/dq-settings`), and the choice applies to batches checked from then on. It applies to a first batch too. Placeholders for unknown codes are not created yet ([#246](https://github.com/VoryxalSoftworks/project-horizon/issues/246)).
+
+The other three compare a batch with the **committed** batches of the same dataset and grain. They are always warnings, and a first batch raises none. They are skipped while the grain is broken.
+
+| Rule | Finding | When |
+|---|---|---|
+| Volume anomaly | `volume_anomaly` | The batch has less than 40 % of the median row count of the last 8 committed batches |
+| Distribution shift | `distribution_shift` | The total of a period (`quantity`, or `on_hand` for inventory) is more than 5 σ from the mean of the 12 buckets before it, at least 4 of which have data. With σ = 0, any difference counts |
+| Freshness | `stale_data` | The newest period, committed or in the batch, is 2 or more buckets before the bucket of the day of ingestion. `count` is that distance |
+
+- A *bucket* is the grain's day, week or month.
+- Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Of those they read the totals only of batches with periods in the 12 buckets that newer batches did not replace, so sending the whole history every day costs one profile, not all of them. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
+- Inventory gets all three comparisons, on `on_hand`. Items, locations, customers and channels have no period, so only `volume_anomaly` applies to them. Hierarchy batches are not committed ([#242](https://github.com/VoryxalSoftworks/project-horizon/issues/242)), so nothing is compared with them.
+- Two batches checked at the same time do not see each other.
+- Daily increments after a large initial load raise `volume_anomaly` until the median follows.
+- A tenant that stops sending files raises nothing: the alert for that needs a scheduler and follows later.
+
+The **data readiness score** (§2.6) is per tenant. Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
 
 ### 2.3 File upload
 
@@ -124,6 +141,7 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
 5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch becomes `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
 6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers, channels and hierarchies in the catalog (§2.5). A hierarchy file holds one of levels, nodes or leaves, and the three load together: a hierarchy batch waits, `validated`, until each of the three has one.
+7. **Profile.** After a demand history commit, the workflow reads the new snapshot for the readiness score (§2.6). If this fails the batch stays `committed`, and the next snapshot is profiled again.
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
@@ -163,6 +181,23 @@ Hierarchies (01-domain-model §5) come as three files, `hierarchy_levels`, `hier
 - **An incomplete set.** Until each of the three has a validated batch, nothing changes. The batch stays `validated` and its `waiting_for` names the ones missing.
 - **Order and retries.** Sets load one at a time per tenant, under a lock that is taken before the set is chosen again. The versions, the three batches' state and the audit event are one transaction, so a retried commit applies once.
 - **Refused trees.** A set whose tree is invalid, or whose leaves name codes the catalog does not have, changes nothing, and its batches stay `validated`.
+
+### 2.6 Data readiness score
+
+`GET /v1/data-readiness` scores each grain of the tenant's demand history from 0 to 100. The score is the mean of four parts, each from 0 to 1, with these weights:
+
+| Part | Weight | Value |
+|---|---|---|
+| `history_length` | 30 | Buckets from the first to the last period, over two years (104 weeks, 24 months or 730 days), at most 1 |
+| `coverage` | 25 | Active items of master data with at least one recorded period, over all active items |
+| `gaps` | 25 | `1 − 5 × missing / periods`, at least 0: a fifth of the periods missing leaves nothing |
+| `freshness` | 20 | 1 while the last period is at most 1 bucket old, then down by a third per bucket, to 0 |
+
+- A part that cannot be measured (`coverage` without active items) is `null`, and the others share its weight.
+- `periods` and `missing` count every series between its first and last row, as in §2.2.
+- The tenant's score is that of the grain committed last. Every grain is listed. Without a profiled snapshot there is no score.
+- The numbers are collected after each commit, one snapshot file at a time, holding one line per series, and stored in `ingestion.dq_readiness`. The API reads only those, never the lake. Freshness is measured when the score is read.
+- `coverage` is as of the last commit: a change in master data alone does not move it.
 
 ## 3. Lake layout
 
