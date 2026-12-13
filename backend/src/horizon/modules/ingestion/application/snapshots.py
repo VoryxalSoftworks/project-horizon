@@ -18,8 +18,8 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import ENTITY_DATASETS
-from horizon.modules.ingestion.application.master_data import commit_master_batch
+from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS
+from horizon.modules.ingestion.application.master_data import commit_hierarchy_batch, commit_master_batch
 from horizon.modules.ingestion.application.quality import read_existing_batch
 from horizon.modules.ingestion.domain.errors import SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
@@ -56,8 +56,8 @@ async def commit_batch(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID, *, actor: Actor
 ) -> Batch:
     """Commit a validated batch and mark it `committed`: a fact batch into a new snapshot, a master data batch
-    into the catalog. A batch in any other state, or of a dataset with no commit (the hierarchies), is returned as
-    it is.
+    into the catalog, a hierarchy batch with the newest validated batches of the other two hierarchy datasets. A
+    batch in any other state is returned as it is.
 
     A fact batch is merged into the latest snapshot of its dataset and grain, as a new snapshot.
 
@@ -69,9 +69,11 @@ async def commit_batch(
     async with unit_of_work.transaction(context) as conn:
         batch = await read_existing_batch(conn, batch_id)
         store = snapshot_tables.STORES.get(batch.dataset)
-        master = batch.dataset in ENTITY_DATASETS
+        master = batch.dataset in ENTITY_DATASETS or batch.dataset in HIERARCHY_DATASETS
         if batch.status is not BatchStatus.VALIDATED or (store is None and not master):
             return batch
+    if batch.dataset in HIERARCHY_DATASETS:
+        return await commit_hierarchy_batch(unit_of_work, storage, context, batch, actor=actor)
     if store is None:
         return await commit_master_batch(unit_of_work, storage, context, batch, actor=actor)
     async with unit_of_work.transaction(context) as conn:

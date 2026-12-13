@@ -255,19 +255,6 @@ def test_master_data_the_catalog_refuses_is_not_applied(migrated: str, tenants: 
     asyncio.run(scenario())
 
 
-def test_a_hierarchy_batch_stays_validated(migrated: str, tenants: list[TenantContext]) -> None:
-    mapping = ingestion.ColumnMapping(
-        dataset="hierarchy_levels", columns={name: name for name in ("hierarchy", "level", "level_name")}
-    )
-
-    async def scenario() -> None:
-        acme = await new_tenant(tenants, "acme")
-        batch = await validated(acme, b"hierarchy,level,level_name\nproduct,1,item\n", mapping)
-        assert (await commit(acme, batch.id)).status is ingestion.BatchStatus.VALIDATED
-
-    asyncio.run(scenario())
-
-
 def test_master_data_history_is_tenant_isolated(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:
     async def scenario() -> None:
         acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")

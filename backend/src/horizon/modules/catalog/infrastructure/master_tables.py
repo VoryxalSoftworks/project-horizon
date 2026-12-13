@@ -182,6 +182,12 @@ async def lock_entities(connection: AsyncConnection, tenant_id: UUID, dataset: s
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
+async def lock_hierarchies(connection: AsyncConnection, tenant_id: UUID) -> None:
+    """Let one load of the tenant's levels, nodes and leaves at a time run, until this transaction ends."""
+    key = f"catalog.hierarchies:{tenant_id}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
 async def upsert_entities(
     connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table, *, batch_id: UUID | None = None
 ) -> int:

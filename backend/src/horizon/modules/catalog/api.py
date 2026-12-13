@@ -6,10 +6,13 @@ Every public function takes a `TenantContext`.
 
 from horizon.modules.catalog.application.master_data import (
     ENTITY_DATASETS,
+    HIERARCHY_DATASETS,
     MasterDataLoad,
     load_master_data,
+    lock_hierarchies_in,
     lock_master_data_in,
     read_master_data,
+    replace_hierarchies_in,
     replace_master_data_in,
 )
 from horizon.modules.catalog.domain.errors import (
@@ -22,6 +25,7 @@ from horizon.modules.catalog.domain.errors import (
 
 __all__: list[str] = [
     "ENTITY_DATASETS",
+    "HIERARCHY_DATASETS",
     "CatalogError",
     "InvalidAttributes",
     "InvalidDataset",
@@ -29,7 +33,9 @@ __all__: list[str] = [
     "MasterDataLoad",
     "MasterDataRejected",
     "load_master_data",
+    "lock_hierarchies_in",
     "lock_master_data_in",
     "read_master_data",
+    "replace_hierarchies_in",
     "replace_master_data_in",
 ]

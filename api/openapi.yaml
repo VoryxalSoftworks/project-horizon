@@ -574,6 +574,12 @@ components:
           - type: 'null'
           title: Snapshot Id
           description: The demand or inventory snapshot the batch made, once it is committed
+        waiting_for:
+          items:
+            type: string
+          type: array
+          title: Waiting For
+          description: 'For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one'
       additionalProperties: false
       type: object
       required:
