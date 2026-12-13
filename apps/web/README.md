@@ -35,8 +35,8 @@ The shell (`src/app/AppShell.tsx`) has the skip link, header with the language a
 
 ## Languages and formats
 
-The UI speaks pt-BR (the default) and English, through FormatJS (`react-intl`), as [10 Frontend §5](../../docs/01-architecture/10-frontend.md#5-internationalisation-and-localisation) requires.
+The UI speaks pt-BR (the default), English and Latin American Spanish (es-419), through FormatJS (`react-intl`), as [10 Frontend §5](../../docs/01-architecture/10-frontend.md#5-internationalisation-and-localisation) requires.
 
-- **Messages.** Every string is an ICU message in `src/i18n/pt-BR.json` and `src/i18n/en.json`. Components use `<FormattedMessage id="…" />` or `intl.formatMessage({ id })`, never literal text. pt-BR is the reference catalogue: an id that isn't in it doesn't type-check, and `catalogues.test.ts` fails when another catalogue has a missing or extra key or a message that isn't valid ICU. A new string goes into both files.
-- **Formats.** Numbers, dates and money go through `useFormat()` from `src/lib/format.ts`: `1.234,56`, `31/12/2026` and `R$ 1.234,56` in pt-BR. Currency is BRL unless the screen names another.
-- **Choice.** The header's language select stores the choice in local storage (`horizon.locale`). Without a stored choice, the browser's language decides, and an unsupported one falls back to pt-BR. `<html lang>` follows the choice.
+- **Messages.** Every string is an ICU message in `src/i18n/pt-BR.json`, `src/i18n/en.json` and `src/i18n/es-419.json`. Components use `<FormattedMessage id="…" />` or `intl.formatMessage({ id })`, never literal text. pt-BR is the reference catalogue: an id that isn't in it doesn't type-check, and `catalogues.test.ts` fails when another catalogue has a missing or extra key or a message that isn't valid ICU. A new string goes into every file.
+- **Formats.** Numbers, dates and money go through `useFormat()` from `src/lib/format.ts`: `1.234,56`, `31/12/2026` and `R$ 1.234,56` in pt-BR. Currency is BRL unless the screen names another. In es-419 the formats follow the country in the browser's first Spanish language tag (`formattingLocale` in `src/i18n/locales.ts`): `1,234.56` for `es-MX`, `1.234,56` for `es-AR` and `es-CO`, `31-12-2026` for `es-CL`. Without a country, es-419's own formats apply.
+- **Choice.** The header's language select stores the choice in local storage (`horizon.locale`). Without a stored choice, the browser's language decides: any Spanish tag (`es`, `es-MX`, `es-AR`) picks es-419, and an unsupported one falls back to pt-BR. `<html lang>` follows the choice.

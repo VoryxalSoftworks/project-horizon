@@ -494,6 +494,35 @@ acceptance = [
 ]
 prereqs = ["p0-demand-snapshot"]
 
+# #242
+[[issue]]
+key = "p0-hierarchy-commit"
+milestone = "m0-data"
+area = "data"
+title = "data: commit hierarchy batches"
+outcome = "Accepted hierarchy batches update the tenant's hierarchies, as the other master data does. Today each upload carries one of levels, nodes or leaves, the catalog needs the three together, and the batches end `validated`."
+acceptance = [
+  "Validated levels, nodes and leaves batches of a hierarchy are loaded together, as one new hierarchy version checked as a whole",
+  "An incomplete set changes nothing, and the tenant can see which of the three is missing",
+  "Commits that happen at once lose no rows, and a retried commit applies once",
+  "02-data-platform §2.3 and 09-api-design §4 no longer say that hierarchy batches end `validated`",
+]
+prereqs = ["p0-snapshot-datasets"]
+
+# #250
+[[issue]]
+key = "p0-refused-batches"
+milestone = "m0-data"
+area = "data"
+title = "data: tell the tenant why the catalog refused a batch"
+outcome = "A tenant learns why a master data batch that passed its checks was not loaded. Today a batch with a row the catalog refuses (for example `attributes` that are not a JSON object) stays `validated` with no problem listed, and only the workflow records the failure."
+acceptance = [
+  "A batch with `attributes` that are not a JSON object ends in a final state that says why, with counts and row numbers, never values",
+  "Such a batch changes nothing in the catalog",
+  "09-api-design §4 and 02-data-platform §2.5 no longer say that a refused batch stays `validated`",
+]
+prereqs = ["p0-snapshot-datasets"]
+
 
 # =========================================================================== M0.3 First local forecast
 

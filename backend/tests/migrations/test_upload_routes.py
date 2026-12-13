@@ -156,7 +156,8 @@ async def ingested(
         response = await api.http.get(f"/v1/batches/{started.json()['id']}", headers=api.caller(context))
         return response.json()  # type: ignore[no-any-return]
 
-    passing = ("staging", "staged", *(["validated"] if mapping.dataset == "demand_history" else []))
+    commits = mapping.dataset in ("demand_history", "inventory_snapshot", "items", "locations", "customers", "channels")
+    passing = ("staging", "staged", *(["validated"] if commits else []))
     return await until(read, lambda batch: batch["status"] not in passing)
 
 

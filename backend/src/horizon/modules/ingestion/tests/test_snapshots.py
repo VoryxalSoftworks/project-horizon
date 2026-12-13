@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 import pyarrow as pa
 import pytest
 
-from horizon.core.canonical.contracts import DEMAND_HISTORY, Grain
+from horizon.core.canonical.contracts import DEMAND_HISTORY, FactShape, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
@@ -21,6 +21,8 @@ from horizon.modules.ingestion.application.snapshots import merge
 from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, by_month, month_of, window_of
 
 GRAIN = Grain(frozenset({"item_code"}), "day")
+assert DEMAND_HISTORY.fact is not None
+FACT: FactShape = DEMAND_HISTORY.fact
 Rows = dict[tuple[str, date], float]
 
 
@@ -70,7 +72,7 @@ class History:
         snapshot_id, batch_id, table = uuid7(), uuid7(), demand(rows)
         prefix = self.lake.layout.curated("demand_history", snapshot_id)
         before = () if base is None else base.files
-        files, replaced = asyncio.run(merge(self.lake, prefix, batch_id, table, before)).onto(before)
+        files, replaced = asyncio.run(merge(self.lake, prefix, batch_id, table, before, FACT)).onto(before)
         self.snapshots.append(
             DemandSnapshot(
                 id=snapshot_id,
@@ -78,7 +80,7 @@ class History:
                 version=len(self.snapshots) + 1,
                 batch_id=batch_id,
                 base_id=None if base is None else base.id,
-                window=window_of(table),
+                window=window_of(table, FACT),
                 rows=sum(file.file.rows for file in files),
                 rows_replaced=replaced,
                 contract_version=1,
@@ -199,7 +201,7 @@ def test_a_merge_fits_every_base_with_the_same_edge_months() -> None:
     first = history.commit({("A", date(2026, month, 10)): 1.0 for month in (1, 2, 3)})
     prefix = history.lake.layout.curated("demand_history", uuid7())
     batch = demand({("A", date(2026, 2, 20)): 5.0})
-    merged = asyncio.run(merge(history.lake, prefix, uuid7(), batch, first.files))
+    merged = asyncio.run(merge(history.lake, prefix, uuid7(), batch, first.files, FACT))
 
     other_month = history.commit({("A", date(2026, 3, 20)): 2.0})
     assert merged.fits(other_month.files)
@@ -232,7 +234,7 @@ def test_a_batch_without_rows_changes_nothing() -> None:
 def test_a_month_keeps_each_series_together_in_time_order() -> None:
     rows = {(item, date(2026, month, day)): 1.0 for day in (9, 2) for month in (2, 1) for item in "BA"}
 
-    months = by_month(demand(rows))
+    months = by_month(demand(rows), FACT)
 
     assert [month for month, _ in months] == [date(2026, 1, 1), date(2026, 2, 1)]
     assert [(r["item_code"], r["period_start"].day) for r in months[0][1].to_pylist()] == [

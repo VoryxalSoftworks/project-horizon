@@ -1,4 +1,4 @@
-"""Use cases of demand snapshots: commit a validated batch into a new one (on the worker), and read one."""
+"""Commit a validated batch (on the worker), and read the demand and inventory snapshots."""
 
 from __future__ import annotations
 
@@ -10,20 +10,24 @@ from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
-from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.canonical.contracts import DEMAND_HISTORY
+from horizon.core.canonical.contracts import FactShape
 from horizon.core.ids import uuid7
 from horizon.core.lake import PART_ROWS, LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.ingestion.domain.errors import BatchNotFound, SnapshotNotFound
+from horizon.modules.catalog.api import ENTITY_DATASETS
+from horizon.modules.ingestion.application.master_data import commit_master_batch
+from horizon.modules.ingestion.application.quality import read_existing_batch
+from horizon.modules.ingestion.domain.errors import SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
 from horizon.modules.ingestion.domain.snapshots import (
     DemandSnapshot,
+    InventorySnapshot,
     Merged,
+    Snapshot,
     SnapshotFile,
     Window,
     by_month,
@@ -51,8 +55,11 @@ class SnapshotContended(Exception):  # noqa: N818 - a condition to wait for, not
 async def commit_batch(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID, *, actor: Actor
 ) -> Batch:
-    """Merge a validated demand batch into the latest snapshot of its grain, as a new snapshot, and mark the
-    batch `committed`. A batch in any other state, or of another dataset, is returned as it is.
+    """Commit a validated batch and mark it `committed`: a fact batch into a new snapshot, a master data batch
+    into the catalog. A batch in any other state, or of a dataset with no commit (the hierarchies), is returned as
+    it is.
+
+    A fact batch is merged into the latest snapshot of its dataset and grain, as a new snapshot.
 
     Files are written first, under a snapshot id that no other merge uses, and count for nothing until the
     snapshot's row lists them. The row, its files' list, the batch's state and the audit event are one
@@ -60,30 +67,36 @@ async def commit_batch(
     committed during the merge, the files already written still serve, unless it changed the months they came from.
     """
     async with unit_of_work.transaction(context) as conn:
-        batch = await _read_batch(conn, batch_id)
-        if batch.status is not BatchStatus.VALIDATED or batch.dataset != DEMAND_HISTORY.name:
+        batch = await read_existing_batch(conn, batch_id)
+        store = snapshot_tables.STORES.get(batch.dataset)
+        master = batch.dataset in ENTITY_DATASETS
+        if batch.status is not BatchStatus.VALIDATED or (store is None and not master):
             return batch
+    if store is None:
+        return await commit_master_batch(unit_of_work, storage, context, batch, actor=actor)
+    async with unit_of_work.transaction(context) as conn:
         mapping = ColumnMapping.from_dict(await tables.read_batch_mapping(conn, batch_id))
         assert mapping.grain is not None  # a fact batch without a grain never validates
-        base = await snapshot_tables.latest_snapshot(conn, mapping.grain)
+        base: Snapshot | None = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
     lake = TenantLake(storage, context)
     table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
     for _ in range(MERGE_ATTEMPTS):
         snapshot_id = uuid7()
         prefix = lake.layout.curated(batch.dataset, snapshot_id)
-        merged = await merge(lake, prefix, batch_id, table, () if base is None else base.files)
+        merged = await merge(lake, prefix, batch_id, table, () if base is None else base.files, store.fact)
         async with unit_of_work.transaction(context) as conn:
-            await snapshot_tables.lock_grain(conn, context.tenant_id, mapping.grain)
-            batch = await _read_batch(conn, batch_id)
+            await snapshot_tables.lock_grain(conn, store, context.tenant_id, mapping.grain)
+            batch = await read_existing_batch(conn, batch_id)
             if batch.status is not BatchStatus.VALIDATED:  # another attempt committed it
                 return batch
-            base = await snapshot_tables.latest_snapshot(conn, mapping.grain)
+            base = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
             before = () if base is None else base.files
             if not merged.fits(before):
                 continue
             files, replaced = merged.onto(before)
             await snapshot_tables.insert_snapshot(
                 conn,
+                store,
                 context.tenant_id,
                 snapshot_id=snapshot_id,
                 grain=mapping.grain,
@@ -100,31 +113,32 @@ async def commit_batch(
             await record(
                 conn, context.tenant_id, actor, "snapshot.created", target=("snapshot", snapshot_id), details=details
             )
-            batch = await _read_batch(conn, batch_id)
+            batch = await read_existing_batch(conn, batch_id)
         logger.info("batch committed", extra={"batch_id": str(batch_id), "snapshot_id": str(snapshot_id), "rows": rows})
         return batch
     raise SnapshotContended("other batches changed the same months first")
 
 
-async def _read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch:
-    batch = await tables.read_batch(conn, batch_id)
-    if batch is None:
-        raise BatchNotFound("no such batch")
-    return batch
-
-
 async def get_snapshot(unit_of_work: UnitOfWork, context: TenantContext, snapshot_id: UUID) -> DemandSnapshot:
     async with unit_of_work.transaction(context) as conn:
-        snapshot = await snapshot_tables.read_snapshot(conn, snapshot_id)
+        snapshot = await snapshot_tables.read_snapshot(conn, snapshot_tables.DEMAND, snapshot_id)
     if snapshot is None:
         raise SnapshotNotFound("no such demand snapshot")
     return snapshot
 
 
-async def read_snapshot(
-    storage: ObjectStorage, context: TenantContext, snapshot: DemandSnapshot
-) -> AsyncGenerator[pa.Table]:
-    """The snapshot's rows, in the canonical shape of `demand_history`, one file at a time, months in order.
+async def get_inventory_snapshot(
+    unit_of_work: UnitOfWork, context: TenantContext, snapshot_id: UUID
+) -> InventorySnapshot:
+    async with unit_of_work.transaction(context) as conn:
+        snapshot = await snapshot_tables.read_snapshot(conn, snapshot_tables.INVENTORY, snapshot_id)
+    if snapshot is None:
+        raise SnapshotNotFound("no such inventory snapshot")
+    return snapshot
+
+
+async def read_snapshot(storage: ObjectStorage, context: TenantContext, snapshot: Snapshot) -> AsyncGenerator[pa.Table]:
+    """The snapshot's rows, in the canonical shape of its dataset, one file at a time, months in order.
     Fails when a file is not the one the snapshot lists, so a run never reads changed data."""
     files = [file.file for file in snapshot.files]
     async with aclosing(TenantLake(storage, context).read_files(files)) as tables_:
@@ -133,15 +147,20 @@ async def read_snapshot(
 
 
 async def merge(
-    lake: TenantLake, prefix: LakePrefix, batch_id: UUID, table: pa.Table, base: Sequence[SnapshotFile]
+    lake: TenantLake,
+    prefix: LakePrefix,
+    batch_id: UUID,
+    table: pa.Table,
+    base: Sequence[SnapshotFile],
+    fact: FactShape,
 ) -> Merged:
     """Write the months of the batch's window. Holds the batch and about two parts of earlier rows in memory,
     however large those months are."""
-    window = await asyncio.to_thread(window_of, table)
+    window = await asyncio.to_thread(window_of, table, fact)
     edges = edges_of(base, window)
     if window is None:
         return Merged(None, 0, (), ())
-    months = dict(await asyncio.to_thread(by_month, table))
+    months = dict(await asyncio.to_thread(by_month, table, fact))
     sources = dict.fromkeys(months, {batch_id})
     files: list[SnapshotFile] = []
     for month in sorted({file.month for file in edges}):
@@ -149,26 +168,26 @@ async def merge(
         new = months[month]  # the window starts and ends with a row, so its edge months have new ones
         if rows_in(old) + new.num_rows <= PART_ROWS:
             kept, batch_ids = [], set[UUID]()
-            async for file, rows in _outside(lake, old, window):
+            async for file, rows in _outside(lake, old, window, fact):
                 if rows.num_rows:
                     kept.append(rows)
                     batch_ids.update(file.batch_ids)
             if kept:
-                ((_, months[month]),) = await asyncio.to_thread(by_month, pa.concat_tables([*kept, new]))
+                ((_, months[month]),) = await asyncio.to_thread(by_month, pa.concat_tables([*kept, new]), fact)
                 sources[month] = {batch_id, *batch_ids}
             continue
         files += [file for file in old if is_outside(file.periods, window)]
         cut = [file for file in old if not is_outside(file.periods, window)]
-        async for file, rows in _outside(lake, cut, window):
+        async for file, rows in _outside(lake, cut, window, fact):
             if rows.num_rows == file.file.rows:  # rows on both sides of the window, none in it
                 files.append(file)
             else:
                 name = f"{month.isoformat()[:7]}-kept{len(files)}"
-                files += await _write(lake, prefix, name, month, rows, set(file.batch_ids))
+                files += await _write(lake, prefix, name, month, rows, set(file.batch_ids), fact)
     order = sorted(months)
     for start in range(0, len(order), WRITES_AT_ONCE):
         writes = [
-            _write(lake, prefix, month.isoformat()[:7], month, months[month], sources[month])
+            _write(lake, prefix, month.isoformat()[:7], month, months[month], sources[month], fact)
             for month in order[start : start + WRITES_AT_ONCE]
         ]
         for written in await asyncio.gather(*writes):
@@ -177,19 +196,25 @@ async def merge(
 
 
 async def _outside(
-    lake: TenantLake, files: Sequence[SnapshotFile], window: Window
+    lake: TenantLake, files: Sequence[SnapshotFile], window: Window, fact: FactShape
 ) -> AsyncGenerator[tuple[SnapshotFile, pa.Table]]:
     """Each file with its rows that the window does not replace."""
     listed = iter(files)
     async with aclosing(lake.read_files([file.file for file in files])) as earlier:
         async for rows in earlier:
-            yield next(listed), await asyncio.to_thread(outside, rows, window)
+            yield next(listed), await asyncio.to_thread(outside, rows, window, fact)
 
 
 async def _write(
-    lake: TenantLake, prefix: LakePrefix, name: str, month: date, rows: pa.Table, batch_ids: set[UUID]
+    lake: TenantLake,
+    prefix: LakePrefix,
+    name: str,
+    month: date,
+    rows: pa.Table,
+    batch_ids: set[UUID],
+    fact: FactShape,
 ) -> list[SnapshotFile]:
-    periods = await asyncio.to_thread(window_of, rows)
+    periods = await asyncio.to_thread(window_of, rows, fact)
     if periods is None:
         return []
     written = await lake.write_parts(prefix, name, rows)
