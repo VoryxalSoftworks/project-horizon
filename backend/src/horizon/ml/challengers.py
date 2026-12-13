@@ -1,0 +1,110 @@
+"""The first challengers to seasonal naive, on `statsforecast` (04-forecasting-engine §5, ADR-0008).
+
+- **ETS** (`ets`): AutoETS over the non-seasonal models, with or without a damped trend (`ZZN`). Seasonal
+  naive already carries the yearly season into the per-series choice; the seasonal ETS space costs about
+  15 times more per series and waits for the cluster runner (§12).
+- **TSB** (`tsb`): Teunter-Syntetos-Babai for intermittent demand. It smooths the demand size and the
+  probability of a demand separately, so a series that stops selling decays towards zero.
+
+Both follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
+(missing) takes the last known value, since the models need a gapless series. A series too short for a model
+gets the mean of its known periods, with the quantiles of those periods, so every series has a forecast.
+Forecasts are clipped at zero and the quantiles of a period never decrease.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+import numpy as np
+from statsforecast.models import TSB, AutoETS
+
+from horizon.ml.baselines import Forecast
+from horizon.ml.metrics import Matrix
+
+MIN_ETS_PERIODS = 8  # AutoETS refuses shorter series, and its variance divides by zero at 7
+ETS_SPACE = "ZZN"  # error and trend chosen by AICc, no season
+TSB_ALPHA_DEMAND = 0.1  # smoothing of the demand size
+TSB_ALPHA_PROBABILITY = 0.1  # smoothing of the probability of a demand
+
+_Fit = Callable[[np.ndarray, int, Sequence[float]], tuple[np.ndarray, np.ndarray]]
+
+
+def ets(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """AutoETS per series. Quantiles come from the model's own prediction intervals: the interval of level
+    1 - 2q gives the quantile q below the median and 1 - q above it; the median is the point forecast."""
+    return _per_series(history, horizon, quantiles, _ets)
+
+
+def tsb(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """TSB per series. Quantiles add the quantiles of the in-sample one-step residuals to the point forecast,
+    as seasonal naive does with its residuals."""
+    return _per_series(history, horizon, quantiles, _tsb)
+
+
+CHALLENGERS = {"ets": ets, "tsb": tsb}
+
+
+def _per_series(history: Matrix, horizon: int, quantiles: Sequence[float], fit: _Fit) -> Forecast:
+    if horizon < 1:
+        raise ValueError(f"horizon must be positive, got {horizon}")
+    count = len(history)
+    point = np.full((count, horizon), np.nan)
+    bands = np.full((count, horizon, len(quantiles)), np.nan)
+    for row in range(count):
+        values = _gapless(history[row])
+        if values.size:
+            point[row], bands[row] = fit(values, horizon, quantiles)
+    point = np.maximum(point, 0.0)
+    # Clipped at zero, then never decreasing across the quantiles of a period.
+    bands = np.maximum.accumulate(np.maximum(bands, 0.0), axis=2)
+    return Forecast(point=point, quantiles=bands)
+
+
+def _gapless(series: np.ndarray) -> np.ndarray:
+    """The series from its first known period, each unknown period after it taking the last known value."""
+    known = np.isfinite(series)
+    if not known.any():
+        return series[:0]
+    series = series[int(np.argmax(known)) :]
+    known = np.isfinite(series)
+    last = np.maximum.accumulate(np.where(known, np.arange(series.size), 0))
+    return series[last]
+
+
+def _mean(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    bands = np.quantile(values, quantiles)
+    return np.full(horizon, values.mean()), np.tile(bands, (horizon, 1))
+
+
+def _ets(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    if values.size < MIN_ETS_PERIODS or np.ptp(values) == 0:
+        return _mean(values, horizon, quantiles)  # too short to fit, or nothing to fit
+    # statsforecast names each interval after the level as it was passed: keep one value per quantile.
+    level_of = {q: _level(q) for q in quantiles if q != 0.5}
+    fitted = AutoETS(model=ETS_SPACE).forecast(values, h=horizon, level=sorted(set(level_of.values())))
+    mean = np.asarray(fitted["mean"], dtype=np.float64)
+    bands = np.empty((horizon, len(quantiles)))
+    for column, q in enumerate(quantiles):
+        bands[:, column] = mean if q == 0.5 else fitted[f"{'lo' if q < 0.5 else 'hi'}-{level_of[q]}"]
+    return mean, bands
+
+
+def _level(quantile: float) -> int:
+    """The interval level, in percent, whose bounds are the quantile and its mirror. statsforecast takes
+    whole percents (p10 and p90: 80)."""
+    level = 100 * abs(1 - 2 * quantile)
+    if abs(level - round(level)) > 1e-9:
+        raise ValueError(f"ETS gives quantiles at whole-percent interval levels only, not {quantile}")
+    return round(level)
+
+
+def _tsb(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    if values.size < 2 or np.ptp(values) == 0:
+        return _mean(values, horizon, quantiles)
+    fitted = TSB(alpha_d=TSB_ALPHA_DEMAND, alpha_p=TSB_ALPHA_PROBABILITY).forecast(values, h=horizon, fitted=True)
+    mean = np.asarray(fitted["mean"], dtype=np.float64)
+    residuals = values - np.asarray(fitted["fitted"], dtype=np.float64)
+    residuals = residuals[np.isfinite(residuals)]
+    shift = np.quantile(residuals, quantiles) if residuals.size else np.zeros(len(quantiles))
+    return mean, mean[:, None] + shift[None, :]
