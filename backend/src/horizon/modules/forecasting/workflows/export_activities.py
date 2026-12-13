@@ -56,14 +56,17 @@ class ExportActivities:
     @audited("export.completed", "export.failed")
     async def finish(self, arg: FinishInput) -> str:
         made = arg.made
-        status = await exports.finish_export(
-            self._unit_of_work,
-            _tenant(),
-            UUID(arg.export_id),
-            rows=None if made is None else made.rows,
-            size=None if made is None else made.size,
-            sha256=None if made is None else made.sha256,
-            error_code=arg.error_code,
-            actor=Actor.system(activity.info().workflow_id or "unknown"),
-        )
+        try:
+            status = await exports.finish_export(
+                self._unit_of_work,
+                _tenant(),
+                UUID(arg.export_id),
+                rows=None if made is None else made.rows,
+                size=None if made is None else made.size,
+                sha256=None if made is None else made.sha256,
+                error_code=arg.error_code,
+                actor=Actor.system(activity.info().workflow_id or "unknown"),
+            )
+        except ForecastingError as error:  # no such export: asking again cannot find it
+            raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
         return status.value

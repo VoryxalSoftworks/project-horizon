@@ -26,6 +26,7 @@ from horizon.modules.forecasting.domain.exports import (
     ExportNotReady,
     ExportRecord,
     ExportStatus,
+    ExportTooLarge,
 )
 from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound, RunStatus
 from horizon.modules.forecasting.infrastructure import exports_table, runs_table
@@ -51,7 +52,8 @@ async def request_export(
 ) -> ExportRecord:
     """An export of a completed run, made in the background. The run's export of the same kind and format is
     returned instead while it is made, or being made, and not about to expire: asking twice makes one file.
-    Raises `RunNotFound` (another tenant's run too) or `RunNotCompleted`."""
+    Raises `RunNotFound` (another tenant's run too), `RunNotCompleted`, or `ExportTooLarge` once an XLSX of the run
+    has failed for its size (the first request learns it from the export's status)."""
     now = _now()
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
@@ -71,6 +73,8 @@ async def request_export(
             await audit.record(
                 connection, context.tenant_id, actor, "export.requested", target=(EXPORT, export.id), details=details
             )
+    if export.status is ExportStatus.FAILED:  # it failed in a way asking again repeats
+        raise ExportTooLarge("this run's export does not fit in one worksheet; export it as CSV")
     if export.status is ExportStatus.QUEUED:
         await start(context, export.id)  # after the commit: the workflow finds the row. Again if a start was lost.
     return export

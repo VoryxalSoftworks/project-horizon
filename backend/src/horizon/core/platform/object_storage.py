@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,8 @@ class BucketState(StrEnum):
 
 # SigV4 query signatures last at most seven days; S3 refuses a longer expiry.
 _MAX_PRESIGN = timedelta(days=7)
+
+_DOWNLOAD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")  # nothing to escape in Content-Disposition
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,8 +158,8 @@ class ObjectStorage:
         Signing is local (no request): an object that is not there is the store's 404 when the URL is used."""
         if not timedelta(seconds=1) <= expires <= _MAX_PRESIGN:
             raise ValueError("expires must be between one second and seven days")
-        if not filename or any(c in filename for c in '"\\/\r\n'):
-            raise ValueError("filename must be a plain file name")
+        if not _DOWNLOAD_NAME.fullmatch(filename):
+            raise ValueError("filename must be a plain file name: letters, digits, '.', '_' and '-'")
         params = {"Bucket": self.bucket, "Key": key, "ResponseContentDisposition": f'attachment; filename="{filename}"'}
         url = self._client.generate_presigned_url("get_object", Params=params, ExpiresIn=int(expires.total_seconds()))
         return PresignedGet(url=url, expires_at=datetime.now(UTC) + expires)

@@ -18,6 +18,7 @@ import pyarrow.csv as pacsv
 import pytest
 from python_calamine import CalamineWorkbook
 from sqlalchemy import text
+from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 from test_backtest_runs import history, week
 from test_demand_snapshots import committed
@@ -26,6 +27,7 @@ from test_ingestion import grants, new_tenant, runtime
 from test_upload_routes import VIEWER, Api, HeaderIdentity, until
 
 from horizon.core.db_roles import API, WORKER
+from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.pagination import PageParams
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -37,6 +39,8 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.export_files import holdout_report
 from horizon.modules.forecasting.domain import exports as domain
+from horizon.modules.forecasting.http import router
+from horizon.modules.forecasting.workflows import export_activities
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -240,8 +244,11 @@ def test_an_xlsx_too_large_for_a_sheet_fails_and_says_why(
         failed = await finished(x.api, x.acme, x.run_id, "forecast", "xlsx")
         as_csv = await finished(x.api, x.acme, x.run_id, "forecast", "csv")
 
+        again = await requested(x.api, x.acme, x.run_id, "forecast", "xlsx")
+
         assert (failed["status"], failed["error_code"], failed["rows"]) == ("failed", "export_too_large", None)
         assert (await link(x.api, x.acme, failed["id"])).json()["code"] == "export_not_ready"
+        assert (again.status_code, again.json()["code"]) == (422, "export_too_large")  # and no job starts
         assert as_csv["status"] == "ready"  # CSV has no such limit
 
     with_exports(tenants, scenario)
@@ -345,5 +352,52 @@ def test_requests_and_downloads_are_audited(migrated: str, tenants: list[TenantC
             ("export.downloaded", "export"),
             ("export.requested", "export"),
         ]
+
+    with_exports(tenants, scenario)
+
+
+def test_an_export_that_fails_otherwise_says_so_and_names_no_internal_error(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: object) -> None:
+        raise ApplicationError("the store refused", type="ClientError", non_retryable=True)
+
+    monkeypatch.setattr(export_activities, "make_export", broken)
+
+    async def scenario(x: Exports) -> None:
+        failed = await finished(x.api, x.acme, x.run_id, "holdout", "csv")
+        again = await requested(x.api, x.acme, x.run_id, "holdout", "csv")
+        async with runtime(API) as (work, _):
+            found, _cursor = await audit.list_events(work, x.acme, audit.EventFilter(), PageParams(100, None))
+
+        assert (failed["status"], failed["error_code"]) == ("failed", "export_failed")
+        assert again.status_code == 202 and again.json()["id"] != failed["id"]  # asking again tries again
+        assert ("export.failed", failed["id"]) in {(e.action, e.target_id) for e in found}
+
+    with_exports(tenants, scenario)
+
+
+def test_an_export_whose_start_was_lost_starts_when_asked_again(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = router.start_export
+    calls: list[str] = []
+
+    async def lost_once(*args: Any, **kwargs: Any) -> None:
+        calls.append("start")
+        if len(calls) == 1:
+            raise WorkflowsUnavailable("background work cannot be started now; try again")
+        await real(*args, **kwargs)
+
+    monkeypatch.setattr(router, "start_export", lost_once)
+
+    async def scenario(x: Exports) -> None:
+        lost = await requested(x.api, x.acme, x.run_id, "holdout", "csv")
+        made = await finished(x.api, x.acme, x.run_id, "holdout", "csv")
+        async with x.work.transaction(x.acme) as connection:
+            count = (await connection.execute(text("SELECT count(*) FROM forecasting.exports"))).scalar_one()
+
+        assert (lost.status_code, lost.json()["code"]) == (503, "workflows_unavailable")
+        assert (made["status"], count, len(calls)) == ("ready", 1, 2)  # the same export, started the second time
 
     with_exports(tenants, scenario)

@@ -11,6 +11,7 @@ in `export_activities`, on the worker.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -29,6 +30,16 @@ FINISH_WINDOW = timedelta(minutes=10)
 EXPORT_BUDGET = MAKE_WINDOW + 2 * FINISH_WINDOW + timedelta(minutes=20)  # the grant's TTL: failing is finished too
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 FAILED = "export_failed"  # the code of a failure that is not one of the module's errors
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")  # an error code (HorizonError.code), never a class name
+
+
+def failure_code(error: ActivityError) -> str:
+    """The code an export fails with: the module's error that `make` raised, or `FAILED` for anything else
+    (retries spent, a timeout, an internal error), whose name is not shown."""
+    cause = error.cause
+    if isinstance(cause, ApplicationError) and cause.non_retryable and cause.type and _CODE.fullmatch(cause.type):
+        return cause.type
+    return FAILED
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -67,9 +78,7 @@ class ForecastExportWorkflow:
             )
             done = FinishInput(grant=arg.grant, export_id=arg.export_id, made=made)
         except ActivityError as error:
-            cause = error.cause
-            code = cause.type if isinstance(cause, ApplicationError) and cause.type else FAILED
-            done = FinishInput(grant=arg.grant, export_id=arg.export_id, error_code=code)
+            done = FinishInput(grant=arg.grant, export_id=arg.export_id, error_code=failure_code(error))
         status: str = await workflow.execute_activity(
             FINISH,
             done,

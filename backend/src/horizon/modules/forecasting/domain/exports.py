@@ -15,7 +15,12 @@ from horizon.modules.forecasting.domain.errors import ForecastingError
 
 EXPORT_TTL = timedelta(days=7)  # the lake's lifecycle deletes `exports/` objects after 7 days (02-data-platform §6)
 LINK_TTL = timedelta(seconds=60)  # a download link: long enough to start the download, too short to share
-XLSX_ROWS = 1_048_576  # a worksheet's rows, the header included
+XLSX_ROWS = 1_048_576  # a worksheet's rows, the header included: 1,048,575 data rows
+# A queued export older than this was lost (its workflow ended without finishing it): asking again makes another.
+# At least the workflow's whole budget (workflows.export.EXPORT_BUDGET, a test checks it).
+QUEUED_AT_MOST = timedelta(hours=3)
+# Failures that asking again repeats: the failed export is returned, and no job starts.
+LASTING_FAILURES = frozenset({"export_too_large"})
 
 
 class ExportKind(StrEnum):
@@ -92,6 +97,12 @@ class ExportRecord:
         return now >= self.expires_at
 
     def reusable(self, now: datetime) -> bool:
-        """Asking again for the same run, kind and format gets this one: it is made, or being made, and has a day
-        left at least, so a link taken from it still works for a while."""
-        return self.status is not ExportStatus.FAILED and now < self.expires_at - timedelta(days=1)
+        """Asking again for the same run, kind and format gets this one: it is made, being made (not lost), or
+        failed in a way asking again repeats, and has a day left at least, so a link from it works for a while."""
+        if now >= self.expires_at - timedelta(days=1):
+            return False
+        if self.status is ExportStatus.FAILED:
+            return self.error_code in LASTING_FAILURES
+        if self.status is ExportStatus.QUEUED:
+            return now < self.created_at + QUEUED_AT_MOST
+        return True

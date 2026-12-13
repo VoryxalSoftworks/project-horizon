@@ -8,7 +8,13 @@
   to seasonal naive's, from the run's `backtest_scores`.
 
 Everything comes from the run's tables and the demand snapshot it names, which never change, so an export made
-twice has the same rows. The forecast is written in blocks of series: memory holds one block, not the file.
+twice has the same rows. The run's panel and tables are read whole; the output is built and written in blocks of
+series, so it never is (one block of rows at a time, a few thousand rows at a time into a worksheet). The file is
+written to the worker's temporary disk, then sent to the lake.
+
+Cells are data, never formulas: XLSX cells are written as strings or numbers, and a CSV text cell that a
+spreadsheet would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a
+leading `'`. Codes come from tenant uploads.
 """
 
 from __future__ import annotations
@@ -16,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import IO, Any
@@ -47,6 +53,8 @@ from horizon.modules.forecasting.infrastructure import exports_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
 BLOCK_SERIES = 2_000  # series per block of the forecast export
+XLSX_BATCH = 4_096  # rows turned into Python values at a time for a worksheet
+_FORMULA = "^[=+\\-@\t\r]"  # what a spreadsheet would read as the start of a formula
 _STATES = {MISSING: "missing", OBSERVED: "observed", CENSORED: "censored"}
 _CHOSEN = "chosen"
 
@@ -72,12 +80,16 @@ async def make_export(
         raise RunNotFound("no such forecast run")
     if run.status is not RunStatus.COMPLETED:
         raise RunNotCompleted("only a completed run is exported")
+
+    def fits(rows: int) -> None:
+        if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
+            raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV")
+
     if export.kind is domain.ExportKind.HOLDOUT:
         header, blocks, rows = await _holdout(storage, context, run)
     else:
-        header, blocks, rows = await _forecast(unit_of_work, storage, context, run)
-    if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
-        raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV")
+        header, blocks, rows = await _forecast(unit_of_work, storage, context, run, fits)
+    fits(rows)
     with tempfile.TemporaryFile() as file:
         writer = _write_csv if export.format is domain.ExportFormat.CSV else _write_xlsx
         await asyncio.to_thread(writer, file, header, blocks, export.kind.value, run.created_at)
@@ -152,15 +164,20 @@ def holdout_report(scores: pa.Table, decision_lag: tuple[int, int]) -> pa.Table:
 
 
 async def _forecast(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, run: RunRecord
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    context: TenantContext,
+    run: RunRecord,
+    fits: Callable[[int], None],
 ) -> tuple[list[str], Iterator[pa.Table], int]:
     settings = RunSettings.from_configuration(run.configuration)
+    selection = await read_run_table(storage, context, run.id, SELECTION)  # one row per series: small
+    fits(selection.num_rows * (settings.window + run.horizon))  # before the history is read
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=run.as_of, window=settings.window)
     await read_history(storage, context, snapshot, builder)
     panel = await asyncio.to_thread(builder.build)
     forecast = await read_run_table(storage, context, run.id, FORECAST)
-    selection = await read_run_table(storage, context, run.id, SELECTION)
     corrections = await read_run_table(storage, context, run.id, CORRECTIONS)
     shape = ForecastShape.of(panel, forecast, selection)
     used = await asyncio.to_thread(_used_quantity, panel, corrections)
@@ -175,7 +192,9 @@ def _used_quantity(panel: Panel, corrections: pa.Table) -> npt.NDArray[np.float6
         return used
     keys = panel.series.column_names
     index = panel.series.append_column("__series", pa.array(np.arange(len(panel.series), dtype=np.int64)))
-    joined = corrections.select([*keys, "period_start", "corrected_quantity"]).join(index, keys)
+    joined = corrections.select([*keys, "period_start", "corrected_quantity"]).join(
+        index, keys, join_type="inner"
+    )  # a series the panel lacks: none
     periods = np.asarray(panel.periods, dtype="datetime64[D]")
     days = np.asarray(joined.column("period_start").to_numpy(zero_copy_only=False), dtype="datetime64[D]")
     at = np.searchsorted(periods, days)
@@ -188,7 +207,8 @@ def _used_quantity(panel: Panel, corrections: pa.Table) -> npt.NDArray[np.float6
 @dataclass(frozen=True, slots=True)
 class ForecastShape:
     """How the run's forecast and selection line up with the panel: both are in the panel's series order (the run
-    checked it when it forecast), `horizon` forecast rows per series."""
+    checked it when it forecast), `horizon` forecast rows per series, the same periods for each. Checked whole,
+    every row: a forecast that does not line up raises `RunInputsChanged`, never mislabels a row."""
 
     keys: list[str]
     horizon: int
@@ -202,13 +222,7 @@ class ForecastShape:
         keys = panel.series.column_names
         count = len(panel.series)
         horizon = forecast.num_rows // count if count else 0
-        first = forecast.take(np.arange(count, dtype=np.int64) * horizon) if count else forecast.slice(0, 0)
-        aligned = (
-            forecast.num_rows == count * horizon
-            and first.select(keys).cast(panel.series.schema).equals(panel.series)
-            and selection.select(keys).cast(panel.series.schema).equals(panel.series)
-        )
-        if not aligned:
+        if not _aligned(panel, forecast, selection, count, horizon):
             raise RunInputsChanged("the run's forecast is not of the series of its snapshot")
         quantiles = [
             name for name in forecast.column_names if name.startswith("p") and name[1:].replace(".", "").isdigit()
@@ -264,8 +278,37 @@ class ForecastShape:
         return pa.table(columns)
 
 
+def _aligned(panel: Panel, forecast: pa.Table, selection: pa.Table, count: int, horizon: int) -> bool:
+    keys = panel.series.column_names
+    if count == 0:
+        return forecast.num_rows == 0 and selection.num_rows == 0
+    if horizon == 0 or forecast.num_rows != count * horizon or selection.num_rows != count:
+        return False
+    each = pa.array(np.repeat(np.arange(count, dtype=np.int64), horizon), pa.int64())
+    expected = panel.series.take(each)
+    starts = forecast.column("period_start").combine_chunks()
+    return bool(
+        forecast.select(keys).cast(panel.series.schema).equals(expected)
+        and starts.equals(pa.concat_arrays([starts.slice(0, horizon)] * count))  # the same periods for each
+        and selection.select(keys).cast(panel.series.schema).equals(panel.series)
+    )
+
+
 def _nullable(values: npt.NDArray[np.float64]) -> pa.Array[pa.Scalar[pa.DataType]]:
-    return pa.array(values, pa.float64(), mask=np.isnan(values))
+    """Missing, NaN or infinite: an empty cell (a worksheet holds no infinity)."""
+    return pa.array(np.where(np.isfinite(values), values, 0.0), pa.float64(), mask=~np.isfinite(values))
+
+
+def _as_data(table: pa.Table) -> pa.Table:
+    """Text cells a spreadsheet would run as formulas, with a leading `'`: shown as text, never evaluated."""
+    columns = []
+    for column in table.columns:
+        if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
+            risky = pc.fill_null(pc.match_substring_regex(column, _FORMULA), pa.scalar(False))
+            quoted = pc.binary_join_element_wise(pa.scalar("'"), column, pa.scalar(""))  # type: ignore[call-overload]
+            column = pc.if_else(risky, quoted, column)
+        columns.append(column)
+    return pa.table(columns, names=table.column_names)
 
 
 # ---- writing -------------------------------------------------------------------------------------------------- #
@@ -275,7 +318,7 @@ def _write_csv(file: IO[bytes], header: list[str], blocks: Iterator[pa.Table], s
     del sheet, created  # a CSV has neither
     writer: pacsv.CSVWriter | None = None
     for block in blocks:
-        table = block.select(header)
+        table = _as_data(block.select(header))
         if writer is None:
             writer = pacsv.CSVWriter(file, table.schema)
         writer.write_table(table)
@@ -297,15 +340,26 @@ def _write_xlsx(file: IO[bytes], header: list[str], blocks: Iterator[pa.Table], 
     sheet_.write_row(0, 0, header, bold)
     row = 1
     for block in blocks:
-        for record in block.select(header).to_pylist():
-            for column, name in enumerate(header):
-                value = record[name]
-                if isinstance(value, date):
-                    sheet_.write_datetime(row, column, datetime(value.year, value.month, value.day), dates)
-                elif value is not None:
-                    sheet_.write(row, column, value)
-            row += 1
+        for batch in block.select(header).to_batches(max_chunksize=XLSX_BATCH):
+            for record in batch.to_pylist():
+                for column, name in enumerate(header):
+                    _write_cell(sheet_, row, column, record[name], dates)
+                row += 1
     workbook.close()
+
+
+def _write_cell(sheet: Any, row: int, column: int, value: object, dates: Any) -> None:  # noqa: ANN401
+    """A cell as the data it is: text is never a formula or a link, a number never text."""
+    if value is None:
+        return
+    if isinstance(value, bool):
+        sheet.write_boolean(row, column, value)
+    elif isinstance(value, int | float):
+        sheet.write_number(row, column, value)
+    elif isinstance(value, date):
+        sheet.write_datetime(row, column, datetime(value.year, value.month, value.day), dates)
+    else:
+        sheet.write_string(row, column, str(value))
 
 
 def _digest(file: IO[bytes]) -> tuple[int, str]:
