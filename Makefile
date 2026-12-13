@@ -33,8 +33,9 @@ down: ## Stop the local stack and keep its data
 reset: ## Stop the local stack and wipe its volumes
 	$(COMPOSE) down -v --remove-orphans
 
-migrate: ## Apply the database migrations to the local stack (run `make up` first)
+migrate: ## Apply the PostgreSQL and ClickHouse migrations to the local stack (run `make up` first)
 	uv run --directory backend alembic upgrade head
+	$(UV) python -m horizon.entrypoints.clickhouse_migrate
 
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite

@@ -63,7 +63,11 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
+    "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
+    "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
 }
+# The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
+LOCAL_CLICKHOUSE_ADMIN = ("horizon", "horizon")
 # Only `local` runs the telemetry backend (the `lgtm` service of the local stack).
 _LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"}
 # Environments on the aws-managed substrate, whose Temporal is Temporal Cloud (13-hosting-substrates §3).
@@ -151,6 +155,18 @@ class Settings(BaseSettings):
     # OTLP/HTTP base URL; signals go to /v1/traces, /v1/metrics and /v1/logs. None: export nothing.
     otlp_endpoint: str | None = None
 
+    # ClickHouse, the serving store (horizon.core.clickhouse). None: not configured, and runs publish without
+    # projections. Tenant users' passwords are derived by the key service under `ch_key`; the administrator's
+    # credentials are for migrations and provisioning only.
+    ch_url: str | None = None
+    ch_database: str = Field(default="horizon", pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    ch_key: str | None = None
+    ch_password_version: int = Field(default=1, ge=1)
+    ch_admin_user: str | None = None
+    ch_admin_password: SecretStr | None = None
+    ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
+    ch_max_connections: int = Field(default=32, gt=0, le=1_000)
+
     # Envelope encryption (horizon.core.platform.key_service). None: not configured.
     key_service: KeyServiceName | None = None
     local_key: SecretStr | None = None  # base64 of 32 bytes; `local` key service only
@@ -186,6 +202,11 @@ class Settings(BaseSettings):
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
                 role = _local_database_role.get()
                 defaults |= {"pg_user": role, "pg_password": local_password(role)}
+                if role == ADMIN:
+                    defaults |= {
+                        "ch_admin_user": LOCAL_CLICKHOUSE_ADMIN[0],
+                        "ch_admin_password": LOCAL_CLICKHOUSE_ADMIN[1],
+                    }
                 lake = local_lake_credentials(role)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
@@ -282,6 +303,11 @@ class Settings(BaseSettings):
     @property
     def object_storage_configured(self) -> bool:
         return self.s3_bucket is not None
+
+    @property
+    def clickhouse_configured(self) -> bool:
+        """ClickHouse and the key that derives tenant passwords: the runtimes can reach tenant identities."""
+        return self.ch_url is not None and self.ch_key is not None and self.key_service is not None
 
     @property
     def temporal_configured(self) -> bool:

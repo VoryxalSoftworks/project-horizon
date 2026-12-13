@@ -1,0 +1,529 @@
+"""ClickHouse serving projections (issue #18), on a throwaway ClickHouse database at the latest migration and a
+migrated throwaway PostgreSQL database: tenant identities, row policies and profiles; the load of a run's forecast
+and its snapshot's history; and publication waiting for it. Run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from temporalio.client import WorkflowFailureError
+from temporalio.worker import Worker
+from test_backtest_runs import WEEKS, history, week
+from test_demand_snapshots import committed
+from test_forecast_runs import ACTOR, COMPUTE, manifest, produced
+from test_ingestion import grants, new_tenant, runtime
+
+from horizon.core.clickhouse import (
+    ClickHouse,
+    ClickHouseError,
+    Credentials,
+    TenantIdentities,
+    admin_credentials,
+    provision_tenant,
+)
+from horizon.core.clickhouse_migrations import MIGRATIONS, MigrationError, migrate
+from horizon.core.db_roles import ADMIN, WORKER
+from horizon.core.lake import TableManifest, TenantLake
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.settings import load_settings
+from horizon.core.temporal import connect
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import workflow_id
+from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.modules.forecasting import api as forecasting
+from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
+from horizon.modules.forecasting.workflows.projection import ProjectionActivities
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
+
+TOO_MANY_QUERIES, NOT_ALLOWED, ACCESS_DENIED, FORGED, AUTHENTICATION = 202, 452, 497, 469, 516
+SPIKE = (
+    "INSERT INTO forecast (tenant_id, run_id, run_date, source, series_id, item_code, location_code, "
+    "customer_code, channel_code, demand_type, period_start, lag, model, forecast, quantile_levels, quantiles) "
+    "VALUES ({tenant:UUID}, {run:UUID}, today(), 's', 1, 'A', '', '', '', '', today(), 1, 'ets', 1, [], [])"
+)
+
+
+@dataclass
+class Serving:
+    clickhouse: ClickHouse
+    identities: TenantIdentities
+    admin: Credentials
+
+    async def tenant(self) -> uuid.UUID:
+        tenant_id = uuid.uuid4()
+        await provision_tenant(self.clickhouse, self.admin, self.identities, tenant_id)
+        return tenant_id
+
+    async def count(self, tenant_id: uuid.UUID, sql: str, params: dict[str, Any] | None = None) -> int:
+        rows = await self.clickhouse.query(await self.identities.reader(tenant_id), sql, params)
+        return int(str(rows[0]["n"]))
+
+
+@asynccontextmanager
+async def serving() -> AsyncIterator[Serving]:
+    settings = load_settings(local_database_role=ADMIN)
+    clickhouse, identities, admin = (
+        ClickHouse.from_settings(settings),
+        TenantIdentities.from_settings(settings),
+        admin_credentials(settings),
+    )
+    assert clickhouse is not None and identities is not None and admin is not None
+    try:
+        yield Serving(clickhouse, identities, admin)
+    finally:
+        await clickhouse.aclose()
+
+
+def run_with_serving(scenario: Callable[[Serving], Awaitable[None]]) -> None:
+    async def main() -> None:
+        async with serving() as found:
+            await scenario(found)
+
+    asyncio.run(main())
+
+
+async def write_as(serving_: Serving, tenant_id: uuid.UUID, rows_of: uuid.UUID | None = None) -> None:
+    """One forecast row, inserted as `tenant_id`'s batch user, claiming to be of `rows_of` (its own by default)."""
+    batch = await serving_.identities.batch(tenant_id)
+    await serving_.clickhouse.execute(batch, SPIKE, {"tenant": rows_of or tenant_id, "run": uuid.uuid4()})
+
+
+# ---- identities, row policies, profiles ------------------------------------------------------------------ #
+
+
+def test_a_tenant_reader_sees_only_its_rows_without_a_filter(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme, globex = await s.tenant(), await s.tenant()
+        await write_as(s, acme)
+        await write_as(s, globex)
+        await write_as(s, globex)
+
+        assert await s.count(acme, "SELECT count() AS n FROM forecast") == 1
+        assert await s.count(globex, "SELECT count() AS n FROM forecast") == 2
+        assert await s.count(acme, "SELECT count() AS n FROM forecast WHERE tenant_id = {t:UUID}", {"t": globex}) == 0
+
+    run_with_serving(scenario)
+
+
+def test_a_tenant_user_cannot_change_its_tenant_setting(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme, globex = await s.tenant(), await s.tenant()
+        for who in (await s.identities.reader(acme), await s.identities.batch(acme)):
+            with pytest.raises(ClickHouseError) as refused:
+                await s.clickhouse.query(
+                    who, "SELECT count() FROM forecast SETTINGS SQL_tenant_id = {t:String}", {"t": str(globex)}
+                )
+            assert refused.value.code == NOT_ALLOWED
+
+    run_with_serving(scenario)
+
+
+def test_a_batch_user_writes_only_its_tenant_and_cannot_read_or_delete(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme, globex = await s.tenant(), await s.tenant()
+        batch, reader = await s.identities.batch(acme), await s.identities.reader(acme)
+
+        with pytest.raises(ClickHouseError) as forged:
+            await write_as(s, acme, rows_of=globex)
+        with pytest.raises(ClickHouseError) as read:
+            await s.clickhouse.query(batch, "SELECT count() FROM forecast")
+        with pytest.raises(ClickHouseError) as deleted:
+            await s.clickhouse.execute(batch, "ALTER TABLE forecast DELETE WHERE 1")
+        with pytest.raises(ClickHouseError) as written:
+            await s.clickhouse.execute(reader, SPIKE, {"tenant": acme, "run": uuid.uuid4()})
+
+        assert (forged.value.code, read.value.code, deleted.value.code) == (FORGED, ACCESS_DENIED, ACCESS_DENIED)
+        assert written.value.code in {ACCESS_DENIED, 164}  # 164: READONLY
+        assert await s.count(globex, "SELECT count() AS n FROM forecast") == 0
+
+    run_with_serving(scenario)
+
+
+def test_a_wrong_password_reads_nothing(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme = await s.tenant()
+        reader = await s.identities.reader(acme)
+
+        with pytest.raises(ClickHouseError) as refused:
+            await s.clickhouse.query(Credentials(reader.user, reader.password + "x"), "SELECT 1")
+
+        assert refused.value.code == AUTHENTICATION
+
+    run_with_serving(scenario)
+
+
+def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        tables = await s.clickhouse.query(
+            s.admin,
+            "SELECT name, create_table_query AS ddl FROM system.tables WHERE database = {db:String} "
+            "AND name != 'schema_migrations'",
+            {"db": clickhouse_database},
+        )
+        policies = await s.clickhouse.query(
+            s.admin,
+            "SELECT table, apply_to_list FROM system.row_policies WHERE database = {db:String}",
+            {"db": clickhouse_database},
+        )
+        covered = {str(row["table"]): set(row["apply_to_list"]) for row in policies}  # type: ignore[call-overload]
+
+        assert {str(row["name"]) for row in tables} == {"forecast", "demand_history", "snapshot_files"}
+        for row in tables:
+            name = str(row["name"])
+            assert covered[name] == {f"{clickhouse_database}_reader", f"{clickhouse_database}_batch"}, name
+            assert "CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))" in str(row["ddl"]), (
+                name
+            )
+
+    run_with_serving(scenario)
+
+
+def test_readers_and_loaders_get_their_profiles_and_cannot_lift_them(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme = await s.tenant()
+        reader, batch = await s.identities.reader(acme), await s.identities.batch(acme)
+        get = (
+            "SELECT getSetting('max_execution_time') AS time, getSetting('max_threads') AS threads, "
+            "getSetting('max_concurrent_queries_for_user') AS queries, getSetting('priority') AS priority"
+        )
+
+        interactive = (await s.clickhouse.query(reader, get))[0]
+        loading = (await s.clickhouse.query(batch, get))[0]
+
+        assert {k: int(str(v)) for k, v in interactive.items()} == {
+            "time": 10,
+            "threads": 8,
+            "queries": 20,
+            "priority": 1,
+        }
+        assert {k: int(str(v)) for k, v in loading.items()} == {"time": 600, "threads": 4, "queries": 1, "priority": 10}
+        for who, setting in ((reader, "max_execution_time = 60"), (batch, "max_threads = 32"), (batch, "priority = 0")):
+            with pytest.raises(ClickHouseError) as lifted:
+                await s.clickhouse.query(who, f"SELECT 1 SETTINGS {setting}")
+            assert lifted.value.code == NOT_ALLOWED, setting
+
+    run_with_serving(scenario)
+
+
+def test_a_tenant_runs_one_load_at_a_time_and_another_tenant_is_not_held(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme, globex = await s.tenant(), await s.tenant()
+        acme_batch, globex_batch = await s.identities.batch(acme), await s.identities.batch(globex)
+
+        async def slow(who: Credentials) -> object:
+            return await s.clickhouse.query(who, "SELECT sleep(2) AS n")
+
+        first = asyncio.create_task(slow(acme_batch))
+        await asyncio.sleep(0.5)
+        held, other = await asyncio.gather(slow(acme_batch), slow(globex_batch), return_exceptions=True)
+        await first
+
+        assert isinstance(held, ClickHouseError) and held.code == TOO_MANY_QUERIES
+        assert not isinstance(other, BaseException)
+
+    run_with_serving(scenario)
+
+
+# ---- migrations ---------------------------------------------------------------------------------------------- #
+
+
+def test_migrations_apply_in_order_once(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        again = await migrate(s.clickhouse, s.admin)
+        applied = await s.clickhouse.query(s.admin, "SELECT name FROM schema_migrations ORDER BY name")
+
+        assert again == []
+        assert [row["name"] for row in applied] == sorted(path.name for path in MIGRATIONS.glob("*.sql"))
+
+    run_with_serving(scenario)
+
+
+def test_an_applied_migration_that_changed_is_refused(clickhouse_database: str, tmp_path: Path) -> None:
+    for path in MIGRATIONS.glob("*.sql"):
+        shutil.copy(path, tmp_path / path.name)
+    first = sorted(tmp_path.glob("*.sql"))[0]
+    first.write_text(first.read_text(encoding="utf-8") + "\n-- edited\n", encoding="utf-8")
+
+    async def scenario(s: Serving) -> None:
+        with pytest.raises(MigrationError, match=first.name):
+            await migrate(s.clickhouse, s.admin, tmp_path)
+
+    run_with_serving(scenario)
+
+
+# ---- the load ------------------------------------------------------------------------------------------------ #
+
+
+@dataclass
+class Loading:
+    serving: Serving
+    work: UnitOfWork
+    storage: ObjectStorage
+    acme: TenantContext
+    snapshot: Any
+    tenants: list[TenantContext]
+
+    async def completed_run(self, snapshot: Any | None = None) -> uuid.UUID:
+        run_id, digest = await produced(self.work, self.storage, self.acme, manifest((snapshot or self.snapshot).id))
+        await runs.complete_run(self.work, self.acme, run_id, digest, actor=ACTOR)
+        return run_id
+
+    async def project(self, run_id: uuid.UUID, tenant: TenantContext | None = None) -> Any:  # noqa: ANN401
+        s = self.serving
+        return await forecasting.project_run(
+            self.work, self.storage, s.clickhouse, s.identities, tenant or self.acme, run_id
+        )
+
+    async def rows(self, sql: str, params: dict[str, Any], tenant: TenantContext | None = None) -> int:
+        return await self.serving.count((tenant or self.acme).tenant_id, sql, params)
+
+
+def with_loading(tenants: list[TenantContext], scenario: Callable[[Loading], Awaitable[None]]) -> None:
+    async def main() -> None:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await committed(acme, history())
+        async with serving() as s, runtime(WORKER) as (work, storage):
+            await provision_tenant(s.clickhouse, s.admin, s.identities, acme.tenant_id)
+            await scenario(Loading(s, work, storage, acme, snapshot, tenants))
+
+    asyncio.run(main())
+
+
+async def lake_rows(storage: ObjectStorage, tenant: TenantContext, run_id: uuid.UUID) -> int:
+    lake = TenantLake(storage, tenant)
+    return (await lake.table_manifest(lake.layout.forecast_run_table(run_id, "forecast"))).rows
+
+
+def test_loading_a_run_twice_gives_its_rows_once(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        first = await x.project(run_id)
+        again = await x.project(run_id)
+        forecast = await x.rows("SELECT count() AS n FROM forecast WHERE run_id = {r:UUID}", {"r": run_id})
+        history_ = await x.rows(
+            "SELECT count() AS n FROM demand_history WHERE source IN "
+            "(SELECT source FROM snapshot_files WHERE snapshot_id = {s:UUID})",
+            {"s": x.snapshot.id},
+        )
+
+        assert first == again
+        assert forecast == first.forecast_rows == await lake_rows(x.storage, x.acme, run_id)
+        assert history_ == first.history_rows == x.snapshot.rows
+        assert first.history_files == len(x.snapshot.files)
+
+    with_loading(tenants, scenario)
+
+
+def test_a_load_retried_after_a_lost_answer_inserts_nothing_twice(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        real_insert, real_query = ClickHouse.insert, ClickHouse.query
+        lost: list[str] = []
+
+        async def insert_then_lose(self: ClickHouse, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+            await real_insert(self, *args, **kwargs)
+            if not lost:
+                lost.append("answer")
+                raise httpx.ReadTimeout("the answer was lost")
+
+        async def forgetful(self: ClickHouse, who: Credentials, sql: str, *args: Any) -> Any:  # noqa: ANN401
+            if sql.startswith("SELECT DISTINCT source"):  # as if nothing were there: every part is sent again
+                return []
+            return await real_query(self, who, sql, *args)
+
+        monkeypatch.setattr(ClickHouse, "insert", insert_then_lose)
+        with pytest.raises(httpx.ReadTimeout):
+            await x.project(run_id)
+        monkeypatch.setattr(ClickHouse, "insert", real_insert)
+        monkeypatch.setattr(ClickHouse, "query", forgetful)
+        loaded = await x.project(run_id)  # resends everything: the deduplication token drops what was there
+        monkeypatch.setattr(ClickHouse, "query", real_query)
+
+        assert await x.rows("SELECT count() AS n FROM forecast WHERE run_id = {r:UUID}", {"r": run_id}) == (
+            loaded.forecast_rows
+        )
+
+    with_loading(tenants, scenario)
+
+
+def test_a_load_with_missing_rows_fails_and_says_which_run(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        real = TenantLake.table_manifest
+
+        async def one_more(self: TenantLake, prefix: Any) -> TableManifest:  # noqa: ANN401
+            found = await real(self, prefix)
+            return TableManifest(found.rows + 1, found.parts)
+
+        monkeypatch.setattr(TenantLake, "table_manifest", one_more)
+        with pytest.raises(forecasting.ProjectionMismatch, match=str(run_id)):
+            await x.project(run_id)
+        async with x.work.transaction(x.acme) as connection:
+            assert await forecasting_loaded(connection, run_id) is None  # not recorded: publication still waits
+
+    with_loading(tenants, scenario)
+
+
+async def forecasting_loaded(connection: Any, run_id: uuid.UUID) -> Any:  # noqa: ANN401
+    from horizon.modules.forecasting.infrastructure.projections_table import get_loaded  # noqa: PLC0415
+
+    return await get_loaded(connection, run_id)
+
+
+def test_a_forecast_and_its_history_share_series_and_months_are_projected_once(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading) -> None:
+        first = await x.completed_run()
+        await x.project(first)
+        later = await committed(x.acme, b"sku,week,qty\nA," + str(week(WEEKS)).encode() + b",21\n")
+        second = await x.completed_run(later)
+        await x.project(second)
+        unmatched = await x.rows(
+            "SELECT count() AS n FROM forecast WHERE run_id = {r:UUID} AND series_id NOT IN "
+            "(SELECT series_id FROM demand_history)",
+            {"r": second},
+        )
+        stored = await x.rows("SELECT count() AS n FROM demand_history", {})
+        files = {f.file.sha256: f.file.rows for f in [*x.snapshot.files, *later.files]}
+
+        assert unmatched == 0
+        assert stored == sum(files.values())  # a month kept by the later snapshot is stored once
+        assert len(files) < len(x.snapshot.files) + len(later.files)
+
+    with_loading(tenants, scenario)
+
+
+def test_another_tenant_cannot_read_or_load_a_projection(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        await x.project(run_id)
+        globex = await new_tenant(x.tenants, "globex")
+        await provision_tenant(x.serving.clickhouse, x.serving.admin, x.serving.identities, globex.tenant_id)
+
+        seen = await x.rows("SELECT count() AS n FROM forecast WHERE run_id = {r:UUID}", {"r": run_id}, globex)
+        with pytest.raises(forecasting.RunNotFound):
+            await x.project(run_id, globex)
+
+        assert seen == 0
+
+    with_loading(tenants, scenario)
+
+
+# ---- publication ---------------------------------------------------------------------------------------------- #
+
+
+def test_the_pointer_moves_only_after_the_runs_projection_is_loaded(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        waits = [forecasting.projection_ready(x.work)]
+
+        with pytest.raises(forecasting.ProjectionsNotReady):
+            await runs.publish_run(x.work, x.acme, run_id, actor=ACTOR, projections=waits)
+        assert await forecasting.published_run(x.work, x.acme, "default") is None
+        await x.project(run_id)
+
+        assert await runs.publish_run(x.work, x.acme, run_id, actor=ACTOR, projections=waits)
+        assert (await forecasting.published_run(x.work, x.acme, "default")).id == run_id  # type: ignore[union-attr]
+
+    with_loading(tenants, scenario)
+
+
+def projected_workflow(
+    tenants: list[TenantContext],
+    scenario: Callable[[Loading, Any, str], Awaitable[None]],
+    *,
+    provisioned: bool = True,
+) -> None:
+    """The run workflow with publication waiting for projections, and a worker of the projection queue."""
+    queue = f"test-forecast-{uuid.uuid4().hex[:8]}"
+
+    async def main() -> None:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await committed(acme, history())
+        client = await connect(load_settings())
+        async with serving() as s, runtime(WORKER) as (work, storage):
+            if provisioned:
+                await provision_tenant(s.clickhouse, s.admin, s.identities, acme.tenant_id)
+            made = ForecastActivities(work, storage, "test", [forecasting.projection_ready(work)])
+            loads = ProjectionActivities(work, storage, s.clickhouse, s.identities)
+            interceptors = [TenantGrantInterceptor(grants())]
+            steps = [made.register, made.verify, made.complete, made.projections, made.publish, made.end]
+            async with (
+                Worker(
+                    client,
+                    task_queue=queue,
+                    workflows=list(forecasting.WORKFLOWS),
+                    activities=steps,
+                    interceptors=interceptors,
+                ),
+                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
+                Worker(
+                    client,
+                    task_queue=forecasting.PROJECTION_TASK_QUEUE,
+                    activities=[loads.project],
+                    interceptors=interceptors,
+                ),
+            ):
+                await scenario(Loading(s, work, storage, acme, snapshot, tenants), client, queue)
+
+    asyncio.run(main())
+
+
+def test_a_run_is_loaded_then_published_by_its_workflow(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, client: Any, queue: str) -> None:  # noqa: ANN401
+        run_id = await forecasting.start_forecast_run(
+            client, grants(), x.acme, manifest(x.snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+        )
+        handle = client.get_workflow_handle(workflow_id(str(x.acme.tenant_id), forecasting.RUN_KIND, str(run_id)))
+
+        assert await handle.result() is True
+        assert (await forecasting.published_run(x.work, x.acme, "default")).id == run_id  # type: ignore[union-attr]
+        assert await x.rows("SELECT count() AS n FROM forecast WHERE run_id = {r:UUID}", {"r": run_id}) == (
+            await lake_rows(x.storage, x.acme, run_id)
+        )
+
+    projected_workflow(tenants, scenario)
+
+
+def test_a_failed_load_leaves_the_pointer_where_it_was(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, client: Any, queue: str) -> None:  # noqa: ANN401
+        run_id = await forecasting.start_forecast_run(
+            client, grants(), x.acme, manifest(x.snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+        )
+        handle = client.get_workflow_handle(workflow_id(str(x.acme.tenant_id), forecasting.RUN_KIND, str(run_id)))
+
+        with pytest.raises(WorkflowFailureError) as failed:
+            await handle.result()  # the tenant has no ClickHouse users: the load cannot sign in
+
+        assert failed.value.cause.cause.type == "clickhouse"  # type: ignore[union-attr]
+        assert (await forecasting.get_run(x.work, x.acme, run_id)).status == "completed"
+        assert await forecasting.published_run(x.work, x.acme, "default") is None
+
+    projected_workflow(tenants, scenario, provisioned=False)

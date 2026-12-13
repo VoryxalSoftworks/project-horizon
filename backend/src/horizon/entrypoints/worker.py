@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from temporalio.worker import Worker
 
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
@@ -48,6 +49,9 @@ class Resources:
     unit_of_work: UnitOfWork
     storage: ObjectStorage
     code_version: str = "unknown"  # the commit the image was built from (settings.commit)
+    # ClickHouse and the tenants' identities there, where it is configured (HORIZON_CH_*): runs are projected.
+    clickhouse: ClickHouse | None = None
+    identities: TenantIdentities | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,7 @@ FORECAST_TASK_QUEUE = "horizon-forecast"
 FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
 FORECAST_EXPORT_QUEUE = "horizon-forecast-export"
 EXPORTS_AT_ONCE = 2  # exports per process (02-data-platform §4.5): they never take the workers runs need
+PROJECTION_QUEUE = "horizon-projection-load"
 
 
 def _forecast() -> Registration:
@@ -102,10 +107,22 @@ def _forecast_export() -> Registration:
     )
 
 
+def _projection() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
+    return Registration(
+        workflows=(),
+        activity_factories=[forecasting.projection_activities],
+        max_concurrent_activities=forecasting.LOADS_AT_ONCE,
+    )
+
+
 LAZY_REGISTRY: dict[str, Callable[[], Registration]] = {
     FORECAST_TASK_QUEUE: _forecast,
     FORECAST_COMPUTE_QUEUE: _forecast_compute,
     FORECAST_EXPORT_QUEUE: _forecast_export,
+    PROJECTION_QUEUE: _projection,
 }
 
 
@@ -166,8 +183,13 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
         slots = min(slots, registration.max_concurrent_activities)
     resources: Resources | None = None
     if registration.activity_factories:
+        projected = settings.clickhouse_configured
         resources = Resources(
-            UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings), settings.commit
+            UnitOfWork(create_database_engine(settings)),
+            ObjectStorage.from_settings(settings),
+            settings.commit,
+            ClickHouse.from_settings(settings) if projected else None,
+            TenantIdentities.from_settings(settings) if projected else None,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
@@ -193,6 +215,8 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
         if resources is not None:
             await resources.unit_of_work.engine.dispose()
             resources.storage.close()
+            if resources.clickhouse is not None:
+                await resources.clickhouse.aclose()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

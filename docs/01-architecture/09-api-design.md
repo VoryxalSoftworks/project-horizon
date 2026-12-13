@@ -122,6 +122,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
+| `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |

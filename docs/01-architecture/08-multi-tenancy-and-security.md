@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-13 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -96,9 +96,9 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 
 | Identity | PostgreSQL | ClickHouse | S3 / KMS |
 |---|---|---|---|
-| Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin`: schema changes | — |
+| Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin` (`HORIZON_CH_ADMIN_*`): migrations, and each tenant's users when the tenant is created | — |
 | `api` | `api_rt`: DML on the tables of modules it serves; `NOBYPASSRLS`; not an owner | Tenant read users `t_{tenant}` | Write `uploads/`, read `exports/`, under any tenant prefix; no list, no delete |
-| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | `loader`: `INSERT` only on fact, forecast and plan-cell tables; `retention`: `ALTER DELETE` on `forecast` only | Read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
+| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `retention`: `ALTER DELETE` on `forecast` only (with retention, 02 §4.4) | Read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
 | `copilot` | `copilot_rt`: read-only on the semantic-layer views, write on `copilot.*` | Tenant read users `t_{tenant}`, with a stricter settings profile | None |
 | Ingestion gateway | `ingest_rt`: agents, batches and job-plan tables only | None | Issue pre-signed uploads to `raw/` only |
 | ML jobs (Ray) | **No database access**; inputs and outputs go through S3 and Temporal activities | None | One run's inputs (read) and outputs (write) |
@@ -107,7 +107,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 - Roles belong to the cluster, so migrations never create them; they only grant privileges, recorded in `backend/migrations/privileges.toml`. `horizon.core.db_roles` declares the roles, and locally and in CI `python -m horizon.entrypoints.db_roles` creates them (`make up` runs it).
 - Tenant grants use an HMAC key held by the key service (`HORIZON_GRANT_KEY`). The API may only make MACs and the worker may only check them (`kms:GenerateMac` and `kms:VerifyMac` on AWS), so a compromised worker cannot mint a grant; the KMS key policy names the two roles itself, so no broader IAM policy in the account can use the key. Locally, the `local` key service derives its MAC key from the local key. The OCI Vault adapter ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) brings grants to sandbox; until then a sandbox worker refuses to start.
 - Lake access comes from one definition, `infra/lake/policies/{api,worker}.json`. On AWS each runtime's workload role attaches its IAM policy (with the lake key, through S3 only). On OCI, whose S3 API takes no workload principal, each runtime has an IAM user with a Customer Secret Key that reaches the pod through External Secrets; OCI cannot limit listing to a prefix, so there the worker may list the lake bucket's names. Locally, `make up` creates one MinIO user per runtime, and each process uses its own. Job sessions scoped to one tenant prefix replace the worker's tenant-wide access for ML jobs when they arrive.
-- ClickHouse tenant users are created and rotated by the `tenancy` module when a tenant is provisioned. Passwords live in Secrets Manager and are fetched per tenant by the query layer's connection pool.
+- ClickHouse tenant users (`t_{tenant}` reads, `t_{tenant}_batch` loads) are created when a tenant is created (`horizon.entrypoints.admin`), with the ClickHouse administrator, and `admin clickhouse-identities` creates or updates them for existing tenants. Each user's `SQL_tenant_id` is a `CONST` setting. Row policies limit reads to the user's tenant, and a check constraint on every tenant table refuses an inserted row of another tenant, so a batch user cannot write into another tenant either. Passwords are derived, not stored: `base64url(HMAC(HORIZON_CH_KEY, user, version))`, made by the key service (KMS on AWS, the local key locally). ClickHouse keeps their SHA-256 only. A runtime derives a tenant's password when it first needs it and keeps it in memory. There is no per-tenant secret to store or fetch, and no secrets store on either substrate. A new `HORIZON_CH_PASSWORD_VERSION`, then `clickhouse-identities` for every tenant, rotates them. A runtime that can make these MACs can sign in as any tenant's ClickHouse user. That is the same reach as a connection pool fetching every tenant's stored password, and the key never leaves the key service. One HTTP connection pool serves every tenant: credentials go with each request.
 - **What still depends on the context being right:** the choice of ClickHouse user, KMS key and RLS setting all come from the context. Getting the context wrong is therefore the failure that matters most, which is why §4.1 keeps the places that create it few, small and tested.
 
 ### 4.4 Continuous verification

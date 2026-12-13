@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from uuid import UUID
@@ -47,7 +47,15 @@ STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
 COMPUTE_ATTEMPT = timedelta(hours=2)
 COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
-RUN_BUDGET = COMPUTE_WINDOW + PUBLISH_WINDOW + 4 * STEP_WINDOW + timedelta(minutes=20)  # 6 h 30 min: the grant's TTL
+# The projection load (issue #18), on its own queue: workflows/projection.py.
+PROJECTION_TASK_QUEUE = "horizon-projection-load"
+PROJECT = "forecasting.project"
+LOAD_ATTEMPT = timedelta(minutes=30)
+LOAD_WINDOW = timedelta(hours=1)  # waiting for a load worker and for the tenant's earlier load included
+LOAD_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
+_PROJECTIONS = "projections-18"  # the patch that added the load: runs started before it publish without
+# 7 h 40 min: the grant's TTL.
+RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 # Compute reports that it is alive: a lost worker is noticed in minutes, not after an attempt's timeout, and a
 # cancellation reaches the activity.
 HEARTBEAT = timedelta(seconds=30)
@@ -72,6 +80,11 @@ class VerifyInput(TenantScoped):
 class CompleteInput(TenantScoped):
     run_id: str
     output_manifest_sha256: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectInput(TenantScoped):
+    run_id: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -131,10 +144,17 @@ async def _heartbeat() -> None:
 class ForecastActivities:
     """The activities, holding the worker's database and lake clients and its code version."""
 
-    def __init__(self, unit_of_work: UnitOfWork, storage: ObjectStorage, code_version: str) -> None:
+    def __init__(
+        self,
+        unit_of_work: UnitOfWork,
+        storage: ObjectStorage,
+        code_version: str,
+        projections: Sequence[runs.Projection] = (),
+    ) -> None:
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._code_version = code_version
+        self._projections = tuple(projections)  # what publication waits for: none without ClickHouse
 
     @activity.defn(name="forecasting.register")
     @audited("forecast_run.registered")
@@ -182,11 +202,20 @@ class ForecastActivities:
             raise _final(error) from None
         return run.status.value
 
+    @activity.defn(name="forecasting.projections")
+    @not_audited("reads this worker's configuration")
+    async def projections(self, arg: RunInput) -> bool:
+        """Whether runs are projected here, so the workflow loads the run before it publishes."""
+        del arg
+        return bool(self._projections)
+
     @activity.defn(name="forecasting.publish")
     @audited("forecast_run.published")
     async def publish(self, arg: RunInput) -> bool:
         try:
-            return await runs.publish_run(self._unit_of_work, _tenant(), UUID(arg.run_id), actor=_actor())
+            return await runs.publish_run(
+                self._unit_of_work, _tenant(), UUID(arg.run_id), projections=self._projections, actor=_actor()
+            )
         except ForecastingError as error:
             raise _final(error) from None
 
@@ -230,7 +259,18 @@ class ForecastRunWorkflow:
             cancelled = isinstance(error.cause, CancelledError)
             await self._end(arg, RunStatus.CANCELLED if cancelled else RunStatus.FAILED)
             raise
-        # Completed: cancelling from here on leaves a completed run that is not published.
+        # Completed: cancelling from here on, or a failed load, leaves a completed run that is not published.
+        if workflow.patched(_PROJECTIONS) and await self._step(ForecastActivities.projections, arg):
+            await workflow.execute_activity(
+                PROJECT,
+                ProjectInput(grant=arg.grant, run_id=arg.run_id),
+                result_type=int,
+                task_queue=PROJECTION_TASK_QUEUE,
+                start_to_close_timeout=LOAD_ATTEMPT,
+                schedule_to_close_timeout=LOAD_WINDOW,
+                heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
+                retry_policy=RETRY_POLICY,
+            )
         return await workflow.execute_activity_method(
             ForecastActivities.publish,
             arg,

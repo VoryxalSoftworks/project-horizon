@@ -15,7 +15,7 @@ import hashlib
 import io
 import json
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -254,6 +254,53 @@ class TenantLake:
             if await asyncio.to_thread(_digest, await self._storage.get(key)) != part.sha256:
                 raise InvalidLakePath("a lake part does not match its manifest")
         return manifest
+
+    async def read_part_bytes(
+        self, prefix: LakePrefix, *, skip: Collection[str] = ()
+    ) -> AsyncIterator[tuple[TablePart, memoryview]]:
+        """The Parquet bytes of each part of the table under `prefix`, but those whose SHA-256 is in `skip`,
+        checked against the manifest's checksum and never decoded: for sending a table on as it is (to ClickHouse,
+        say). One part in memory at a time, and the next one downloading. Raises `InvalidLakePath` as
+        `verify_table` does."""
+        manifest = await self.table_manifest(prefix)
+        wanted = [(file_key(prefix, part.name), part) for part in manifest.parts if part.sha256 not in skip]
+        async for part, data in self._checked(wanted):
+            yield part, data
+
+    async def read_file_bytes(self, files: Sequence[LakeFile]) -> AsyncIterator[tuple[LakeFile, memoryview]]:
+        """The bytes of each listed file, checked as `read_files` checks them, never decoded."""
+        for file in files:
+            self._check(file.key)
+        pending: asyncio.Future[memoryview] | None = None
+        try:
+            for number, file in enumerate(files):
+                data = await (pending if pending is not None else self._storage.get(file.key))
+                pending = (
+                    asyncio.ensure_future(self._storage.get(files[number + 1].key)) if number + 1 < len(files) else None
+                )
+                if data.nbytes != file.bytes or await asyncio.to_thread(_digest, data) != file.sha256:
+                    raise InvalidLakePath("a lake file is not the one that was listed")
+                yield file, data
+        finally:
+            if pending is not None:
+                pending.cancel()
+
+    async def _checked(self, parts: list[tuple[str, TablePart]]) -> AsyncIterator[tuple[TablePart, memoryview]]:
+        pending: asyncio.Future[memoryview] | None = None
+        try:
+            for number, (key, part) in enumerate(parts):
+                if part.sha256 is None:
+                    raise InvalidLakePath("a lake part has no checksum to verify")
+                data = await (pending if pending is not None else self._storage.get(key))
+                pending = (
+                    asyncio.ensure_future(self._storage.get(parts[number + 1][0])) if number + 1 < len(parts) else None
+                )
+                if await asyncio.to_thread(_digest, data) != part.sha256:
+                    raise InvalidLakePath("a lake part does not match its manifest")
+                yield part, data
+        finally:
+            if pending is not None:
+                pending.cancel()
 
     async def read_table(self, prefix: LakePrefix) -> pa.Table:
         """The whole table under `prefix`; for tables that fit in memory. Large ones: `read_parts`."""
