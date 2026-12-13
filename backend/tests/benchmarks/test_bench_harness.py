@@ -186,14 +186,32 @@ def test_object_storage_data_that_does_not_match_stops_the_run(
         run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(edited))
 
 
-def test_a_uri_outside_the_configured_bucket_is_refused(
+def test_the_prefix_is_read_from_the_configured_bucket(
     public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
 ) -> None:
     changed, objects = public
-    storage = FakeStorage(objects, bucket="another-bucket")
-    with pytest.raises(ValueError, match="another-bucket"):
-        run(changed, "public", tmp_path, open_storage=lambda: storage)
-    assert storage.reads == [] and storage.closed
+    storage = FakeStorage(objects, bucket="horizon-lake-sandbox")
+    run(changed, "public", tmp_path, open_storage=lambda: storage)
+    assert sorted(storage.reads) == sorted(objects) and storage.closed
+
+
+def test_mismatching_data_is_not_kept(public: tuple[Manifest, dict[str, bytes]], tmp_path: Path) -> None:
+    changed, objects = public
+    edited = {**objects, PREFIX + ITEMS_FILE: objects[PREFIX + ITEMS_FILE] + b"\n"}
+    with pytest.raises(DatasetMismatch):
+        run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(edited))
+    assert not [path for path in (tmp_path / "datasets" / "public").rglob("*") if path.is_file()]
+
+
+def test_a_local_copy_with_one_file_is_downloaded_again(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(objects))
+    (tmp_path / "datasets" / "public" / ITEMS_FILE).unlink()
+    again = FakeStorage(objects)
+    run(changed, "public", tmp_path, open_storage=lambda: again)
+    assert sorted(again.reads) == sorted(objects)
 
 
 def test_a_missing_file_names_the_dataset_and_the_file(

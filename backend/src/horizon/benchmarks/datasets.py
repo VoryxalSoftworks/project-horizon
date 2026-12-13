@@ -56,8 +56,9 @@ OpenStorage = Callable[[], Storage]
 
 def open_lake() -> Storage:
     """The configured bucket. Locally, as the stack's administrator: the runtime identities may read only
-    tenant prefixes (infra/lake/policies), and the benchmark data is under `benchmarks/`. Deployed, the
-    credentials come from the environment and the role has no effect."""
+    tenant prefixes (infra/lake/policies), and the benchmark data is under `benchmarks/`. This is a
+    local-only exception: deployed, the credentials are the environment's runtime identity, which needs read
+    access to `benchmarks/public/` (#256)."""
     return ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
 
 
@@ -103,38 +104,49 @@ def _synthetic_files(dataset: Dataset, data_dir: Path) -> Path:
 
 def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -> Path:
     """Download the pinned files under the entry's prefix once; download again if the local copy does not
-    match. Data that does not match the manifest stops the run."""
+    match. Data that does not match the manifest stops the run and is not kept.
+
+    The prefix is read from the bucket object storage is configured for: the `uri` names the local stack's
+    bucket, and each environment holds the same files under the same prefix in its own lake bucket. The
+    pinned sha256, not the bucket name, says whether they are the right files."""
     assert dataset.uri is not None
     directory = data_dir / "datasets" / dataset.name
     if dataset_sha256(directory) == dataset.sha256:
         return directory
-    bucket, _, prefix = dataset.uri.removeprefix("s3://").partition("/")
+    prefix = dataset.uri.removeprefix("s3://").partition("/")[2]
     storage = open_storage()
     try:
-        if storage.bucket != bucket:
-            raise ValueError(
-                f"{dataset.name}: the uri is in bucket {bucket}, but object storage is configured for bucket "
-                f"{storage.bucket}"
-            )
         for name in PINNED_FILES:
             try:
                 data = asyncio.run(storage.get(prefix + name))
             except ObjectNotFound:
-                raise ValueError(f"{dataset.name}: no {name} under {dataset.uri}") from None
+                _discard(directory)
+                raise ValueError(f"{dataset.name}: no {name} under {prefix} in bucket {storage.bucket}") from None
             path = directory / name
             path.parent.mkdir(parents=True, exist_ok=True)
             partial = path.with_name(path.name + ".partial")
-            partial.write_bytes(data)
-            partial.replace(path)
+            try:
+                partial.write_bytes(data)
+                partial.replace(path)
+            finally:
+                partial.unlink(missing_ok=True)
     finally:
         storage.close()
     actual = dataset_sha256(directory)
     if actual != dataset.sha256:
+        _discard(directory)
         raise DatasetMismatch(
-            f"{dataset.name}: the files under {dataset.uri} have sha256 {actual}, the manifest pins "
-            f"{dataset.sha256}. If the data was replaced on purpose, update sha256 in benchmarks/datasets.toml."
+            f"{dataset.name}: the files under {prefix} in bucket {storage.bucket} have sha256 {actual}, the "
+            f"manifest pins {dataset.sha256}. If the data was replaced on purpose, update sha256 in "
+            "benchmarks/datasets.toml."
         )
     return directory
+
+
+def _discard(directory: Path) -> None:
+    """Remove downloaded files that are not the pinned data, so nothing left on disk looks usable."""
+    for name in PINNED_FILES:
+        (directory / name).unlink(missing_ok=True)
 
 
 _STEP = {"week": "1w", "month": "1mo"}

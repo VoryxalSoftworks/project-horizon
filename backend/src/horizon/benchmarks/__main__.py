@@ -56,8 +56,8 @@ def _list(args: argparse.Namespace) -> int:
 def _prepare_m5(args: argparse.Namespace) -> int:
     prepared = prepare(args.source, args.out, store=args.store)
     print(
-        f"{args.store}: {prepared.series} series, weeks {prepared.first_period} to {prepared.last_period}, "
-        f"written to {args.out.resolve()}"
+        f"{args.store}: {prepared.series} series ({prepared.never_sold} items never sold, left out), weeks "
+        f"{prepared.first_period} to {prepared.last_period}, written to {args.out.resolve()}"
     )
     print(f'sha256 = "{prepared.sha256}"')
     return 0

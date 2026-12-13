@@ -31,4 +31,6 @@ docker compose -f infra/docker/compose.yaml exec minio sh -c \
 make bench DATASET=m5-ca1-weekly
 ```
 
-Locally the harness reads the bucket as the stack's administrator: the runtime identities may read only tenant prefixes. A dataset whose `uri` names another bucket than the configured one is refused.
+Locally the harness reads the bucket as the stack's administrator, a local-only exception: the runtime identities may read only tenant prefixes (`infra/lake/policies`). Elsewhere it reads the same prefix from the environment's configured lake bucket with that environment's credentials; the `uri` names the local stack's bucket, and the pinned `sha256`, not the bucket name, decides whether the files are the right ones. Running on sandbox needs read access to `benchmarks/public/` there ([#256](https://github.com/VoryxalSoftworks/project-horizon/issues/256)).
+
+`prepare-m5` writes the same bytes for the same input files: rows are sorted and prices are averaged in whole cents. The CSV formatting comes from polars, so a polars upgrade in `backend/uv.lock` can change the bytes; if `prepare-m5` then prints another sha256, re-upload and update the manifest.

@@ -1,8 +1,8 @@
 # Benchmark datasets (testing-strategy §5). Data is never in git: synthetic datasets are regenerated from
 # their profile and seed, and other datasets live in object storage (`source = "object-storage"`, with
-# `uri`, the prefix that holds the same canonical files, and `license`). `sha256` pins every file the harness
-# reads (the sha256 of the `sha256sum` listing of canonical/demand_history.csv and canonical/items.csv); a
-# mismatch stops the run instead of scoring other data.
+# `uri`, the prefix that holds the same canonical files, `license`, and `bucket`, the period). `sha256` pins
+# every file the harness reads (the sha256 of the `sha256sum` listing of canonical/demand_history.csv and
+# canonical/items.csv); a mismatch stops the run instead of scoring other data.
 # The split is frozen: training is every period before `test_start`, the test window is `horizon` periods.
 format_version = 1
 
@@ -37,4 +37,4 @@ bucket = "week"
 season_length = 52
 test_start = 2016-02-22
 horizon = 13
-sha256 = "c7257d4e47191db747df81359ed998bac06596e8aff2833974f1b20e6d9eaf21"
+sha256 = "82086d0aa6c202567a0553a9b19fcffd78b00e25603b4e30139bbdf6ab9dfccf"

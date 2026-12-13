@@ -6,6 +6,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from horizon.benchmarks.__main__ import main
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, dataset_sha256
 from horizon.benchmarks.m5 import prepare
 
@@ -28,6 +29,7 @@ def m5_files(directory: Path) -> Path:
         ("FOODS_1_001", "CA_1"): [1] * DAYS,
         ("FOODS_1_002", "CA_1"): [0] * 9 + [2] * (DAYS - 9),
         ("FOODS_1_001", "TX_1"): [5] * DAYS,
+        ("FOODS_1_003", "CA_1"): [0] * DAYS,
     }
     sales = pl.DataFrame(
         {
@@ -79,7 +81,8 @@ def test_daily_sales_become_monday_weeks_of_one_store(source: Path, tmp_path: Pa
     ]
     assert set(demand["location_code"]) == {"CA_1"} and set(demand["demand_type"]) == {"pos"}
     assert set(demand["observation_state"]) == {"observed"}
-    assert (summary.series, summary.first_period, summary.last_period) == (2, date(2011, 1, 31), date(2011, 2, 7))
+    assert (summary.series, summary.never_sold) == (2, 1)
+    assert (summary.first_period, summary.last_period) == (date(2011, 1, 31), date(2011, 2, 7))
 
 
 def test_unit_price_is_the_items_mean_price_in_the_store(source: Path, tmp_path: Path) -> None:
@@ -106,3 +109,15 @@ def test_an_item_without_a_price_is_refused(source: Path, tmp_path: Path) -> Non
     prices.write_text("\n".join(line for line in prices.read_text().splitlines() if "FOODS_1_002" not in line) + "\n")
     with pytest.raises(ValueError, match="FOODS_1_002"):
         prepare(source, tmp_path / "out", store="CA_1")
+
+
+def test_the_command_prints_the_sha256_to_pin(source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["prepare-m5", str(source), str(tmp_path / "out"), "--store", "CA_1"]) == 0
+    out = capsys.readouterr().out
+    assert "CA_1: 2 series (1 items never sold, left out)" in out
+    assert f'sha256 = "{dataset_sha256(tmp_path / "out")}"' in out
+
+
+def test_the_command_reports_an_unknown_store(source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["prepare-m5", str(source), str(tmp_path / "out"), "--store", "WI_9"]) == 2
+    assert "no store WI_9" in capsys.readouterr().err

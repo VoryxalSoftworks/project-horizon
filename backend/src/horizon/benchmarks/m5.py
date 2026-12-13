@@ -8,7 +8,8 @@ entry's prefix. The output is a function of the input files alone, so its sha256
 - Weeks start on Monday, as in the rest of Horizon; the partial weeks at either end are dropped.
 - A series is one item in the store. It starts at the item's first sale: M5 records zeros before an item
   is on the shelf, which are not demand.
-- The unit price, for value-weighted WAPE, is the item's mean `sell_price` in the store.
+- The unit price, for value-weighted WAPE, is the item's mean `sell_price` in the store, averaged in whole
+  cents and written with four decimals by polars (the version in `backend/uv.lock`).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ DEMAND_TYPE = "pos"  # point-of-sale unit sales
 class Prepared:
     sha256: str  # for the manifest entry
     series: int
+    never_sold: int  # items of the store with no sale in a full week: no series, so not in the files
     first_period: date
     last_period: date
 
@@ -54,7 +56,10 @@ def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
         pl.scan_csv(source / "sell_prices.csv")
         .filter(pl.col("store_id") == store)
         .group_by("item_id")
-        .agg(unit_price=pl.col("sell_price").mean().round(4))
+        # In whole cents (M5 prices have two decimals): an integer sum is the same in any order, a float
+        # sum over parallel chunks is not, and the pinned sha256 needs the same bytes every run.
+        .agg(cents=(pl.col("sell_price") * 100).round(0).cast(pl.Int64).sum(), weeks=pl.len())
+        .select("item_id", unit_price=(pl.col("cents") / pl.col("weeks") / 100).round(4))
         .collect()
     )
     found = pl.DataFrame({"item_id": items}).join(prices, on="item_id", how="left")
@@ -74,7 +79,13 @@ def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
         .sort("item_id", "period_start")
     )
     first_sale = weekly.filter(pl.col("quantity") > 0).group_by("item_id").agg(first=pl.col("period_start").min())
-    weekly = weekly.join(first_sale, on="item_id").filter(pl.col("period_start") >= pl.col("first"))
+    listed = weekly["item_id"].n_unique()
+    # Joins do not keep row order: sort, so the same input always gives the same bytes.
+    weekly = (
+        weekly.join(first_sale, on="item_id")
+        .filter(pl.col("period_start") >= pl.col("first"))
+        .sort("item_id", "period_start")
+    )
     items = weekly["item_id"].unique().sort()
 
     demand = weekly.select(
@@ -88,13 +99,17 @@ def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
         value=pl.lit(None, pl.Float64),
         observation_state=pl.lit("observed"),
     )
-    catalogue = _prices(source, store, items).select(
-        item_code="item_id",
-        description="item_id",
-        uom=pl.lit("EA"),
-        unit_cost=pl.lit(None, pl.Float64),
-        unit_price="unit_price",
-        lifecycle_status=pl.lit("active"),
+    catalogue = (
+        _prices(source, store, items)
+        .sort("item_id")
+        .select(
+            item_code="item_id",
+            description="item_id",
+            uom=pl.lit("EA"),
+            unit_cost=pl.lit(None, pl.Float64),
+            unit_price="unit_price",
+            lifecycle_status=pl.lit("active"),
+        )
     )
 
     for frame, name in ((demand, DEMAND_FILE), (catalogue, ITEMS_FILE)):
@@ -105,4 +120,6 @@ def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
     assert sha256 is not None
     first, last = demand["period_start"].min(), demand["period_start"].max()
     assert isinstance(first, date) and isinstance(last, date)
-    return Prepared(sha256=sha256, series=items.len(), first_period=first, last_period=last)
+    return Prepared(
+        sha256=sha256, series=items.len(), never_sold=listed - items.len(), first_period=first, last_period=last
+    )
