@@ -123,7 +123,7 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
    - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
 5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch becomes `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
-6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers and channels in the catalog (§2.5). A hierarchy batch ends `validated` for now: the three hierarchy datasets load together, and a file holds one of them ([#242](https://github.com/VoryxalSoftworks/project-horizon/issues/242)).
+6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers, channels and hierarchies in the catalog (§2.5). A hierarchy file holds one of levels, nodes or leaves, and the three load together: a hierarchy batch waits, `validated`, until each of the three has one.
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
@@ -156,6 +156,13 @@ A batch of items, locations, customers or channels is loaded into the catalog's 
 - **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time; nothing reads it as of a date yet.
 - **Order and retries.** Loads of a dataset apply one at a time, under a lock, and the one committed last wins. The rows, their history, the batch's state and the audit event are one transaction, so a retried commit applies once.
 - **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, stays `validated` and changes nothing.
+
+Hierarchies (01-domain-model §5) come as three files, `hierarchy_levels`, `hierarchy_nodes` and `hierarchy_leaves`, and load together:
+
+- **One set.** When a hierarchy batch is validated, the tenant's newest validated batch of each of the three is loaded as one set. Every hierarchy they name gets a new version, checked as a whole tree, and the three batches end `committed`. A tree equal to the latest version keeps that version.
+- **An incomplete set.** Until each of the three has a validated batch, nothing changes. The batch stays `validated` and its `waiting_for` names the ones missing.
+- **Order and retries.** Sets load one at a time per tenant, under a lock that is taken before the set is chosen again. The versions, the three batches' state and the audit event are one transaction, so a retried commit applies once.
+- **Refused trees.** A set whose tree is invalid, or whose leaves name codes the catalog does not have, changes nothing, and its batches stay `validated`.
 
 ## 3. Lake layout
 
