@@ -54,7 +54,9 @@ def upgrade() -> None:
         )
         """
     )
-    op.execute("CREATE INDEX outbox_pending ON core.outbox (created_at) WHERE dispatched_at IS NULL")
+    # The dispatcher reads each tenant's pending events, oldest first, under RLS: led by the tenant, so one
+    # tenant's read never walks the others' backlog.
+    op.execute("CREATE INDEX outbox_pending ON core.outbox (tenant_id, created_at) WHERE dispatched_at IS NULL")
     op.execute(
         f"""
         CREATE TABLE forecasting.runs (
