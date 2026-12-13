@@ -7,6 +7,7 @@ tests/core/http/test_keycloak_directory.py. Run `make up` first, then `pytest -m
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -35,7 +36,9 @@ class Directory:
     def __init__(self) -> None:
         self.organizations: dict[uuid.UUID, list[str | None]] = {}
         self.roles: dict[uuid.UUID, set[str]] = {}
-        self.fail_on: str | None = None  # "grant" or "revoke": that call raises, after nothing changed
+        # That call raises once: "grant" and "revoke" before changing anything, "grant_applied" after the grant
+        # took effect (an answer lost on the way back)
+        self.fail_on: str | None = None
 
     def member(self, *tenants: TenantContext, roles: tuple[str, ...] = ("viewer",)) -> uuid.UUID:
         user = uuid.uuid4()
@@ -53,8 +56,13 @@ class Directory:
         if self.fail_on == "grant":
             raise ConnectionError("the identity provider went away")
         self.roles[user_id] |= roles
+        if self.fail_on == "grant_applied":
+            self.fail_on = None
+            raise ConnectionError("the identity provider went away")
 
     async def revoke(self, user_id: uuid.UUID, roles: frozenset[str]) -> None:
+        if self.fail_on == "down":
+            raise ConnectionError("the identity provider is down")
         if self.fail_on == "revoke":
             self.fail_on = None  # the restore that follows works
             raise ConnectionError("the identity provider went away")
@@ -124,7 +132,7 @@ def test_a_user_of_several_organizations_is_refused(migrated: str, tenants: list
     assert changes(acme) == changes(globex) == []
 
 
-@pytest.mark.parametrize("failing", ["grant", "revoke"])
+@pytest.mark.parametrize("failing", ["grant", "grant_applied", "revoke"])
 def test_a_change_that_fails_is_undone_and_leaves_no_event(
     migrated: str, tenants: list[TenantContext], failing: str
 ) -> None:
@@ -137,6 +145,21 @@ def test_a_change_that_fails_is_undone_and_leaves_no_event(
         change(directory, acme, user, "viewer", "approver")  # grants approver, then revokes contributor
     assert directory.roles[user] == {"viewer", "contributor"}
     assert changes(acme) == []
+
+
+def test_a_change_that_cannot_be_undone_keeps_its_error_and_says_so(
+    migrated: str, tenants: list[TenantContext], caplog: pytest.LogCaptureFixture
+) -> None:
+    acme = asyncio.run(new_tenant(tenants, "acme"))
+    directory = Directory()
+    user = directory.member(acme, roles=("viewer", "contributor"))
+    directory.fail_on = "down"  # revoking fails, during the change and while undoing it
+
+    with caplog.at_level(logging.ERROR, logger="horizon.identity"), pytest.raises(ConnectionError, match="is down"):
+        change(directory, acme, user, "viewer", "approver")
+    assert changes(acme) == []
+    [logged] = [entry for entry in caplog.records if entry.name == "horizon.identity"]
+    assert logged.user_id == str(user) and "approver" not in logged.getMessage()  # ids, never role names
 
 
 def with_api(directory: Directory | None, scenario: Callable[[httpx.AsyncClient], Awaitable[Any]]) -> Any:  # noqa: ANN401

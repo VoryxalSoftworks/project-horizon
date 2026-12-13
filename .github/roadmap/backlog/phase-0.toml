@@ -1359,3 +1359,17 @@ acceptance = [
 ]
 evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
 prereqs = ["p0-merge-when-ready"]
+
+# #260
+[[issue]]
+key = "p0-last-tenant-admin"
+milestone = "m0-core"
+area = "security"
+title = "security: keep at least one tenant admin"
+outcome = "A tenant always keeps at least one tenant admin, so it cannot lock itself out of user management through the API."
+acceptance = [
+  "`PUT /v1/members/{user_id}/roles` refuses (409) to take `tenant-admin` from the tenant's last tenant admin, and records nothing",
+  "Removing a member (#77) refuses the same for the last tenant admin",
+  "A test covers both, including two admins demoting each other at the same time",
+]
+prereqs = ["p0-rbac", "p0-users-invites"]
