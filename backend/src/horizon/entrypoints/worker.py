@@ -75,6 +75,8 @@ REGISTRY: dict[str, Registration] = {
 # image without the group still runs the others.
 FORECAST_TASK_QUEUE = "horizon-forecast"
 FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
+FORECAST_EXPORT_QUEUE = "horizon-forecast-export"
+EXPORTS_AT_ONCE = 2  # exports per process (02-data-platform §4.5): they never take the workers runs need
 
 
 def _forecast() -> Registration:
@@ -90,9 +92,20 @@ def _forecast_compute() -> Registration:
     return Registration(workflows=(), activity_factories=[forecasting.compute_activities], max_concurrent_activities=1)
 
 
+def _forecast_export() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    return Registration(
+        workflows=forecasting.EXPORT_WORKFLOWS,
+        activity_factories=[forecasting.export_activities],
+        max_concurrent_activities=EXPORTS_AT_ONCE,
+    )
+
+
 LAZY_REGISTRY: dict[str, Callable[[], Registration]] = {
     FORECAST_TASK_QUEUE: _forecast,
     FORECAST_COMPUTE_QUEUE: _forecast_compute,
+    FORECAST_EXPORT_QUEUE: _forecast_export,
 }
 
 

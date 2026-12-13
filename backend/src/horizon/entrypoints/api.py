@@ -42,6 +42,7 @@ from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit import api as audit
+from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.api")
@@ -229,6 +230,7 @@ def create_app(
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
     app.include_router(ingestion.router)
     app.include_router(audit.router)
+    app.include_router(forecasting_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

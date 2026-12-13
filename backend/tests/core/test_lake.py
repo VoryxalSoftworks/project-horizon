@@ -20,7 +20,7 @@ from horizon.core.lake import (
     file_key,
 )
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedPut
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedGet, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 TENANT = TenantContext(uuid.UUID("0190a0a0-0000-7000-8000-000000000001"))
@@ -240,6 +240,27 @@ class SigningStorage(MemoryStorage):
     ) -> PresignedPut:  # type: ignore[override]
         self.signed.append((key, content_length, dict(tags)))
         return PresignedPut(url=f"https://store/{key}", headers={}, expires_at=datetime.now(UTC) + expires)
+
+    def presign_get(self, key: str, *, filename: str, expires: timedelta) -> PresignedGet:  # type: ignore[override]
+        self.signed.append((key, 0, {"filename": filename}))
+        return PresignedGet(url=f"https://store/{key}", expires_at=datetime.now(UTC) + expires)
+
+
+def test_a_download_url_names_one_file_in_the_tenants_exports() -> None:
+    storage = SigningStorage()
+
+    TenantLake(storage, TENANT).presign_download(ID, "forecast.csv", expires=timedelta(seconds=60))
+
+    assert storage.signed == [(f"tenant={TENANT.tenant_id}/exports/{ID}/forecast.csv", 0, {"filename": "forecast.csv"})]
+
+
+@pytest.mark.parametrize("name", ["../raw/x.parquet", "a/b.csv", ".."])
+def test_a_download_url_cannot_leave_its_prefix(name: str) -> None:
+    storage = SigningStorage()
+
+    with pytest.raises(InvalidLakePath):
+        TenantLake(storage, TENANT).presign_download(ID, name, expires=timedelta(seconds=60))
+    assert storage.signed == []
 
 
 def test_an_upload_url_names_one_file_in_the_tenants_uploads() -> None:

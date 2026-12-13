@@ -30,7 +30,7 @@ from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ObjectStorage, PresignedPut
+from horizon.core.platform.object_storage import ObjectStorage, PresignedGet, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -325,6 +325,13 @@ class TenantLake:
             expires=expires,
         )
         return key, put
+
+    def presign_download(self, export_id: UUID, name: str, *, expires: timedelta) -> PresignedGet:
+        """A URL for the tenant to fetch `exports/{export_id}/{name}` directly, so the bytes never pass through the
+        API. Only exports are signed for reading: everything else stays behind the API."""
+        key = file_key(self.layout.exports(export_id), name)
+        self._check(key)
+        return self._storage.presign_get(key, filename=name, expires=expires)
 
     async def read_file(self, prefix: LakePrefix, name: str) -> bytes:
         key = file_key(prefix, name)

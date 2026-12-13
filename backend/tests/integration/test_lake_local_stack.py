@@ -169,6 +169,20 @@ def http_put(url: str, body: bytes, headers: Mapping[str, str]) -> int:
         return exc.code
 
 
+def http_get(url: str) -> tuple[int, bytes, str]:
+    """A GET with no credentials but the URL's signature: status, body and Content-Disposition."""
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - the local stack's endpoint
+            return int(response.status), response.read(), str(response.headers.get("Content-Disposition"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, b"", ""
+
+
+def worker_lake(tenant: str) -> TenantLake:
+    context = TenantContext(uuid.UUID(tenant.removeprefix("tenant=").rstrip("/")))
+    return TenantLake(ObjectStorage.from_settings(load_settings(local_database_role=WORKER)), context)
+
+
 def api_lake(tenant: str) -> TenantLake:
     context = TenantContext(uuid.UUID(tenant.removeprefix("tenant=").rstrip("/")))
     return TenantLake(ObjectStorage.from_settings(load_settings(local_database_role=API)), context)
@@ -212,3 +226,22 @@ def test_presigned_url_expires(tenant: str) -> None:
     time.sleep(2)
 
     assert http_put(put.url, body, put.headers) == 403
+
+
+def test_a_presigned_download_reads_one_export_until_it_expires(tenant: str) -> None:
+    export_id, body = uuid.uuid4(), b"item_code,forecast\nA,3\n"
+    asyncio.run(
+        worker_lake(tenant).write_file(
+            worker_lake(tenant).layout.exports(export_id), "f.csv", io.BytesIO(body), "text/csv"
+        )
+    )
+    lake = api_lake(tenant)
+
+    link = lake.presign_download(export_id, "f.csv", expires=timedelta(seconds=2))
+    status, read, disposition = http_get(link.url)
+    other = http_get(link.url.replace("/f.csv?", "/g.csv?"))[0]
+    time.sleep(3)
+
+    assert (status, read, disposition) == (200, body, 'attachment; filename="f.csv"')
+    assert other == 403
+    assert http_get(link.url)[0] == 403

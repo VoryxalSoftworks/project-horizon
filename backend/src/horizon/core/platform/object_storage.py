@@ -53,6 +53,14 @@ class PresignedPut:
     expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PresignedGet:
+    """A URL that lets its holder GET one object until `expires_at`, without credentials of their own."""
+
+    url: str
+    expires_at: datetime
+
+
 class ObjectNotFound(Exception):
     """No object at the key. The message names the bucket only: keys hold tenant ids."""
 
@@ -139,6 +147,19 @@ class ObjectStorage:
             params["Tagging"] = headers["x-amz-tagging"] = urlencode(tags)
         url = self._client.generate_presigned_url("put_object", Params=params, ExpiresIn=int(expires.total_seconds()))
         return PresignedPut(url=url, headers=headers, expires_at=datetime.now(UTC) + expires)
+
+    def presign_get(self, key: str, *, filename: str, expires: timedelta) -> PresignedGet:
+        """A URL for one GET of the object at `key`, signed with this runtime's credentials: the holder can read
+        that object and nothing else, until it expires. The response names `filename` as an attachment.
+
+        Signing is local (no request): an object that is not there is the store's 404 when the URL is used."""
+        if not timedelta(seconds=1) <= expires <= _MAX_PRESIGN:
+            raise ValueError("expires must be between one second and seven days")
+        if not filename or any(c in filename for c in '"\\/\r\n'):
+            raise ValueError("filename must be a plain file name")
+        params = {"Bucket": self.bucket, "Key": key, "ResponseContentDisposition": f'attachment; filename="{filename}"'}
+        url = self._client.generate_presigned_url("get_object", Params=params, ExpiresIn=int(expires.total_seconds()))
+        return PresignedGet(url=url, expires_at=datetime.now(UTC) + expires)
 
     async def get(self, key: str) -> memoryview:
         """The object's bytes. Raises `ObjectNotFound` when there is none and the caller may list the prefix;
