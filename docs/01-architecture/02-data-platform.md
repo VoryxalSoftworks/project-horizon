@@ -114,7 +114,7 @@ The other three compare a batch with the **committed** batches of the same datas
 
 - A *bucket* is the grain's day, week or month.
 - Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Of those they read the totals only of batches with periods in the 12 buckets that newer batches did not replace, so sending the whole history every day costs one profile, not all of them. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
-- Only demand history is committed today, so the comparisons run on it alone until the other datasets are ([#216](https://github.com/VoryxalSoftworks/project-horizon/issues/216)).
+- Inventory gets all three comparisons, on `on_hand`. Items, locations, customers and channels have no period, so only `volume_anomaly` applies to them. Hierarchy batches are not committed ([#242](https://github.com/VoryxalSoftworks/project-horizon/issues/242)), so nothing is compared with them.
 - Two batches checked at the same time do not see each other.
 - Daily increments after a large initial load raise `volume_anomaly` until the median follows.
 - A tenant that stops sending files raises nothing: the alert for that needs a scheduler and follows later.

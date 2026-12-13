@@ -14,8 +14,10 @@ import pyarrow as pa
 import pytest
 from test_data_quality import SMALL, report_of
 from test_ingestion import ACTOR, new_tenant, runtime
+from test_inventory_snapshots import SMALL as STOCK
 from test_inventory_snapshots import body as balances_file
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import ITEMS, items
 from test_upload_routes import VIEWER, Api, ingested, until, uploaded, with_api
 
 from horizon.core.canonical.contracts import CONTRACTS, Grain
@@ -305,3 +307,35 @@ def test_an_inventory_snapshot_adds_no_readiness_score(migrated: str, tenants: l
             return await ingestion.get_readiness(work, acme, today=TODAY)
 
     assert asyncio.run(scenario()) == []
+
+
+def test_a_master_data_batch_is_compared_by_volume_alone(migrated: str, tenants: list[TenantContext]) -> None:
+    """Master data has no periods, so its committed batches only say how long the list usually is."""
+
+    async def scenario(api: Api) -> dict[str, Any]:
+        acme = await new_tenant(tenants, "acme")
+        await report_of(api, acme, items(*((f"I{n}", f"Item {n}") for n in range(10))), ITEMS)
+        return await report_of(api, acme, items(("I0", "Item 0"), ("I1", "Item 1")), ITEMS)
+
+    report = with_api(scenario)
+
+    assert report["status"] == "committed"
+    assert findings(report) == [("volume_anomaly", "warning", None, 2)]  # the count is the batch's rows
+
+
+def test_an_inventory_batch_is_compared_with_the_stock_committed_before_it(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> dict[str, Any]:
+        acme = await new_tenant(tenants, "acme")
+        weeks = [("A", (THIS_WEEK + timedelta(weeks=week)).isoformat(), 10) for week in range(-6, 0)]
+        await report_of(api, acme, balances_file(*weeks), STOCK)
+        return await report_of(api, acme, balances_file(("A", THIS_WEEK.isoformat(), 500)), STOCK)
+
+    report = with_api(scenario)
+
+    assert report["status"] == "committed"
+    assert [finding for finding in findings(report) if finding[0] in COMPARISONS] == [
+        ("volume_anomaly", "warning", None, 1),
+        ("distribution_shift", "warning", "snapshot_date", 1),
+    ]
