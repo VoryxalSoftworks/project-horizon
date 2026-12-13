@@ -70,9 +70,9 @@ REGISTRY: dict[str, Registration] = {
         activity_factories=[ingestion.worker_activities],
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
-    # Needs the `ml` dependency group. One run holds a tenant's panel in memory: one at a time per process.
+    # Needs the `ml` dependency group. The compute activity limits itself to one run per process.
     forecasting.FORECAST_TASK_QUEUE: Registration(
-        workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities], max_concurrent_activities=1
+        workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities]
     ),
 }
 

@@ -35,10 +35,19 @@ with workflow.unsafe.imports_passed_through():
 
 FORECAST_TASK_QUEUE = "horizon-forecast"
 RUN_KIND = "forecast-run"  # the workflow's type and the `kind` of its id
-# A run's time budget: the grant is issued for it, and the compute step may take most of it. A run that needs
-# more fails and is started again as a new run, or moves to the cluster runner (§12).
+# A run's time budget: the grant is issued for it. Compute, with its retries, ends an hour before it, so the run is
+# still marked failed under a valid grant. A run that needs more is started again as a new run, or moves to the
+# cluster runner (§12).
 RUN_BUDGET = timedelta(hours=6)
-COMPUTE_TIMEOUT = timedelta(hours=5)
+COMPUTE_ATTEMPT = timedelta(hours=2)
+COMPUTE_WINDOW = RUN_BUDGET - timedelta(hours=1)
+# Compute reports that it is alive: a lost worker is noticed in minutes, not after an attempt's timeout, and a
+# cancellation reaches the activity.
+HEARTBEAT = timedelta(seconds=30)
+HEARTBEAT_TIMEOUT = timedelta(minutes=2)
+# One run holds a tenant's panel in memory: one computes at a time per process. The other activities (complete,
+# publish, end) keep their slots, so marking a run never waits behind another run's compute.
+COMPUTE_SLOTS = 1
 # Publication waits for projections that may still be loading: retried for a while, with no attempt limit.
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
 PUBLISH_WINDOW = timedelta(hours=1)
@@ -109,6 +118,13 @@ def _final(error: ForecastingError | IngestionError) -> ApplicationError:
     return ApplicationError(str(error), type=error.code, non_retryable=not retry)
 
 
+async def _heartbeat() -> None:
+    """Heartbeat until cancelled. The work runs in threads, so the event loop is free to send these."""
+    while True:
+        activity.heartbeat()
+        await asyncio.sleep(HEARTBEAT.total_seconds())
+
+
 class ForecastActivities:
     """The activities, holding the worker's database and lake clients and its code version."""
 
@@ -116,6 +132,7 @@ class ForecastActivities:
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._code_version = code_version
+        self._computing = asyncio.Semaphore(COMPUTE_SLOTS)
 
     @activity.defn(name="forecasting.register")
     @audited("forecast_run.registered")
@@ -136,10 +153,14 @@ class ForecastActivities:
     @activity.defn(name="forecasting.compute")
     @not_audited("writes only the run's own immutable tables in the lake; completion is audited")
     async def compute(self, arg: RunInput) -> list[str]:
+        beating = asyncio.create_task(_heartbeat())
         try:
-            return await runs.compute_run(self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id))
+            async with self._computing:
+                return await runs.compute_run(self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id))
         except (ForecastingError, IngestionError) as error:
             raise _final(error) from None
+        finally:
+            beating.cancel()
 
     @activity.defn(name="forecasting.verify")
     @not_audited("reads the run's tables and writes their output manifest; completion is audited")
@@ -190,7 +211,12 @@ class ForecastRunWorkflow:
                 ForecastActivities.register, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
             )
             tables = await workflow.execute_activity_method(
-                ForecastActivities.compute, arg, start_to_close_timeout=COMPUTE_TIMEOUT, retry_policy=RETRY_POLICY
+                ForecastActivities.compute,
+                arg,
+                start_to_close_timeout=COMPUTE_ATTEMPT,
+                schedule_to_close_timeout=COMPUTE_WINDOW,
+                heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                retry_policy=RETRY_POLICY,
             )
             checked = VerifyInput(grant=arg.grant, run_id=arg.run_id, tables=tables)
             digest = await workflow.execute_activity_method(
