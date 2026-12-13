@@ -231,15 +231,32 @@ _PLACEHOLDER_VALUES: dict[str, dict[str, str]] = {
 }
 
 
+async def missing_codes(connection: AsyncConnection, dataset: str, codes: list[str]) -> list[str]:
+    """The codes the dataset has no row for, placeholder, active or not, in code order. None when the dataset has
+    no rows at all: no master data, nothing a code could be missing from. Takes no lock."""
+    table, code = ENTITY_TABLES[dataset]
+    if (await connection.execute(text(f"SELECT NOT EXISTS (SELECT FROM catalog.{table.name})"))).scalar_one():  # noqa: S608
+        return []
+    statement = text(
+        f"""
+        SELECT u.code FROM unnest(CAST(:codes AS text[])) AS u(code)
+        WHERE NOT EXISTS (SELECT FROM catalog.{table.name} AS e WHERE e.{code} = u.code)
+        """  # noqa: S608
+    )
+    ordered = sorted(set(codes))
+    missing: list[str] = []
+    for start in range(0, len(ordered), BATCH_ROWS):
+        result = await connection.execute(statement, {"codes": ordered[start : start + BATCH_ROWS]})
+        missing.extend(result.scalars())
+    return sorted(missing)
+
+
 async def add_placeholders(
     connection: AsyncConnection, tenant_id: UUID, dataset: str, codes: list[str], *, batch_id: UUID
 ) -> int:
-    """Add a placeholder entity for each code the dataset does not have, active or not, with a history row each.
-    A dataset with no entities at all gets none: no master data, nothing a code could be missing from. Call it
-    under `lock_entities`. Returns how many it added."""
+    """Add a placeholder entity for each of the codes the dataset still has no row for, with a history row each.
+    Call it under `lock_entities`, with codes from `missing_codes`. Returns how many it added."""
     table, code = ENTITY_TABLES[dataset]
-    if (await connection.execute(text(f"SELECT NOT EXISTS (SELECT FROM catalog.{table.name})"))).scalar_one():  # noqa: S608
-        return 0
     values = _PLACEHOLDER_VALUES[dataset]
     statement = text(
         _with_history(
@@ -313,9 +330,10 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
 
 
 async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: bool) -> pa.StringArray:
-    """Every code of a dataset, without the rest of its rows."""
+    """Every loaded code of a dataset, without the rest of its rows. Placeholders are left out: nobody loaded them,
+    so a fact that names one still names a code that master data does not describe."""
     table, code = ENTITY_TABLES[dataset]
-    query = select(table.c[code])
+    query = select(table.c[code]).where(table.c.placeholder.is_(False))
     if active_only:
         query = query.where(table.c.active)
     result = await connection.stream(query)

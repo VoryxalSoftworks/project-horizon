@@ -22,6 +22,7 @@ from horizon.core.db_roles import API, WORKER
 from horizon.core.tenancy import TenantContext
 from horizon.modules.catalog import api as catalog
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.application.snapshots import commit_batch
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -190,3 +191,63 @@ def test_placeholders_stay_in_their_tenant(migrated: str, tenants: list[TenantCo
 
     assert acme_items == {"A": (False, True), "B": (True, True)}
     assert globex_items == {"X": (False, True), "B": (True, True)}
+
+
+def test_a_demand_batch_adds_placeholders_for_every_key_of_its_grain(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any]]:
+        acme = await new_tenant(tenants, "acme")
+        await load(acme, "items", item("A"))
+        await load(acme, "locations", {"location_code": "02", "name": "Two", "location_type": "store"})
+        await demand(acme, "A", "B", mapping=BY_LOCATION)  # at location 01
+        return await entities(acme), await entities(acme, "locations", "location_code")
+
+    current, locations = asyncio.run(scenario())
+
+    assert current == {"A": (False, True), "B": (True, True)}
+    assert locations == {"01": (True, True), "02": (False, True)}
+
+
+def test_a_placeholder_is_still_an_unknown_code(migrated: str, tenants: list[TenantContext]) -> None:
+    """For referential integrity and for readiness: nobody described it yet."""
+
+    async def scenario() -> tuple[list[str | None], list[str | None]]:
+        acme = await new_tenant(tenants, "acme")
+        await load(acme, "items", item("A"))
+        await demand(acme, "B")
+        async with runtime(WORKER) as (work, _):
+            known = await catalog.read_known_codes(work, acme)
+            active = await catalog.read_known_codes(work, acme, active_only=True)
+        return known["item_code"].to_pylist(), active["item_code"].to_pylist()
+
+    assert asyncio.run(scenario()) == (["A"], ["A"])
+
+
+def test_a_full_load_that_leaves_a_placeholder_out_makes_it_inactive(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> dict[str, Any]:
+        acme = await new_tenant(tenants, "acme")
+        await committed(acme, items(("A", "Anvil")))
+        await demand(acme, "B")
+        await committed(acme, items(("A", "Anvil")))
+        return await entities(acme)
+
+    assert asyncio.run(scenario()) == {"A": (False, True), "B": (True, False)}
+
+
+def test_a_commit_without_unknown_codes_does_not_wait_for_a_master_data_load(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> ingestion.BatchStatus:
+        acme = await new_tenant(tenants, "acme")
+        await load(acme, "items", item("A"))
+        batch = await validated(acme, weekly(("A",), range(-2, 0)), WEEKLY)
+        async with runtime(WORKER) as (work, storage):
+            async with work.transaction(acme) as connection:
+                await catalog.lock_master_data_in(connection, acme, "items")  # a load of items, still running
+                done = await asyncio.wait_for(commit_batch(work, storage, acme, batch.id, actor=ACTOR), 20)
+        return done.status
+
+    assert asyncio.run(scenario()) is ingestion.BatchStatus.COMMITTED

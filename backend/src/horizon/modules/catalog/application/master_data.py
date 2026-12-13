@@ -25,6 +25,7 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     insert_hierarchy_version,
     lock_entities,
     lock_hierarchies,
+    missing_codes,
     read_codes,
     read_entities,
     read_hierarchy,
@@ -66,6 +67,7 @@ async def load_master_data(
         async with unit_of_work.transaction(context) as connection:
             for name in ENTITY_TABLES:
                 if name in datasets:
+                    await lock_entities(connection, context.tenant_id, name)  # as a full load and placeholders do
                     rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
             for hierarchy, tables in split.items():
                 versions[hierarchy], new = await insert_hierarchy_version(
@@ -116,15 +118,16 @@ async def add_placeholders_in(
     connection: AsyncConnection, context: TenantContext, codes: Mapping[str, list[str]], *, batch_id: UUID
 ) -> dict[str, int]:
     """Placeholders for the codes, by key column (`item_code`, …), that the tenant's master data lacks, in the
-    caller's transaction. Each dataset is held as `lock_master_data_in` holds it, so a load and this never
-    interleave; a dataset with no entities gets none. Columns that are no entity's code are left out. Returns
-    how many each dataset got, for the datasets that got any."""
+    caller's transaction; a dataset with no entities gets none. Columns that are no entity's code are left out.
+    A dataset that lacks a code is held as `lock_master_data_in` holds it, so a load and this never interleave;
+    one that lacks none is not held. Returns how many each dataset got, for the datasets that got any."""
     added: dict[str, int] = {}
     for dataset, (_, code) in ENTITY_TABLES.items():  # one order of locks for every caller
-        if not codes.get(code):
+        if not codes.get(code) or not await missing_codes(connection, dataset, codes[code]):
             continue
         await lock_entities(connection, context.tenant_id, dataset)
-        count = await add_placeholders(connection, context.tenant_id, dataset, codes[code], batch_id=batch_id)
+        missing = await missing_codes(connection, dataset, codes[code])  # as of the lock
+        count = await add_placeholders(connection, context.tenant_id, dataset, missing, batch_id=batch_id)
         if count:
             added[dataset] = count
     return added
@@ -219,7 +222,8 @@ async def read_known_codes(
     unit_of_work: UnitOfWork, context: TenantContext, *, active_only: bool = False
 ) -> dict[str, pa.StringArray]:
     """The codes in the tenant's master data by key column (`item_code`, …), inactive entities included unless
-    `active_only`. A dataset without any is an empty array."""
+    `active_only`. Placeholders are not among them: a fact naming one still names an unknown code. A dataset
+    without any is an empty array."""
     async with unit_of_work.transaction(context) as connection:
         return {
             code: await read_codes(connection, name, active_only=active_only)

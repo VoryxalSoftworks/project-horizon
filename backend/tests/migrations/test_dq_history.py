@@ -80,8 +80,7 @@ def test_blocking_integrity_quarantines_and_warning_validates(migrated: str, ten
         await load_items(acme, "A")
         warned = await report_of(api, acme, weekly(("A", "B"), range(-2, 0)), SMALL)
         assert (await set_severity(api, acme, "blocking")).status_code == 200
-        # B got a placeholder when the warned batch committed (#246): C is the unknown code now.
-        blocked = await report_of(api, acme, weekly(("A", "C"), range(-3, 0)), SMALL)
+        blocked = await report_of(api, acme, weekly(("A", "B"), range(-3, 0)), SMALL)
         return [warned, blocked]
 
     warned, blocked = with_api(scenario)
