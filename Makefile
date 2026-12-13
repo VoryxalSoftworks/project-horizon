@@ -39,7 +39,7 @@ migrate: ## Apply the database migrations to the local stack (run `make up` firs
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite
 
-bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny)
+bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny|m5-ca1-weekly)
 	$(UV) python -m horizon.benchmarks run $(DATASET)
 
 module: ## Create a backend module from the template (NAME=<snake_case name>)
