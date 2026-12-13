@@ -178,7 +178,7 @@ uv run --project backend python -m horizon.benchmarks compare <base.json> <head.
 
 | Piece | Where |
 |---|---|
-| Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of every file the harness reads, per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage ([#159](https://github.com/VoryxalSoftworks/project-horizon/issues/159)) |
+| Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of every file the harness reads, per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage, downloaded once and checked against the same SHA-256 ([benchmarks/README.md](../../benchmarks/README.md#public-datasets)) |
 | Metrics | `horizon.ml.metrics`: value-weighted WAPE, bias, MASE, pinball loss, 80 % interval coverage, plus absolute error and the share of periods forecast above zero for scopes without demand ([forecasting engine §6](../01-architecture/04-forecasting-engine.md#6-backtesting)) |
 | Models | `horizon.benchmarks.runner.MODELS`. Today only seasonal naive (`horizon.ml.baselines`), the floor every model must beat; challengers are added next to it |
 | Results | `data/benchmarks/results/<dataset>/<commit>.json` (`-dirty` with uncommitted changes), git-ignored: metrics per model, run time, commit, `uv.lock` hash, dataset and manifest-entry hashes, seed and host |

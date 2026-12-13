@@ -1,8 +1,8 @@
 # Benchmark datasets (testing-strategy §5). Data is never in git: synthetic datasets are regenerated from
 # their profile and seed, and other datasets live in object storage (`source = "object-storage"`, with
-# `uri` and `license`). `sha256` pins every file the harness reads (for synthetic data, the sha256 of the
-# `sha256sum` listing of canonical/demand_history.csv and canonical/items.csv); a mismatch stops the run
-# instead of scoring other data.
+# `uri`, the prefix that holds the same canonical files, `license`, and `bucket`, the period). `sha256` pins
+# every file the harness reads (the sha256 of the `sha256sum` listing of canonical/demand_history.csv and
+# canonical/items.csv); a mismatch stops the run instead of scoring other data.
 # The split is frozen: training is every period before `test_start`, the test window is `horizon` periods.
 format_version = 1
 
@@ -27,3 +27,14 @@ season_length = 52
 test_start = 2026-08-31
 horizon = 13
 sha256 = "918499b4b00fa517aa150f72021f5e7ceaa68e39244c8564193f6b02573781b9"
+
+[datasets.m5-ca1-weekly]
+description = "M5 store CA_1: 3 049 items, weekly unit sales, 2011-01-31 to 2016-05-16"
+source = "object-storage"
+uri = "s3://horizon-lake-local/benchmarks/public/m5-ca1-weekly/"
+license = "CC BY 4.0, M5 Forecasting Accuracy data (Walmart, via the M Open Forecasting Center), Zenodo doi:10.5281/zenodo.12636070; credit the source when publishing results"
+bucket = "week"
+season_length = 52
+test_start = 2016-02-22
+horizon = 13
+sha256 = "82086d0aa6c202567a0553a9b19fcffd78b00e25603b4e30139bbdf6ab9dfccf"

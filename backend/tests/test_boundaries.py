@@ -64,8 +64,17 @@ def test_the_generator_imports_no_module_or_core() -> None:
                 )
 
 
-def test_the_harness_imports_only_the_engine_and_the_generator() -> None:
-    allowed = ("horizon.benchmarks", "horizon.ml", "horizon.synthetic")
+def test_the_harness_imports_only_the_engine_the_generator_and_object_storage() -> None:
+    # From core, only what reads a dataset from object storage: the platform contract (ADR-0017) and the
+    # settings that build it.
+    allowed = (
+        "horizon.benchmarks",
+        "horizon.ml",
+        "horizon.synthetic",
+        "horizon.core.platform.object_storage",
+        "horizon.core.settings",
+        "horizon.core.db_roles",
+    )
     for path in _package_files("horizon.benchmarks"):
         for name in _imports(path):
             if _within(name, "horizon"):
