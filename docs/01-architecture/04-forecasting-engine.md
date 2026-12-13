@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-13 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -106,6 +106,8 @@ Medians were chosen over STL because they ignore the outliers they are used to f
 | **Time-series foundation models** (Chronos-Bolt class; TimesFM / Moirai class evaluated) | Hugging Face weights, served in Ray (CPU for small variants, GPU optional) | Zero-shot candidate for short-history and new series; strong ensemble member |
 | Neural global models (NHITS, TFT) | `neuralforecast` | Phase 2, only for tenants where backtests show a gain big enough to justify the GPU cost |
 
+**Implemented** (`horizon.ml.challengers`, `forecasting.api.CHALLENGERS`): seasonal naive in numpy, and the first challengers on `statsforecast`: **ETS** (AutoETS over the non-seasonal models with or without a damped trend, `ZZN`; its own prediction intervals give the quantiles) and **TSB** (`alpha_d = alpha_p = 0.1`; quantiles from its in-sample one-step residuals). A series starts at its first known period, a missing period takes the last known value, and a series too short for a model (fewer than 8 known periods for ETS) gets the mean of what is known. The seasonal ETS space (`ZZZ`) costs about 15 times more per series (52 ms against 3 ms on 200 weeks) and waits for the cluster runner (§12); seasonal naive carries the yearly season into the choice until then.
+
 **Why this mix:** published forecasting competitions (M4, M5) and our own design-partner backtests guide the default. For typical B2B weekly demand, well-tuned statistical models and gradient-boosted global models with good features are hard to beat. Foundation models are now competitive zero-shot and particularly useful where history is short. Ensembles of diverse models usually beat any single model. We keep the zoo open so the **backtest decides**, not opinion. See [ADR-0008](../02-adr/0008-forecasting-model-strategy.md).
 
 ### 5.1 Features for global models
@@ -140,6 +142,8 @@ Leakage is prevented by construction: features are computed by `mlforecast` with
 Backtest outputs ([data platform §3](02-data-platform.md#3-lake-layout)) are kept with the run, so the UI can show "how this model would have done" for any series, and the accuracy dashboards can drill down. `backtest/` has one finished table per origin and model, so a retry repeats only the missing ones and memory holds the rows of one model at a time.
 
 **Implemented** (`horizon.ml.backtest`, `forecasting.api.backtest_series`): WAPE, bias and MASE for the decision lag, other lag ranges and the whole horizon, by demand class and for class A, with seasonal naive always computed. Quantiles are stored and not scored yet. The value-weighted score, MAPE, RMSSE and calibration come with champion selection. The series are forecast in parts through a runner: one by one or on several threads now, on a cluster later (§12). 100,000 weekly series with five years of history, five origins and seasonal naive take about 70 s on one thread and 30 s on four, with less than 1 GB, without storage.
+
+**Choice** (`horizon.ml.backtest.choose_lowest_error`): for each series, the model with the lowest absolute error at the decision lag over the rolling origins; seasonal naive stays on a tie and on a series with no scored period. The holdout scores the choice and is never read by it. Runtime in process, one forecast of 13 weeks per series on 156 weeks of history (`synthetic-default`, 20,000 series, one core): seasonal naive 0.04 s, **ETS about 31 s and TSB about 0.5 s per 10,000 series**. A backtest multiplies this by the origins (four rolling and the holdout). ETS holds the GIL, so threads do not speed it up: processes or the cluster runner will. On that dataset ETS and TSB both beat seasonal naive (WAPE 0.81 and 0.80 against 0.95).
 
 **Known limit:** a snapshot holds the latest version of the history. A correction that the tenant sent after an origin is visible at that origin.
 
