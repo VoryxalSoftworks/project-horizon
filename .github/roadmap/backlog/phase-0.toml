@@ -1359,3 +1359,31 @@ acceptance = [
 ]
 evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
 prereqs = ["p0-merge-when-ready"]
+
+# #256
+[[issue]]
+key = "p0-sandbox-benchmark-data"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: sandbox read access to the public benchmark datasets"
+outcome = "The benchmark harness reads the public benchmark datasets in the sandbox lake bucket with the sandbox's own runtime identity, so `m5-ca1-weekly` runs on sandbox and not only on the local stack."
+acceptance = [
+  "The identity that runs benchmarks on sandbox may read (`s3:GetObject`, and `s3:ListBucket` on the prefix) only `benchmarks/public/*` in the lake bucket, with no write; tenant prefixes stay out of its reach",
+  "The canonical files of `m5-ca1-weekly` are uploaded under `benchmarks/public/m5-ca1-weekly/` in the sandbox bucket (a human step), and a run there matches the pinned sha256",
+  "The local-only administrator read in `horizon.benchmarks.datasets.open_lake` is replaced or documented as local-only, and `benchmarks/README.md` describes the sandbox run",
+]
+prereqs = ["p0-benchmark-m5", "p0-infra-sandbox"]
+
+# #261
+[[issue]]
+key = "p0-bench-default-pin"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "benchmarks: synthetic-default no longer matches its pinned SHA-256"
+outcome = "`make bench` runs on the local benchmark dataset again: the pinned SHA-256 of `synthetic-default` matches what the generator writes, and a drift is caught by a check instead of by the next person who runs it."
+acceptance = [
+  "The cause of the change is named (the generator commit that changed the `default` profile's output), and the change is confirmed intended",
+  "`benchmarks/datasets.toml` pins the current SHA-256 of `synthetic-default`, the same on Linux and Windows",
+  "A check fails when a generator change moves the pin of any synthetic dataset, not only `synthetic-tiny` (for example a nightly job, or a test that compares the profiles' output hashes)",
+]
+prereqs = ["p0-benchmark-m5"]
