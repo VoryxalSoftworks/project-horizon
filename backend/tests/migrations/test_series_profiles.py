@@ -1,5 +1,6 @@
 """Classes and corrections of a demand snapshot, stored per series and run (issue #24), with the stockouts that
-an inventory snapshot finds (issue #230), on a migrated throwaway database and the local stack. Run `make up` first, then `pytest -m integration`."""
+an inventory snapshot finds (issue #230), on a migrated throwaway database and the local stack. Run `make up`
+first, then `pytest -m integration`."""
 
 from __future__ import annotations
 
@@ -16,9 +17,9 @@ import pyarrow.parquet as pq
 import pytest
 from test_data_quality import CANONICAL, SMALL, staged
 from test_demand_snapshots import committed, rows_of
+from test_ingestion import ACTOR, new_tenant, runtime
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
-from test_ingestion import ACTOR, new_tenant, runtime
 
 from horizon.core.db_roles import WORKER
 from horizon.core.lake import InvalidLakePath, TenantLake

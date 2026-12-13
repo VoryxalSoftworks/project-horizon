@@ -32,6 +32,7 @@ def test_each_stockout_says_who_found_it() -> None:
     ]
     stock.add(pa.Table.from_pylist(rows, schema=arrow_schema(INVENTORY_SNAPSHOT)))
 
-    corrections = _results(recorded, stock, ProfilingInputs(uuid4(), as_of=day(0) + timedelta(weeks=WEEKS), window=WEEKS))
+    inputs = ProfilingInputs(uuid4(), as_of=day(0) + timedelta(weeks=WEEKS), window=WEEKS)
+    corrections = _results(recorded, stock, inputs)
     found = {(row["period_start"], row["found_by"]) for row in corrections[CORRECTIONS].to_pylist()}
     assert found == {(day(10), "tenant"), (day(20), "inventory"), (day(25), "tenant")}

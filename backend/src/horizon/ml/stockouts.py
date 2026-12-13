@@ -88,15 +88,17 @@ def find_stockouts(
     panel: Panel, classes: Callable[[], Classification], stock: Stock, settings: CleansingSettings | None = None
 ) -> Mask:
     """The observed periods with no stock on hand that sold less than their expected demand. `classes` gives those
-    of `panel` as recorded, asked for only when a period had no stock. With stockout corrections turned off, none: a period would be censored and never filled."""
+    of `panel` as recorded, asked for only when a period had no stock. With stockout corrections turned off there
+    are none: a period would be censored and never filled."""
+    candidates: Mask = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & (stock == OUT_OF_STOCK)
     if not (settings or CleansingSettings()).stockouts:
-        return np.zeros(panel.state.shape, dtype=bool)
-    candidates = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & (stock == OUT_OF_STOCK)
+        candidates[:] = False
     if not candidates.any():
         return candidates
     expected = expected_demand(panel, classes(), settings)
     with np.errstate(invalid="ignore"):
-        return candidates & (panel.quantity < expected)
+        below: Mask = panel.quantity < expected
+    return candidates & below
 
 
 def with_stockouts(panel: Panel, found: Mask) -> Panel:
