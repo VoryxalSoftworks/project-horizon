@@ -1,0 +1,82 @@
+"""The forecast of a run: each series by its chosen model, after the whole history (issue #101)."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+import numpy as np
+import pytest
+from test_backtest import CLEANSING, MODELS, assert_same, flat, panel, random_panel
+
+from horizon.ml import forecast as fc
+from horizon.ml.baselines import seasonal_naive
+from horizon.ml.classification import classify
+from horizon.ml.cleansing import cleanse, training_target
+from horizon.ml.panel import Panel, periods_after
+
+QUANTILES = (0.1, 0.5, 0.9)
+
+
+def future(whole: Panel, choice: np.ndarray, **how: object) -> fc.Future:
+    return fc.forecast_future(
+        whole, choice, MODELS, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING, **how  # type: ignore[arg-type]
+    )
+
+
+def test_each_series_is_forecast_by_its_chosen_model() -> None:
+    whole = random_panel(series=40, periods=60)
+    choice = np.arange(40) % 2  # 0 is seasonal naive, 1 the mean
+    made = future(whole, choice)
+
+    known = made.series
+    np.testing.assert_array_equal(made.model, choice[known])
+    target = training_target(whole, cleanse(whole, classify(whole), CLEANSING))
+    for number, model in enumerate((seasonal_naive, flat)):
+        rows = made.model == number
+        alone = model(target[known[rows]], horizon=4, season_length=52, quantiles=QUANTILES)
+        np.testing.assert_allclose(made.point[rows], alone.point)
+        np.testing.assert_allclose(made.quantiles[rows], alone.quantiles)
+
+
+def test_the_periods_follow_the_history() -> None:
+    whole = panel(np.ones((2, 10)))
+    made = future(whole, np.zeros(2, dtype=np.int64))
+
+    assert made.periods[0] == whole.periods[-1] + np.timedelta64(7, "D")
+    assert len(made.periods) == 4 and (np.diff(made.periods) == np.timedelta64(7, "D")).all()
+
+
+def test_a_series_without_a_known_period_has_no_forecast() -> None:
+    quantity = np.ones((3, 10))
+    quantity[1] = np.nan
+    made = future(panel(quantity), np.zeros(3, dtype=np.int64))
+
+    np.testing.assert_array_equal(made.series, [0, 2])
+
+
+def test_the_runner_does_not_change_the_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("horizon.ml.panel.BLOCK_CELLS", 300)  # several blocks
+    whole = random_panel(series=50, periods=60)
+    choice = (np.arange(50) * 7) % 2
+
+    with ThreadPoolExecutor(4) as pool:
+        assert_same(future(whole, choice), future(whole, choice, runner=pool.map))
+
+
+def test_a_choice_outside_the_models_is_refused() -> None:
+    with pytest.raises(ValueError, match="position"):
+        future(panel(np.ones((2, 10))), np.array([0, 2]))
+
+
+@pytest.mark.parametrize(
+    ("bucket", "last", "expected"),
+    [
+        ("day", date(2026, 12, 31), [date(2027, 1, 1), date(2027, 1, 2)]),
+        ("week", date(2026, 12, 28), [date(2027, 1, 4), date(2027, 1, 11)]),
+        ("month", date(2026, 12, 1), [date(2027, 1, 1), date(2027, 2, 1)]),
+    ],
+)
+def test_periods_after_counts_from_the_last_period(bucket: str, last: date, expected: list[date]) -> None:
+    got = periods_after(bucket, np.datetime64(last, "D"), 2)  # type: ignore[arg-type]
+    assert [day.astype(date) for day in got] == expected
