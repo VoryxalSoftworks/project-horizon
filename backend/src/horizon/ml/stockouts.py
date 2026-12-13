@@ -7,11 +7,12 @@ classification and cleansing see is a copy with those periods marked.
 
 A balance belongs to the period that contains its date, and only balances inside the panel's periods count: a
 panel ends at its as-of date, so nothing found here can have seen a later balance. When the grain has a location
-a series uses the stock of its item there; without one it uses its item's stock summed over every location.
+a series uses the stock of its item there; without one its item is out of stock only when no location has any.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
@@ -67,15 +68,15 @@ class StockBuilder:
         )
         if rows.num_rows == 0:
             return
-        # A file holds every balance of its dates, so the sum over locations of one date is whole.
-        totals = rows.group_by([*self._keys, "snapshot_date"]).aggregate([("on_hand", "sum")])
+        # The most that any location had: a negative balance cannot hide another location's stock.
+        totals = rows.group_by([*self._keys, "snapshot_date"]).aggregate([("on_hand", "max")])
         totals = totals.join(self._series, keys=self._keys, join_type="inner")
         if totals.num_rows == 0:
             return
         days = totals.column("snapshot_date").to_numpy().astype("datetime64[D]")
         period = np.searchsorted(self._periods, days, side="right") - 1
         series = totals.column(_INDEX).to_numpy().astype(np.int64)
-        empty = totals.column("on_hand_sum").to_numpy() <= 0
+        empty = totals.column("on_hand_max").to_numpy() <= 0
         codes = np.where(empty, OUT_OF_STOCK, IN_STOCK).astype(np.int8)
         np.maximum.at(self._stock, (series, period), codes)
 
@@ -84,14 +85,16 @@ class StockBuilder:
 
 
 def find_stockouts(
-    panel: Panel, classes: Classification, stock: Stock, settings: CleansingSettings | None = None
+    panel: Panel, classes: Callable[[], Classification], stock: Stock, settings: CleansingSettings | None = None
 ) -> Mask:
-    """The observed periods with no stock on hand that sold less than their expected demand. `classes` are those
-    of `panel` as recorded."""
+    """The observed periods with no stock on hand that sold less than their expected demand. `classes` gives those
+    of `panel` as recorded, asked for only when a period had no stock. With stockout corrections turned off, none: a period would be censored and never filled."""
+    if not (settings or CleansingSettings()).stockouts:
+        return np.zeros(panel.state.shape, dtype=bool)
     candidates = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & (stock == OUT_OF_STOCK)
     if not candidates.any():
         return candidates
-    expected = expected_demand(panel, classes, settings)
+    expected = expected_demand(panel, classes(), settings)
     with np.errstate(invalid="ignore"):
         return candidates & (panel.quantity < expected)
 

@@ -123,9 +123,15 @@ async def read_corrections(storage: ObjectStorage, context: TenantContext, run_i
 
 
 def _results(recorded: Panel, stock: StockBuilder, inputs: ProfilingInputs) -> dict[str, pa.Table]:
-    found = find_stockouts(recorded, classify(recorded), stock.build(), inputs.cleansing)
+    first: list[Classification] = []
+
+    def recorded_classes() -> Classification:
+        first.append(classify(recorded))
+        return first[0]
+
+    found = find_stockouts(recorded, recorded_classes, stock.build(), inputs.cleansing)
     panel = with_stockouts(recorded, found)
-    classes = classify(panel)
+    classes = first[0] if first and not found.any() else classify(panel)
     corrections = cleanse(panel, classes, inputs.cleansing)
     return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections, found)}
 

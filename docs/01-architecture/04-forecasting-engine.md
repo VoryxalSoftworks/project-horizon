@@ -96,12 +96,12 @@ Medians were chosen over STL because they ignore the outliers they are used to f
 
 A run may be given an inventory snapshot as well as the demand one (`horizon.ml.stockouts`). Its balances find the stockouts that the tenant's file does not mark:
 
-- **Matching.** When the grain has a location, a series uses its item's stock at that location. Otherwise it uses the item's stock summed over every location, so the period is out of stock only when every location was.
+- **Matching.** When the grain has a location, a series uses its item's stock at that location. Otherwise the item is out of stock only when no location had any: a negative balance does not hide another location's stock, and a location with no balance that day counts as empty.
 - **Periods.** A balance belongs to the period that contains its date. A period with any balance at zero or below had no stock. Balances in a coarser bucket than the demand, such as monthly stock for weekly demand, mark only the period that contains their date.
-- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, and a series with no balances is left as recorded.
+- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored; the comparison is strict. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
 - **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
 
-The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`. Backtests still use only the stockouts that the tenant's file marks.
+The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`. Backtests still use only the stockouts that the tenant's file marks ([#266](https://github.com/VoryxalSoftworks/project-horizon/issues/266)).
 
 ## 5. Model zoo
 
