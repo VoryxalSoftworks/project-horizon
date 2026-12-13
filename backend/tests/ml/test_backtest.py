@@ -326,3 +326,57 @@ def test_a_history_without_series_has_no_forecasts_and_no_scores() -> None:
     origins, errors = rolling(panel(np.empty((0, 40))))
     assert bt.check_choice(bt.choose_benchmark(errors), errors).shape == (0,)
     assert {s.series for s in bt.score_window("rolling", origins, errors.scopes, SETTINGS)} == {0}
+
+
+# ---- choosing a model per series ------------------------------------------------------------------------------ #
+
+
+def errors_of(absolute: list[list[float]], scored: list[int]) -> bt.RollingErrors:
+    count = len(absolute)
+    scopes = bt.Scopes(np.zeros(count, dtype=np.int8), np.zeros(count, dtype=bool))
+    return bt.RollingErrors(
+        ("seasonal_naive", "ets", "tsb"),
+        np.array(absolute, dtype=np.float64),
+        np.ones(count),
+        np.array(scored, dtype=np.int64),
+        scopes,
+    )
+
+
+def test_lowest_error_picks_each_series_model() -> None:
+    errors = errors_of([[5.0, 3.0, 4.0], [5.0, 6.0, 1.0], [2.0, 3.0, 4.0]], [4, 4, 4])
+    assert bt.choose_lowest_error(errors).tolist() == [1, 2, 0]
+
+
+def test_ties_and_unscored_series_keep_the_benchmark() -> None:
+    errors = errors_of([[3.0, 3.0, 3.0], [9.0, 1.0, 2.0], [4.0, np.nan, 1.0]], [4, 0, 4])
+    # A tie keeps seasonal naive; a series never scored has nothing to choose by; NaN is never the lowest.
+    assert bt.choose_lowest_error(errors).tolist() == [0, 0, 2]
+
+
+def test_the_choice_rule_has_a_name_for_the_run() -> None:
+    assert "<" not in bt.choose_lowest_error.__qualname__
+
+
+def test_the_challengers_compete_and_the_holdout_does_not_choose() -> None:
+    from horizon.ml.challengers import CHALLENGERS
+
+    models = bt.with_benchmark(CHALLENGERS)
+    whole = random_panel(3, series=30)
+    other = panel(whole.quantity.copy(), whole.state.copy())
+    other.quantity[:, -4:] = np.random.default_rng(9).gamma(1.0, 1e4, (30, 4))
+    other.state[:, -4:] = OBSERVED
+
+    def choice(of: Panel) -> np.ndarray:
+        known = bt.before_holdout(of, SETTINGS)
+        origins = [
+            bt.forecast_origin(known, cut, SETTINGS, models, CLEANSING)
+            for cut in SETTINGS.rolling_cuts(len(of.periods))
+        ]
+        scopes = bt.scopes_of(known, np.nansum(known.quantity, axis=1))
+        errors = bt.rolling_errors(known, origins, scopes, SETTINGS)
+        return bt.check_choice(bt.choose_lowest_error(errors), errors)
+
+    chosen = choice(whole)
+    np.testing.assert_array_equal(chosen, choice(other))
+    assert len(set(chosen.tolist())) >= 2  # more than one model wins somewhere
