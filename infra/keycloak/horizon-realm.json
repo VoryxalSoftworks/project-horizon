@@ -150,6 +150,46 @@
         "profile",
         "email"
       ]
+    },
+    {
+      "clientId": "horizon-admin",
+      "name": "Horizon API admin",
+      "description": "The API's service account for the realm's admin API: members' organizations and roles. Its secret is made per environment; no user signs in with it.",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect",
+      "fullScopeAllowed": false,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-horizon-admin",
+      "enabled": true,
+      "serviceAccountClientId": "horizon-admin",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users",
+          "view-clients",
+          "view-organizations",
+          "view-users"
+        ]
+      }
     }
   ],
   "scopeMappings": [],
@@ -165,6 +205,17 @@
           "contributor",
           "approver",
           "viewer"
+        ]
+      }
+    ],
+    "realm-management": [
+      {
+        "client": "horizon-admin",
+        "roles": [
+          "manage-users",
+          "view-clients",
+          "view-organizations",
+          "view-users"
         ]
       }
     ]

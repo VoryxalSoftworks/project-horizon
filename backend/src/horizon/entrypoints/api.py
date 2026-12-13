@@ -25,6 +25,7 @@ from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
+from horizon.core.keycloak_admin import KeycloakAdmin
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import (
@@ -42,6 +43,7 @@ from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit import api as audit
+from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.api")
@@ -155,6 +157,23 @@ async def _token_verifier(settings: Settings) -> AsyncIterator[AccessTokenVerifi
         yield verifier
 
 
+@asynccontextmanager
+async def _role_directory(settings: Settings) -> AsyncIterator[identity.RoleDirectory | None]:
+    """Members' roles in the identity provider's admin API; None without an issuer or the admin client's secret."""
+    secret = settings.keycloak_admin_client_secret
+    if settings.oidc_issuer is None or secret is None:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=5.0) as http:
+        admin = KeycloakAdmin(
+            issuer=settings.oidc_issuer,
+            client_id=settings.keycloak_admin_client_id,
+            client_secret=secret.get_secret_value(),
+            http=http,
+        )
+        yield identity.KeycloakDirectory(admin)
+
+
 def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
     async def check() -> CheckOutcome:
         if verifier is None:
@@ -194,6 +213,7 @@ def create_app(
                 _token_verifier(settings) as token_verifier,
                 _tenant_cache(settings) as tenant_cache,
                 _object_storage(settings) as object_storage,
+                _role_directory(settings) as role_directory,
             ):
                 tenant_workflows = await _tenant_workflows(settings)
                 app.state.tenant_cache = tenant_cache
@@ -206,6 +226,7 @@ def create_app(
                     "workflows": _workflows_check(tenant_workflows, timeout=settings.readiness_timeout_seconds / 2),
                 }
                 app.state.token_verifier = token_verifier
+                app.state.role_directory = role_directory
                 app.state.unit_of_work = unit_of_work
                 app.state.rate_limiter = rate_limiter
                 yield
@@ -219,6 +240,7 @@ def create_app(
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
+    app.state.role_directory = None  # set by the lifespan when the admin client of the identity provider is configured
     app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
     app.state.object_storage = None  # set by the lifespan when object storage is configured
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
@@ -229,6 +251,7 @@ def create_app(
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
     app.include_router(ingestion.router)
     app.include_router(audit.router)
+    app.include_router(identity.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

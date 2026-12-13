@@ -185,6 +185,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members/{user_id}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Member Roles
+         * @description Give a member of the tenant exactly these roles. Asking for the roles they already hold changes nothing.
+         *     Refused (409 `roles_shared`) for a user of several organizations, whose roles would change in each.
+         */
+        put: operations["set_member_roles_v1_members__user_id__roles_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -487,6 +508,27 @@ export interface components {
             };
             options: components["schemas"]["OptionsIn"];
             grain: components["schemas"]["GrainIn"] | null;
+        };
+        /** MemberRolesIn */
+        MemberRolesIn: {
+            /**
+             * Roles
+             * @description Every role the member will hold; the ones not named are taken away
+             */
+            roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
+        };
+        /** MemberRolesOut */
+        MemberRolesOut: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * Roles
+             * @description The member's roles, sorted
+             */
+            roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
         };
         /** OptionsIn */
         OptionsIn: {
@@ -1000,6 +1042,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_AuditEventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_member_roles_v1_members__user_id__roles_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRolesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberRolesOut"];
                 };
             };
             /** @description Validation Error */

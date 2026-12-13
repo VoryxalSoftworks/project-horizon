@@ -62,7 +62,8 @@ class WorkflowsUnavailable(HorizonError):
 
 
 class IdentityUnavailable(HorizonError):
-    """The identity provider's keys could not be fetched, so no token can be verified; not the caller's fault."""
+    """The identity provider could not be reached: its keys, so no token can be verified, or its admin API, so no
+    member can be changed. Not the caller's fault."""
 
     code = "identity_unavailable"
     status = 503

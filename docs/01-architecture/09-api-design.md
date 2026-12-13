@@ -30,6 +30,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 /v1
 ├── /me
 ├── /users, /groups, /roles, /api-keys
+├── /members/{user_id}/roles       (PUT, tenant admins)
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
@@ -96,6 +97,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
+| `identity_error` | 400 | Identity request rejected | `modules.identity.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
@@ -115,11 +117,13 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
+| `member_not_found` | 404 | Member not found | `modules.identity.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
+| `roles_shared` | 409 | Roles shared with another tenant | `modules.identity.domain.errors` |
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |

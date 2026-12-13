@@ -63,6 +63,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
+    # Set on the realm's `horizon-admin` client by tools/keycloak_local.py (`make up`).
+    "keycloak_admin_client_secret": "horizon-admin-local-not-a-secret",
 }
 # Only `local` runs the telemetry backend (the `lgtm` service of the local stack).
 _LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"}
@@ -134,6 +136,10 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "horizon-api"
     oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
+    # The realm's admin API, as the service account of this client (horizon.core.keycloak_admin). No secret: not
+    # configured, and changing a member's roles answers 503 identity_unavailable.
+    keycloak_admin_client_id: str = "horizon-admin"
+    keycloak_admin_client_secret: SecretStr | None = None
 
     s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint

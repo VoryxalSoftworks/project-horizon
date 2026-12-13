@@ -22,10 +22,11 @@ ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
 
-up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles and the lake
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the API's Keycloak secret
 	$(COMPOSE) up -d --wait
 	$(UV) python -m horizon.entrypoints.db_roles
 	$(UV) tools/lake_local.py
+	$(UV) tools/keycloak_local.py
 
 down: ## Stop the local stack and keep its data
 	$(COMPOSE) down
