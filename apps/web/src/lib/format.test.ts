@@ -31,4 +31,18 @@ describe("formatters", () => {
     expect(plain(pt.currency(10, "USD"))).toBe("US$ 10,00");
     expect(plain(en.currency(10, "USD"))).toBe("$10.00");
   });
+
+  it("Spanish follows the target country's separators and date order", () => {
+    const es = (locale: string) => formatters(createIntl({ locale }));
+    const date = new Date(2026, 11, 31);
+    expect(es("es-419").number(1234.56)).toBe("1,234.56");
+    expect(es("es-MX").number(1234.56)).toBe("1,234.56");
+    expect(es("es-AR").number(1234.56)).toBe("1.234,56");
+    expect(es("es-CO").number(1234.56)).toBe("1.234,56");
+    expect(es("es-CL").number(1234.56)).toBe("1.234,56");
+    expect(es("es-MX").date(date)).toBe("31/12/2026");
+    expect(es("es-AR").date(date)).toBe("31/12/2026");
+    expect(es("es-CL").date(date)).toBe("31-12-2026");
+    expect(plain(es("es-AR").currency(1234.56))).toBe("BRL 1.234,56");
+  });
 });
