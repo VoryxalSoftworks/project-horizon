@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker scheduler web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -73,6 +73,9 @@ api: ## Run the API with reload on http://localhost:8000
 
 worker: ## Run a Temporal worker against the local stack (run `make up` first); Ctrl+C stops it gracefully
 	$(UV) python -m horizon.entrypoints.worker
+
+scheduler: ## Run the scheduler of tenants' scheduled starts against the local stack (ADR-0020)
+	$(UV) python -m horizon.entrypoints.scheduler
 
 web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
 	pnpm --filter @horizon/web dev

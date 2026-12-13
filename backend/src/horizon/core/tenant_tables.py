@@ -28,16 +28,29 @@ def _condition(column: str) -> str:
 CANONICAL_CONDITION = "(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)"
 _SQL_CONDITION = CANONICAL_CONDITION.replace("'", "''")  # as a SQL string literal
 
+# The one tenant table read across tenants (ADR-0020): `core.due_work` lists what is due, for the scheduler and
+# the dispatchers, so it has no RLS. It is exempt only while its columns are exactly these ids and times: a column
+# added to it (a business value, say) makes the guard list it again.
+CROSS_TENANT_INDEX = "core.due_work"
+CROSS_TENANT_INDEX_COLUMNS = ("due_at", "item_id", "kind", "leased_until", "tenant_id")  # sorted
+_EXEMPT = (
+    f"(n.nspname || '.' || c.relname = '{CROSS_TENANT_INDEX}' AND c.relkind = 'r' AND "  # noqa: S608 - module constants only
+    "(SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a "
+    "WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) = "
+    "ARRAY[" + ", ".join(f"'{name}'" for name in CROSS_TENANT_INDEX_COLUMNS) + "])"
+)
+
 # Tenant relations without proper isolation. Proper: a table (or partition) with RLS enabled and forced, the
 # `tenant_isolation` policy for every command and every role with exactly `_CONDITION`, and no other permissive
 # policy that could widen it (restrictive ones only narrow). Materialized views and foreign tables with a
-# `tenant_id` are always listed: they cannot be isolated this way.
+# `tenant_id` are always listed: they cannot be isolated this way. `CROSS_TENANT_INDEX` is the one exception.
 UNISOLATED_TENANT_TABLES = f"""
 SELECT n.nspname || '.' || c.relname AS name
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'm', 'f')
   AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
   AND EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+  AND NOT {_EXEMPT}
   AND NOT (
     c.relkind IN ('r', 'p') AND c.relrowsecurity AND c.relforcerowsecurity
     AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd = '*'

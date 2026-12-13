@@ -31,7 +31,12 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
-from horizon.modules.ingestion.application.snapshots import get_inventory_snapshot, get_snapshot, read_snapshot
+from horizon.modules.ingestion.application.snapshots import (
+    get_inventory_snapshot,
+    get_snapshot,
+    latest_demand_snapshot,
+    read_snapshot,
+)
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -162,6 +167,7 @@ __all__ = [
     "get_inventory_snapshot",
     "get_report",
     "get_snapshot",
+    "latest_demand_snapshot",
     "get_upload",
     "list_series",
     "read_snapshot",

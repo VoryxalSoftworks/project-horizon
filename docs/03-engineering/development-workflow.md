@@ -60,6 +60,7 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 | — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check, types and module boundaries · format and safe fixes |
 | `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
+| `uv run --project backend python -m horizon.entrypoints.scheduler` | `make scheduler` | Starts tenants' scheduled runs when they fall due ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)); needs the stack (`make up`) and a worker (`make worker`) to run them |
 | `uv run --project backend python -m horizon.entrypoints.openapi`, then `pnpm --filter @horizon/api-client-ts run generate` | `make openapi` | Regenerate `api/openapi.yaml` and the TypeScript client's types |
 | `pnpm --filter @horizon/web dev` | `make web` | Web app dev server on `127.0.0.1:5173`; proxies `/api/*` to the API ([apps/web](../../apps/web/README.md)) |
 
