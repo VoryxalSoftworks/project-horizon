@@ -3,9 +3,10 @@
     python -m horizon.entrypoints.scheduler
 
 It runs the API's image under the API's identity (the `api_rt` role, the right to issue tenant grants), because a
-start needs a grant for its own workflow id and only the API's identity may issue one. Every `TICK` it leases the
-oldest due rows of `core.due_work` (`horizon.core.schedules.run_due`) and starts each through its kind's starter.
-Several replicas can run: they share the rows through leases.
+start needs a grant for its own workflow id and only the API's identity may issue one. Every `TICK_SECONDS` it leases
+the oldest due rows of `core.due_work` (`horizon.core.schedules.run_due`) and starts them through their kind's
+starter, 16 at a time; while ticks come back full it does not pause. Several replicas can run: they take disjoint
+rows (`SKIP LOCKED`).
 
 Metrics: `horizon.scheduler.starts` and `horizon.scheduler.failures` (counters), and `horizon.scheduler.lag`
 (seconds since the oldest row that is due fell due). Alert when the lag stays above 10 minutes: starts are late.
@@ -14,7 +15,9 @@ Metrics: `horizon.scheduler.starts` and `horizon.scheduler.failures` (counters),
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -76,19 +79,27 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
     meter.create_observable_gauge(
         "horizon.scheduler.lag", callbacks=[observe_lag], unit="s", description="Age of the oldest due start"
     )
-    stop = stop or asyncio.Event()
+    if stop is None:
+        stop = asyncio.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):  # finish the tick, then stop
+            with contextlib.suppress(NotImplementedError):  # Windows: Ctrl+C still stops it
+                asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     logger.info("scheduler started")
     try:
         while not stop.is_set():
             now = datetime.now(UTC)
+            full = False
             try:
-                tick = await run_due(engine, kinds, now=now)
+                tick = await run_due(engine, kinds, now=now, stop=stop)
+                full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)
                 oldest = await oldest_due(engine, datetime.now(UTC))
                 lag["seconds"] = 0.0 if oldest is None else (datetime.now(UTC) - oldest).total_seconds()
             except Exception:  # the database or Temporal is down: the next tick tries again
                 logger.exception("scheduler tick failed")
+            if full:  # more is due: no pause until the backlog is gone
+                continue
             try:
                 await asyncio.wait_for(stop.wait(), TICK_SECONDS)
             except TimeoutError:

@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 from test_backtest_runs import history, week
 from test_demand_snapshots import committed
-from test_forecast_runs import manifest, released
+from test_forecast_runs import AS_OF, manifest, released
 from test_ingestion import grants, new_tenant, runtime
 from test_upload_routes import VIEWER, Api, HeaderIdentity
 
@@ -352,5 +352,129 @@ def test_deleting_a_schedule_stops_it_and_is_audited(migrated: str, tenants: lis
             "forecast_schedule.saved",
             "forecast_schedule.deleted",
         ]
+
+    with_api(tenants, scenario)
+
+
+def test_a_start_that_would_repeat_an_existing_run_is_skipped(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        daily = Recurrence("daily", time(6), "America/Sao_Paulo")
+        published_week = datetime.combine(AS_OF, time(), tzinfo=UTC)  # the published run's snapshot and as-of
+        await schedules.save_schedule(
+            s.api_work, s.acme, "default", daily, paused=False, actor=ACTOR, now=published_week
+        )
+        due = daily.next_after(published_week)
+        tick = await s.tick(due + timedelta(seconds=1))
+
+        assert tick.started == 1 and s.started.runs == []
+        assert [row["due_at"] for row in await s.due()] == [daily.next_after(due + timedelta(seconds=1))]
+
+    scheduling(tenants, scenario)
+
+
+def test_a_due_row_at_a_time_its_schedule_never_has_starts_nothing(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        await s.save()
+        async with s.api_work.engine.begin() as connection:  # a Tuesday 03:17, not a Monday at 06:00
+            await put_due(
+                connection, s.acme.tenant_id, SCHEDULE_KIND, "default", FIRST_DUE - timedelta(days=6, hours=6)
+            )
+        await s.tick(FIRST_DUE - timedelta(days=5))
+
+        assert s.started.runs == []
+        assert [row["due_at"] for row in await s.due()] == [FIRST_DUE]
+
+    scheduling(tenants, scenario)
+
+
+def test_saving_a_schedule_again_unchanged_keeps_its_due_start(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        await s.save()
+        late = FIRST_DUE + timedelta(seconds=10)  # saved again after the due time, before the tick
+        await schedules.save_schedule(s.api_work, s.acme, "default", MONDAYS, paused=False, actor=ACTOR, now=late)
+        tick = await s.tick(late + timedelta(seconds=1))
+
+        assert tick.started == 1 and len(s.started.runs) == 1
+
+    scheduling(tenants, scenario)
+
+
+def test_a_kind_without_a_starter_is_left_for_one_that_has_it(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        taken: list[str] = []
+
+        async def record(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            taken.append(item)
+            return None
+
+        async with s.api_work.engine.begin() as connection:
+            for number in range(10):  # older rows of a kind this build does not start
+                await put_due(connection, s.acme.tenant_id, "future-kind", f"old-{number}", NOW - timedelta(days=1))
+            await put_due(connection, s.acme.tenant_id, "test-kind", "new", NOW)
+        await run_due(s.api_work.engine, {"test-kind": record}, now=NOW, limit=2, per_tenant=2)
+
+        assert taken == ["new"]
+        async with s.api_work.engine.connect() as connection:
+            leased = await connection.execute(text("SELECT count(*) FROM core.due_work WHERE leased_until IS NOT NULL"))
+            assert leased.scalar() == 0
+
+    scheduling(tenants, scenario, published=False)
+
+
+def test_replicas_take_disjoint_rows_and_a_backlog_is_drained(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        taken: list[str] = []
+
+        async def slow(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            await asyncio.sleep(0.01)
+            taken.append(item)
+            return None
+
+        others = [await new_tenant(s.tenants, f"tenant-{number}") for number in range(10)]
+        async with s.api_work.engine.begin() as connection:
+            for number in range(60):
+                await put_due(connection, others[number % 10].tenant_id, "test-kind", f"item-{number}", NOW)
+        first = await asyncio.gather(
+            *(run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=20, per_tenant=5) for _ in range(2))
+        )
+        rest = await run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=100, per_tenant=100)
+
+        assert all(tick.full for tick in first) and not rest.full
+        assert sorted(taken) == sorted(f"item-{number}" for number in range(60))  # each once, none left
+
+    scheduling(tenants, scenario, published=False)
+
+
+def with_limit(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    monkeypatch.setattr(schedules, "MAX_SCHEDULES", limit)
+
+
+def test_a_tenant_has_a_limited_number_of_schedules(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_limit(monkeypatch, 2)
+
+    async def scenario(api: Api, acme: TenantContext, work: UnitOfWork) -> None:
+        answers = [
+            await api.http.put(f"/v1/forecast-schedules/{scope}", json=WEEKLY, headers=api.caller(acme))
+            for scope in ("a", "b", "c", "a")
+        ]
+
+        assert [answer.status_code for answer in answers] == [200, 200, 409, 200]  # changing one is not a new one
+        assert answers[2].json()["code"] == "schedule_limit_reached"
+
+    with_api(tenants, scenario)
+
+
+@pytest.mark.parametrize(("scope", "status"), [("a" * 64, 200), ("a" * 65, 422), ("Default", 422), ("9a", 422)])
+def test_a_scope_is_checked_before_it_is_stored(
+    migrated: str, tenants: list[TenantContext], scope: str, status: int
+) -> None:
+    async def scenario(api: Api, acme: TenantContext, work: UnitOfWork) -> None:
+        answer = await api.http.put(f"/v1/forecast-schedules/{scope}", json=WEEKLY, headers=api.caller(acme))
+
+        assert answer.status_code == status, answer.text
+        if status == 422:
+            assert answer.headers["content-type"].startswith("application/problem+json")
 
     with_api(tenants, scenario)

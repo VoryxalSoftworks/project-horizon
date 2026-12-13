@@ -552,7 +552,10 @@ paths:
         required: true
         schema:
           type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
           title: Scope
+        description: The forecast scope, such as `default`
       requestBody:
         required: true
         content:
@@ -584,7 +587,10 @@ paths:
         required: true
         schema:
           type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
           title: Scope
+        description: The forecast scope, such as `default`
       responses:
         '204':
           description: Successful Response

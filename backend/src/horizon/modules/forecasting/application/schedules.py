@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from horizon.core.http.pagination import PageParams
@@ -21,9 +21,11 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.domain.runs import SCOPE, RunManifest
 from horizon.modules.forecasting.domain.schedules import (
+    MAX_SCHEDULES,
     SCHEDULE_KIND,
     InvalidSchedule,
     RunSchedule,
+    ScheduleLimitReached,
     ScheduleNotFound,
     period_start,
     scheduled_run_id,
@@ -34,6 +36,7 @@ from horizon.modules.ingestion import api as ingestion
 logger = logging.getLogger("horizon.forecasting")
 
 SCHEDULE = "forecast_schedule"  # the audit target type
+_INSTANT = timedelta(microseconds=1)
 type StartRun = Callable[[TenantContext, RunManifest, UUID], Awaitable[None]]
 
 
@@ -47,16 +50,27 @@ async def save_schedule(
     actor: audit.Actor,
     now: datetime,
 ) -> RunSchedule:
-    """Create or change the scope's schedule. Its next start is the first due time after `now`."""
+    """Create or change the scope's schedule. Its next start is the first due time after `now`. Saving it again
+    unchanged keeps the start that is due, even one a little late, so a repeated save never skips a period."""
     if not SCOPE.fullmatch(scope):
         raise InvalidSchedule("a scope is lowercase letters, digits, '_' and '-', starting with a letter")
     async with unit_of_work.transaction(context) as connection:
+        before = await schedules_table.get_schedule(connection, scope)
+        if before is None and await schedules_table.count_schedules(connection) >= MAX_SCHEDULES:
+            raise ScheduleLimitReached(f"a tenant has at most {MAX_SCHEDULES} forecast schedules")
         schedule = await schedules_table.put_schedule(connection, context.tenant_id, scope, recurrence, paused)
+        unchanged = before is not None and before.recurrence == recurrence and not before.paused
         if paused:
             await drop_due(connection, context.tenant_id, SCHEDULE_KIND, scope)
-        else:
+        elif not unchanged:
             await put_due(connection, context.tenant_id, SCHEDULE_KIND, scope, recurrence.next_after(now))
-        details = {"every": recurrence.every, "paused": paused}
+        details = {
+            "every": recurrence.every,
+            "weekday": recurrence.weekday,
+            "at": recurrence.at.isoformat(),
+            "time_zone": recurrence.time_zone,
+            "paused": paused,
+        }
         await audit.record(
             connection, context.tenant_id, actor, "forecast_schedule.saved", target=(SCHEDULE, scope), details=details
         )
@@ -89,8 +103,9 @@ async def start_scheduled_run(
     """Start the scope's run due at `due_at`, and return when the schedule is due next (None: not any more).
 
     The run repeats the scope's published run (configuration, horizon, grain) on the newest snapshot of its grain,
-    as of the period of the due date in the schedule's time zone. A scope without a published run has nothing to
-    repeat: the start is skipped and the schedule stays."""
+    as of the period of the due date in the schedule's time zone. Nothing is started, and the schedule stays, when
+    the scope has no published run (nothing to repeat), when that run exists already (a daily schedule on weekly
+    data, say: same snapshot, same as-of date), or when `due_at` is not one of the schedule's due times."""
     async with unit_of_work.transaction(context) as connection:
         schedule = await schedules_table.get_schedule(connection, scope)
         published = await runs_table.published_run_id(connection, scope)
@@ -98,6 +113,9 @@ async def start_scheduled_run(
     if schedule is None or schedule.paused:
         return None
     following = schedule.recurrence.next_after(now)
+    if schedule.recurrence.next_after(due_at - _INSTANT) != due_at:  # a row this schedule never made
+        logger.warning("scheduled forecast run skipped: not one of its due times", extra={"scope": scope})
+        return following
     if run is None:
         logger.info("scheduled forecast run skipped: the scope has no published run", extra={"scope": scope})
         return following
@@ -105,5 +123,17 @@ async def start_scheduled_run(
     latest = await ingestion.latest_demand_snapshot(unit_of_work, context, based_on.grain) or based_on
     as_of = period_start(schedule.recurrence.local_date(due_at), latest.grain.bucket)
     manifest = RunManifest(scope, latest.id, as_of, run.horizon, run.configuration)
+    values = {
+        "scope": scope,
+        "snapshot_id": latest.id,
+        "as_of": as_of,
+        "horizon": run.horizon,
+        "configuration_sha256": manifest.configuration_sha256,
+    }
+    async with unit_of_work.transaction(context) as connection:
+        same = await runs_table.same_run(connection, values)
+    if same is not None:
+        logger.info("scheduled forecast run skipped: the same run exists", extra={"scope": scope})
+        return following
     await start(context, manifest, scheduled_run_id(context.tenant_id, scope, due_at))
     return following

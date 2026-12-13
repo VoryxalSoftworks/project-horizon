@@ -120,6 +120,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |

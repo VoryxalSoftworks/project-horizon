@@ -49,6 +49,15 @@ def period_start(day: date, bucket: Bucket) -> date:
     return day
 
 
+MAX_SCHEDULES = 100  # per tenant: each is a row every tenant's scheduler shares
+
+
+class ScheduleLimitReached(ForecastingError):
+    code = "schedule_limit_reached"
+    status = 409
+    title = "Forecast schedule limit reached"
+
+
 class InvalidSchedule(ForecastingError):
     code = "invalid_schedule"
     status = 422

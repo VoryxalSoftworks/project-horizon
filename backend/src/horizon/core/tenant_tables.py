@@ -29,13 +29,21 @@ CANONICAL_CONDITION = "(tenant_id = (NULLIF(current_setting('app.tenant_id'::tex
 _SQL_CONDITION = CANONICAL_CONDITION.replace("'", "''")  # as a SQL string literal
 
 # The one tenant table read across tenants (ADR-0020): `core.due_work` lists what is due, for the scheduler and
-# the dispatchers, so it has no RLS. It is exempt only while its columns are exactly these ids and times: a column
-# added to it (a business value, say) makes the guard list it again.
+# the dispatchers, so it has no RLS. It is exempt only while its columns are exactly these ids, times and counts,
+# with these types: a column added or changed (a business value, say) makes the guard list it again.
 CROSS_TENANT_INDEX = "core.due_work"
-CROSS_TENANT_INDEX_COLUMNS = ("due_at", "item_id", "kind", "leased_until", "tenant_id")  # sorted
+CROSS_TENANT_INDEX_COLUMNS = (  # sorted, with their types
+    "attempts smallint",
+    "due_at timestamp with time zone",
+    "item_id text",
+    "kind text",
+    "leased_until timestamp with time zone",
+    "tenant_id uuid",
+)
 _EXEMPT = (
     f"(n.nspname || '.' || c.relname = '{CROSS_TENANT_INDEX}' AND c.relkind = 'r' AND "  # noqa: S608 - module constants only
-    "(SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a "
+    "(SELECT array_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) ORDER BY a.attname::text) "
+    "FROM pg_attribute a "
     "WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) = "
     "ARRAY[" + ", ".join(f"'{name}'" for name in CROSS_TENANT_INDEX_COLUMNS) + "])"
 )

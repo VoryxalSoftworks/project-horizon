@@ -1553,6 +1553,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The forecast scope, such as `default` */
                 scope: string;
             };
             cookie?: never;
@@ -1588,6 +1589,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The forecast scope, such as `default` */
                 scope: string;
             };
             cookie?: never;

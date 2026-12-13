@@ -58,6 +58,10 @@ async def put_schedule(
     return _record((await connection.execute(statement)).mappings().one())
 
 
+async def count_schedules(connection: AsyncConnection) -> int:
+    return int((await connection.execute(select(func.count()).select_from(run_schedules))).scalar_one())
+
+
 async def get_schedule(connection: AsyncConnection, scope: str) -> RunSchedule | None:
     row = (await connection.execute(select(run_schedules).where(run_schedules.c.scope == scope))).mappings().first()
     return None if row is None else _record(row)

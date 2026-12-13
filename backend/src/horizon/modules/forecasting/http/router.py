@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Response
+from fastapi import Depends, Path, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -135,6 +135,9 @@ async def download_export(
 
 
 SCHEDULERS = (TENANT_ADMIN, PLANNING_ADMIN)
+ScopePath = Annotated[
+    str, Path(pattern=r"^[a-z][a-z0-9_-]{0,63}$", description="The forecast scope, such as `default`")
+]
 
 
 class ScheduleIn(_Model):
@@ -174,7 +177,7 @@ class ScheduleOut(_Model):
 )
 @audited("forecast_schedule.saved")
 async def save_schedule(
-    scope: str, body: ScheduleIn, identity: Identity, actor: Caller, database: Database
+    scope: ScopePath, body: ScheduleIn, identity: Identity, actor: Caller, database: Database
 ) -> ScheduleOut:
     """Run the scope's forecast on a schedule. Each start repeats the scope's published run (configuration,
     horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
@@ -204,7 +207,7 @@ async def list_schedules(
     dependencies=[Depends(require_roles(*SCHEDULERS, action="delete forecast schedules"))],
 )
 @audited("forecast_schedule.deleted")
-async def delete_schedule(scope: str, identity: Identity, actor: Caller, database: Database) -> Response:
+async def delete_schedule(scope: ScopePath, identity: Identity, actor: Caller, database: Database) -> Response:
     """Stop the scope's schedule; runs it started go on."""
     await schedules.delete_schedule(database, identity.tenant, scope, actor=actor)
     return Response(status_code=204)

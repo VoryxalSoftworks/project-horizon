@@ -41,7 +41,8 @@ class Recurrence:
 
     def next_after(self, instant: datetime) -> datetime:
         """The first due time strictly after `instant` (aware), in UTC. A local time that a clock change skips
-        is taken as the same wall time after the change."""
+        (02:30 on a spring-forward night) is due one hour later by the wall clock; one that a clock change repeats
+        is due once, at its first occurrence."""
         zone = ZoneInfo(self.time_zone)
         start = instant.astimezone(zone).date()
         for offset in range(9):

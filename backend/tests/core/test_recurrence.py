@@ -80,3 +80,30 @@ def test_each_due_time_has_its_own_run_id_and_a_repeat_has_the_same() -> None:
         )
         == 4
     )
+
+
+def test_a_time_a_clock_change_skips_is_due_an_hour_later_by_the_wall_clock() -> None:
+    nightly = Recurrence("daily", time(2, 30), "America/New_York")  # clocks go 02:00 → 03:00 on 2027-03-14
+
+    due = nightly.next_after(datetime(2027, 3, 14, 5, tzinfo=UTC))
+
+    assert due == datetime(2027, 3, 14, 7, 30, tzinfo=UTC)  # 03:30 EDT
+    assert nightly.next_after(due) == datetime(2027, 3, 15, 6, 30, tzinfo=UTC)  # 02:30 EDT
+
+
+def test_a_time_a_clock_change_repeats_is_due_once() -> None:
+    nightly = Recurrence("daily", time(1, 30), "America/New_York")  # clocks go 02:00 → 01:00 on 2027-11-07
+
+    first = nightly.next_after(datetime(2027, 11, 7, 4, tzinfo=UTC))
+
+    assert first == datetime(2027, 11, 7, 5, 30, tzinfo=UTC)  # the first 01:30, EDT
+    assert nightly.next_after(first) == datetime(2027, 11, 8, 6, 30, tzinfo=UTC)  # not the second 01:30
+
+
+def test_a_weekly_schedule_keeps_its_local_time_across_a_clock_change() -> None:
+    mondays = Recurrence("weekly", time(6), "Europe/Lisbon", weekday=0)  # clocks go forward on 2027-03-28
+
+    before = mondays.next_after(datetime(2027, 3, 20, tzinfo=UTC))
+
+    assert before == datetime(2027, 3, 22, 6, tzinfo=UTC)  # 06:00 WET
+    assert mondays.next_after(before) == datetime(2027, 3, 29, 5, tzinfo=UTC)  # 06:00 WEST

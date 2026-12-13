@@ -63,6 +63,21 @@ async def finish_run(
     )
 
 
+async def same_run(connection: AsyncConnection, values: dict[str, Any]) -> UUID | None:
+    """A run of the same scope, snapshot, as-of date, horizon and configuration, if there is one."""
+    query = select(runs.c.id).where(
+        runs.c.scope == values["scope"],
+        runs.c.snapshot_id == values["snapshot_id"],
+        runs.c.as_of == values["as_of"],
+        runs.c.horizon == values["horizon"],
+        runs.c.configuration_sha256 == values["configuration_sha256"],
+        runs.c.status != "failed",
+        runs.c.status != "cancelled",
+    )
+    found: UUID | None = (await connection.execute(query.limit(1))).scalar()
+    return found
+
+
 async def published_run_id(connection: AsyncConnection, scope: str, *, lock: bool = False) -> UUID | None:
     query = select(published_runs.c.run_id).where(published_runs.c.scope == scope)
     found: UUID | None = (await connection.execute(query.with_for_update() if lock else query)).scalar()
