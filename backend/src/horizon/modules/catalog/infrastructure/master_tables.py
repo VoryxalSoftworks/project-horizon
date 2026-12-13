@@ -54,6 +54,7 @@ def _entity(name: str, code: str, *columns: Column[Any]) -> Table:
         *columns,
         Column("attributes", JSONB, nullable=False),
         Column("active", Boolean, nullable=False),
+        Column("placeholder", Boolean, nullable=False),
         Column("updated_at", DateTime(timezone=True), nullable=False),
     )
 
@@ -148,14 +149,16 @@ def _with_history(dataset: str, change: str) -> str:
     after the entity's row lock, so an entity's versions are in the order they committed."""
     table, _ = ENTITY_TABLES[dataset]
     names = ", ".join(c.name for c in CONTRACTS[dataset].columns)
+    returned = ", ".join(f"t.{c.name}" for c in CONTRACTS[dataset].columns)
     # Identifiers come from the contracts and the table definitions, never from the upload; values are bound.
     return f"""
         WITH changed AS (
             {change}
-            RETURNING t.tenant_id, t.id, t.active, {", ".join(f"t.{c.name}" for c in CONTRACTS[dataset].columns)}
+            RETURNING t.tenant_id, t.id, t.active, t.placeholder, {returned}
         )
-        INSERT INTO catalog.{table.name}_history (tenant_id, entity_id, active, {names}, valid_from, batch_id)
-        SELECT tenant_id, id, active, {names}, clock_timestamp(), CAST(:batch_id AS uuid) FROM changed
+        INSERT INTO catalog.{table.name}_history
+            (tenant_id, entity_id, active, placeholder, {names}, valid_from, batch_id)
+        SELECT tenant_id, id, active, placeholder, {names}, clock_timestamp(), CAST(:batch_id AS uuid) FROM changed
     """  # noqa: S608
 
 
@@ -178,6 +181,7 @@ async def upsert_entities(
 
     Each batch is one statement over `unnest` of column arrays: no per-row round trips, and a row that is
     already identical is not rewritten (no dead tuple, no history row, `updated_at` keeps meaning "last change").
+    A placeholder is never identical: the load replaces it, with the same values too, and clears its mark.
     Returns the rows inserted or changed.
     """
     table, code = ENTITY_TABLES[dataset]
@@ -194,9 +198,10 @@ async def upsert_entities(
             FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
                 AS u(id, {", ".join(names)}, attributes)
             ON CONFLICT (tenant_id, {code}) DO UPDATE
-            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, updated_at = now()
-            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active)
-                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true)
+            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, placeholder = false,
+                updated_at = now()
+            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active, t.placeholder)
+                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true, false)
             """,  # noqa: S608
         )
     )
@@ -214,6 +219,64 @@ async def upsert_entities(
         result = await connection.execute(statement, parameters)
         written += result.rowcount
     return written
+
+
+# What a placeholder holds in each NOT NULL column besides its code: the code as its name, and the neutral value of
+# each required code (a unit, an active item, a virtual location). Values are SQL literals or the code itself.
+_PLACEHOLDER_VALUES: dict[str, dict[str, str]] = {
+    "items": {"description": "u.code", "uom": "'UN'", "lifecycle_status": "'active'"},
+    "locations": {"name": "u.code", "location_type": "'virtual'"},
+    "customers": {"name": "u.code"},
+    "channels": {"name": "u.code"},
+}
+
+
+async def missing_codes(connection: AsyncConnection, dataset: str, codes: list[str]) -> list[str]:
+    """The codes the dataset has no row for, placeholder, active or not, in code order. None when the dataset has
+    no rows at all: no master data, nothing a code could be missing from. Takes no lock."""
+    table, code = ENTITY_TABLES[dataset]
+    if (await connection.execute(text(f"SELECT NOT EXISTS (SELECT FROM catalog.{table.name})"))).scalar_one():  # noqa: S608
+        return []
+    statement = text(
+        f"""
+        SELECT u.code FROM unnest(CAST(:codes AS text[])) AS u(code)
+        WHERE NOT EXISTS (SELECT FROM catalog.{table.name} AS e WHERE e.{code} = u.code)
+        """  # noqa: S608
+    )
+    ordered = sorted(set(codes))
+    missing: list[str] = []
+    for start in range(0, len(ordered), BATCH_ROWS):
+        result = await connection.execute(statement, {"codes": ordered[start : start + BATCH_ROWS]})
+        missing.extend(result.scalars())
+    return sorted(missing)
+
+
+async def add_placeholders(
+    connection: AsyncConnection, tenant_id: UUID, dataset: str, codes: list[str], *, batch_id: UUID
+) -> int:
+    """Add a placeholder entity for each of the codes the dataset still has no row for, with a history row each.
+    Call it under `lock_entities`, with codes from `missing_codes`. Returns how many it added."""
+    table, code = ENTITY_TABLES[dataset]
+    values = _PLACEHOLDER_VALUES[dataset]
+    statement = text(
+        _with_history(
+            dataset,
+            f"""
+            INSERT INTO catalog.{table.name} AS t (tenant_id, id, {code}, {", ".join(values)}, placeholder)
+            SELECT CAST(:tenant_id AS uuid), u.id, u.code, {", ".join(values.values())}, true
+            FROM unnest(CAST(:id AS uuid[]), CAST(:code AS text[])) AS u(id, code)
+            WHERE NOT EXISTS (SELECT FROM catalog.{table.name} AS e WHERE e.{code} = u.code)
+            ON CONFLICT (tenant_id, {code}) DO NOTHING
+            """,  # noqa: S608
+        )
+    )
+    added = 0
+    ordered = sorted(set(codes))  # the order every writer of the dataset uses
+    for start in range(0, len(ordered), BATCH_ROWS):
+        part = ordered[start : start + BATCH_ROWS]
+        parameters = {"tenant_id": tenant_id, "batch_id": batch_id, "id": [uuid7() for _ in part], "code": part}
+        added += (await connection.execute(statement, parameters)).rowcount
+    return added
 
 
 async def deactivate_missing(connection: AsyncConnection, dataset: str, rows: pa.Table, *, batch_id: UUID) -> int:
@@ -267,9 +330,10 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
 
 
 async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: bool) -> pa.StringArray:
-    """Every code of a dataset, without the rest of its rows."""
+    """Every loaded code of a dataset, without the rest of its rows. Placeholders are left out: nobody loaded them,
+    so a fact that names one still names a code that master data does not describe."""
     table, code = ENTITY_TABLES[dataset]
-    query = select(table.c[code])
+    query = select(table.c[code]).where(table.c.placeholder.is_(False))
     if active_only:
         query = query.where(table.c.active)
     result = await connection.stream(query)

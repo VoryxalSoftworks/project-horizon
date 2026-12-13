@@ -10,6 +10,7 @@ from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import FactShape
 from horizon.core.ids import uuid7
@@ -18,11 +19,12 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS
+from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS, add_placeholders_in, find_missing_codes
 from horizon.modules.ingestion.application.master_data import commit_hierarchy_batch, commit_master_batch
 from horizon.modules.ingestion.application.quality import read_existing_batch
 from horizon.modules.ingestion.domain.errors import SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
+from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.snapshots import (
     DemandSnapshot,
     InventorySnapshot,
@@ -39,7 +41,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     window_of,
 )
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
-from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
+from horizon.modules.ingestion.infrastructure import history_tables, snapshot_tables, tables
 
 # Merges before giving the attempt back to Temporal, which waits and retries. A merge is done again only when
 # another batch changed the months at the edges of this one's window meanwhile.
@@ -65,6 +67,9 @@ async def commit_batch(
     snapshot's row lists them. The row, its files' list, the batch's state and the audit event are one
     transaction, under a lock on the grain, so each snapshot builds on the one before it. When another batch
     committed during the merge, the files already written still serve, unless it changed the months they came from.
+
+    When the tenant's unknown codes are a warning at commit time, the same transaction adds a placeholder to
+    master data for each code of the grain's keys that master data lacks (02-data-platform §2.2).
     """
     async with unit_of_work.transaction(context) as conn:
         batch = await read_existing_batch(conn, batch_id)
@@ -82,6 +87,12 @@ async def commit_batch(
         base: Snapshot | None = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
     lake = TenantLake(storage, context)
     table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
+    # The codes of the grain's keys that master data lacks, found before any lock: the commit transaction, which
+    # holds the grain, only checks these candidates again (02-data-platform §2.2).
+    keys = {
+        key: [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()] for key in mapping.grain.keys
+    }
+    candidates = await find_missing_codes(unit_of_work, context, keys)
     for _ in range(MERGE_ATTEMPTS):
         snapshot_id = uuid7()
         prefix = lake.layout.curated(batch.dataset, snapshot_id)
@@ -96,6 +107,9 @@ async def commit_batch(
             if not merged.fits(before):
                 continue
             files, replaced = merged.onto(before)
+            placeholders: dict[str, int] = {}
+            if candidates and await history_tables.read_severity(conn) is Severity.WARNING:  # as of this commit
+                placeholders = await add_placeholders_in(conn, context, candidates, batch_id=batch_id)
             await snapshot_tables.insert_snapshot(
                 conn,
                 store,
@@ -112,6 +126,7 @@ async def commit_batch(
             await tables.mark_committed(conn, batch_id)
             rows = rows_in(files)
             details: dict[str, str | int | None] = {"batch_id": str(batch_id), "rows": rows, "rows_replaced": replaced}
+            details |= {f"placeholders_{dataset}": count for dataset, count in placeholders.items()}
             await record(
                 conn, context.tenant_id, actor, "snapshot.created", target=("snapshot", snapshot_id), details=details
             )

@@ -20,10 +20,12 @@ from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataReje
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
+    add_placeholders,
     deactivate_missing,
     insert_hierarchy_version,
     lock_entities,
     lock_hierarchies,
+    missing_codes,
     read_codes,
     read_entities,
     read_hierarchy,
@@ -65,6 +67,7 @@ async def load_master_data(
         async with unit_of_work.transaction(context) as connection:
             for name in ENTITY_TABLES:
                 if name in datasets:
+                    await lock_entities(connection, context.tenant_id, name)  # as a full load and placeholders do
                     rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
             for hierarchy, tables in split.items():
                 versions[hierarchy], new = await insert_hierarchy_version(
@@ -109,6 +112,41 @@ async def replace_master_data_in(
     await record(
         connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
     )
+
+
+async def find_missing_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, codes: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """The codes, by key column (`item_code`, …), that the tenant's master data has no row for, placeholders
+    included; a dataset with no entities lacks none. Columns that are no entity's code are left out. Takes no
+    lock, in its own transaction: codes are never removed from master data, so a code found here is a candidate
+    that `add_placeholders_in` checks again, and a code not found here never goes missing later."""
+    found: dict[str, list[str]] = {}
+    async with unit_of_work.transaction(context) as connection:
+        for dataset, (_, code) in ENTITY_TABLES.items():
+            if codes.get(code):
+                missing = await missing_codes(connection, dataset, codes[code])
+                if missing:
+                    found[code] = missing
+    return found
+
+
+async def add_placeholders_in(
+    connection: AsyncConnection, context: TenantContext, candidates: Mapping[str, list[str]], *, batch_id: UUID
+) -> dict[str, int]:
+    """Placeholders for the candidates of `find_missing_codes` that master data still lacks, in the caller's
+    transaction. A dataset with candidates is held as `lock_master_data_in` holds it, so a load and this never
+    interleave; one without is not held. Returns how many each dataset got, for the datasets that got any."""
+    added: dict[str, int] = {}
+    for dataset, (_, code) in ENTITY_TABLES.items():  # one order of locks for every caller
+        if not candidates.get(code):
+            continue
+        await lock_entities(connection, context.tenant_id, dataset)
+        missing = await missing_codes(connection, dataset, candidates[code])  # as of the lock
+        count = await add_placeholders(connection, context.tenant_id, dataset, missing, batch_id=batch_id)
+        if count:
+            added[dataset] = count
+    return added
 
 
 async def lock_hierarchies_in(connection: AsyncConnection, context: TenantContext) -> None:
@@ -200,7 +238,8 @@ async def read_known_codes(
     unit_of_work: UnitOfWork, context: TenantContext, *, active_only: bool = False
 ) -> dict[str, pa.StringArray]:
     """The codes in the tenant's master data by key column (`item_code`, …), inactive entities included unless
-    `active_only`. A dataset without any is an empty array."""
+    `active_only`. Placeholders are not among them: a fact naming one still names an unknown code. A dataset
+    without any is an empty array."""
     async with unit_of_work.transaction(context) as connection:
         return {
             code: await read_codes(connection, name, active_only=active_only)
