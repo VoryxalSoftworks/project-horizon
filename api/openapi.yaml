@@ -450,6 +450,91 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs/{run_id}/exports:
+    post:
+      tags:
+      - forecasting
+      summary: Request Export
+      description: Make a file of a completed run in the background. Poll the export, then download it.
+      operationId: request_export_v1_forecast_runs__run_id__exports_post
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/exports/{export_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Export
+      operationId: read_export_v1_exports__export_id__get
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Export Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/exports/{export_id}/download:
+    get:
+      tags:
+      - forecasting
+      summary: Download Export
+      description: A redirect to the file, by a link that lasts 60 seconds. Each download is audited.
+      operationId: download_export_v1_exports__export_id__download_get
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Export Id
+      responses:
+        '307':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -774,6 +859,103 @@ components:
       required:
       - referential_integrity
       title: DqSettings
+    ExportFormat:
+      type: string
+      enum:
+      - csv
+      - xlsx
+      title: ExportFormat
+    ExportKind:
+      type: string
+      enum:
+      - forecast
+      - holdout
+      title: ExportKind
+    ExportOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        kind:
+          type: string
+          title: Kind
+        format:
+          type: string
+          title: Format
+        status:
+          type: string
+          title: Status
+          description: queued, ready or failed
+        rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Rows
+        bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Bytes
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why it failed, for example `export_too_large`
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - run_id
+      - kind
+      - format
+      - status
+      - rows
+      - bytes
+      - sha256
+      - error_code
+      - created_at
+      - finished_at
+      - expires_at
+      title: ExportOut
+    ExportRequest:
+      properties:
+        kind:
+          $ref: '#/components/schemas/ExportKind'
+          description: '`forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive'
+        format:
+          $ref: '#/components/schemas/ExportFormat'
+          description: '`csv`, or `xlsx` for up to 1,048,575 rows under the header'
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - format
+      title: ExportRequest
     FindingOut:
       properties:
         rule:

@@ -115,6 +115,10 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
+| `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
+| `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
+| `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
@@ -180,6 +184,14 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
+
+Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
+
+1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv` or `xlsx`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
+2. `GET /v1/exports/{id}` returns the status: `queued`, then `ready` with the row count, size and SHA-256, or `failed` with `error_code`: `export_too_large` when an XLSX would not fit in one worksheet (1,048,575 rows under the header; CSV has no limit), or `export_failed` for any other failure.
+3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
+
+A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. Any role of the tenant may export, as any role reads forecasts.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

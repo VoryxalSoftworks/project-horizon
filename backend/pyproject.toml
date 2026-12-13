@@ -42,11 +42,12 @@ dev = [
     "minio>=7.2",
     {include-group = "synthetic"},
 ]
-# Forecasting engine (horizon.ml) and the benchmark harness.
+# Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).
 ml = [
     "numpy>=2.5.5",
     "polars>=2.2.0",
     "statsforecast>=2.1.1",
+    "xlsxwriter>=3.2",
 ]
 # The synthetic demand generator (horizon.synthetic).
 synthetic = [

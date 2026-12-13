@@ -1,0 +1,131 @@
+"""`forecasting.exports`: one row per export, under the tenant's RLS."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, Column, DateTime, MetaData, RowMapping, Table, Text, Uuid, func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord, ExportStatus
+
+metadata = MetaData(schema="forecasting")
+exports = Table(
+    "exports",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("run_id", Uuid, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("format", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("rows", BigInteger),
+    Column("bytes", BigInteger),
+    Column("sha256", Text),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
+
+
+def _record(row: RowMapping) -> ExportRecord:
+    return ExportRecord(
+        id=row["id"],
+        run_id=row["run_id"],
+        kind=ExportKind(row["kind"]),
+        format=ExportFormat(row["format"]),
+        status=ExportStatus(row["status"]),
+        rows=row["rows"],
+        bytes=row["bytes"],
+        sha256=row["sha256"],
+        error_code=row["error_code"],
+        created_at=row["created_at"],
+        finished_at=row["finished_at"],
+        expires_at=row["expires_at"],
+    )
+
+
+async def insert_export(
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    export_id: UUID,
+    run_id: UUID,
+    kind: ExportKind,
+    fmt: ExportFormat,
+    *,
+    now: datetime,
+    expires_at: datetime,
+) -> ExportRecord:
+    statement = (
+        exports.insert()
+        .values(
+            tenant_id=tenant_id,
+            id=export_id,
+            run_id=run_id,
+            kind=kind.value,
+            format=fmt.value,
+            created_at=now,
+            expires_at=expires_at,
+        )
+        .returning(*exports.c)
+    )
+    return _record((await connection.execute(statement)).mappings().one())
+
+
+async def lock_requests(
+    connection: AsyncConnection, tenant_id: UUID, run_id: UUID, kind: ExportKind, fmt: ExportFormat
+) -> None:
+    """Let one request for the run's export of this kind and format decide at a time, until this transaction
+    ends: two at once make one export. An advisory lock, since the API may not lock the run's row."""
+    key = f"forecasting.export:{tenant_id}:{run_id}:{kind.value}:{fmt.value}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+async def get_export(connection: AsyncConnection, export_id: UUID) -> ExportRecord | None:
+    row = (await connection.execute(select(exports).where(exports.c.id == export_id))).mappings().one_or_none()
+    return None if row is None else _record(row)
+
+
+async def latest_export(
+    connection: AsyncConnection, run_id: UUID, kind: ExportKind, fmt: ExportFormat
+) -> ExportRecord | None:
+    """The run's newest export of this kind and format."""
+    query = (
+        select(exports)
+        .where(exports.c.run_id == run_id, exports.c.kind == kind.value, exports.c.format == fmt.value)
+        .order_by(exports.c.created_at.desc())
+        .limit(1)
+    )
+    row = (await connection.execute(query)).mappings().one_or_none()
+    return None if row is None else _record(row)
+
+
+async def finish_export(
+    connection: AsyncConnection,
+    export_id: UUID,
+    *,
+    rows: int | None = None,
+    size: int | None = None,
+    sha256: str | None = None,
+    error_code: str | None = None,
+) -> ExportRecord | None:
+    """Mark a queued export ready (with its file's facts) or failed (with a code). An export that is no longer
+    queued is left as it is and returned as None: a repeated activity changes nothing."""
+    status = ExportStatus.FAILED if error_code is not None else ExportStatus.READY
+    statement = (
+        update(exports)
+        .where(exports.c.id == export_id, exports.c.status == ExportStatus.QUEUED.value)
+        .values(
+            status=status.value,
+            rows=rows,
+            bytes=size,
+            sha256=sha256,
+            error_code=error_code,
+            finished_at=func.greatest(func.now(), exports.c.created_at),
+        )
+        .returning(*exports.c)
+    )
+    row = (await connection.execute(statement)).mappings().one_or_none()
+    return None if row is None else _record(row)

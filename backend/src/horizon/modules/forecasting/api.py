@@ -12,6 +12,9 @@ manifest, profiles, backtests with the challengers, forecasts each series with i
 outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
 `cancel_forecast_run` are the API's side; `published_run` is what planners see.
 
+Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_TASK_QUEUE`
+(`export_activities`); the API reaches them through `horizon.modules.forecasting.http.router`, which needs no `ml`.
+
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
@@ -61,6 +64,8 @@ from horizon.modules.forecasting.domain.runs import (
     RunRecord,
     RunStatus,
 )
+from horizon.modules.forecasting.workflows.export import EXPORT_TASK_QUEUE, ForecastExportWorkflow
+from horizon.modules.forecasting.workflows.export_activities import ExportActivities
 from horizon.modules.forecasting.workflows.forecast_run import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
@@ -99,7 +104,18 @@ def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any
     return (made.compute,)
 
 
+def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `EXPORT_TASK_QUEUE`."""
+    made = ExportActivities(resources.unit_of_work, resources.storage)
+    return (made.make, made.finish)
+
+
+EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
+
 __all__ = [
+    "EXPORT_TASK_QUEUE",
+    "EXPORT_WORKFLOWS",
+    "export_activities",
     "CHALLENGERS",
     "COMPLETED_TOPIC",
     "DEFAULT_SCOPE",
