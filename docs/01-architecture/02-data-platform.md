@@ -237,8 +237,21 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
 - **Schema.** Versioned migrations in `horizon/core/clickhouse_sql/` (`horizon.core.clickhouse_migrations`; `make migrate` applies them). `schema_migrations` records each file with its SHA-256, and a file changed after it was applied stops the runner.
 - **Tables.** `forecast` (per run), `demand_history` (per snapshot file) and `snapshot_files` (each projected snapshot's files). A month of history is a file shared by every later snapshot that kept it, so it is projected once, not once per snapshot. Keys are the grain's codes, and `series_id` is `cityHash64` of them, computed by ClickHouse, so forecast and history join on it. `qty_cleansed` belongs to a run (its corrections), not to a snapshot, so `demand_history` does not have it. `series_dim` and `plan_cell` come with planning.
 - **Tenant users and profiles** are those of [security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store) and §4.5 below. The `interactive` profile (readers): `priority` 1, 10 s, 8 threads, 1 GB, 1 M result rows, 20 queries per user. The `batch` profile (loaders): `priority` 10, 600 s, 4 threads, 1 GB, 1 query per user, so one load per tenant. Limits are `CONST` or `MAX`, so a client cannot lift them.
-- **Loads.** A completed run is loaded before it is published, on the `horizon-projection-load` queue (4 loads per process). The worker sends each Parquet part of the run's `forecast` table, and each file of its snapshot, as it is (checked against its SHA-256, never decoded), as the tenant's batch user; ClickHouse takes the tenant from the user. Rows carry their part's or file's SHA-256 (`source`), so a retried load sends only what is missing, and an insert repeated after a lost answer is dropped by its deduplication token. The tenant's reader then counts the rows against the lake's manifests, and `forecasting.run_projections` records the load. Publication waits for that row. A count that differs fails the load (`projection_mismatch`) and the run stays unpublished. Without ClickHouse settings, runs publish without projections.
-- **Not yet:** replication and `ON CLUSTER` DDL (with the cluster, #90), `CREATE WORKLOAD` shares, forecast retention (§4.4), the copilot user, TLS to ClickHouse.
+- **Loads.** A completed run is loaded before it is published, on the `horizon-projection-load` queue (4 loads per process).
+  - The worker sends each Parquet part of the run's `forecast` table, and each file of its snapshot, as it is (checked against its SHA-256, never decoded), as the tenant's batch user. ClickHouse takes the tenant from the user.
+  - Each part is one insert of one block, so it is in ClickHouse whole or not at all.
+  - Rows carry their part's or file's SHA-256 (`source`). The tenant's reader counts the rows of each source first, and a part whose rows are all there is not sent again.
+  - An insert repeated after a lost answer is dropped by its deduplication token. The table remembers its last 10,000 inserts across tenants, so the token guards a quick retry only; the counts guard the rest.
+  - The tenant's reader then counts each source again against the lake's manifests, and `forecasting.run_projections` records the load. Publication waits for that row. A count that differs fails the load (`projection_mismatch`), and the run stays completed and unpublished.
+  - An insert may run for the batch profile's 600 s; the activity heartbeats every 30 s meanwhile. No answer from ClickHouse is retried; a memory limit is not.
+  - A deployed worker that publishes runs refuses to start without ClickHouse, so a missing variable never publishes a run without its projections. Locally, without ClickHouse settings, runs publish without projections.
+  - A load holds about two parts in memory (one sent, the next downloading): with 1M-row parts and 4 loads, size the pod for 8 parts.
+- **Not yet:**
+  - replication and `ON CLUSTER` DDL (with the cluster, #90);
+  - `CREATE WORKLOAD` shares;
+  - the copilot user;
+  - forecast and history retention (§4.4). Partitions hold every tenant's rows, so per-tenant retention is a lightweight `DELETE` by a retention role, not a partition drop. History files of superseded snapshots stay until then;
+  - re-driving the load of a run whose load failed (an unprovisioned tenant, say): today a new run publishes instead.
 
 ### 4.1 Deployment
 

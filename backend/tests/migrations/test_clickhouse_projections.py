@@ -9,11 +9,10 @@ import shutil
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from temporalio.client import WorkflowFailureError
 from temporalio.worker import Worker
@@ -23,6 +22,7 @@ from test_forecast_runs import ACTOR, COMPUTE, manifest, produced
 from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.clickhouse import (
+    UNREACHABLE,
     ClickHouse,
     ClickHouseError,
     Credentials,
@@ -32,7 +32,7 @@ from horizon.core.clickhouse import (
 )
 from horizon.core.clickhouse_migrations import MIGRATIONS, MigrationError, migrate
 from horizon.core.db_roles import ADMIN, WORKER
-from horizon.core.lake import TableManifest, TenantLake
+from horizon.core.lake import TableManifest, TablePart, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -44,6 +44,7 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
+from horizon.modules.ingestion import api as ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -174,18 +175,34 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
         )
         policies = await s.clickhouse.query(
             s.admin,
-            "SELECT table, apply_to_list FROM system.row_policies WHERE database = {db:String}",
+            "SELECT table, short_name, is_restrictive, select_filter, apply_to_list FROM system.row_policies "
+            "WHERE database = {db:String}",
             {"db": clickhouse_database},
         )
-        covered = {str(row["table"]): set(row["apply_to_list"]) for row in policies}  # type: ignore[call-overload]
+        roles = {f"{clickhouse_database}_reader", f"{clickhouse_database}_batch"}
+        tenant_filter = "tenant_id = toUUID(getSetting('SQL_tenant_id'))"
+        restrictive = {
+            str(row["table"])
+            for row in policies
+            if row["is_restrictive"]
+            and str(row["select_filter"]) == tenant_filter
+            and set(row["apply_to_list"]) == roles  # type: ignore[call-overload]
+        }
+        widening = [  # a permissive policy that is not "every row", or not for the tenant roles alone
+            row
+            for row in policies
+            if not row["is_restrictive"] and (str(row["select_filter"]) != "1" or set(row["apply_to_list"]) != roles)  # type: ignore[call-overload]
+        ]
 
         assert {str(row["name"]) for row in tables} == {"forecast", "demand_history", "snapshot_files"}
         for row in tables:
             name = str(row["name"])
-            assert covered[name] == {f"{clickhouse_database}_reader", f"{clickhouse_database}_batch"}, name
+            assert name in restrictive, name
             assert "CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))" in str(row["ddl"]), (
                 name
             )
+
+        assert widening == []
 
     run_with_serving(scenario)
 
@@ -335,20 +352,22 @@ def test_a_load_retried_after_a_lost_answer_inserts_nothing_twice(
         run_id = await x.completed_run()
         real_insert, real_query = ClickHouse.insert, ClickHouse.query
         lost: list[str] = []
+        forgotten: list[str] = []
 
         async def insert_then_lose(self: ClickHouse, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
             await real_insert(self, *args, **kwargs)
             if not lost:
                 lost.append("answer")
-                raise httpx.ReadTimeout("the answer was lost")
+                raise ClickHouseError(UNREACHABLE, "ReadTimeout")  # the insert ran; its answer was lost
 
         async def forgetful(self: ClickHouse, who: Credentials, sql: str, *args: Any) -> Any:  # noqa: ANN401
-            if sql.startswith("SELECT DISTINCT source"):  # as if nothing were there: every part is sent again
+            if sql.startswith("SELECT source, count()") and len(forgotten) < 2:  # the counts before the load:
+                forgotten.append(sql)  # as if nothing were there, so every part is sent again
                 return []
             return await real_query(self, who, sql, *args)
 
         monkeypatch.setattr(ClickHouse, "insert", insert_then_lose)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(ClickHouseError):
             await x.project(run_id)
         monkeypatch.setattr(ClickHouse, "insert", real_insert)
         monkeypatch.setattr(ClickHouse, "query", forgetful)
@@ -371,7 +390,8 @@ def test_a_load_with_missing_rows_fails_and_says_which_run(
 
         async def one_more(self: TenantLake, prefix: Any) -> TableManifest:  # noqa: ANN401
             found = await real(self, prefix)
-            return TableManifest(found.rows + 1, found.parts)
+            parts = tuple(TablePart(part.name, part.rows + 1, part.sha256) for part in found.parts)
+            return TableManifest(found.rows + len(parts), parts)
 
         monkeypatch.setattr(TenantLake, "table_manifest", one_more)
         with pytest.raises(forecasting.ProjectionMismatch, match=str(run_id)):
@@ -527,3 +547,68 @@ def test_a_failed_load_leaves_the_pointer_where_it_was(
         assert await forecasting.published_run(x.work, x.acme, "default") is None
 
     projected_workflow(tenants, scenario, provisioned=False)
+
+
+def test_rows_the_lake_does_not_list_stop_the_load(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        batch = await x.serving.identities.batch(x.acme.tenant_id)
+        await x.serving.clickhouse.execute(batch, SPIKE, {"tenant": x.acme.tenant_id, "run": run_id})
+
+        with pytest.raises(forecasting.ProjectionMismatch, match="does not list"):
+            await x.project(run_id)
+
+    with_loading(tenants, scenario)
+
+
+def test_a_file_listed_twice_in_a_snapshot_is_loaded_and_counted_once(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading) -> None:
+        run_id = await x.completed_run()
+        real = ingestion.get_snapshot
+
+        async def doubled(*args: Any) -> Any:  # noqa: ANN401
+            found = await real(*args)
+            return replace(found, files=(*found.files, found.files[0]))
+
+        monkeypatch.setattr(ingestion, "get_snapshot", doubled)
+        loaded = await x.project(run_id)
+
+        assert loaded.history_rows == x.snapshot.rows and loaded.history_files == len(x.snapshot.files)
+
+    with_loading(tenants, scenario)
+
+
+def test_a_rotation_accepts_both_passwords_until_the_previous_is_retired(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme = await s.tenant()  # version 1
+        old = await s.identities.reader(acme)
+        rotated = TenantIdentities(s.identities._keys, s.identities._key_ref, 2)  # noqa: SLF001
+        new = await rotated.reader(acme)
+
+        await provision_tenant(s.clickhouse, s.admin, rotated, acme)
+        both = [await s.clickhouse.query(who, "SELECT 1 AS n") for who in (old, new)]
+        await provision_tenant(s.clickhouse, s.admin, rotated, acme, keep_previous=False)
+        with pytest.raises(ClickHouseError) as retired:
+            await s.clickhouse.query(old, "SELECT 1")
+
+        assert both == [[{"n": 1}], [{"n": 1}]] and retired.value.code == AUTHENTICATION
+        assert await s.clickhouse.query(new, "SELECT 1 AS n") == [{"n": 1}]
+
+    run_with_serving(scenario)
+
+
+def test_strings_reach_clickhouse_as_they_are(clickhouse_database: str) -> None:
+    async def scenario(s: Serving) -> None:
+        acme = await s.tenant()
+        reader = await s.identities.reader(acme)
+        for value in ["a\\b", "tab\there", "new\nline", "q'uote", "\\N", "x\\'y"]:
+            rows = await s.clickhouse.query(
+                reader, "SELECT {s:String} AS s, {a:Array(String)} AS a", {"s": value, "a": [value]}
+            )
+            assert rows == [{"s": value, "a": [value]}], repr(value)
+
+    run_with_serving(scenario)

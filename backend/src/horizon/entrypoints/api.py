@@ -19,6 +19,7 @@ from redis.asyncio import Redis
 
 from horizon import __version__
 from horizon.core.cache import TenantCache
+from horizon.core.clickhouse import check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
@@ -176,6 +177,7 @@ def create_app(
 ) -> FastAPI:
     """Build the API. `readiness_checks` replaces the real dependency checks (tests only)."""
     settings = settings or load_settings()
+    check_runtime(settings, needs_projections=False)  # the ClickHouse administrator never runs in the API
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
     telemetry = configure_telemetry(settings, role="api")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []

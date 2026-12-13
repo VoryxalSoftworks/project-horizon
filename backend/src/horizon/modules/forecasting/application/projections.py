@@ -5,13 +5,17 @@ run's pointer moves only once `forecasting.run_projections` says its projections
 A load sends the lake's Parquet as it is, part by part (each part checked against its SHA-256 first, never decoded
 in Python), as the tenant's batch user, whose tenant ClickHouse takes from the user, never from the file or the
 caller. It is idempotent:
-- each part or file is sent once: rows carry their part's SHA-256 (`source`), and the tenant's reader lists what is
-  there before anything is sent;
-- an insert retried after a lost answer is dropped by ClickHouse, by its deduplication token (tenant, run, part);
+- each part or file is one insert of one block, so it is in ClickHouse whole or not at all;
+- rows carry their part's SHA-256 (`source`): the tenant's reader counts the rows of each source first, and a part
+  whose rows are all there is not sent again;
+- an insert retried after a lost answer is dropped by ClickHouse, by its deduplication token (tenant, run, part).
+  The token guards a quick retry only: the table remembers its last 10,000 inserts, of every tenant;
 - a month of history shared by several snapshots is projected once (`demand_history` by file, `snapshot_files`
   lists each snapshot's files).
-Then the tenant's reader counts the rows, under its row policy, against the lake's manifests, and the load is
-recorded. A count that differs fails the load (`projection_mismatch`): it is not retried, since the rows are there.
+Then the tenant's reader counts the rows of each source again, under its row policy, against the lake's manifests,
+and the load is recorded. A count that differs fails the load (`projection_mismatch`) and it is not retried: the
+rows are there. Counting by source reads only the sources' ranges of the sort key, so it stays cheap for a large
+tenant, within the reader's 10 s.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from horizon.core.clickhouse import ClickHouse, Credentials, TenantIdentities, Value
-from horizon.core.lake import TenantLake
+from horizon.core.lake import TablePart, TenantLake
 from horizon.core.lake_files import LakeFile
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -97,13 +101,17 @@ async def project_run(
     reader, batch = await identities.reader(context.tenant_id), await identities.batch(context.tenant_id)
     lake = TenantLake(storage, context)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
-    files = [file.file for file in snapshot.files]
+    files = list({file.file.sha256: file.file for file in snapshot.files}.values())  # a file listed twice is one
     tenant = context.tenant_id
-    forecast_rows = await _load_forecast(clickhouse, reader, batch, lake, tenant, run, beat)
+    parts = (await lake.table_manifest(lake.layout.forecast_run_table(run.id, FORECAST_TABLE))).parts
+    if any(part.sha256 is None for part in parts):
+        raise ProjectionMismatch(f"run {run.id}: a forecast part has no checksum to load it by")
+    expected_parts = {str(part.sha256): part.rows for part in parts if part.rows}  # an empty part adds nothing
+    expected_files = {file.sha256: file.rows for file in files if file.rows}
+    await _load_forecast(clickhouse, reader, batch, lake, tenant, run, expected_parts, beat)
     await _load_history(clickhouse, reader, batch, lake, tenant, run, files, beat)
-    history_rows = sum(file.rows for file in files)
-    await _check(clickhouse, reader, run, [file.sha256 for file in files], forecast_rows, history_rows)
-    loaded = Loaded(forecast_rows, len(files), history_rows)
+    await _check(clickhouse, reader, run, expected_parts, expected_files)
+    loaded = Loaded(sum(expected_parts.values()), len(files), sum(expected_files.values()))
     async with unit_of_work.transaction(context) as connection:
         await projections_table.record_loaded(connection, context.tenant_id, run_id, loaded)
     return loaded
@@ -116,15 +124,14 @@ async def _load_forecast(
     lake: TenantLake,
     tenant: UUID,
     run: RunRecord,
+    expected: dict[str, int],
     beat: Beat,
-) -> int:
+) -> None:
     prefix = lake.layout.forecast_run_table(run.id, FORECAST_TABLE)
-    manifest = await lake.table_manifest(prefix)
-    there = await clickhouse.query(
-        reader, "SELECT DISTINCT source FROM forecast WHERE run_id = {run:UUID}", {"run": run.id}
-    )
-    sent = {str(row["source"]) for row in there}
+    sent = _complete(await _forecast_counts(clickhouse, reader, run), expected, run)
     async for part, data in lake.read_part_bytes(prefix, skip=sent):
+        if not part.rows:
+            continue
         schema = pq.read_schema(pa.BufferReader(pa.py_buffer(data)))  # the footer only
         quantiles = [name for name in schema.names if _QUANTILE.fullmatch(name)]
         levels = [float(name[1:]) / 100 for name in quantiles]
@@ -143,9 +150,8 @@ async def _load_forecast(
             "levels": levels,
         }
         token = f"{tenant}:{run.id}:{part.sha256}"
-        await clickhouse.insert(batch, sql, data, params, {"insert_deduplication_token": token})
+        await clickhouse.insert(batch, sql, data, params, _one_block(part, token))
         beat()
-    return manifest.rows
 
 
 async def _load_history(
@@ -159,12 +165,8 @@ async def _load_history(
     beat: Beat,
 ) -> None:
     sources = [file.sha256 for file in files]
-    there = await clickhouse.query(
-        reader,
-        "SELECT DISTINCT source FROM demand_history WHERE source IN {sources:Array(String)}",
-        {"sources": sources},
-    )
-    sent = {str(row["source"]) for row in there}
+    expected = {file.sha256: file.rows for file in files}
+    sent = _complete(await _history_counts(clickhouse, reader, sources), expected, run)
     async for file, data in lake.read_file_bytes([file for file in files if file.sha256 not in sent]):
         schema = pq.read_schema(pa.BufferReader(pa.py_buffer(data)))
         sql = (  # names are constants or checked (_structure); every value is a parameter
@@ -174,9 +176,9 @@ async def _load_history(
             f"observation_state FROM input('{_structure(schema)}') FORMAT Parquet"
         )
         token = f"{tenant}:{file.sha256}"
-        await clickhouse.insert(batch, sql, data, {"source": file.sha256}, {"insert_deduplication_token": token})
+        await clickhouse.insert(batch, sql, data, {"source": file.sha256}, _one_block(file, token))
         beat()
-    if sources:  # a file listed twice is one file: the table replaces duplicates, and readers use IN
+    if sources:  # a snapshot projected twice: the table replaces duplicates, and readers use IN
         await clickhouse.execute(
             batch,
             f"INSERT INTO snapshot_files (tenant_id, snapshot_id, source) SELECT {_TENANT}, {{snapshot:UUID}}, "
@@ -189,23 +191,64 @@ async def _check(
     clickhouse: ClickHouse,
     reader: Credentials,
     run: RunRecord,
-    sources: list[str],
-    forecast_rows: int,
-    history_rows: int,
+    parts: dict[str, int],
+    files: dict[str, int],
 ) -> None:
     """Count, as the tenant's reader (so under its row policy), what the lake says should be there."""
-    counted = await clickhouse.query(
+    listed = await clickhouse.query(
         reader,
-        "SELECT (SELECT count() FROM forecast WHERE run_id = {run:UUID}) AS forecast, "
-        "(SELECT count() FROM demand_history WHERE source IN {sources:Array(String)}) AS history, "
-        "(SELECT uniqExact(source) FROM snapshot_files WHERE snapshot_id = {snapshot:UUID}) AS files",
-        {"run": run.id, "sources": sources, "snapshot": run.snapshot_id},
+        "SELECT source FROM snapshot_files WHERE snapshot_id = {snapshot:UUID} GROUP BY source",
+        {"snapshot": run.snapshot_id},
     )
-    found = counted[0]
-    expected = {"forecast": forecast_rows, "history": history_rows, "files": len(set(sources))}
-    differing = sorted(name for name, rows in expected.items() if int(str(found[name])) != rows)
+    found = {
+        "forecast": await _forecast_counts(clickhouse, reader, run) == parts,
+        "history": await _history_counts(clickhouse, reader, list(files)) == files,
+        "files": {str(row["source"]) for row in listed} == set(files),
+    }
+    differing = sorted(name for name, same in found.items() if not same)
     if differing:
         raise ProjectionMismatch(f"run {run.id}: ClickHouse does not hold the lake's rows ({', '.join(differing)})")
+
+
+async def _forecast_counts(clickhouse: ClickHouse, reader: Credentials, run: RunRecord) -> dict[str, int]:
+    rows = await clickhouse.query(
+        reader,
+        "SELECT source, count() AS n FROM forecast WHERE run_id = {run:UUID} GROUP BY source",
+        {"run": run.id},
+    )
+    return {str(row["source"]): int(str(row["n"])) for row in rows}
+
+
+async def _history_counts(clickhouse: ClickHouse, reader: Credentials, sources: list[str]) -> dict[str, int]:
+    if not sources:
+        return {}
+    rows = await clickhouse.query(
+        reader,
+        "SELECT source, count() AS n FROM demand_history WHERE source IN {sources:Array(String)} GROUP BY source",
+        {"sources": sources},
+    )
+    return {str(row["source"]): int(str(row["n"])) for row in rows}
+
+
+def _complete(counted: dict[str, int], expected: dict[str, int], run: RunRecord) -> set[str]:
+    """The sources already loaded whole. Inserts are single blocks, so a source is all there or absent: another
+    count means rows were lost or sent twice, which a load cannot repair."""
+    if any(source not in expected or rows != expected[source] for source, rows in counted.items()):
+        raise ProjectionMismatch(f"run {run.id}: ClickHouse holds rows the lake does not list")
+    return set(counted)
+
+
+def _one_block(part: TablePart | LakeFile, token: str) -> dict[str, str | int]:
+    """Settings that make the insert of `part` one block, so one ClickHouse part, atomic: one thread, and
+    squashing that ends only with the data. Its deduplication token then names the whole part."""
+    rows = part.rows + 1
+    return {
+        "insert_deduplication_token": token,
+        "max_insert_threads": 1,
+        "max_insert_block_size": rows,
+        "min_insert_block_size_rows": rows,
+        "min_insert_block_size_bytes": 0,
+    }
 
 
 def _structure(schema: pa.Schema) -> str:

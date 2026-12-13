@@ -15,13 +15,21 @@ GRANT INSERT ON ${database}.demand_history TO ${database}_batch;
 GRANT INSERT ON ${database}.snapshot_files TO ${database}_batch;
 
 -- Every tenant table: a tenant user sees its tenant's rows, whatever the query's filter. A user without the
--- setting cannot read at all: getSetting fails.
+-- setting cannot read at all: getSetting fails. The tenant policy is restrictive, so it holds whatever other
+-- policy a role gets later (a row must pass every restrictive policy); `_rows` is the permissive one that lets
+-- the roles read at all.
+CREATE ROW POLICY IF NOT EXISTS ${database}_rows ON ${database}.forecast
+    USING 1 AS permissive TO ${database}_reader, ${database}_batch;
 CREATE ROW POLICY IF NOT EXISTS ${database}_own_tenant ON ${database}.forecast
-    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS permissive TO ${database}_reader, ${database}_batch;
+    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS restrictive TO ${database}_reader, ${database}_batch;
+CREATE ROW POLICY IF NOT EXISTS ${database}_rows ON ${database}.demand_history
+    USING 1 AS permissive TO ${database}_reader, ${database}_batch;
 CREATE ROW POLICY IF NOT EXISTS ${database}_own_tenant ON ${database}.demand_history
-    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS permissive TO ${database}_reader, ${database}_batch;
+    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS restrictive TO ${database}_reader, ${database}_batch;
+CREATE ROW POLICY IF NOT EXISTS ${database}_rows ON ${database}.snapshot_files
+    USING 1 AS permissive TO ${database}_reader, ${database}_batch;
 CREATE ROW POLICY IF NOT EXISTS ${database}_own_tenant ON ${database}.snapshot_files
-    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS permissive TO ${database}_reader, ${database}_batch;
+    USING tenant_id = toUUID(getSetting('SQL_tenant_id')) AS restrictive TO ${database}_reader, ${database}_batch;
 
 -- Interactive: grid and dashboard reads. Highest priority, short queries, 20 at once per tenant. CONST and MAX
 -- are enforced by the server: a client cannot lift them.

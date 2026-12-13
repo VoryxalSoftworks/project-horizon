@@ -273,6 +273,18 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _clickhouse_complete(self) -> Settings:
+        if self.ch_url is None:
+            return self
+        if self.ch_key is None or self.key_service is None:
+            raise ValueError(
+                f"ClickHouse is partly configured; also set {ENV_PREFIX}CH_KEY and {ENV_PREFIX}KEY_SERVICE"
+            )
+        if not self.is_local and not self.ch_url.startswith("https://"):
+            raise ValueError(f"{ENV_PREFIX}CH_URL must be https:// outside the local environments")
+        return self
+
+    @model_validator(mode="after")
     def _database_all_or_nothing(self) -> Settings:
         database = {"pg_host": self.pg_host, "pg_user": self.pg_user, "pg_password": self.pg_password}
         missing = [name for name, value in database.items() if value is None]

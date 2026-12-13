@@ -25,7 +25,7 @@ import hashlib
 import json
 import re
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING
@@ -34,6 +34,7 @@ from uuid import UUID
 import httpx
 
 from horizon.core.platform.key_service import KeyService, key_service_from_settings
+from horizon.core.settings import SettingsError
 
 if TYPE_CHECKING:
     from horizon.core.settings import Settings
@@ -42,7 +43,8 @@ type Value = str | int | float | bool | UUID | date | None | Sequence[Value]
 type Row = dict[str, object]
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,62}")  # a database, role, profile or user name
-_PASSWORD_CACHE = 10_000  # derived passwords kept per process: one KMS call per user, not per query
+_PASSWORD_CACHE = 50_000  # derived passwords kept per process (two per tenant, about 100 bytes each): one KMS call
+# per user, not per query, up to 25,000 tenants a process serves
 _ERROR_NAME = re.compile(r"\(([A-Z_]+)\)\s*(?:\(version .*\))?\s*$")  # "… (NAME) (version 26.8 (official build))"
 
 
@@ -55,8 +57,13 @@ class ClickHouseError(Exception):
         self.name = name
 
 
-# Codes a later attempt may not get: the server was busy or a user's cap was reached.
-RETRYABLE = frozenset({159, 202, 209, 210, 241, 242, 252})  # timeouts, too many queries or parts, memory
+UNREACHABLE = -1  # no answer: the connection failed or timed out; the statement may still have run
+
+# Codes a later attempt may not get: the server was busy, a user's cap was reached, or no answer came. A memory
+# limit (241) is left out: the same statement on the same data meets it again.
+RETRYABLE = frozenset({UNREACHABLE, 159, 202, 209, 210, 242, 252})
+INSERT_TIMEOUT_SECONDS = 660.0  # the batch profile's 600 s for a statement, and a margin for the upload
+_CHUNK = 4 << 20  # an insert's body is streamed in 4 MiB pieces, never copied whole
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,15 +85,21 @@ def _param(value: Value) -> str:
         return "\\N"
     if isinstance(value, bool):
         return "1" if value else "0"
-    if isinstance(value, str | UUID | date | int | float):
+    if isinstance(value, str):
+        return _escaped(value)  # ClickHouse reads a parameter in its escaped text format
+    if isinstance(value, UUID | date | int | float):
         return str(value)
     return "[" + ",".join(_array_item(item) for item in value) + "]"
 
 
+def _escaped(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
 def _array_item(value: Value) -> str:
     if isinstance(value, str | UUID | date):
-        escaped = str(value).replace("\\", "\\\\").replace("'", "\\'")
-        return f"'{escaped}'"
+        quoted = str(value).replace("\\", "\\\\").replace("'", "\\'")
+        return f"'{quoted}'"  # one escaped layer: the literal's own
     return _param(value)
 
 
@@ -150,8 +163,9 @@ class ClickHouse:
         params: Mapping[str, Value] | None = None,
         settings: Mapping[str, str | int] | None = None,
     ) -> None:
-        """Send `body` to `sql`, an `INSERT … FORMAT …` query (in the URL, since the body is the data)."""
-        await self._send(who, sql, params, settings, body_is_query=False, body=bytes(body))
+        """Send `body` to `sql`, an `INSERT … FORMAT …` query (in the URL, since the body is the data). It may run
+        as long as the batch profile allows (`INSERT_TIMEOUT_SECONDS`), not the client's usual timeout."""
+        await self._send(who, sql, params, settings, body_is_query=False, body=memoryview(body))
 
     async def _send(
         self,
@@ -161,24 +175,50 @@ class ClickHouse:
         settings: Mapping[str, str | int] | None,
         *,
         body_is_query: bool,
-        body: bytes = b"",
+        body: memoryview | None = None,
         in_database: bool = True,
     ) -> httpx.Response:
         query: dict[str, str] = {"database": self.database} if in_database else {}
         query |= {f"param_{name}": _param(value) for name, value in (params or {}).items()}
         query |= {name: str(value) for name, value in (settings or {}).items()}
+        content: bytes | AsyncIterator[bytes]
+        timeout: httpx.Timeout | None = None
         if body_is_query:
             content = sql.encode()
         else:
             query["query"] = sql
-            content = body
+            content = _pieces(body if body is not None else memoryview(b""))
+            timeout = httpx.Timeout(INSERT_TIMEOUT_SECONDS, connect=5.0)
         headers = {"X-ClickHouse-User": who.user, "X-ClickHouse-Key": who.password}
-        response = await self._http.post("/", params=query, content=content, headers=headers)
+        try:
+            response = await self._http.post(
+                "/", params=query, content=content, headers=headers, timeout=timeout or httpx.USE_CLIENT_DEFAULT
+            )
+        except httpx.TransportError as error:  # no answer; never the request, which holds the credentials
+            raise ClickHouseError(UNREACHABLE, type(error).__name__) from None
         if response.status_code != 200:
             code = int(response.headers.get("X-ClickHouse-Exception-Code") or 0)
             found = _ERROR_NAME.search(response.text.strip())
             raise ClickHouseError(code, found.group(1) if found else f"HTTP_{response.status_code}")
         return response
+
+
+async def _pieces(body: memoryview) -> AsyncIterator[bytes]:
+    for start in range(0, body.nbytes, _CHUNK):
+        yield bytes(body[start : start + _CHUNK])
+
+
+def check_runtime(settings: Settings, *, needs_projections: bool) -> None:
+    """Refuse a runtime's settings that would weaken tenant isolation or publication. Outside the local
+    environments: the ClickHouse administrator is never in a runtime (it bypasses every row policy; only the
+    migration job and operator jobs hold it), and a runtime that publishes runs (`needs_projections`) needs
+    ClickHouse, so that a missing variable never publishes a run without its projections."""
+    if settings.is_local:
+        return
+    if settings.ch_admin_user is not None or settings.ch_admin_password is not None:
+        raise SettingsError("the ClickHouse administrator (HORIZON_CH_ADMIN_*) is for jobs, never a runtime")
+    if needs_projections and not settings.clickhouse_configured:
+        raise SettingsError("runs are published after their projections; set HORIZON_CH_URL and HORIZON_CH_KEY")
 
 
 # ---- tenant identities --------------------------------------------------------------------------------------- #
@@ -208,6 +248,11 @@ class TenantIdentities:
             return None
         return cls(keys, settings.ch_key, settings.ch_password_version)
 
+    def previous(self) -> TenantIdentities | None:
+        """The identities of the version before this one, which a rotation keeps valid until every runtime has
+        the new one; None for the first version."""
+        return TenantIdentities(self._keys, self._key_ref, self._version - 1) if self._version > 1 else None
+
     async def reader(self, tenant_id: UUID) -> Credentials:
         return await self._credentials(reader_name(tenant_id))
 
@@ -229,23 +274,47 @@ class TenantIdentities:
 
 
 async def provision_tenant(
-    clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities, tenant_id: UUID
+    clickhouse: ClickHouse,
+    admin: Credentials,
+    identities: TenantIdentities,
+    tenant_id: UUID,
+    *,
+    keep_previous: bool = True,
 ) -> None:
-    """Create the tenant's two users, or bring them to their current password, setting, role and profile. Safe to
-    repeat: `admin clickhouse-identities` runs it for every tenant, after a rotation say."""
+    """Create the tenant's two users, or bring them to their current passwords, setting, role and profile. Safe to
+    repeat: `admin clickhouse-identities` runs it for existing tenants.
+
+    A rotation is two passes. With a new `HORIZON_CH_PASSWORD_VERSION` in the job, the first pass makes each user
+    accept the new password and the previous one (`keep_previous`), so runtimes still on the previous version keep
+    working while they roll out. Once every runtime has the new version, a pass without `keep_previous` retires the
+    previous password."""
     database = clickhouse.database
-    for credentials, role, profile in (
-        (await identities.reader(tenant_id), f"{database}_reader", f"{database}_interactive"),
-        (await identities.batch(tenant_id), f"{database}_batch", f"{database}_batch"),
+    previous = identities.previous() if keep_previous else None
+    for credentials, older, role, profile in (
+        (
+            await identities.reader(tenant_id),
+            await previous.reader(tenant_id) if previous else None,
+            f"{database}_reader",
+            f"{database}_interactive",
+        ),
+        (
+            await identities.batch(tenant_id),
+            await previous.batch(tenant_id) if previous else None,
+            f"{database}_batch",
+            f"{database}_batch",
+        ),
     ):
         user = credentials.user
         digest = hashlib.sha256(credentials.password.encode()).hexdigest()
+        accepted = f"sha256_hash BY '{digest}'"
+        if older is not None:
+            accepted += f", sha256_hash BY '{hashlib.sha256(older.password.encode()).hexdigest()}'"
         name, role_, profile_ = identifier(user), identifier(role), identifier(profile)
         tenant = str(UUID(str(tenant_id)))  # canonical: nothing but hex digits and dashes
         await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
         await clickhouse.execute(
             admin,
-            f"ALTER USER {name} IDENTIFIED WITH sha256_hash BY '{digest}' "
+            f"ALTER USER {name} IDENTIFIED WITH {accepted} "
             f"SETTINGS PROFILE '{profile_}', SQL_tenant_id = '{tenant}' CONST",
         )
         await clickhouse.execute(admin, f"GRANT {role_} TO {name}")

@@ -295,13 +295,22 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     import subprocess
     import sys
 
-    from horizon.entrypoints.worker import FORECAST_COMPUTE_QUEUE, FORECAST_TASK_QUEUE, registration_of
+    from horizon.entrypoints.worker import (
+        FORECAST_COMPUTE_QUEUE,
+        FORECAST_TASK_QUEUE,
+        PROJECTION_QUEUE,
+        registration_of,
+    )
     from horizon.modules.forecasting import api as forecasting
 
-    assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE) == (
+    assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE, PROJECTION_QUEUE) == (
         forecasting.FORECAST_TASK_QUEUE,
         forecasting.FORECAST_COMPUTE_QUEUE,
+        forecasting.PROJECTION_TASK_QUEUE,
     )
+    projection = registration_of(PROJECTION_QUEUE)
+    assert projection.activity_factories == [forecasting.projection_activities]
+    assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)
     assert compute.activity_factories == [forecasting.compute_activities] and compute.max_concurrent_activities == 1
@@ -323,7 +332,7 @@ def test_every_forecast_activity_is_tenant_scoped_and_audited() -> None:
     from horizon.modules.forecasting import api as forecasting
 
     made = forecasting.ForecastActivities(None, None, "test")  # type: ignore[arg-type]
-    for activity in (made.register, made.compute, made.verify, made.complete, made.publish, made.end):
+    for activity in (made.register, made.compute, made.verify, made.complete, made.projections, made.publish, made.end):
         hints = typing.get_type_hints(activity)
         first = next(iter(inspect.signature(activity).parameters))
         assert issubclass(hints[first], TenantScoped), activity

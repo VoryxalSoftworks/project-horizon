@@ -11,8 +11,19 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, TenantIdentities, identifier
+from horizon.core.clickhouse import (
+    INSERT_TIMEOUT_SECONDS,
+    RETRYABLE,
+    UNREACHABLE,
+    ClickHouse,
+    ClickHouseError,
+    Credentials,
+    TenantIdentities,
+    check_runtime,
+    identifier,
+)
 from horizon.core.clickhouse_migrations import MIGRATIONS, MigrationError, load_migrations
+from horizon.core.settings import SettingsError, load_settings
 
 WHO = Credentials("t_x", "secret")
 
@@ -45,6 +56,7 @@ def test_values_travel_as_parameters_never_in_the_sql() -> None:
     assert rows == [{"n": "1"}]
     assert evil not in sent[0].content.decode()
     assert (query["param_run"], query["param_m"], query["param_s"]) == ([str(run)], [evil], ["['a','b\\'c']"])
+    # strings are sent in ClickHouse's escaped format (tested against the server in the integration tests)
     assert query["param_d"] == ["2026-01-05"] and query["database"] == ["horizon"]
     assert (sent[0].headers["X-ClickHouse-User"], sent[0].headers["X-ClickHouse-Key"]) == ("t_x", "secret")
 
@@ -127,3 +139,52 @@ def test_a_misnamed_or_doubled_migration_is_refused(tmp_path: Path, names: list[
         (tmp_path / name).write_text("SELECT 1;\n", encoding="utf-8")
     with pytest.raises(MigrationError):
         load_migrations(tmp_path, database="horizon")
+
+
+DEPLOYED = {"HORIZON_ENVIRONMENT": "staging", "HORIZON_KEY_SERVICE": "aws-kms", "HORIZON_CH_KEY": "alias/ch"}
+
+
+def deployed(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
+    for name, value in {**DEPLOYED, **extra}.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_clickhouse_settings_are_all_or_nothing_and_over_tls_when_deployed(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployed(monkeypatch, HORIZON_CH_URL="http://clickhouse:8123")
+    with pytest.raises(SettingsError, match="https"):
+        load_settings()
+    monkeypatch.setenv("HORIZON_CH_URL", "https://clickhouse:8443")
+    monkeypatch.delenv("HORIZON_CH_KEY")
+    with pytest.raises(SettingsError, match="partly configured"):
+        load_settings()
+
+
+def test_a_deployed_runtime_never_holds_the_clickhouse_administrator(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployed(monkeypatch, HORIZON_CH_URL="https://clickhouse:8443", HORIZON_CH_ADMIN_USER="ddl_admin")
+    with pytest.raises(SettingsError, match="administrator"):
+        check_runtime(load_settings(), needs_projections=False)
+
+
+def test_a_deployed_worker_that_publishes_runs_needs_clickhouse(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployed(monkeypatch)
+    settings = load_settings()
+
+    check_runtime(settings, needs_projections=False)  # an ingestion worker, say
+    with pytest.raises(SettingsError, match="projections"):
+        check_runtime(settings, needs_projections=True)
+
+
+def test_no_answer_is_a_retryable_error_and_an_insert_may_run_long() -> None:
+    seen: list[httpx.Request] = []
+
+    def lost(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    clickhouse = ClickHouse("http://ch", "horizon", transport=httpx.MockTransport(lost))
+    with pytest.raises(ClickHouseError) as unanswered:
+        asyncio.run(clickhouse.insert(WHO, "INSERT INTO t FORMAT Parquet", b"PAR1"))
+
+    assert unanswered.value.code == UNREACHABLE and UNREACHABLE in RETRYABLE
+    assert "secret" not in str(unanswered.value)
+    assert seen[0].extensions["timeout"]["read"] == INSERT_TIMEOUT_SECONDS

@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 from temporalio.worker import Worker
 
-from horizon.core.clickhouse import ClickHouse, TenantIdentities
+from horizon.core.clickhouse import ClickHouse, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
@@ -172,6 +172,8 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
+    # The run workflow publishes after the projection load, and the load needs ClickHouse.
+    check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
