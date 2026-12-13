@@ -35,7 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
-from horizon.modules.catalog.domain.errors import InvalidAttributes, InvalidHierarchy
+from horizon.modules.catalog.domain.attributes import parse_attributes
+from horizon.modules.catalog.domain.errors import InvalidHierarchy
 
 BATCH_ROWS = 10_000  # rows per statement: bounded memory and statement time for any upload
 _SQL_TYPES = {"string": "text", "date": "date", "int64": "bigint", "float64": "double precision"}
@@ -141,24 +142,6 @@ def _values(batch: pa.Table, name: str) -> list[Any]:
     return [None] * batch.num_rows
 
 
-def _attributes(value: object) -> dict[str, Any]:
-    if value is None:
-        return {}
-    try:
-        parsed = json.loads(str(value), parse_constant=_no_constant)
-    except (json.JSONDecodeError, ValueError):
-        parsed = None
-    if not isinstance(parsed, dict):
-        raise InvalidAttributes("attributes must be a JSON object, without NaN or Infinity")
-    if "\\u0000" in json.dumps(parsed):
-        raise InvalidAttributes("attributes must not contain the NUL character")  # jsonb refuses it
-    return parsed
-
-
-def _no_constant(name: str) -> None:
-    raise ValueError(name)
-
-
 def _with_history(dataset: str, change: str) -> str:
     """`change`, a statement on the dataset's table aliased `t`, and a history row for every row it writes, in
     one statement: an entity cannot change without its history. The time is taken as each history row is written,
@@ -220,7 +203,7 @@ async def upsert_entities(
             "batch_id": batch_id,
             "id": [uuid7() for _ in range(batch.num_rows)],
             **{name: _values(batch, name) for name in names},
-            "attributes": [json.dumps(_attributes(value)) for value in attributes],
+            "attributes": [json.dumps(parse_attributes(value)) for value in attributes],
         }
         result = await connection.execute(statement, parameters)
         written += result.rowcount
