@@ -1360,6 +1360,33 @@ acceptance = [
 evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
 prereqs = ["p0-merge-when-ready"]
 
+# #246
+[[issue]]
+key = "p0-dq-placeholders"
+milestone = "m0-data"
+area = "data"
+title = "data: placeholder master data for codes that facts name and master data lacks"
+outcome = "When a fact batch names a code that the tenant's master data does not have, and unknown codes are a warning, the code gets a placeholder in master data. #211 only reports the codes."
+acceptance = [
+  "An unknown code of a committed fact batch gets one placeholder entity in master data, marked as a placeholder, when the tenant's severity is `warning`.",
+  "A later master data load of that code replaces the placeholder's values and clears the mark.",
+  "With severity `blocking`, no placeholder is made.",
+]
+prereqs = ["p0-dq-history", "p0-snapshot-datasets"]
+
+# #249
+[[issue]]
+key = "p0-test-temporal-isolation"
+milestone = "m0-local"
+area = "platform"
+title = "platform: concurrent integration runs share one Temporal task queue"
+outcome = "Two integration test runs against the same local stack don't interfere: today they share one Temporal task queue and fail each other's workflows."
+acceptance = [
+  "Two integration runs started at the same time against one local stack both pass.",
+  "No manual step is needed: each run gets its own task queue or namespace by itself.",
+]
+prereqs = ["p0-dq-history"]
+
 # #256
 [[issue]]
 key = "p0-sandbox-benchmark-data"

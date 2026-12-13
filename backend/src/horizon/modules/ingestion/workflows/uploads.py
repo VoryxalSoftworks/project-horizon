@@ -15,10 +15,10 @@ from uuid import UUID
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from horizon.core.auditing import audited
+    from horizon.core.auditing import audited, not_audited
     from horizon.core.platform.object_storage import ObjectStorage
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
@@ -27,6 +27,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.catalog.api import CatalogError, InvalidAttributes, InvalidDataset, MasterDataRejected
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
+    from horizon.modules.ingestion.application.readiness import profile_snapshot
     from horizon.modules.ingestion.application.snapshots import commit_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
@@ -124,6 +125,14 @@ class IngestionActivities:
             raise _final(error) from None
         return batch.status.value
 
+    @activity.defn(name="ingestion.profile")
+    @not_audited("numbers derived from a committed snapshot, for the readiness score")
+    async def profile(self, arg: BatchInput) -> None:
+        try:
+            await profile_snapshot(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id))
+        except IngestionError as error:
+            raise _final(error) from None
+
 
 def _final(error: IngestionError | CatalogError) -> ApplicationError:
     """A domain error as a failure Temporal does not retry: asking again cannot change it (no upload or batch of
@@ -158,6 +167,15 @@ class StageBatchWorkflow:
         )
         if status != BatchStatus.VALIDATED.value:
             return status
-        return await workflow.execute_activity_method(
+        status = await workflow.execute_activity_method(
             IngestionActivities.commit, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
         )
+        # Patched: a workflow that started before the readiness score replays without this activity.
+        if status == BatchStatus.COMMITTED.value and workflow.patched("readiness-profile"):
+            try:
+                await workflow.execute_activity_method(
+                    IngestionActivities.profile, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+                )
+            except ActivityError:  # the batch is committed; the next snapshot is profiled again
+                workflow.logger.warning("the snapshot was not profiled for readiness")
+        return status

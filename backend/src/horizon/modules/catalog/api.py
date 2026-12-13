@@ -9,6 +9,7 @@ from horizon.modules.catalog.application.master_data import (
     MasterDataLoad,
     load_master_data,
     lock_master_data_in,
+    read_known_codes,
     read_master_data,
     replace_master_data_in,
 )
@@ -30,6 +31,7 @@ __all__: list[str] = [
     "MasterDataRejected",
     "load_master_data",
     "lock_master_data_in",
+    "read_known_codes",
     "read_master_data",
     "replace_master_data_in",
 ]
