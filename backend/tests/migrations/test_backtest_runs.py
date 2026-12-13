@@ -259,3 +259,33 @@ def test_another_tenant_reads_and_backtests_nothing_of_it(migrated: str, tenants
             await forecasting.backtest_series(work, storage, globex, run_id, inputs(snapshot.id))
 
     run(tenants, scenario)
+
+
+def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history())
+        run_id = uuid.uuid4()
+        await forecasting.backtest_series(
+            work,
+            storage,
+            acme,
+            run_id,
+            inputs(snapshot.id),
+            models=forecasting.CHALLENGERS,
+            choose=forecasting.choose_lowest_error,
+        )
+        names = ("seasonal_naive", "ets", "tsb")
+        *origins, selection, scores = await everything(storage, acme, run_id, models=names)
+
+        for table in origins:
+            rows = table.to_pylist()
+            assert {r["model"] for r in rows} == set(names)
+            assert all(r["forecast"] >= 0 and r["p10"] <= r["p50"] <= r["p90"] for r in rows)
+        chosen = {r["item_code"]: r["model"] for r in selection.to_pylist()}
+        assert set(chosen) == {"A", "B", "C"} and set(chosen.values()) <= set(names)
+        windows = {(s["window"], s["model"]) for s in scores.to_pylist()}
+        assert {("holdout", "chosen"), *(("rolling", name) for name in names)} <= windows
+
+    run(tenants, scenario)

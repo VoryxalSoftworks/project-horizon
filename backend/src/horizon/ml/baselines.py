@@ -1,7 +1,7 @@
 """Seasonal naive: the benchmark every model must beat (04-forecasting-engine §5).
 
 Implemented in numpy so the benchmark harness needs no forecasting library; `statsforecast` arrives with
-the first challenger models.
+the challengers (`horizon.ml.challengers`).
 """
 
 from __future__ import annotations

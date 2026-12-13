@@ -267,6 +267,18 @@ async def read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch | None:
     return None if row is None else _batch(row)
 
 
+async def latest_validated(conn: AsyncConnection, datasets: Sequence[str]) -> dict[str, Batch]:
+    """The tenant's newest `validated` batch of each of `datasets` that has one."""
+    rows = (
+        await conn.execute(
+            _SELECT_BATCH.where(batches.c.dataset.in_(datasets), batches.c.status == BatchStatus.VALIDATED.value)
+            .order_by(batches.c.dataset, batches.c.created_at.desc(), batches.c.id.desc())
+            .distinct(batches.c.dataset)
+        )
+    ).mappings()
+    return {row["dataset"]: _batch(row) for row in rows}
+
+
 async def read_batch_mapping(conn: AsyncConnection, batch_id: UUID) -> Mapping[str, object]:
     return (await conn.execute(select(batches.c.mapping).where(batches.c.id == batch_id))).scalar_one()  # type: ignore[no-any-return]
 
@@ -303,11 +315,17 @@ async def mark_committed(conn: AsyncConnection, batch_id: UUID) -> None:
         raise RuntimeError("a batch being committed was not validated")
 
 
-async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
-    """False when another attempt already decided."""
+async def mark_failed(
+    conn: AsyncConnection,
+    batch_id: UUID,
+    problems: Sequence[Mapping[str, object]],
+    *,
+    from_status: BatchStatus = BatchStatus.STAGING,
+) -> bool:
+    """Mark a batch in `from_status` failed. False when another attempt already decided."""
     result = await conn.execute(
         update(batches)
-        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
+        .where(batches.c.id == batch_id, batches.c.status == from_status.value)
         .values(status=BatchStatus.FAILED.value, problems=[dict(p) for p in problems], finished_at=func.now())
     )
     return result.rowcount == 1

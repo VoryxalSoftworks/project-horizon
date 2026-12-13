@@ -165,6 +165,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dq-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Dq Settings */
+        get: operations["read_dq_settings_v1_dq_settings_get"];
+        /**
+         * Update Dq Settings
+         * @description Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload.
+         */
+        put: operations["update_dq_settings_v1_dq_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/data-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Data Readiness
+         * @description How ready the tenant's demand history is for forecasting, and the parts of the score.
+         */
+        get: operations["read_data_readiness_v1_data_readiness_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-events": {
         parameters: {
             query?: never;
@@ -345,6 +386,11 @@ export interface components {
              * @description The demand or inventory snapshot the batch made, once it is committed
              */
             snapshot_id: string | null;
+            /**
+             * Waiting For
+             * @description For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one
+             */
+            waiting_for?: string[];
         };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {
@@ -359,6 +405,25 @@ export interface components {
             items: components["schemas"]["SeriesOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** DataReadinessOut */
+        DataReadinessOut: {
+            /**
+             * Score
+             * @description The score of the grain committed last; null until there is one
+             */
+            score: number | null;
+            /**
+             * As Of
+             * Format: date
+             * @description The day freshness was measured at (UTC)
+             */
+            as_of: string;
+            /**
+             * Grains
+             * @description Each grain of demand history, the one committed last first
+             */
+            grains: components["schemas"]["GrainReadinessOut"][];
         };
         /** DqReportOut */
         DqReportOut: {
@@ -391,6 +456,15 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** DqSettings */
+        DqSettings: {
+            /**
+             * Referential Integrity
+             * @description How codes missing from master data count: reported, or the batch is quarantined
+             * @enum {string}
+             */
+            referential_integrity: "warning" | "blocking";
         };
         /**
          * FindingOut
@@ -430,6 +504,60 @@ export interface components {
              * @enum {string}
              */
             bucket: "day" | "week" | "month";
+        };
+        /** GrainOut */
+        GrainOut: {
+            /** Keys */
+            keys: string[];
+            /**
+             * Bucket
+             * @enum {string}
+             */
+            bucket: "day" | "week" | "month";
+        };
+        /** GrainReadinessOut */
+        GrainReadinessOut: {
+            grain: components["schemas"]["GrainOut"];
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Version */
+            version: number;
+            /**
+             * Score
+             * @description From 0 to 100
+             */
+            score: number | null;
+            /** Parts */
+            parts: components["schemas"]["ReadinessPartOut"][];
+            /** First Period */
+            first_period: string | null;
+            /** Last Period */
+            last_period: string | null;
+            /** Series */
+            series: number;
+            /**
+             * Periods
+             * @description Of every series, between its first and last row
+             */
+            periods: number;
+            /**
+             * Missing
+             * @description Periods with no row, or marked missing
+             */
+            missing: number;
+            /**
+             * Items With History
+             * @description Active items with at least one recorded period
+             */
+            items_with_history: number;
+            /**
+             * Active Items
+             * @description Active items in master data when the snapshot was made
+             */
+            active_items: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -516,6 +644,24 @@ export interface components {
             rows?: number | null;
             /** First Rows */
             first_rows?: number[];
+        };
+        /** ReadinessPartOut */
+        ReadinessPartOut: {
+            /**
+             * Name
+             * @description history_length, coverage, gaps or freshness
+             */
+            name: string;
+            /**
+             * Weight
+             * @description Its share of 100 points
+             */
+            weight: number;
+            /**
+             * Value
+             * @description From 0 to 1; null when it cannot be measured, and the others share it
+             */
+            value: number | null;
         };
         /** SeriesOut */
         SeriesOut: {
@@ -970,6 +1116,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_dq_settings_v1_dq_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DqSettings"];
+                };
+            };
+        };
+    };
+    update_dq_settings_v1_dq_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DqSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DqSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_data_readiness_v1_data_readiness_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataReadinessOut"];
                 };
             };
         };

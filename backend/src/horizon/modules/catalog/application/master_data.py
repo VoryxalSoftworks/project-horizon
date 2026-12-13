@@ -23,6 +23,8 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     deactivate_missing,
     insert_hierarchy_version,
     lock_entities,
+    lock_hierarchies,
+    read_codes,
     read_entities,
     read_hierarchy,
     upsert_entities,
@@ -54,19 +56,7 @@ async def load_master_data(
         raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
     for name, table in datasets.items():
         _check_contract(name, table)
-    named = {value for name in present for value in datasets[name].column("hierarchy").unique().to_pylist()}
-    split = {
-        hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
-        for hierarchy in HIERARCHIES
-        if hierarchy in named  # a hierarchy named in any of the three, so none of its rows is dropped unchecked
-    }
-    for hierarchy, tables in split.items():
-        check_hierarchy(
-            hierarchy,
-            tables["hierarchy_levels"].to_pylist(),
-            tables["hierarchy_nodes"].to_pylist(),
-            _leaves_per_node(tables["hierarchy_leaves"]),
-        )
+    split = _trees(datasets) if present else {}
 
     rows: dict[str, int] = {}
     versions: dict[str, int] = {}
@@ -121,6 +111,63 @@ async def replace_master_data_in(
     )
 
 
+async def lock_hierarchies_in(connection: AsyncConnection, context: TenantContext) -> None:
+    """Hold the tenant's hierarchies for one load of levels, nodes and leaves until the caller's transaction
+    ends. Take it before deciding which batches still have to load."""
+    await lock_hierarchies(connection, context.tenant_id)
+
+
+async def replace_hierarchies_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    datasets: Mapping[str, pa.Table],
+    *,
+    batch_ids: Mapping[str, UUID],
+    batch_id: UUID,
+    actor: Actor,
+) -> dict[str, int]:
+    """Load levels, nodes and leaves together, in the caller's transaction, under `lock_hierarchies_in`: a new
+    version of every hierarchy they name, each checked as a whole tree (an unchanged tree keeps its version).
+    `batch_ids` names the batch each dataset came from, and the audit event goes to `batch_id`. Returns each
+    hierarchy's version. Raises InvalidDataset, InvalidHierarchy or MasterDataRejected."""
+    if set(datasets) != set(HIERARCHY_DATASETS):
+        raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
+    for name, table in datasets.items():
+        _check_contract(name, table)
+    versions: dict[str, int] = {}
+    try:
+        for hierarchy, tables in _trees(datasets).items():
+            versions[hierarchy], _ = await insert_hierarchy_version(
+                connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
+            )
+    except DBAPIError as error:
+        raise _rejected(error) from None
+    details: dict[str, str | int | None] = {name: str(batch_ids[name]) for name in HIERARCHY_DATASETS}
+    details |= {f"{hierarchy}_hierarchy_version": version for hierarchy, version in versions.items()}
+    await record(
+        connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
+    )
+    return versions
+
+
+def _trees(datasets: Mapping[str, pa.Table]) -> dict[str, dict[str, pa.Table]]:
+    """Levels, nodes and leaves split per hierarchy, each checked as one tree (InvalidHierarchy otherwise)."""
+    named = {value for name in HIERARCHY_DATASETS for value in datasets[name].column("hierarchy").unique().to_pylist()}
+    split = {
+        hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
+        for hierarchy in HIERARCHIES
+        if hierarchy in named  # a hierarchy named in any of the three, so none of its rows is dropped unchecked
+    }
+    for hierarchy, tables in split.items():
+        check_hierarchy(
+            hierarchy,
+            tables["hierarchy_levels"].to_pylist(),
+            tables["hierarchy_nodes"].to_pylist(),
+            _leaves_per_node(tables["hierarchy_leaves"]),
+        )
+    return split
+
+
 def _check_contract(name: str, table: pa.Table) -> None:
     report = validate(table, CONTRACTS[name])
     if not report.ok:
@@ -147,6 +194,18 @@ async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> 
     for name, tables in parts.items():
         result[name] = pa.concat_tables(tables) if tables else arrow_schema(CONTRACTS[name]).empty_table()
     return result
+
+
+async def read_known_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, *, active_only: bool = False
+) -> dict[str, pa.StringArray]:
+    """The codes in the tenant's master data by key column (`item_code`, …), inactive entities included unless
+    `active_only`. A dataset without any is an empty array."""
+    async with unit_of_work.transaction(context) as connection:
+        return {
+            code: await read_codes(connection, name, active_only=active_only)
+            for name, (_, code) in ENTITY_TABLES.items()
+        }
 
 
 def _leaves_per_node(leaves: pa.Table) -> dict[str, int]:

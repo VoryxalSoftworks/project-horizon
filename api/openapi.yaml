@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.1.0
+  version: 0.2.0
 paths:
   /v1/uploads:
     post:
@@ -304,6 +304,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/dq-settings:
+    get:
+      tags:
+      - ingestion
+      summary: Read Dq Settings
+      operationId: read_dq_settings_v1_dq_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DqSettings'
+    put:
+      tags:
+      - ingestion
+      summary: Update Dq Settings
+      description: 'Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload.'
+      operationId: update_dq_settings_v1_dq_settings_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DqSettings'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DqSettings'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/data-readiness:
+    get:
+      tags:
+      - ingestion
+      summary: Read Data Readiness
+      description: How ready the tenant's demand history is for forecasting, and the parts of the score.
+      operationId: read_data_readiness_v1_data_readiness_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataReadinessOut'
   /v1/audit-events:
     get:
       tags:
@@ -574,6 +626,12 @@ components:
           - type: 'null'
           title: Snapshot Id
           description: The demand or inventory snapshot the batch made, once it is committed
+        waiting_for:
+          items:
+            type: string
+          type: array
+          title: Waiting For
+          description: 'For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one'
       additionalProperties: false
       type: object
       required:
@@ -625,6 +683,32 @@ components:
       - items
       - next_cursor
       title: CursorPage[SeriesOut]
+    DataReadinessOut:
+      properties:
+        score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Score
+          description: The score of the grain committed last; null until there is one
+        as_of:
+          type: string
+          format: date
+          title: As Of
+          description: The day freshness was measured at (UTC)
+        grains:
+          items:
+            $ref: '#/components/schemas/GrainReadinessOut'
+          type: array
+          title: Grains
+          description: Each grain of demand history, the one committed last first
+      additionalProperties: false
+      type: object
+      required:
+      - score
+      - as_of
+      - grains
+      title: DataReadinessOut
     DqReportOut:
       properties:
         batch_id:
@@ -676,6 +760,20 @@ components:
       - series_listed
       - created_at
       title: DqReportOut
+    DqSettings:
+      properties:
+        referential_integrity:
+          type: string
+          enum:
+          - warning
+          - blocking
+          title: Referential Integrity
+          description: 'How codes missing from master data count: reported, or the batch is quarantined'
+      additionalProperties: false
+      type: object
+      required:
+      - referential_integrity
+      title: DqSettings
     FindingOut:
       properties:
         rule:
@@ -738,6 +836,95 @@ components:
       - bucket
       title: GrainIn
       description: What one row of the file is, for example an item at a location in a week.
+    GrainOut:
+      properties:
+        keys:
+          items:
+            type: string
+          type: array
+          title: Keys
+        bucket:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          title: Bucket
+      additionalProperties: false
+      type: object
+      required:
+      - keys
+      - bucket
+      title: GrainOut
+    GrainReadinessOut:
+      properties:
+        grain:
+          $ref: '#/components/schemas/GrainOut'
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+        version:
+          type: integer
+          title: Version
+        score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Score
+          description: From 0 to 100
+        parts:
+          items:
+            $ref: '#/components/schemas/ReadinessPartOut'
+          type: array
+          title: Parts
+        first_period:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First Period
+        last_period:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Period
+        series:
+          type: integer
+          title: Series
+        periods:
+          type: integer
+          title: Periods
+          description: Of every series, between its first and last row
+        missing:
+          type: integer
+          title: Missing
+          description: Periods with no row, or marked missing
+        items_with_history:
+          type: integer
+          title: Items With History
+          description: Active items with at least one recorded period
+        active_items:
+          type: integer
+          title: Active Items
+          description: Active items in master data when the snapshot was made
+      additionalProperties: false
+      type: object
+      required:
+      - grain
+      - snapshot_id
+      - version
+      - score
+      - parts
+      - first_period
+      - last_period
+      - series
+      - periods
+      - missing
+      - items_with_history
+      - active_items
+      title: GrainReadinessOut
     HTTPValidationError:
       properties:
         detail:
@@ -888,6 +1075,29 @@ components:
       - rule
       title: ProblemOut
       description: 'A rule the file broke: counts and row numbers (from 0, after the header), never values.'
+    ReadinessPartOut:
+      properties:
+        name:
+          type: string
+          title: Name
+          description: history_length, coverage, gaps or freshness
+        weight:
+          type: integer
+          title: Weight
+          description: Its share of 100 points
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+          description: From 0 to 1; null when it cannot be measured, and the others share it
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - weight
+      - value
+      title: ReadinessPartOut
     SeriesOut:
       properties:
         keys:
