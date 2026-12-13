@@ -251,3 +251,22 @@ def test_a_commit_without_unknown_codes_does_not_wait_for_a_master_data_load(
         return done.status
 
     assert asyncio.run(scenario()) is ingestion.BatchStatus.COMMITTED
+
+
+def test_batches_that_commit_at_once_make_one_placeholder_per_code(migrated: str, tenants: list[TenantContext]) -> None:
+    """Two grains, so no grain lock orders them: the catalog lock does."""
+
+    async def scenario() -> tuple[dict[str, Any], list[tuple[str, str, bool]]]:
+        acme = await new_tenant(tenants, "acme")
+        await load(acme, "items", item("A"))
+        weekly_batch = await validated(acme, weekly(("B", "C"), range(-2, 0)), WEEKLY)
+        by_location = ("sku,branch,week,qty\n" + "".join(f"{code},01,{THIS_WEEK},5\n" for code in "CD")).encode()
+        located_batch = await validated(acme, by_location, BY_LOCATION)
+        done = await asyncio.gather(commit(acme, weekly_batch.id), commit(acme, located_batch.id))
+        assert {batch.status for batch in done} == {ingestion.BatchStatus.COMMITTED}
+        return await entities(acme), await item_history(acme)
+
+    current, history = asyncio.run(scenario())
+
+    assert current == {"A": (False, True), "B": (True, True), "C": (True, True), "D": (True, True)}
+    assert [row for row in history if row[0] != "A"] == [("B", "B", True), ("C", "C", True), ("D", "D", True)]

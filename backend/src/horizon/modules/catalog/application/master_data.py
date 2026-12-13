@@ -114,19 +114,35 @@ async def replace_master_data_in(
     )
 
 
+async def find_missing_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, codes: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """The codes, by key column (`item_code`, …), that the tenant's master data has no row for, placeholders
+    included; a dataset with no entities lacks none. Columns that are no entity's code are left out. Takes no
+    lock, in its own transaction: codes are never removed from master data, so a code found here is a candidate
+    that `add_placeholders_in` checks again, and a code not found here never goes missing later."""
+    found: dict[str, list[str]] = {}
+    async with unit_of_work.transaction(context) as connection:
+        for dataset, (_, code) in ENTITY_TABLES.items():
+            if codes.get(code):
+                missing = await missing_codes(connection, dataset, codes[code])
+                if missing:
+                    found[code] = missing
+    return found
+
+
 async def add_placeholders_in(
-    connection: AsyncConnection, context: TenantContext, codes: Mapping[str, list[str]], *, batch_id: UUID
+    connection: AsyncConnection, context: TenantContext, candidates: Mapping[str, list[str]], *, batch_id: UUID
 ) -> dict[str, int]:
-    """Placeholders for the codes, by key column (`item_code`, …), that the tenant's master data lacks, in the
-    caller's transaction; a dataset with no entities gets none. Columns that are no entity's code are left out.
-    A dataset that lacks a code is held as `lock_master_data_in` holds it, so a load and this never interleave;
-    one that lacks none is not held. Returns how many each dataset got, for the datasets that got any."""
+    """Placeholders for the candidates of `find_missing_codes` that master data still lacks, in the caller's
+    transaction. A dataset with candidates is held as `lock_master_data_in` holds it, so a load and this never
+    interleave; one without is not held. Returns how many each dataset got, for the datasets that got any."""
     added: dict[str, int] = {}
     for dataset, (_, code) in ENTITY_TABLES.items():  # one order of locks for every caller
-        if not codes.get(code) or not await missing_codes(connection, dataset, codes[code]):
+        if not candidates.get(code):
             continue
         await lock_entities(connection, context.tenant_id, dataset)
-        missing = await missing_codes(connection, dataset, codes[code])  # as of the lock
+        missing = await missing_codes(connection, dataset, candidates[code])  # as of the lock
         count = await add_placeholders(connection, context.tenant_id, dataset, missing, batch_id=batch_id)
         if count:
             added[dataset] = count

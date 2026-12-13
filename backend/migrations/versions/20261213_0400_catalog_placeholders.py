@@ -6,7 +6,7 @@ and clears the mark. The history tables carry the mark too, so a version says wh
 existing row is a loaded entity: the default is false.
 
 Revision ID: 7d41b9e2c5a3
-Revises: 55a66d58f770
+Revises: 9f2c4a7e1b60
 Create Date: 2026-12-13 04:00:00
 """
 
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "7d41b9e2c5a3"
-down_revision: str | Sequence[str] | None = "55a66d58f770"
+down_revision: str | Sequence[str] | None = "9f2c4a7e1b60"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

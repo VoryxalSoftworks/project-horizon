@@ -19,7 +19,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS, add_placeholders_in
+from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS, add_placeholders_in, find_missing_codes
 from horizon.modules.ingestion.application.master_data import commit_hierarchy_batch, commit_master_batch
 from horizon.modules.ingestion.application.quality import read_existing_batch
 from horizon.modules.ingestion.domain.errors import SnapshotNotFound
@@ -87,10 +87,12 @@ async def commit_batch(
         base: Snapshot | None = await snapshot_tables.latest_snapshot(conn, store, mapping.grain)
     lake = TenantLake(storage, context)
     table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
-    # The batch's distinct codes on each key of its grain: what a placeholder may be needed for.
-    codes = {
+    # The codes of the grain's keys that master data lacks, found before any lock: the commit transaction, which
+    # holds the grain, only checks these candidates again (02-data-platform §2.2).
+    keys = {
         key: [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()] for key in mapping.grain.keys
     }
+    candidates = await find_missing_codes(unit_of_work, context, keys)
     for _ in range(MERGE_ATTEMPTS):
         snapshot_id = uuid7()
         prefix = lake.layout.curated(batch.dataset, snapshot_id)
@@ -106,8 +108,8 @@ async def commit_batch(
                 continue
             files, replaced = merged.onto(before)
             placeholders: dict[str, int] = {}
-            if await history_tables.read_severity(conn) is Severity.WARNING:  # as it is now, not at validation
-                placeholders = await add_placeholders_in(conn, context, codes, batch_id=batch_id)
+            if candidates and await history_tables.read_severity(conn) is Severity.WARNING:  # as of this commit
+                placeholders = await add_placeholders_in(conn, context, candidates, batch_id=batch_id)
             await snapshot_tables.insert_snapshot(
                 conn,
                 store,
