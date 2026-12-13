@@ -573,7 +573,7 @@ components:
             format: uuid
           - type: 'null'
           title: Snapshot Id
-          description: The demand snapshot the batch made, once it is committed
+          description: The demand or inventory snapshot the batch made, once it is committed
       additionalProperties: false
       type: object
       required:

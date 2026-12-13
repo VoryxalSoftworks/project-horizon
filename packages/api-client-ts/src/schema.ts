@@ -342,7 +342,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Snapshot Id
-             * @description The demand snapshot the batch made, once it is committed
+             * @description The demand or inventory snapshot the batch made, once it is committed
              */
             snapshot_id: string | null;
         };

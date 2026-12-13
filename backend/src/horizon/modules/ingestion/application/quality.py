@@ -10,6 +10,8 @@ import asyncio
 import logging
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.http.pagination import PageParams
 from horizon.core.lake import TenantLake
@@ -58,6 +60,13 @@ async def validate_batch(
         extra={"batch_id": str(batch_id), "status": checked.status.value, "findings": len(report.findings)},
     )
     return checked
+
+
+async def read_existing_batch(conn: AsyncConnection, batch_id: UUID) -> Batch:
+    batch = await tables.read_batch(conn, batch_id)
+    if batch is None:
+        raise BatchNotFound("no such batch")
+    return batch
 
 
 async def get_report(unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID) -> tuple[Batch, StoredReport]:
