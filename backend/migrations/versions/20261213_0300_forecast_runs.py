@@ -12,8 +12,8 @@ All three are tenant tables under forced RLS. The API reads runs and the pointer
 snapshot is checked through the ingestion module's interface, not by a foreign key: a module owns its tables.
 
 Revision ID: 9f2c4a7e1b60
-Revises: 3c8a51d7e9b2
-Create Date: 2026-12-13 01:00:00
+Revises: 55a66d58f770
+Create Date: 2026-12-13 03:00:00
 """
 
 from collections.abc import Sequence
@@ -23,7 +23,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9f2c4a7e1b60"
-down_revision: str | Sequence[str] | None = "3c8a51d7e9b2"
+down_revision: str | Sequence[str] | None = "55a66d58f770"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
