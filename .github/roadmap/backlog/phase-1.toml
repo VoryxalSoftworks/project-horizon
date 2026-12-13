@@ -773,3 +773,18 @@ acceptance = [
 prereqs = ["p1-connectors", "p1-connector-sapb1", "p1-publish-fva", "p1-inventory-health", "p1-platform", "p1-exit-pentest", "p1-exit-mixed-load", "p1-lgpd", "p1-slo-oncall", "p1-backups-dr", "p1-progressive-delivery"]
 evidence = "acceptance"
 evidence_details = "The milestone owner links the publish evidence; a maintainer comments /accept."
+
+# #259
+[[issue]]
+key = "p1-object-storage-download"
+milestone = "m1-forecasting"
+area = "platform"
+title = "platform: download large objects to a file through the object storage contract"
+outcome = "Large objects (benchmark datasets, lake files) download straight to a file through the platform contract, so a reader's memory stays flat whatever the object's size, and store failures reach callers as contract errors instead of botocore exceptions."
+acceptance = [
+  "`ObjectStorage` has a method that writes an object to a local path in parts (the existing `TransferConfig`), returns its SHA-256 computed while it is written, and leaves no partial file when it fails",
+  "Peak memory of downloading a 500 MiB object stays under 100 MiB more than before the call, measured in a test against the Compose MinIO (`@pytest.mark.integration`)",
+  "An object the identity may not read raises a contract error (no botocore type escapes `horizon.core.platform`), and the benchmark CLI reports it in one line",
+  "The benchmark harness (`horizon.benchmarks.datasets`) downloads with the new method; `get` stays for small objects",
+]
+prereqs = ["p0-benchmark-m5"]
