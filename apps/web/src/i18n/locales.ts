@@ -4,9 +4,10 @@
  * is not in pt-BR does not type-check.
  */
 import en from "./en.json";
+import es419 from "./es-419.json";
 import ptBR from "./pt-BR.json";
 
-export const LOCALES = ["pt-BR", "en"] as const;
+export const LOCALES = ["pt-BR", "en", "es-419"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "pt-BR";
 
@@ -14,7 +15,11 @@ export const DEFAULT_LOCALE: Locale = "pt-BR";
 export const LOCALE_STORAGE_KEY = "horizon.locale";
 
 export type MessageId = keyof typeof ptBR;
-export const catalogues: Record<Locale, Record<MessageId, string>> = { "pt-BR": ptBR, en };
+export const catalogues: Record<Locale, Record<MessageId, string>> = {
+  "pt-BR": ptBR,
+  en,
+  "es-419": es419,
+};
 
 declare global {
   // react-intl reads the allowed message ids from here, so `formatMessage({ id })` is checked.
@@ -46,6 +51,26 @@ export function negotiateLocale(stored: string | null, browser: readonly string[
     if (locale !== undefined) return locale;
   }
   return DEFAULT_LOCALE;
+}
+
+/** A browser tag for Spanish in one country ("es-AR"), whose numbers and dates es-419 should use. */
+function isSpanishCountry(tag: string): boolean {
+  try {
+    const { language, region } = new Intl.Locale(tag);
+    return language === "es" && region !== undefined && /^[A-Z]{2}$/.test(region);
+  } catch {
+    return false; // not a valid BCP 47 tag
+  }
+}
+
+/**
+ * The locale numbers and dates are formatted in. es-419 has one catalogue but no single format:
+ * Mexico writes `1,234.56` and Argentina `1.234,56`. So in es-419 the browser's first Spanish tag
+ * with a country decides. Messages still come from the es-419 catalogue.
+ */
+export function formattingLocale(locale: Locale, browser: readonly string[]): string {
+  if (locale !== "es-419") return locale;
+  return browser.find(isSpanishCountry) ?? locale;
 }
 
 function storedChoice(): string | null {
