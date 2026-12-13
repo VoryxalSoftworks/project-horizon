@@ -155,7 +155,7 @@ A batch of items, locations, customers or channels is loaded into the catalog's 
 - **Send the whole list.** The file replaces the dataset. An active code that is not in it becomes inactive. Nothing is deleted, and a later file that has the code makes it active again.
 - **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time; nothing reads it as of a date yet.
 - **Order and retries.** Loads of a dataset apply one at a time, under a lock, and the one committed last wins. The rows, their history, the batch's state and the audit event are one transaction, so a retried commit applies once.
-- **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, stays `validated` and changes nothing.
+- **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, ends `failed` and changes nothing. Its problem has the rule (`attributes`), how many rows and the first row numbers, never a value. It keeps its row count and staged table.
 
 ## 3. Lake layout
 
