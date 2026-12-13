@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pyarrow as pa
 import pyarrow.compute as pc
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import CONTRACTS, DatasetContract, Grain
 from horizon.core.http.pagination import PageParams
@@ -110,6 +111,13 @@ async def set_severity(unit_of_work: UnitOfWork, context: TenantContext, severit
             details = {"referential_integrity": severity.value}
             target = ("tenant", context.tenant_id)
             await record(conn, context.tenant_id, actor, "dq_settings.changed", target=target, details=details)
+
+
+async def read_existing_batch(conn: AsyncConnection, batch_id: UUID) -> Batch:
+    batch = await tables.read_batch(conn, batch_id)
+    if batch is None:
+        raise BatchNotFound("no such batch")
+    return batch
 
 
 async def get_report(unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID) -> tuple[Batch, StoredReport]:

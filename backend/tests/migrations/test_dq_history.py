@@ -14,6 +14,8 @@ import pyarrow as pa
 import pytest
 from test_data_quality import SMALL, report_of
 from test_ingestion import ACTOR, new_tenant, runtime
+from test_inventory_snapshots import body as balances_file
+from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import VIEWER, Api, ingested, until, uploaded, with_api
 
 from horizon.core.canonical.contracts import CONTRACTS, Grain
@@ -24,6 +26,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.modules.catalog import api as catalog
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.application.readiness import profile_snapshot
 from horizon.modules.ingestion.domain.errors import BatchNotFound
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -289,3 +292,16 @@ def test_a_snapshot_that_cannot_be_profiled_stays_committed(
 
     assert (batch["status"], result) == ("committed", "committed")
     assert body["score"] is None
+
+
+def test_an_inventory_snapshot_adds_no_readiness_score(migrated: str, tenants: list[TenantContext]) -> None:
+    """The workflow profiles every committed batch; only demand history has a score."""
+
+    async def scenario() -> list[ingestion.GrainReadiness]:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await committed_inventory(acme, balances_file(("A", THIS_WEEK.isoformat(), 5)))
+        async with runtime(WORKER) as (work, storage):
+            await profile_snapshot(work, storage, acme, snapshot.batch_id)
+            return await ingestion.get_readiness(work, acme, today=TODAY)
+
+    assert asyncio.run(scenario()) == []

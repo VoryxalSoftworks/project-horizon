@@ -166,9 +166,9 @@ def test_batches_of_different_months_that_commit_at_once_are_merged_once_each(
     merges: list[uuid.UUID] = []
     merge = snapshots.merge
 
-    async def counted(lake: Any, prefix: Any, batch_id: uuid.UUID, table: Any, base: Any) -> Any:  # noqa: ANN401
+    async def counted(lake: Any, prefix: Any, batch_id: uuid.UUID, *args: Any) -> Any:  # noqa: ANN401
         merges.append(batch_id)
-        return await merge(lake, prefix, batch_id, table, base)
+        return await merge(lake, prefix, batch_id, *args)
 
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")

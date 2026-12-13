@@ -1,6 +1,6 @@
 """Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16), and
-the data quality report of each batch (issue #17), demand snapshots (issue #149), and the rules that compare
-with what the tenant has plus the data readiness score (issue #211).
+the data quality report of each batch (issue #17), demand snapshots (issue #149), inventory snapshots
+(issue #216), and the rules that compare with what the tenant has plus the data readiness score (issue #211).
 
 This is the only file other modules and entrypoints may import (repository-structure §2). Every service
 takes a `TenantContext` from a verified credential (ADR-0016).
@@ -12,8 +12,10 @@ The flow:
 4. `start_ingestion` stages the file as one batch of a canonical dataset in `raw/`, once per upload.
 5. The same workflow then checks the batch's quality: it ends `validated`, or `quarantined` when a finding
    blocks. `get_report` and `list_series` return the report.
-6. A validated demand batch is merged into a new demand snapshot and ends `committed`. `get_snapshot` returns
-   the snapshot by id and `read_snapshot` its rows: a forecast run keeps the id and reads the same rows later.
+6. A validated demand or inventory batch is merged into a new snapshot of its dataset and ends `committed`.
+   `get_snapshot` and `get_inventory_snapshot` return it by id and `read_snapshot` its rows: a run keeps the id
+   and reads the same rows later. A validated batch of items, locations, customers or channels replaces that
+   dataset in the catalog, which keeps the history, and ends `committed`. A hierarchy batch ends `validated`.
 7. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 8. `set_severity` says whether codes missing from master data warn or block, and `get_readiness` scores the
    tenant's demand history, per grain.
@@ -29,7 +31,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
-from horizon.modules.ingestion.application.snapshots import get_snapshot, read_snapshot
+from horizon.modules.ingestion.application.snapshots import get_inventory_snapshot, get_snapshot, read_snapshot
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -60,7 +62,13 @@ from horizon.modules.ingestion.domain.errors import (
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import Finding, SeriesCounts, Severity, Totals
 from horizon.modules.ingestion.domain.readiness import Part, Readiness, ReadinessStats
-from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, SnapshotFile, Window
+from horizon.modules.ingestion.domain.snapshots import (
+    DemandSnapshot,
+    InventorySnapshot,
+    Snapshot,
+    SnapshotFile,
+    Window,
+)
 from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
@@ -118,6 +126,7 @@ __all__ = [
     "IngestionError",
     "InvalidHeader",
     "InvalidMapping",
+    "InventorySnapshot",
     "MappingNotFound",
     "MappingOptions",
     "Part",
@@ -129,6 +138,7 @@ __all__ = [
     "SavedMapping",
     "SeriesCounts",
     "Severity",
+    "Snapshot",
     "SnapshotFile",
     "SnapshotNotFound",
     "SnapshotReadiness",
@@ -149,6 +159,7 @@ __all__ = [
     "get_batch",
     "get_readiness",
     "get_severity",
+    "get_inventory_snapshot",
     "get_report",
     "get_snapshot",
     "get_upload",

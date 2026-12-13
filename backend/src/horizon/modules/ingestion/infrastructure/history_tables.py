@@ -18,7 +18,7 @@ from horizon.modules.ingestion.domain.history import VOLUME_BATCHES, BatchProfil
 from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.readiness import ReadinessStats
 from horizon.modules.ingestion.domain.uploads import BatchStatus
-from horizon.modules.ingestion.infrastructure.snapshot_tables import demand_snapshots
+from horizon.modules.ingestion.infrastructure.snapshot_tables import DEMAND, STORES
 from horizon.modules.ingestion.infrastructure.tables import batches, metadata
 
 dq_settings = Table(
@@ -105,12 +105,16 @@ async def read_history(
 ) -> list[BatchProfile]:
     """The committed batches of a dataset and grain that the comparisons need, the oldest first: the last ones,
     for their volume, and those with periods from `since` on. Totals are read only of the batches that newer
-    ones did not replace. Demand history is ordered by snapshot version, the order the batches were merged in;
+    ones did not replace. Fact batches are ordered by snapshot version, the order they were merged in;
     `finished_at` is only the start of that transaction."""
     profiles = dq_batch_profiles.c
-    position = func.row_number().over(
-        order_by=[demand_snapshots.c.version.desc(), batches.c.finished_at.desc(), batches.c.id.desc()]
-    )
+    source = dq_batch_profiles.join(batches, batches.c.id == profiles.batch_id)
+    newest_first = [batches.c.finished_at.desc(), batches.c.id.desc()]
+    store = STORES.get(dataset)  # master data makes no snapshot
+    if store is not None:
+        source = source.outerjoin(store.snapshots, store.snapshots.c.batch_id == profiles.batch_id)
+        newest_first.insert(0, store.snapshots.c.version.desc())
+    position = func.row_number().over(order_by=newest_first)
     committed = (
         select(
             profiles.batch_id,
@@ -119,11 +123,7 @@ async def read_history(
             profiles.last_period,
             position.label("position"),
         )
-        .select_from(
-            dq_batch_profiles.join(batches, batches.c.id == profiles.batch_id).outerjoin(
-                demand_snapshots, demand_snapshots.c.batch_id == profiles.batch_id
-            )
-        )
+        .select_from(source)
         .where(
             batches.c.status == BatchStatus.COMMITTED.value,
             profiles.dataset == dataset,
@@ -172,10 +172,10 @@ async def has_readiness(conn: AsyncConnection, snapshot_id: UUID) -> bool:
 
 async def latest_readiness(conn: AsyncConnection) -> list[SnapshotReadiness]:
     """The newest profiled snapshot of each grain, the grain committed last first."""
-    snapshots = demand_snapshots.c
+    snapshots = DEMAND.snapshots.c
     newest = (
         select(dq_readiness, snapshots.grain, snapshots.version, snapshots.created_at.label("committed_at"))
-        .select_from(dq_readiness.join(demand_snapshots, snapshots.id == dq_readiness.c.snapshot_id))
+        .select_from(dq_readiness.join(DEMAND.snapshots, snapshots.id == dq_readiness.c.snapshot_id))
         .distinct(snapshots.grain)
         .order_by(snapshots.grain, snapshots.version.desc())
         .subquery()

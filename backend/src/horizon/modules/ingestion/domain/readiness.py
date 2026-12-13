@@ -1,4 +1,4 @@
-"""The data readiness score (02-data-platform §2.5): a few numbers about a demand snapshot, and the score
+"""The data readiness score (02-data-platform §2.6): a few numbers about a demand snapshot, and the score
 from 0 to 100 over them.
 
 The numbers are collected one file at a time, and only one line per series is held between files, so the
@@ -15,9 +15,11 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horizon.core.canonical.contracts import Bucket, Grain
+from horizon.core.canonical.contracts import DEMAND_HISTORY, Bucket, Grain
 from horizon.modules.ingestion.domain.history import bucket_number
-from horizon.modules.ingestion.domain.snapshots import KEYS, PERIOD
+
+assert DEMAND_HISTORY.fact is not None
+FACT = DEMAND_HISTORY.fact  # readiness scores demand history, never stock
 
 WEIGHTS = {"history_length": 30, "coverage": 25, "gaps": 25, "freshness": 20}
 TARGET_PERIODS: dict[Bucket, int] = {"day": 730, "week": 104, "month": 24}  # two years
@@ -57,7 +59,7 @@ class SnapshotProfiler:
 
     def __init__(self, grain: Grain) -> None:
         self._bucket = grain.bucket
-        self._keys = [key for key in KEYS if key in grain.keys]
+        self._keys = [key for key in FACT.keys if key in grain.keys]
         self._series: pa.Table | None = None  # per series: first and last bucket, and recorded periods
 
     @property
@@ -67,7 +69,7 @@ class SnapshotProfiler:
     def add(self, table: pa.Table) -> None:
         if table.num_rows == 0:
             return
-        index = _bucket_numbers(table.column(PERIOD), self._bucket)
+        index = _bucket_numbers(table.column(FACT.period), self._bucket)
         recorded = pc.cast(pc.not_equal(table.column("observation_state"), pa.scalar("missing")), pa.int64())
         part = table.select(self._keys)
         part = part.append_column("first", index).append_column("last", index).append_column("recorded", recorded)

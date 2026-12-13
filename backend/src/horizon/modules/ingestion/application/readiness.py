@@ -1,4 +1,4 @@
-"""Use cases of data readiness (02-data-platform §2.5): collect a new snapshot's numbers (on the worker) and
+"""Use cases of data readiness (02-data-platform §2.6): collect a new snapshot's numbers (on the worker) and
 score the tenant's data (through the API)."""
 
 from __future__ import annotations
@@ -34,14 +34,16 @@ class GrainReadiness:
 async def profile_snapshot(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch_id: UUID
 ) -> None:
-    """Collect the numbers of the snapshot the batch made, one file at a time, and store them once."""
+    """Collect the numbers of the demand snapshot the batch made, one file at a time, and store them once.
+    A batch that made none, of inventory or master data, has nothing to collect."""
     async with unit_of_work.transaction(context) as conn:
         batch = await tables.read_batch(conn, batch_id)
         if batch is None:
             raise BatchNotFound("no such batch")
-        if batch.snapshot_id is None or await history_tables.has_readiness(conn, batch.snapshot_id):
+        demand = batch.dataset == snapshot_tables.DEMAND.contract.name
+        if not demand or batch.snapshot_id is None or await history_tables.has_readiness(conn, batch.snapshot_id):
             return
-        snapshot = await snapshot_tables.read_snapshot(conn, batch.snapshot_id)
+        snapshot = await snapshot_tables.read_snapshot(conn, snapshot_tables.DEMAND, batch.snapshot_id)
     assert snapshot is not None
     profiler = SnapshotProfiler(snapshot.grain)
     async with aclosing(read_snapshot(storage, context, snapshot)) as files:

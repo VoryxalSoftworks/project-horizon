@@ -1,4 +1,4 @@
-"""ingestion: data quality against what the tenant has, and data readiness (02-data-platform §2.2, §2.5; issue #211).
+"""ingestion: data quality against what the tenant has, and data readiness (02-data-platform §2.2, §2.6; issue #211).
 
 - `dq_settings`: a tenant's choices for the rules; no row means the defaults. The API writes it.
 - `dq_batch_profiles`: what later batches are compared with, one per checked batch. The worker writes it once.
@@ -8,7 +8,7 @@
 All are tenant tables: forced RLS, keys led by `tenant_id`, and foreign keys that include it.
 
 Revision ID: 2a7c5e9d1f48
-Revises: b7d3e1f0a964
+Revises: 3c8a51d7e9b2
 Create Date: 2026-12-13 01:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "2a7c5e9d1f48"
-down_revision: str | Sequence[str] | None = "b7d3e1f0a964"
+down_revision: str | Sequence[str] | None = "3c8a51d7e9b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

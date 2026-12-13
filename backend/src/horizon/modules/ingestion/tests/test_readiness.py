@@ -1,4 +1,4 @@
-"""The data readiness score (02-data-platform §2.5): the stats of a demand snapshot and the score over them."""
+"""The data readiness score (02-data-platform §2.6): the stats of a demand snapshot and the score over them."""
 
 from __future__ import annotations
 

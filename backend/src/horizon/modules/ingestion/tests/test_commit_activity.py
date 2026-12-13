@@ -1,0 +1,55 @@
+"""Which failures of a commit Temporal retries, and which are final."""
+
+import asyncio
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from temporalio.exceptions import ApplicationError
+
+from horizon.core.tenancy import TenantContext
+from horizon.modules.audit.api import Actor
+from horizon.modules.catalog.api import InvalidAttributes, MasterDataRejected
+from horizon.modules.ingestion.domain.errors import BatchNotFound
+from horizon.modules.ingestion.workflows import uploads
+
+
+def failure(error: Exception, monkeypatch: pytest.MonkeyPatch) -> BaseException:
+    """What the commit activity raises when committing the batch raises `error`."""
+
+    async def fail(*_: Any, **__: Any) -> None:  # noqa: ANN401
+        raise error
+
+    monkeypatch.setattr(uploads, "commit_batch", fail)
+    monkeypatch.setattr(uploads, "_tenant", lambda: TenantContext(uuid.uuid4()))
+    monkeypatch.setattr(uploads, "_actor", lambda: Actor.operator("test"))
+    activities = uploads.IngestionActivities(None, None)  # type: ignore[arg-type]  # the commit is replaced
+    argument = SimpleNamespace(batch_id=str(uuid.uuid4()))  # all the activity reads of its input
+    with pytest.raises(Exception) as raised:  # noqa: PT011 - the type is what the tests assert
+        asyncio.run(activities.commit(argument))  # type: ignore[arg-type]
+    return raised.value
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (BatchNotFound("no such batch"), "batch_not_found"),
+        (InvalidAttributes("attributes must be a JSON object"), "invalid_attributes"),
+        (MasterDataRejected("23514"), "master_data_rejected"),  # a check constraint
+        (MasterDataRejected("22003"), "master_data_rejected"),  # a value out of range
+    ],
+)
+def test_a_commit_that_cannot_succeed_is_not_retried(
+    error: Exception, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raised = failure(error, monkeypatch)
+    assert isinstance(raised, ApplicationError) and raised.non_retryable and raised.type == code
+
+
+@pytest.mark.parametrize("sqlstate", ["40P01", "57014", "08006", None])  # deadlock, timeout, connection lost
+def test_a_commit_the_database_may_accept_later_is_retried(
+    sqlstate: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = MasterDataRejected(sqlstate)
+    assert failure(error, monkeypatch) is error
