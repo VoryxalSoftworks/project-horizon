@@ -1,0 +1,81 @@
+"""The projection load of a completed run (issue #18): the step `ForecastRunWorkflow` runs before it publishes.
+Its name, queue and windows are in `forecast_run`, which imports nothing heavy.
+
+It runs on its own task queue, `horizon-projection-load`, whose workers take at most four loads at a time (the
+cluster cap of 02-data-platform §4.5); ClickHouse itself runs one load at a time per tenant (its batch profile),
+so a tenant's second load waits and retries while other tenants' loads go on. The activity heartbeats every
+30 s, also while a large part is being inserted, so a lost worker is noticed in minutes and a cancellation reaches
+it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import UUID
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from horizon.core.auditing import not_audited
+from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.tenancy import TenantContext, current_tenant
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.forecasting.application.projections import project_run
+from horizon.modules.forecasting.domain.errors import ForecastingError
+from horizon.modules.forecasting.workflows.forecast_run import PROJECT, ProjectInput
+from horizon.modules.ingestion.api import IngestionError
+
+LOADS_AT_ONCE = 4  # per process: the cluster-wide cap of 02-data-platform §4.5 with one process
+BEAT_EVERY_SECONDS = 30.0  # well inside the step's heartbeat timeout (forecast_run.LOAD_HEARTBEAT_TIMEOUT)
+
+
+async def _beating() -> None:
+    while True:
+        await asyncio.sleep(BEAT_EVERY_SECONDS)
+        activity.heartbeat()
+
+
+def _tenant() -> TenantContext:
+    context = current_tenant()  # bound by the worker's interceptor from the verified grant
+    if context is None:
+        raise ApplicationError("no tenant context: activities run behind TenantGrantInterceptor", non_retryable=True)
+    return context
+
+
+class ProjectionActivities:
+    def __init__(
+        self,
+        unit_of_work: UnitOfWork,
+        storage: ObjectStorage,
+        clickhouse: ClickHouse,
+        identities: TenantIdentities,
+    ) -> None:
+        self._unit_of_work = unit_of_work
+        self._storage = storage
+        self._clickhouse = clickhouse
+        self._identities = identities
+
+    @activity.defn(name=PROJECT)
+    @not_audited("copies the run's own results into the serving store; the publication that follows is audited")
+    async def project(self, arg: ProjectInput) -> int:
+        """The forecast rows loaded."""
+        activity.heartbeat()
+        beats = asyncio.create_task(_beating())
+        try:
+            loaded = await project_run(
+                self._unit_of_work,
+                self._storage,
+                self._clickhouse,
+                self._identities,
+                _tenant(),
+                UUID(arg.run_id),
+                beat=activity.heartbeat,
+            )
+        except (ForecastingError, IngestionError) as error:  # asking again cannot change them
+            raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
+        except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: retried
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+        finally:
+            beats.cancel()
+        return loaded.forecast_rows

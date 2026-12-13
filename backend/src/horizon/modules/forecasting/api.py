@@ -15,12 +15,17 @@ outputs, completes the run with its outbox event and publishes it (`application.
 Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_TASK_QUEUE`
 (`export_activities`); the API reaches them through `horizon.modules.forecasting.http.router`, which needs no `ml`.
 
+Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
+`PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
+`forecasting.run_projections` records it (`application.projections`).
+
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
@@ -45,6 +50,7 @@ from horizon.modules.forecasting.application.profiling import (
     read_corrections,
     read_profiles,
 )
+from horizon.modules.forecasting.application.projections import ProjectionMismatch, project_run, projection_ready
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
     OUTPUT_MANIFEST,
@@ -69,11 +75,13 @@ from horizon.modules.forecasting.workflows.export_activities import ExportActivi
 from horizon.modules.forecasting.workflows.forecast_run import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
+    PROJECTION_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
     ForecastActivities,
     ForecastRunWorkflow,
 )
+from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
@@ -91,11 +99,28 @@ class WorkerResources(Protocol):
     @property
     def code_version(self) -> str: ...
 
+    @property
+    def clickhouse(self) -> ClickHouse | None: ...
+
+    @property
+    def identities(self) -> TenantIdentities | None: ...
+
 
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The activities of `FORECAST_TASK_QUEUE`, bound to the worker's clients and code version."""
-    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
-    return (made.register, made.verify, made.complete, made.publish, made.end)
+    """The activities of `FORECAST_TASK_QUEUE`, bound to the worker's clients and code version. With ClickHouse,
+    publication waits for the run's projections."""
+    projected = resources.clickhouse is not None and resources.identities is not None
+    projections = (projection_ready(resources.unit_of_work),) if projected else ()
+    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version, projections)
+    return (made.register, made.verify, made.complete, made.projections, made.publish, made.end)
+
+
+def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activity of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
+    if resources.clickhouse is None or resources.identities is None:
+        raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+    made = ProjectionActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
+    return (made.project,)
 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
@@ -122,6 +147,8 @@ __all__ = [
     "FORECAST",
     "FORECAST_COMPUTE_QUEUE",
     "FORECAST_TASK_QUEUE",
+    "LOADS_AT_ONCE",
+    "PROJECTION_TASK_QUEUE",
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
     "RUN_KIND",
@@ -129,6 +156,7 @@ __all__ = [
     "ForecastInputs",
     "ForecastRunWorkflow",
     "OutputsInvalid",
+    "ProjectionMismatch",
     "ProjectionsNotReady",
     "RunManifest",
     "RunNotCompleted",
@@ -140,6 +168,9 @@ __all__ = [
     "WorkerResources",
     "cancel_forecast_run",
     "compute_activities",
+    "project_run",
+    "projection_activities",
+    "projection_ready",
     "forecast_schema",
     "get_run",
     "published_run",

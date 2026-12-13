@@ -330,7 +330,7 @@ def with_worker(
         client = await connect(load_settings())
         async with runtime(WORKER) as (work, storage):
             made = make(work, storage, "test")
-            steps = [made.register, made.verify, made.complete, made.publish, made.end]
+            steps = [made.register, made.verify, made.complete, made.projections, made.publish, made.end]
             interceptors = [TenantGrantInterceptor(grants())]
             async with (
                 Worker(
