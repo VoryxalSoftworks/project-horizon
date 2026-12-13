@@ -68,12 +68,12 @@ The run stores one row per series in `profiles/` ([data platform §3](02-data-pl
 
 ## 4. Cleansing
 
-Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction. Each corrected period is one row of the run's `corrections/`, with the recorded and corrected quantities, the reason, the expected demand, the limit and the version of the method. The training target is the recorded demand with those rows applied, so leaving a row out undoes it.
+Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction. Each corrected period is one row of the run's `corrections/`, with the recorded and corrected quantities, the reason, the expected demand, the limit, the version of the method and, for a stockout, whether the tenant's file marked it or inventory found it. The training target is the recorded demand with those rows applied, so leaving a row out undoes it.
 
 | Issue | Method |
 |---|---|
 | **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/project-horizon/issues/231)). |
-| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/project-horizon/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
+| **Stockouts (censored demand)** | The periods that the tenant's file marks are censored. So is an observed period with no stock on hand and sales below its expected demand, when the run is given an inventory snapshot (§4.2). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
 | **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
@@ -91,6 +91,17 @@ Outliers and stockouts both need the demand that a period would normally have (`
 5. **Stockout estimate:** the expected demand, scaled so that over the observed periods it adds up to the demand.
 
 Medians were chosen over STL because they ignore the outliers they are used to find, accept gaps, and run on all series at once: 100,000 weekly series with five years of history take about 35 s and 1 GB on one process, from loaded files to results. On synthetic data more than 95 % of the outliers planted in smooth series are found, less than 2 % of ordinary periods are capped in every class, and stockout estimates add up to within 10 % of the true demand. Erratic and lumpy series are the weak point: only about 3 to 6 in 10 planted outliers stand out from their ordinary demand.
+
+### 4.2 Stockouts found from inventory
+
+A run may be given an inventory snapshot as well as the demand one (`horizon.ml.stockouts`). Its balances find the stockouts that the tenant's file does not mark:
+
+- **Matching.** When the grain has a location, a series uses its item's stock at that location. Otherwise it uses the item's stock summed over every location, so the period is out of stock only when every location was.
+- **Periods.** A balance belongs to the period that contains its date. A period with any balance at zero or below had no stock. Balances in a coarser bucket than the demand, such as monthly stock for weekly demand, mark only the period that contains their date.
+- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, and a series with no balances is left as recorded.
+- **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
+
+The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`. Backtests still use only the stockouts that the tenant's file marks.
 
 ## 5. Model zoo
 

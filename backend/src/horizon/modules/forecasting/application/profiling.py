@@ -2,6 +2,9 @@
 
 The results are two tables under the run's prefix in the lake: `profiles`, a row per series, and `corrections`,
 a row per corrected period. The snapshot itself never changes, so a correction is undone by leaving its row out.
+
+Given an inventory snapshot, the periods without stock that sold less than expected are censored as well (#230);
+each stockout's row says whether the tenant's file marked it or inventory found it.
 """
 
 from __future__ import annotations
@@ -23,11 +26,13 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification, classify
 from horizon.ml.cleansing import METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
+from horizon.ml.stockouts import Mask, StockBuilder, find_stockouts, with_stockouts
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
     keyed_table,
     read_history,
+    read_inventory,
     read_run_table,
 )
 from horizon.modules.ingestion import api as ingestion
@@ -62,8 +67,10 @@ CORRECTIONS_SCHEMA = pa.schema(
         pa.field("expected_quantity", pa.float64(), nullable=False),
         pa.field("limit_quantity", pa.float64()),  # an outlier's; null for a stockout
         pa.field("method", pa.string(), nullable=False),
+        pa.field("found_by", pa.string()),  # a stockout's: "tenant" (its file marked it) or "inventory"
     ]
 )
+TENANT, INVENTORY = "tenant", "inventory"
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,9 +81,13 @@ class ProfilingInputs:
     as_of: date  # only periods that had ended by then are used
     window: int  # periods of history
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+    inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
     def as_json(self) -> bytes:
-        return json.dumps({**asdict(self), "method": METHOD}, default=str, sort_keys=True).encode()
+        fields = asdict(self)
+        if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
+            del fields["inventory_snapshot_id"]
+        return json.dumps({**fields, "method": METHOD}, default=str, sort_keys=True).encode()
 
 
 async def profile_series(
@@ -91,7 +102,12 @@ async def profile_series(
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
-    results = await asyncio.to_thread(_results, builder, inputs)
+    panel = await asyncio.to_thread(builder.build)
+    stock = StockBuilder(panel)
+    if inputs.inventory_snapshot_id is not None:
+        inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
+        await read_inventory(storage, context, inventory, stock)
+    results = await asyncio.to_thread(_results, panel, stock, inputs)
     for name in missing:
         await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
@@ -106,11 +122,12 @@ async def read_corrections(storage: ObjectStorage, context: TenantContext, run_i
     return await read_run_table(storage, context, run_id, CORRECTIONS)
 
 
-def _results(builder: PanelBuilder, inputs: ProfilingInputs) -> dict[str, pa.Table]:
-    panel = builder.build()
+def _results(recorded: Panel, stock: StockBuilder, inputs: ProfilingInputs) -> dict[str, pa.Table]:
+    found = find_stockouts(recorded, classify(recorded), stock.build(), inputs.cleansing)
+    panel = with_stockouts(recorded, found)
     classes = classify(panel)
     corrections = cleanse(panel, classes, inputs.cleansing)
-    return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections)}
+    return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections, found)}
 
 
 def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -> pa.Table:
@@ -143,7 +160,10 @@ def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -
     return keyed_table(panel.series, columns, PROFILES_SCHEMA)
 
 
-def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
+def _corrections(panel: Panel, corrections: Corrections, found: Mask) -> pa.Table:
+    by_inventory = found[corrections.series, corrections.period]
+    found_by = np.where(by_inventory, INVENTORY, TENANT).astype(object)
+    found_by[corrections.reason != STOCKOUT] = None
     columns: dict[str, object] = {
         "period_start": panel.periods[corrections.period],
         "reason": np.array(REASONS, dtype=object)[corrections.reason],
@@ -152,5 +172,6 @@ def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
         "expected_quantity": corrections.expected,
         "limit_quantity": pa.array(corrections.limit, from_pandas=True),
         "method": pa.repeat(METHOD, len(corrections)),
+        "found_by": found_by,
     }
     return keyed_table(panel.series.take(corrections.series), columns, CORRECTIONS_SCHEMA)

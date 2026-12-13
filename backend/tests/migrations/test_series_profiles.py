@@ -1,5 +1,5 @@
-"""Classes and corrections of a demand snapshot, stored per series and run (issue #24), on a migrated throwaway
-database and the local stack. Run `make up` first, then `pytest -m integration`."""
+"""Classes and corrections of a demand snapshot, stored per series and run (issue #24), with the stockouts that
+an inventory snapshot finds (issue #230), on a migrated throwaway database and the local stack. Run `make up` first, then `pytest -m integration`."""
 
 from __future__ import annotations
 
@@ -11,10 +11,13 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 from test_data_quality import CANONICAL, SMALL, staged
-from test_demand_snapshots import committed
+from test_demand_snapshots import committed, rows_of
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
 from test_ingestion import ACTOR, new_tenant, runtime
 
 from horizon.core.db_roles import WORKER
@@ -34,18 +37,28 @@ FIRST = date(2026, 1, 5)
 WEEKS = 30
 
 
-def history(spike: int = 40) -> bytes:
-    """A steady item with one spike, and one that sells every third week."""
+def history(spike: int = 40, low: int | None = None) -> bytes:
+    """A steady item with one spike, and one that sells every third week. In week `low` A sells 2."""
     rows = ["sku,week,qty"]
     for number in range(WEEKS):
         week = FIRST + timedelta(days=7 * number)
-        rows.append(f"A,{week},{spike if number == 15 else 10 + number % 2}")
+        sold = 2 if number == low else spike if number == 15 else 10 + number % 2
+        rows.append(f"A,{week},{sold}")
         rows.append(f"B,{week},{0 if number % 3 else 6}")
     return ("\n".join(rows) + "\n").encode()
 
 
 def inputs(snapshot_id: uuid.UUID, weeks: int = WEEKS) -> forecasting.ProfilingInputs:
     return forecasting.ProfilingInputs(snapshot_id, as_of=FIRST + timedelta(days=7 * weeks), window=WEEKS)
+
+
+def week(number: int) -> date:
+    return FIRST + timedelta(days=7 * number)
+
+
+def same(first: pa.Table, second: pa.Table) -> bool:
+    """Equal rows; the metadata names each table's own inputs."""
+    return first.replace_schema_metadata(None).equals(second.replace_schema_metadata(None))
 
 
 def run(tenants: list[TenantContext], scenario: Callable[..., Awaitable[None]]) -> None:
@@ -155,8 +168,76 @@ def test_a_full_grain_snapshot_is_profiled_whole(migrated: str, tenants: list[Te
         corrections = await forecasting.read_corrections(storage, acme, run_id)
         reasons = corrections["reason"].to_pylist()
         assert reasons.count("stockout") == sum(profiles["stockouts"].to_pylist()) > 0
+        stockouts = corrections.filter(pc.equal(corrections["reason"], "stockout"))
+        assert set(stockouts["found_by"].to_pylist()) == {"tenant"}  # marked by the file, with no inventory given
 
     run(tenants, scenario)
 
 
 assert SMALL.grain is not None  # `history` is at its grain: item and week
+
+
+def test_inventory_stockouts_are_recorded_and_the_snapshot_is_unchanged(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=22))
+        stored = await rows_of(acme, snapshot)
+        inventory = await committed_inventory(acme, balances(("A", week(22), 0), ("A", week(10), 5)))
+        run_id = uuid.uuid4()
+        await forecasting.profile_series(
+            work, storage, acme, run_id, replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        )
+
+        corrections = (await forecasting.read_corrections(storage, acme, run_id)).to_pylist()
+        found = [(c["item_code"], c["period_start"], c["reason"], c["found_by"]) for c in corrections]
+        assert found == [("A", week(15), "outlier", None), ("A", week(22), "stockout", "inventory")]
+        assert corrections[1]["recorded_quantity"] == 2.0 and corrections[1]["corrected_quantity"] > 9
+        profiles = (await forecasting.read_profiles(storage, acme, run_id)).to_pylist()
+        assert [(p["item_code"], p["censored_periods"], p["stockouts"]) for p in profiles] == [("A", 1, 1), ("B", 0, 0)]
+
+        # The demand snapshot is the one that was committed, row for row.
+        assert await ingestion.get_snapshot(work, acme, snapshot.id) == snapshot
+        assert await rows_of(acme, snapshot) == stored
+
+    run(tenants, scenario)
+
+
+def test_later_inventory_changes_nothing(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=22))
+        known = await committed_inventory(acme, balances(("A", week(22), 0)))
+        # Empty shelves after the as-of date, weeks 30 and on: no period of the run has ended by then.
+        later = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in range(WEEKS, WEEKS + 6)]))
+        assert later.rows > known.rows
+        first, second = uuid.uuid4(), uuid.uuid4()
+        for run_id, inventory in ((first, known), (second, later)):
+            asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+            await forecasting.profile_series(work, storage, acme, run_id, asked)
+
+        assert same(*[await forecasting.read_profiles(storage, acme, r) for r in (first, second)])
+        assert same(*[await forecasting.read_corrections(storage, acme, r) for r in (first, second)])
+
+    run(tenants, scenario)
+
+
+def test_without_inventory_results_are_unchanged(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=22))
+        elsewhere = await committed_inventory(acme, balances(("Z", week(22), 0)))  # an item with no demand here
+        alone, other = uuid.uuid4(), uuid.uuid4()
+        await forecasting.profile_series(work, storage, acme, alone, inputs(snapshot.id))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=elsewhere.id)
+        await forecasting.profile_series(work, storage, acme, other, asked)
+
+        assert same(*[await forecasting.read_profiles(storage, acme, r) for r in (alone, other)])
+        corrections = [await forecasting.read_corrections(storage, acme, r) for r in (alone, other)]
+        assert same(*corrections)
+        assert set(corrections[0]["found_by"].to_pylist()) == {None}  # A's week 22 stays an observed sale
+
+        # A run without inventory has the inputs it had before inventory could be given.
+        assert b"inventory" not in inputs(snapshot.id).as_json()
+        with pytest.raises(forecasting.RunInputsChanged):
+            await forecasting.profile_series(work, storage, acme, alone, asked)
+
+    run(tenants, scenario)

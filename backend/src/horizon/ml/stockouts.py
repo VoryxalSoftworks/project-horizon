@@ -13,6 +13,7 @@ a series uses the stock of its item there; without one it uses its item's stock 
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 
 import numpy as np
 import numpy.typing as npt
@@ -45,6 +46,15 @@ class StockBuilder:
             end = last + _NEXT[panel.bucket]
         self._first, self._end = _day(panel.periods[0]), _day(end)
         self._stock: Stock = np.full(panel.quantity.shape, NO_BALANCE, dtype=np.int8)
+
+    @property
+    def first_day(self) -> date:
+        return self._first
+
+    @property
+    def end_day(self) -> date:
+        """The day after the last period: balances on it or later are not read."""
+        return self._end
 
     def add(self, table: pa.Table) -> None:
         rows = table.select([*self._keys, "snapshot_date", "on_hand"])
@@ -91,5 +101,6 @@ def with_stockouts(panel: Panel, found: Mask) -> Panel:
     return replace(panel, state=np.where(found, CENSORED, panel.state).astype(np.int8))
 
 
-def _day(value: np.datetime64) -> object:
-    return value.astype("datetime64[D]").item()
+def _day(value: np.datetime64) -> date:
+    day: date = value.astype("datetime64[D]").item()
+    return day
