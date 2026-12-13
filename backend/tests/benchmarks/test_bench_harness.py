@@ -12,6 +12,7 @@ from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
 from horizon.benchmarks.runner import run
+from horizon.core.platform.object_storage import ObjectNotFound
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "benchmarks" / "datasets.toml"
@@ -113,17 +114,95 @@ def test_split_beyond_the_data_is_refused(manifest: Manifest, data_dir: Path) ->
         run(changed, "synthetic-tiny", data_dir)
 
 
-def test_object_storage_datasets_are_not_loadable_yet(manifest: Manifest, data_dir: Path) -> None:
-    public = replace(
+class FakeStorage:
+    """The two calls the loader makes on `ObjectStorage`, over a dict of objects."""
+
+    def __init__(self, objects: dict[str, bytes], bucket: str = "horizon-lake-local") -> None:
+        self.objects = objects
+        self.bucket = bucket
+        self.reads: list[str] = []
+        self.closed = False
+
+    async def get(self, key: str) -> memoryview:
+        self.reads.append(key)
+        if key not in self.objects:
+            raise ObjectNotFound(f"no such object in bucket {self.bucket}")
+        return memoryview(self.objects[key])
+
+    def close(self) -> None:
+        self.closed = True
+
+
+PREFIX = "benchmarks/public/public/"
+
+
+@pytest.fixture(scope="module")
+def public(manifest: Manifest, first: tuple[Result, Path], data_dir: Path) -> tuple[Manifest, dict[str, bytes]]:
+    """synthetic-tiny's files, served as an object-storage dataset."""
+    directory = data_dir / "datasets" / "synthetic-tiny"
+    objects = {PREFIX + name: (directory / name).read_bytes() for name in (DEMAND_FILE, ITEMS_FILE)}
+    entry = replace(
         manifest.get("synthetic-tiny"),
         name="public",
         source="object-storage",
-        uri="s3://benchmarks/public.parquet",
-        license="CC-BY-4.0",
+        profile=None,
+        seed=None,
+        uri=f"s3://horizon-lake-local/{PREFIX}",
+        license="CC BY 4.0",
     )
-    changed = replace(manifest, datasets={"public": public})
-    with pytest.raises(ValueError, match="object storage"):
-        run(changed, "public", data_dir)
+    return replace(manifest, datasets={"public": entry}), objects
+
+
+def test_an_object_storage_dataset_is_downloaded_then_checked(
+    public: tuple[Manifest, dict[str, bytes]], first: tuple[Result, Path], tmp_path: Path
+) -> None:
+    changed, objects = public
+    storage = FakeStorage(objects)
+    result, _ = run(changed, "public", tmp_path, open_storage=lambda: storage)
+    assert sorted(storage.reads) == sorted(objects) and storage.closed
+    # The same bytes as the synthetic run, so the same scores.
+    assert {name: model.metrics for name, model in result.models.items()} == {
+        name: model.metrics for name, model in first[0].models.items()
+    }
+    assert (tmp_path / "datasets" / "public" / DEMAND_FILE).read_bytes() == objects[PREFIX + DEMAND_FILE]
+
+
+def test_a_matching_local_copy_is_not_downloaded_again(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(objects))
+    again = FakeStorage(objects)
+    run(changed, "public", tmp_path, open_storage=lambda: again)
+    assert again.reads == []
+
+
+def test_object_storage_data_that_does_not_match_stops_the_run(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    edited = {**objects, PREFIX + DEMAND_FILE: objects[PREFIX + DEMAND_FILE].replace(b",", b";", 1)}
+    with pytest.raises(DatasetMismatch, match="sha256"):
+        run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(edited))
+
+
+def test_a_uri_outside_the_configured_bucket_is_refused(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    storage = FakeStorage(objects, bucket="another-bucket")
+    with pytest.raises(ValueError, match="another-bucket"):
+        run(changed, "public", tmp_path, open_storage=lambda: storage)
+    assert storage.reads == [] and storage.closed
+
+
+def test_a_missing_file_names_the_dataset_and_the_file(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    partial = {key: value for key, value in objects.items() if not key.endswith(ITEMS_FILE)}
+    with pytest.raises(ValueError, match=f"public: no {ITEMS_FILE}"):
+        run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(partial))
 
 
 def test_a_period_with_no_row_in_any_series_stays_on_the_axis(manifest: Manifest, tmp_path: Path) -> None:

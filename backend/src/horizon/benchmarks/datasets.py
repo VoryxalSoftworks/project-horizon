@@ -1,4 +1,4 @@
-"""Benchmark datasets on disk: fetch or generate them, check them against the manifest, build the panel.
+"""Benchmark datasets on disk: download or generate them, check them against the manifest, build the panel.
 
 The panel is the demand as a customer would upload it (recorded quantities, canonical format), one row per
 series of item × location × customer × channel, over every period of the calendar from the first to the
@@ -10,15 +10,21 @@ input it gets today.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 import polars as pl
 
 from horizon.benchmarks.manifest import Dataset
+from horizon.core.db_roles import ADMIN
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
+from horizon.core.settings import load_settings
 from horizon.ml.metrics import Matrix
 from horizon.synthetic import resolve, write_dataset
 
@@ -32,6 +38,27 @@ SERIES_KEYS = ("item_code", "location_code", "customer_code", "channel_code")
 
 class DatasetMismatch(ValueError):
     """The data on disk is not the data the manifest pins."""
+
+
+class Storage(Protocol):
+    """What the loader needs of `horizon.core.platform.object_storage.ObjectStorage` (ADR-0017)."""
+
+    @property
+    def bucket(self) -> str: ...
+
+    async def get(self, key: str) -> memoryview: ...
+
+    def close(self) -> None: ...
+
+
+OpenStorage = Callable[[], Storage]
+
+
+def open_lake() -> Storage:
+    """The configured bucket. Locally, as the stack's administrator: the runtime identities may read only
+    tenant prefixes (infra/lake/policies), and the benchmark data is under `benchmarks/`. Deployed, the
+    credentials come from the environment and the role has no effect."""
+    return ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +101,42 @@ def _synthetic_files(dataset: Dataset, data_dir: Path) -> Path:
     return directory
 
 
+def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -> Path:
+    """Download the pinned files under the entry's prefix once; download again if the local copy does not
+    match. Data that does not match the manifest stops the run."""
+    assert dataset.uri is not None
+    directory = data_dir / "datasets" / dataset.name
+    if dataset_sha256(directory) == dataset.sha256:
+        return directory
+    bucket, _, prefix = dataset.uri.removeprefix("s3://").partition("/")
+    storage = open_storage()
+    try:
+        if storage.bucket != bucket:
+            raise ValueError(
+                f"{dataset.name}: the uri is in bucket {bucket}, but object storage is configured for bucket "
+                f"{storage.bucket}"
+            )
+        for name in PINNED_FILES:
+            try:
+                data = asyncio.run(storage.get(prefix + name))
+            except ObjectNotFound:
+                raise ValueError(f"{dataset.name}: no {name} under {dataset.uri}") from None
+            path = directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_name(path.name + ".partial")
+            partial.write_bytes(data)
+            partial.replace(path)
+    finally:
+        storage.close()
+    actual = dataset_sha256(directory)
+    if actual != dataset.sha256:
+        raise DatasetMismatch(
+            f"{dataset.name}: the files under {dataset.uri} have sha256 {actual}, the manifest pins "
+            f"{dataset.sha256}. If the data was replaced on purpose, update sha256 in benchmarks/datasets.toml."
+        )
+    return directory
+
+
 _STEP = {"week": "1w", "month": "1mo"}
 
 
@@ -93,10 +156,11 @@ def _calendar(demand: pl.DataFrame, dataset: Dataset) -> pl.DataFrame:
     return periods.with_row_index("column")
 
 
-def load_panel(dataset: Dataset, data_dir: Path) -> Panel:
-    if dataset.source != "synthetic":
-        raise ValueError(f"{dataset.name}: datasets in object storage cannot be loaded yet (#159)")
-    directory = _synthetic_files(dataset, data_dir)
+def load_panel(dataset: Dataset, data_dir: Path, open_storage: OpenStorage = open_lake) -> Panel:
+    if dataset.source == "synthetic":
+        directory = _synthetic_files(dataset, data_dir)
+    else:
+        directory = _stored_files(dataset, data_dir, open_storage)
     # Read the pinned CSV files themselves, with explicit types: codes stay text, never numbers.
     demand = pl.read_csv(
         directory / DEMAND_FILE,

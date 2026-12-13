@@ -1,0 +1,52 @@
+"""A benchmark dataset in the local stack's bucket, read through the platform contract (ADR-0017)."""
+
+import asyncio
+import io
+import uuid
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, open_lake
+from horizon.benchmarks.manifest import load_manifest
+from horizon.benchmarks.runner import run
+from horizon.core.db_roles import ADMIN
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.settings import load_settings
+
+pytestmark = pytest.mark.integration
+
+MANIFEST = Path(__file__).resolve().parents[3] / "benchmarks" / "datasets.toml"
+
+
+def test_dataset_round_trips_through_minio(tmp_path: Path) -> None:
+    manifest = load_manifest(MANIFEST)
+    generated, _ = run(manifest, "synthetic-tiny", tmp_path / "generated")
+    directory = tmp_path / "generated" / "datasets" / "synthetic-tiny"
+    prefix = f"benchmarks/test-{uuid.uuid4().hex}/"
+    storage = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+    try:
+        for name in (DEMAND_FILE, ITEMS_FILE):
+            body = io.BytesIO((directory / name).read_bytes())
+            asyncio.run(storage.put(prefix + name, body, tags={}, content_type="text/csv"))
+    finally:
+        storage.close()
+    public = replace(
+        manifest.get("synthetic-tiny"),
+        name="stored",
+        source="object-storage",
+        profile=None,
+        seed=None,
+        uri=f"s3://{storage.bucket}/{prefix}",
+        license="CC BY 4.0",
+    )
+
+    stored, _ = run(replace(manifest, datasets={"stored": public}), "stored", tmp_path / "read", open_storage=open_lake)
+
+    assert {name: model.metrics for name, model in stored.models.items()} == {
+        name: model.metrics for name, model in generated.models.items()
+    }
+    pinned_elsewhere = replace(public, name="pinned", sha256="0" * 64)
+    with pytest.raises(DatasetMismatch, match="sha256"):
+        run(replace(manifest, datasets={"pinned": pinned_elsewhere}), "pinned", tmp_path / "read")
