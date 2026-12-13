@@ -315,11 +315,17 @@ async def mark_committed(conn: AsyncConnection, batch_id: UUID) -> None:
         raise RuntimeError("a batch being committed was not validated")
 
 
-async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
-    """False when another attempt already decided."""
+async def mark_failed(
+    conn: AsyncConnection,
+    batch_id: UUID,
+    problems: Sequence[Mapping[str, object]],
+    *,
+    from_status: BatchStatus = BatchStatus.STAGING,
+) -> bool:
+    """Mark a batch in `from_status` failed. False when another attempt already decided."""
     result = await conn.execute(
         update(batches)
-        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
+        .where(batches.c.id == batch_id, batches.c.status == from_status.value)
         .values(status=BatchStatus.FAILED.value, problems=[dict(p) for p in problems], finished_at=func.now())
     )
     return result.rowcount == 1
