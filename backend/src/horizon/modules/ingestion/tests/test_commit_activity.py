@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from temporalio.exceptions import ApplicationError
 
+from horizon.core.auditing import audited_actions
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Actor
 from horizon.modules.catalog.api import InvalidAttributes, MasterDataRejected
@@ -53,3 +54,7 @@ def test_a_commit_the_database_may_accept_later_is_retried(
 ) -> None:
     error = MasterDataRejected(sqlstate)
     assert failure(error, monkeypatch) is error
+
+
+def test_a_commit_may_record_a_batch_the_catalog_refuses_as_failed() -> None:
+    assert "batch.failed" in (audited_actions(uploads.IngestionActivities.commit) or ())

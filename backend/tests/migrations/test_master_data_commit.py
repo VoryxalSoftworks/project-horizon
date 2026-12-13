@@ -240,30 +240,24 @@ def test_a_retried_master_commit_applies_once(
     asyncio.run(scenario())
 
 
-def test_master_data_the_catalog_refuses_is_not_applied(migrated: str, tenants: list[TenantContext]) -> None:
+def test_master_data_the_catalog_refuses_fails_with_why_and_changes_nothing(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
     mapping = ingestion.ColumnMapping(dataset="items", columns={**ITEMS.columns, "attributes": "extra"})
+    body = b'sku,name,unit,status,extra\nB,Bolt,UN,active,[7]\nA,Anvil,UN,active,{}\nC,Cog,UN,active,"[""leak""]"\n'
 
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")
-        batch = await validated(acme, b"sku,name,unit,status,extra\nA,Anvil,UN,active,[1]\n", mapping)
-        with pytest.raises(catalog.InvalidAttributes):
-            await commit(acme, batch.id)
-        async with runtime(WORKER) as (work, _):
-            assert (await ingestion.get_batch(work, acme, batch.id)).status is ingestion.BatchStatus.VALIDATED
+        batch = await validated(acme, body, mapping)
+        failed = await commit(acme, batch.id)
+        assert failed.status is ingestion.BatchStatus.FAILED
+        # Rows count data rows from 0 in the file's order, not the catalog's; the values stay out of the batch.
+        assert failed.problems == ({"rule": "attributes", "column": "attributes", "rows": 2, "first_rows": [0, 2]},)
+        assert "leak" not in repr(failed.problems)
+        assert await commit(acme, batch.id) == failed  # a retry finds it final and changes nothing
         assert await current(acme) == {}
-
-    asyncio.run(scenario())
-
-
-def test_a_hierarchy_batch_stays_validated(migrated: str, tenants: list[TenantContext]) -> None:
-    mapping = ingestion.ColumnMapping(
-        dataset="hierarchy_levels", columns={name: name for name in ("hierarchy", "level", "level_name")}
-    )
-
-    async def scenario() -> None:
-        acme = await new_tenant(tenants, "acme")
-        batch = await validated(acme, b"hierarchy,level,level_name\nproduct,1,item\n", mapping)
-        assert (await commit(acme, batch.id)).status is ingestion.BatchStatus.VALIDATED
+        assert await history(acme) == []
+        assert await events(acme) == []
 
     asyncio.run(scenario())
 
