@@ -1414,3 +1414,33 @@ acceptance = [
   "A check fails when a generator change moves the pin of any synthetic dataset, not only `synthetic-tiny` (for example a nightly job, or a test that compares the profiles' output hashes)",
 ]
 prereqs = ["p0-benchmark-m5"]
+
+[[issue]]
+key = "p0-tenant-schedules"
+milestone = "m0-core"
+area = "platform"
+title = "platform: scheduled workflows for each tenant"
+outcome = "A tenant's workflow runs on a schedule (a weekly forecast run, the purge of expired idempotency keys) and every start gets its own grant for its own workflow id (ADR-0016). A Temporal Schedule starts each run under a new id, while a grant names one id and lives at most 7 days, so a schedule cannot carry a grant today."
+acceptance = [
+  "An ADR (or an amendment to ADR-0016) decides who issues the grant of a scheduled start and how a tenant's schedule is authorised, without giving workers the right to issue grants",
+  "A tenant's schedules are stored with the tenant (forced RLS) and created or changed by the API from a verified tenant context",
+  "Each due start gets a new workflow id and a grant issued for it, with the workflow's own time budget as its TTL; a missed start is started once, not once per missed period",
+  "Forecast runs are scheduled per tenant and scope with it, through `forecasting.api.start_forecast_run`",
+  "Integration tests: a schedule starts runs with new ids, pausing it stops them, and one tenant's schedule never starts another tenant's workflow",
+]
+prereqs = ["p0-tenant-grants", "p1-forecast-run"]
+
+[[issue]]
+key = "p0-outbox-dispatch"
+milestone = "m0-core"
+area = "platform"
+title = "platform: deliver outbox events"
+outcome = "Domain events written to `core.outbox` in the transaction of their change (the first is `forecasting.run_completed`) reach their consumers at least once, in order per tenant, and a delivered event is marked so it is not delivered again (02-data-platform §5)."
+acceptance = [
+  "A worker reads the pending events of each tenant in its tenant context (forced RLS, the worker is `NOBYPASSRLS`), oldest first, in bounded batches",
+  "Each event goes to the consumers registered for its topic; consumers are idempotent by `event_id`, and a test delivers an event twice with one effect",
+  "A consumer that fails is retried with backoff without holding back other tenants; an event that keeps failing is parked and counted, not lost",
+  "Dispatch lag (age of the oldest pending event) and parked events are metrics, with an alert threshold documented",
+  "Delivered events are removed after a retention period, in bounded deletes",
+]
+prereqs = ["p1-forecast-run"]
