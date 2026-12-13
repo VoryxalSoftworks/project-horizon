@@ -21,19 +21,23 @@ from typing import Any
 import httpx
 import pytest
 from starlette.types import ASGIApp, Receive, Scope, Send
+from temporalio.client import Client
 from temporalio.worker import Worker
 from test_ingestion import SD2_MAPPING, grants, http_put, new_tenant, runtime
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.db_roles import WORKER
 from horizon.core.http.identity import RequestIdentity
+from horizon.core.http.resources import Workflows
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.core.workflows.conventions import TenantWorkflows, workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.entrypoints.api import create_app
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.http import router as ingestion_router
+from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -64,6 +68,8 @@ class HeaderIdentity:
 class Api:
     http: httpx.AsyncClient
     app: Any
+    client: Client
+    queue: str  # this run's ingest task queue
 
     def caller(self, context: TenantContext, roles: tuple[str, ...] = WRITER) -> dict[str, str]:
         return {"x-test-tenant": str(context.tenant_id), "x-test-roles": ",".join(roles)}
@@ -76,11 +82,20 @@ class _Resources:
 
 
 def with_api(scenario: Callable[[Api], Awaitable[Any]]) -> Any:  # noqa: ANN401
-    """The real app, started with its lifespan, and an ingest worker for its task queue."""
+    """The real app, started with its lifespan, and an ingest worker for its task queue.
+
+    Each call gets a task queue of its own, and the app starts its workflows there: another run against the same
+    Temporal server has its own throwaway database, so its worker must never take this run's uploads (#249).
+    """
+    queue = f"test-ingest-{uuid.uuid4().hex[:8]}"
+
+    def starter(workflows: Workflows) -> ingestion.TemporalStarter:
+        return ingestion.TemporalStarter(workflows.client, workflows.grants, task_queue=queue)
 
     async def run() -> Any:  # noqa: ANN401
         app = create_app(load_settings())
         app.add_middleware(HeaderIdentity)
+        app.dependency_overrides[ingestion_router._starter] = starter
         client = await connect(load_settings())
         async with runtime(WORKER) as (work, storage):
             activities = ingestion.worker_activities(_Resources(work, storage))
@@ -88,14 +103,14 @@ def with_api(scenario: Callable[[Api], Awaitable[Any]]) -> Any:  # noqa: ANN401
                 app.router.lifespan_context(app),  # first: the worker's sandbox then finds the API's imports done
                 Worker(
                     client,
-                    task_queue=ingestion.INGEST_TASK_QUEUE,
+                    task_queue=queue,
                     workflows=list(ingestion.WORKFLOWS),
                     activities=list(activities),
                     interceptors=[TenantGrantInterceptor(grants())],
                 ),
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as http,
             ):
-                return await scenario(Api(http, app))
+                return await scenario(Api(http, app, client, queue))
 
     return asyncio.run(run())
 
@@ -383,3 +398,24 @@ def test_saving_the_same_mapping_again_makes_no_version(
     assert (first.json()["version"], again.json()["version"], changed.json()["version"]) == (1, 1, 2)
     assert again.json() == first.json()  # a retried PUT is the same PUT
     assert (huge.status_code, huge.json()["code"]) == (422, "validation_failed")
+
+
+def test_each_run_starts_uploads_on_a_task_queue_of_its_own(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    """Issue #249: two test runs against one stack each use their own queue, so neither takes the other's work."""
+
+    def run(slug: str) -> tuple[str, str]:
+        async def scenario(api: Api) -> tuple[str, str]:
+            tenant = await new_tenant(tenants, slug)
+            upload = await uploaded(api, tenant, sd2)
+            assert upload["status"] == "inspected", upload
+            handle = api.client.get_workflow_handle(workflow_id(str(tenant.tenant_id), INSPECT_KIND, upload["id"]))
+            return (await handle.describe()).task_queue, api.queue
+
+        return with_api(scenario)  # type: ignore[no-any-return]
+
+    first, first_worker = run("acme")
+    second, second_worker = run("globex")
+    assert first == first_worker and second == second_worker
+    assert ingestion.INGEST_TASK_QUEUE not in {first, second} and first != second
