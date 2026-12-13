@@ -15,7 +15,7 @@ from horizon.core.db_roles import ADMIN
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 MANIFEST = Path(__file__).resolve().parents[3] / "benchmarks" / "datasets.toml"
 
