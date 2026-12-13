@@ -354,8 +354,10 @@ def test_ties_and_unscored_series_keep_the_benchmark() -> None:
     assert bt.choose_lowest_error(errors).tolist() == [0, 0, 2]
 
 
-def test_the_choice_rule_has_a_name_for_the_run() -> None:
-    assert "<" not in bt.choose_lowest_error.__qualname__
+def test_the_choice_rule_has_its_own_name_in_a_run() -> None:
+    from horizon.modules.forecasting.application.backtesting import _rule_name
+
+    assert _rule_name(bt.choose_lowest_error) != _rule_name(bt.choose_benchmark)
 
 
 def test_the_challengers_compete_and_the_holdout_does_not_choose() -> None:

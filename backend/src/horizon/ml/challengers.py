@@ -2,13 +2,14 @@
 
 - **ETS** (`ets`): AutoETS over the non-seasonal models, with or without a damped trend (`ZZN`). Seasonal
   naive already carries the yearly season into the per-series choice; the seasonal ETS space costs about
-  15 times more per series and waits for the cluster runner (§12).
+  17 times more per series and waits for the cluster runner (§12).
 - **TSB** (`tsb`): Teunter-Syntetos-Babai for intermittent demand. It smooths the demand size and the
   probability of a demand separately, so a series that stops selling decays towards zero.
 
 Both follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
-(missing) takes the last known value, since the models need a gapless series. A series too short for a model
-gets the mean of its known periods, with the quantiles of those periods, so every series has a forecast.
+(missing) takes the last known value, since the models need a gapless series. A series too short for a model,
+or one it cannot fit, gets the mean of its known periods, with the quantiles of those periods, so every series
+has a forecast.
 Forecasts are clipped at zero and the quantiles of a period never decrease.
 """
 
@@ -38,7 +39,9 @@ def ets(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequenc
 
 def tsb(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
     """TSB per series. Quantiles add the quantiles of the in-sample one-step residuals to the point forecast,
-    as seasonal naive does with its residuals."""
+    as seasonal naive does with its residuals: the same width at every lead time, and a p50 that is the point
+    plus the median residual, so below the point on an intermittent series (often zero). Calibration (§9)
+    corrects both."""
     return _per_series(history, horizon, quantiles, _tsb)
 
 
@@ -54,11 +57,29 @@ def _per_series(history: Matrix, horizon: int, quantiles: Sequence[float], fit: 
     for row in range(count):
         values = _gapless(history[row])
         if values.size:
-            point[row], bands[row] = fit(values, horizon, quantiles)
+            point[row], bands[row] = _fit_or_mean(fit, values, horizon, quantiles)
     point = np.maximum(point, 0.0)
     # Clipped at zero, then never decreasing across the quantiles of a period.
     bands = np.maximum.accumulate(np.maximum(bands, 0.0), axis=2)
     return Forecast(point=point, quantiles=bands)
+
+
+# What statsforecast raises on a series it cannot fit; anything else is a bug and stops the run.
+_CANNOT_FIT = (ValueError, ArithmeticError, NotImplementedError, IndexError, np.linalg.LinAlgError)
+
+
+def _fit_or_mean(
+    fit: _Fit, values: np.ndarray, horizon: int, quantiles: Sequence[float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """One series' forecast, or the mean of what is known when the model cannot fit it or gives a value that is
+    not a number: one odd series must not stop a run of many, nor put NaN into the scores."""
+    try:
+        point, bands = fit(values, horizon, quantiles)
+    except _CANNOT_FIT:
+        return _mean(values, horizon, quantiles)
+    if not (np.isfinite(point).all() and np.isfinite(bands).all()):
+        return _mean(values, horizon, quantiles)
+    return point, bands
 
 
 def _gapless(series: np.ndarray) -> np.ndarray:

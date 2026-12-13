@@ -5,6 +5,7 @@ import pickle
 import numpy as np
 import pytest
 
+from horizon.ml import challengers
 from horizon.ml.challengers import CHALLENGERS, MIN_ETS_PERIODS, ets, tsb
 
 QUANTILES = (0.1, 0.5, 0.9)
@@ -26,8 +27,46 @@ def test_gives_ordered_non_negative_quantiles(model: object) -> None:
 def test_ets_follows_the_level_of_a_smooth_series() -> None:
     forecast = ets(SMOOTH, horizon=4, season_length=52, quantiles=QUANTILES)
     assert forecast.point[0] == pytest.approx(np.full(4, SMOOTH[0, -26:].mean()), rel=0.25)
-    # The median is the point forecast: ETS errors are symmetric.
-    assert forecast.quantiles[0, :, 1] == pytest.approx(forecast.point[0])
+
+
+def test_ets_quantiles_are_its_prediction_interval() -> None:
+    # p10 and p90 are the bounds of the 80 % interval, p25 and p75 of the 50 % one, around the point.
+    quantiles = (0.1, 0.25, 0.5, 0.75, 0.9)
+    forecast = ets(SMOOTH, horizon=4, season_length=52, quantiles=quantiles)
+    p10, p25, p50, p75, p90 = (forecast.quantiles[0, :, i] for i in range(5))
+    assert (p10 < p25).all() and (p25 < p50).all() and (p50 < p75).all() and (p75 < p90).all()
+    assert p50 == pytest.approx(forecast.point[0])
+    assert (p90 - p50) == pytest.approx(p50 - p10)  # a symmetric interval, unclipped this far from zero
+
+
+def test_interval_levels_are_whole_percents() -> None:
+    assert (challengers._level(0.1), challengers._level(0.9), challengers._level(0.25)) == (80, 80, 50)
+    with pytest.raises(ValueError, match="whole-percent"):
+        challengers._level(0.1234)
+
+
+@pytest.mark.parametrize("failure", ["raises", "nan"])
+def test_a_series_the_model_cannot_fit_gets_its_mean(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    class Broken:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def forecast(self, y: np.ndarray, h: int, **_: object) -> dict[str, np.ndarray]:
+            if failure == "raises":
+                raise ValueError("cannot fit")
+            return {"mean": np.full(h, np.nan), "lo-80": np.full(h, np.nan), "hi-80": np.full(h, np.nan)}
+
+    monkeypatch.setattr(challengers, "AutoETS", Broken)
+    forecast = ets(np.vstack([SMOOTH, SMOOTH * 2]), horizon=3, season_length=52, quantiles=QUANTILES)
+    assert forecast.point[:, 0] == pytest.approx([SMOOTH.mean(), 2 * SMOOTH.mean()])
+    assert np.isfinite(forecast.quantiles).all()
+
+
+def test_tsb_median_is_below_its_point_on_intermittent_demand() -> None:
+    # Documented: TSB's quantiles shift its point by residual quantiles, and the median residual of an
+    # intermittent series is negative (most periods sell nothing).
+    forecast = tsb(INTERMITTENT, horizon=3, season_length=52, quantiles=QUANTILES)
+    assert (forecast.quantiles[0, :, 1] < forecast.point[0]).all()
 
 
 def test_tsb_forecasts_the_rate_of_an_intermittent_series() -> None:
