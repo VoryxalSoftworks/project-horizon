@@ -20,6 +20,7 @@ from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataReje
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
+    add_placeholders,
     deactivate_missing,
     insert_hierarchy_version,
     lock_entities,
@@ -109,6 +110,24 @@ async def replace_master_data_in(
     await record(
         connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
     )
+
+
+async def add_placeholders_in(
+    connection: AsyncConnection, context: TenantContext, codes: Mapping[str, list[str]], *, batch_id: UUID
+) -> dict[str, int]:
+    """Placeholders for the codes, by key column (`item_code`, …), that the tenant's master data lacks, in the
+    caller's transaction. Each dataset is held as `lock_master_data_in` holds it, so a load and this never
+    interleave; a dataset with no entities gets none. Columns that are no entity's code are left out. Returns
+    how many each dataset got, for the datasets that got any."""
+    added: dict[str, int] = {}
+    for dataset, (_, code) in ENTITY_TABLES.items():  # one order of locks for every caller
+        if not codes.get(code):
+            continue
+        await lock_entities(connection, context.tenant_id, dataset)
+        count = await add_placeholders(connection, context.tenant_id, dataset, codes[code], batch_id=batch_id)
+        if count:
+            added[dataset] = count
+    return added
 
 
 async def lock_hierarchies_in(connection: AsyncConnection, context: TenantContext) -> None:
