@@ -165,6 +165,18 @@ def choose_benchmark(errors: RollingErrors) -> Indices:
     return np.full(len(errors.demand), errors.models.index(BENCHMARK), dtype=np.int64)
 
 
+def choose_lowest_error(errors: RollingErrors) -> Indices:
+    """For each series, the model with the lowest absolute error at the decision lag over the rolling origins.
+
+    Seasonal naive stays where nothing beats it: on a tie, on a series with no scored period (nothing to
+    choose by), and where a model has no error to compare (NaN)."""
+    benchmark = errors.models.index(BENCHMARK)
+    absolute = np.where(np.isfinite(errors.absolute_error), errors.absolute_error, np.inf)
+    best = np.argmin(absolute, axis=1)
+    beats = absolute[np.arange(len(best)), best] < absolute[:, benchmark]
+    return np.where(beats & (errors.scored > 0), best, benchmark).astype(np.int64)
+
+
 def before_holdout(panel: Panel, settings: BacktestSettings) -> Panel:
     return _until(panel, len(panel.periods) - settings.horizon)
 

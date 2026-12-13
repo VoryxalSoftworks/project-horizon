@@ -2,13 +2,16 @@
 
 `profile_series` classifies the series of a demand snapshot and corrects their outliers and stockouts for one
 forecast run (issue #24). `backtest_series` measures the models on the same history: rolling origins choose one
-per series, and a holdout that no choice has seen scores it (issue #25). The run itself, which gives the run id
-and calls both from a workflow, is #101.
+per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB) compete
+with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
+and the defaults stay seasonal naive alone. The run itself, which gives the run id, passes them and calls both
+from a workflow, is #101.
 
 Both need the `ml` dependency group, which the API's image does not have.
 """
 
-from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner
+from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
+from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
 from horizon.modules.forecasting.application.backtesting import (
     SCORES_SCHEMA,
@@ -31,6 +34,7 @@ from horizon.modules.forecasting.application.profiling import (
 from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
 
 __all__ = [
+    "CHALLENGERS",
     "CORRECTIONS_SCHEMA",
     "PROFILES_SCHEMA",
     "SCORES_SCHEMA",
@@ -46,6 +50,7 @@ __all__ = [
     "RunInputsChanged",
     "Runner",
     "backtest_series",
+    "choose_lowest_error",
     "origin_schema",
     "profile_series",
     "read_backtest",
