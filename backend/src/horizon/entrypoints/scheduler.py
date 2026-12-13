@@ -27,6 +27,7 @@ from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 from temporalio.client import Client
 
+from horizon.core.clickhouse import check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
@@ -114,6 +115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=API)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
+        check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
     except SettingsError as exc:
         print(exc, file=sys.stderr)
         return 2
