@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-13 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -247,6 +247,8 @@ PostgreSQL decides what is visible, object storage holds immutable inputs and re
 2. One PostgreSQL transaction marks the run `completed` and writes the outbox event that makes it eligible for publication.
 3. If the run needs a serving projection, a worker loads it into ClickHouse **for that run_id**. The **published pointer** (per tenant and scope) moves to the run only after the projection is ready.
 4. Every step is idempotent by `run_id`. A retry reuses the run ID and repeats any step safely. Until the pointer moves, planners keep seeing the previous complete run; a run is never half-visible and never published twice.
+
+**Implemented** (`forecasting.api`, `ForecastRunWorkflow` on the `horizon-forecast` task queue): a run is registered in `forecasting.runs` with its manifest, as `running`. The configuration holds the window, the backtest and cleansing settings, the models, the choice rule and the method versions, with its SHA-256; the code version is the commit of the worker that registers it. The run profiles the series, backtests seasonal naive, ETS and TSB with the per-series choice (§6), and forecasts the horizon after the as-of date with each series' chosen model (`forecast` table, point and quantiles). Every table's manifest lists its parts with their SHA-256. Before completion, the workflow re-reads every part against it and writes `output_manifest.json` (each table's parts, rows and checksums), whose SHA-256 the run keeps. Completion and the `forecasting.run_completed` event in `core.outbox` are one transaction. The pointer (`forecasting.published_runs`, one per tenant and scope) moves forward only: a run with an older as-of date that completes late never takes it back. No projection exists yet, so publication waits for none; the hook is there for the ClickHouse loads. Runs start on demand (`start_forecast_run`, one workflow id per run id, the grant issued for the run's 6-hour budget) and are cancellable (`cancel_forecast_run`): a cancelled or failed run is marked so and never completes. Scheduled runs wait for scheduled tenant workflows (#270), and delivering outbox events for the dispatcher (#271); the workflow moves the pointer itself, so publication does not depend on it.
 
 ## 13. Configuration
 

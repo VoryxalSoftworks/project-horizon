@@ -210,7 +210,8 @@ s3://horizon-lake-{env}-{region}/
     curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # rows of one month each (§2.4)
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
-        forecasts.parquet          # series_id, period, quantiles…
+        forecast/part-*.parquet    # one row per series and lag after the as-of date: chosen model, point, quantiles
+        output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
         selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
         backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
@@ -396,7 +397,7 @@ The first production cell is sized from the result of this test ([infrastructure
 - **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
 - Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
 - Large tenant tables are **partitioned**: `planning.adjustment` by `tenant_id` hash (16 partitions), `audit.events` by month. The audit months are created by migration, five years ahead, and the first and last are open-ended, so an insert always finds one and no job needs DDL rights. A migration adds the next months before the last one starts (November 2031).
-- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID.
+- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID. A module writes an event with `horizon.core.outbox.write_event` on the connection of its change; the event id is derived from what it is about, so a repeated step writes it once. The first event is `forecasting.run_completed`; the dispatcher is #271.
 
 ## 6. Data lifecycle and retention
 
