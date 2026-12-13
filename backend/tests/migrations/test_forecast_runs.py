@@ -43,6 +43,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 ACTOR = audit.Actor.system("t-test:forecast-run:test")
 RUN_SETTINGS = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
 HORIZON = 6
+COMPUTE = "-compute"
 AS_OF = week(WEEKS)
 
 
@@ -329,13 +330,17 @@ def with_worker(
         client = await connect(load_settings())
         async with runtime(WORKER) as (work, storage):
             made = make(work, storage, "test")
-            activities = [made.register, made.compute, made.verify, made.complete, made.publish, made.end]
-            async with Worker(
-                client,
-                task_queue=queue,
-                workflows=list(forecasting.WORKFLOWS),
-                activities=activities,
-                interceptors=[TenantGrantInterceptor(grants())],
+            steps = [made.register, made.verify, made.complete, made.publish, made.end]
+            interceptors = [TenantGrantInterceptor(grants())]
+            async with (
+                Worker(
+                    client,
+                    task_queue=queue,
+                    workflows=list(forecasting.WORKFLOWS),
+                    activities=steps,
+                    interceptors=interceptors,
+                ),
+                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
             ):
                 await scenario(client, queue, made, work, acme, snapshot)
 
@@ -351,9 +356,13 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
         client: Client, queue: str, made: Flaky, work: UnitOfWork, acme: TenantContext, snapshot: Any
     ) -> None:
         plan = manifest(snapshot.id)
-        run_id = await forecasting.start_forecast_run(client, grants(), acme, plan, task_queue=queue)
+        run_id = await forecasting.start_forecast_run(
+            client, grants(), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+        )
         assert (
-            await forecasting.start_forecast_run(client, grants(), acme, plan, run_id=run_id, task_queue=queue)
+            await forecasting.start_forecast_run(
+                client, grants(), acme, plan, run_id=run_id, task_queue=queue, compute_queue=queue + COMPUTE
+            )
             == run_id
         )
 
@@ -374,7 +383,9 @@ def test_a_cancelled_run_is_marked_and_the_previous_run_stays_published(
     ) -> None:
         async with runtime(WORKER) as (_, storage):
             previous = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
-        run_id = await forecasting.start_forecast_run(client, grants(), acme, manifest(snapshot.id), task_queue=queue)
+        run_id = await forecasting.start_forecast_run(
+            client, grants(), acme, manifest(snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+        )
         await asyncio.wait_for(made.started.wait(), 30)
 
         await forecasting.cancel_forecast_run(client, acme, run_id)
@@ -385,3 +396,40 @@ def test_a_cancelled_run_is_marked_and_the_previous_run_stays_published(
         assert (await forecasting.published_run(work, acme, "default")).id == previous  # type: ignore[union-attr]
 
     with_worker(tenants, Stuck, scenario)
+
+
+def test_a_run_that_cannot_register_fails_with_its_own_cause(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(
+        client: Client, queue: str, made: ForecastActivities, work: UnitOfWork, acme: TenantContext, snapshot: Any
+    ) -> None:
+        plan = manifest(uuid.uuid4())  # no such snapshot
+        run_id = await forecasting.start_forecast_run(
+            client, grants(), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+        )
+        with pytest.raises(WorkflowFailureError) as failed:
+            await handle_of(client, acme, run_id).result()
+        assert failed.value.cause.cause.type == "demand_snapshot_not_found"  # type: ignore[union-attr]
+        with pytest.raises(forecasting.RunNotFound):
+            await forecasting.get_run(work, acme, run_id)
+
+    with_worker(tenants, ForecastActivities, scenario)
+
+
+def test_publishers_racing_leave_the_newest_run_published(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        async def completed(as_of: date, scope: str) -> uuid.UUID:
+            run_id, digest = await produced(work, storage, acme, manifest(snapshot.id, as_of=as_of, scope=scope))
+            await runs.complete_run(work, acme, run_id, digest, actor=ACTOR)
+            return run_id
+
+        for scope, newest_first in (("race-a", False), ("race-b", True)):  # both start with no pointer
+            oldest, newest = await completed(week(WEEKS - 2), scope), await completed(AS_OF, scope)
+            order = (newest, oldest) if newest_first else (oldest, newest)
+            await asyncio.gather(*(runs.publish_run(work, acme, run, actor=ACTOR) for run in order))
+            assert (await forecasting.published_run(work, acme, scope)).id == newest  # type: ignore[union-attr]
+        middle = await completed(week(WEEKS - 1), "race-b")
+        moved = await asyncio.gather(*(runs.publish_run(work, acme, middle, actor=ACTOR) for _ in range(4)))
+        assert moved == [False] * 4
+        assert (await forecasting.published_run(work, acme, "race-b")).id == newest  # type: ignore[union-attr]
+
+    scenario_with(tenants, scenario)

@@ -205,7 +205,8 @@ async def register_run(
             "configuration_sha256": manifest.configuration_sha256,
             "code_version": code_version,
         }
-        if await runs_table.insert_run(connection, context.tenant_id, run_id, values):
+        inserted = await runs_table.insert_run(connection, context.tenant_id, run_id, values)
+        if inserted:
             details = {"snapshot_id": str(manifest.snapshot_id), "configuration_sha256": manifest.configuration_sha256}
             await audit.record(
                 connection, context.tenant_id, actor, "forecast_run.registered", target=(RUN, run_id), details=details
@@ -214,6 +215,12 @@ async def register_run(
     assert run is not None  # inserted or there already, in this tenant (RLS)
     if not run.has_manifest(manifest):
         raise RunInputsChanged("this run id has another manifest")
+    if not inserted and run.code_version != code_version:
+        # The configuration's method versions are what the results depend on; the recorded version stays.
+        logger.warning(
+            "forecast run resumed by another code version",
+            extra={"run_id": str(run_id), "recorded": run.code_version, "current": code_version},
+        )
     return run
 
 

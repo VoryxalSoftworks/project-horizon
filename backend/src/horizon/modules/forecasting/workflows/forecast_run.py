@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from uuid import UUID
@@ -34,29 +35,31 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.ingestion.api import IngestionError
 
 FORECAST_TASK_QUEUE = "horizon-forecast"
+# Compute alone: one run holds a tenant's panel in memory, so its workers take one at a time
+# (`max_concurrent_activities=1`). A run waits for one in Temporal, where no attempt's timeout runs, and the
+# small steps on FORECAST_TASK_QUEUE never wait behind a compute.
+FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
 RUN_KIND = "forecast-run"  # the workflow's type and the `kind` of its id
-# A run's time budget: the grant is issued for it. Compute, with its retries, ends an hour before it, so the run is
-# still marked failed under a valid grant. A run that needs more is started again as a new run, or moves to the
-# cluster runner (§12).
-RUN_BUDGET = timedelta(hours=6)
+# Every step has a window, retries included, and the grant covers their sum, so a run that fails is still marked
+# failed under a valid grant. A run that needs more compute is started again as a new run, or moves to the cluster
+# runner (§12).
+STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
 COMPUTE_ATTEMPT = timedelta(hours=2)
-COMPUTE_WINDOW = RUN_BUDGET - timedelta(hours=1)
+COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
+PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
+RUN_BUDGET = COMPUTE_WINDOW + PUBLISH_WINDOW + 4 * STEP_WINDOW + timedelta(minutes=20)  # 6 h 30 min: the grant's TTL
 # Compute reports that it is alive: a lost worker is noticed in minutes, not after an attempt's timeout, and a
 # cancellation reaches the activity.
 HEARTBEAT = timedelta(seconds=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
-# One run holds a tenant's panel in memory: one computes at a time per process. The other activities (complete,
-# publish, end) keep their slots, so marking a run never waits behind another run's compute.
-COMPUTE_SLOTS = 1
-# Publication waits for projections that may still be loading: retried for a while, with no attempt limit.
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
-PUBLISH_WINDOW = timedelta(hours=1)
 
 
 @dataclass(frozen=True, kw_only=True)
 class RunInput(TenantScoped):
     run_id: str
     manifest: str  # RunManifest as JSON, see `manifest_json`
+    compute_queue: str = FORECAST_COMPUTE_QUEUE
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,7 +135,6 @@ class ForecastActivities:
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._code_version = code_version
-        self._computing = asyncio.Semaphore(COMPUTE_SLOTS)
 
     @activity.defn(name="forecasting.register")
     @audited("forecast_run.registered")
@@ -155,8 +157,7 @@ class ForecastActivities:
     async def compute(self, arg: RunInput) -> list[str]:
         beating = asyncio.create_task(_heartbeat())
         try:
-            async with self._computing:
-                return await runs.compute_run(self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id))
+            return await runs.compute_run(self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id))
         except (ForecastingError, IngestionError) as error:
             raise _final(error) from None
         finally:
@@ -207,25 +208,21 @@ class ForecastRunWorkflow:
     async def run(self, arg: RunInput) -> bool:
         """Whether the run is the scope's published run at the end."""
         try:
-            await workflow.execute_activity_method(
-                ForecastActivities.register, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
-            )
+            await self._step(ForecastActivities.register, arg)
             tables = await workflow.execute_activity_method(
                 ForecastActivities.compute,
                 arg,
+                task_queue=arg.compute_queue,
                 start_to_close_timeout=COMPUTE_ATTEMPT,
                 schedule_to_close_timeout=COMPUTE_WINDOW,
                 heartbeat_timeout=HEARTBEAT_TIMEOUT,
                 retry_policy=RETRY_POLICY,
             )
-            checked = VerifyInput(grant=arg.grant, run_id=arg.run_id, tables=tables)
-            digest = await workflow.execute_activity_method(
-                ForecastActivities.verify, checked, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+            digest = await self._step(
+                ForecastActivities.verify, VerifyInput(grant=arg.grant, run_id=arg.run_id, tables=tables)
             )
             done = CompleteInput(grant=arg.grant, run_id=arg.run_id, output_manifest_sha256=digest)
-            await workflow.execute_activity_method(
-                ForecastActivities.complete, done, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
-            )
+            await self._step(ForecastActivities.complete, done)
         except asyncio.CancelledError:  # cancelled between activities
             await self._end(arg, RunStatus.CANCELLED)
             raise
@@ -242,8 +239,21 @@ class ForecastRunWorkflow:
             retry_policy=PUBLISH_RETRY,
         )
 
-    async def _end(self, arg: RunInput, status: RunStatus) -> None:
-        end = EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value)
-        await workflow.execute_activity_method(
-            ForecastActivities.end, end, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+    async def _step[Arg, Result](
+        self, step: Callable[[ForecastActivities, Arg], Awaitable[Result]], arg: Arg
+    ) -> Result:
+        return await workflow.execute_activity_method(
+            step,
+            arg,
+            start_to_close_timeout=ACTIVITY_TIMEOUT,
+            schedule_to_close_timeout=STEP_WINDOW,
+            retry_policy=RETRY_POLICY,
         )
+
+    async def _end(self, arg: RunInput, status: RunStatus) -> None:
+        """Mark the run. If that fails too (the run was never registered, say), the step's own error is what the
+        workflow fails with: the caller re-raises it."""
+        try:
+            await self._step(ForecastActivities.end, EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value))
+        except ActivityError:
+            workflow.logger.warning("the run could not be marked", extra={"status": status.value})

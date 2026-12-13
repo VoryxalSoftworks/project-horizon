@@ -16,6 +16,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.workflows.forecast_run import (
+    FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
@@ -35,6 +36,7 @@ async def start_forecast_run(
     *,
     run_id: UUID | None = None,
     task_queue: str = FORECAST_TASK_QUEUE,
+    compute_queue: str = FORECAST_COMPUTE_QUEUE,
 ) -> UUID:
     """Start the run now and return its id, a new one unless `run_id` is given. Starting a run id again starts
     nothing: the run that has it goes on (or has finished)."""
@@ -45,7 +47,9 @@ async def start_forecast_run(
             grants,
             context,
             ForecastRunWorkflow.run,
-            lambda grant: RunInput(grant=grant, run_id=str(run_id), manifest=manifest_json(manifest)),
+            lambda grant: RunInput(
+                grant=grant, run_id=str(run_id), manifest=manifest_json(manifest), compute_queue=compute_queue
+            ),
             kind=RUN_KIND,
             key=str(run_id),
             task_queue=task_queue,

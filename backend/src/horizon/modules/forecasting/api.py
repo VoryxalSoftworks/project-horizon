@@ -6,7 +6,8 @@ per series, and a holdout that no choice has seen scores it (issue #25). `CHALLE
 with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
 and the defaults stay seasonal naive alone.
 
-A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`: it registers the run and its
+A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`, with its compute step on
+`FORECAST_COMPUTE_QUEUE`: it registers the run and its
 manifest, profiles, backtests with the challengers, forecasts each series with its chosen model, verifies the
 outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
 `cancel_forecast_run` are the API's side; `published_run` is what planners see.
@@ -61,6 +62,7 @@ from horizon.modules.forecasting.domain.runs import (
     RunStatus,
 )
 from horizon.modules.forecasting.workflows.forecast_run import (
+    FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
@@ -88,7 +90,13 @@ class WorkerResources(Protocol):
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `FORECAST_TASK_QUEUE`, bound to the worker's clients and code version."""
     made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
-    return (made.register, made.compute, made.verify, made.complete, made.publish, made.end)
+    return (made.register, made.verify, made.complete, made.publish, made.end)
+
+
+def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activity of `FORECAST_COMPUTE_QUEUE`: its workers run one at a time."""
+    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
+    return (made.compute,)
 
 
 __all__ = [
@@ -96,6 +104,7 @@ __all__ = [
     "COMPLETED_TOPIC",
     "DEFAULT_SCOPE",
     "FORECAST",
+    "FORECAST_COMPUTE_QUEUE",
     "FORECAST_TASK_QUEUE",
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
@@ -114,6 +123,7 @@ __all__ = [
     "RunStatus",
     "WorkerResources",
     "cancel_forecast_run",
+    "compute_activities",
     "forecast_schema",
     "get_run",
     "published_run",
