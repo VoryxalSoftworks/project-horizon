@@ -1,4 +1,4 @@
-"""Command line: `python -m horizon.benchmarks run|compare|list`."""
+"""Command line: `python -m horizon.benchmarks run|compare|list|prepare-m5`."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from horizon.benchmarks.compare import compare
+from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import Result
 from horizon.benchmarks.runner import run
@@ -52,6 +53,16 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _prepare_m5(args: argparse.Namespace) -> int:
+    prepared = prepare(args.source, args.out, store=args.store)
+    print(
+        f"{args.store}: {prepared.series} series, weeks {prepared.first_period} to {prepared.last_period}, "
+        f"written to {args.out.resolve()}"
+    )
+    print(f'sha256 = "{prepared.sha256}"')
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m horizon.benchmarks", description="Run the forecasting benchmark suite."
@@ -77,6 +88,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     list_parser = commands.add_parser("list", parents=[manifest], help="list the datasets of the manifest")
     list_parser.set_defaults(handler=_list)
+
+    m5_parser = commands.add_parser("prepare-m5", help="turn the public M5 files into one store's weekly dataset")
+    m5_parser.add_argument("source", type=Path, help="directory with the M5 calendar, sales and price files")
+    m5_parser.add_argument("out", type=Path, help="directory for the canonical files to upload")
+    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1)")
+    m5_parser.set_defaults(handler=_prepare_m5)
 
     args = parser.parse_args(argv)
     try:
