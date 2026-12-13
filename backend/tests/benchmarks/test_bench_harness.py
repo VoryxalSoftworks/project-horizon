@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from horizon.benchmarks import datasets
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, dataset_sha256, load_panel
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
@@ -201,6 +202,37 @@ def test_mismatching_data_is_not_kept(public: tuple[Manifest, dict[str, bytes]],
     with pytest.raises(DatasetMismatch):
         run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(edited))
     assert not [path for path in (tmp_path / "datasets" / "public").rglob("*") if path.is_file()]
+
+
+def test_a_failed_download_leaves_the_verified_copy_in_place(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(objects))
+    directory = tmp_path / "datasets" / "public"
+    before = {name: (directory / name).read_bytes() for name in (DEMAND_FILE, ITEMS_FILE)}
+    repinned = replace(changed.get("public"), sha256="0" * 64)
+    with pytest.raises(DatasetMismatch):
+        run(
+            replace(changed, datasets={"public": repinned}),
+            "public",
+            tmp_path,
+            open_storage=lambda: FakeStorage(objects),
+        )
+    assert {name: (directory / name).read_bytes() for name in before} == before
+    # Nothing of the failed download is left beside it.
+    assert [path.name for path in (tmp_path / "datasets").iterdir()] == ["public"]
+
+
+def test_a_download_does_not_read_the_files_back(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed, objects = public
+    hashed: list[str] = []
+    original = datasets.sha256_file
+    monkeypatch.setattr(datasets, "sha256_file", lambda path: hashed.append(path.name) or original(path))
+    run(changed, "public", tmp_path, open_storage=lambda: FakeStorage(objects))
+    assert hashed == []  # an empty directory has nothing to hash, and the download hashes what it received
 
 
 def test_a_local_copy_with_one_file_is_downloaded_again(

@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import shutil
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -81,7 +84,11 @@ def dataset_sha256(directory: Path) -> str | None:
     """sha256 of the `sha256sum` listing of PINNED_FILES; None if one is missing."""
     if not all((directory / name).is_file() for name in PINNED_FILES):
         return None
-    listing = "".join(f"{sha256_file(directory / name)}  {name}\n" for name in PINNED_FILES)
+    return _listing_sha256({name: sha256_file(directory / name) for name in PINNED_FILES})
+
+
+def _listing_sha256(digests: dict[str, str]) -> str:
+    listing = "".join(f"{digests[name]}  {name}\n" for name in PINNED_FILES)
     return hashlib.sha256(listing.encode()).hexdigest()
 
 
@@ -104,7 +111,11 @@ def _synthetic_files(dataset: Dataset, data_dir: Path) -> Path:
 
 def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -> Path:
     """Download the pinned files under the entry's prefix once; download again if the local copy does not
-    match. Data that does not match the manifest stops the run and is not kept.
+    match. Data that does not match the manifest stops the run and never reaches the dataset's directory.
+
+    The files are downloaded into a staging directory of this run, hashed as they arrive (no second read)
+    and moved into place only once they match: runs that share a data directory never see each other's
+    partial files, and a failed download leaves the copy that was there.
 
     The prefix is read from the bucket object storage is configured for: the `uri` names the local stack's
     bucket, and each environment holds the same files under the same prefix in its own lake bucket. The
@@ -114,39 +125,39 @@ def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -
     if dataset_sha256(directory) == dataset.sha256:
         return directory
     prefix = dataset.uri.removeprefix("s3://").partition("/")[2]
-    storage = open_storage()
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    # Beside the target, so the final moves stay on one file system and are atomic.
+    staging = Path(tempfile.mkdtemp(prefix=f".{dataset.name}-", dir=directory.parent))
     try:
+        digests: dict[str, str] = {}
+        storage = open_storage()
+        try:
+            for name in PINNED_FILES:
+                try:
+                    data = asyncio.run(storage.get(prefix + name))
+                except ObjectNotFound:
+                    raise ValueError(f"{dataset.name}: no {name} under {prefix} in bucket {storage.bucket}") from None
+                digests[name] = hashlib.sha256(data).hexdigest()
+                path = staging / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                del data  # one file in memory at a time
+        finally:
+            storage.close()
+        actual = _listing_sha256(digests)
+        if actual != dataset.sha256:
+            raise DatasetMismatch(
+                f"{dataset.name}: the files under {prefix} in bucket {storage.bucket} have sha256 {actual}, the "
+                f"manifest pins {dataset.sha256}. If the data was replaced on purpose, update sha256 in "
+                "benchmarks/datasets.toml."
+            )
         for name in PINNED_FILES:
-            try:
-                data = asyncio.run(storage.get(prefix + name))
-            except ObjectNotFound:
-                _discard(directory)
-                raise ValueError(f"{dataset.name}: no {name} under {prefix} in bucket {storage.bucket}") from None
-            path = directory / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            partial = path.with_name(path.name + ".partial")
-            try:
-                partial.write_bytes(data)
-                partial.replace(path)
-            finally:
-                partial.unlink(missing_ok=True)
+            target = directory / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging / name, target)
     finally:
-        storage.close()
-    actual = dataset_sha256(directory)
-    if actual != dataset.sha256:
-        _discard(directory)
-        raise DatasetMismatch(
-            f"{dataset.name}: the files under {prefix} in bucket {storage.bucket} have sha256 {actual}, the "
-            f"manifest pins {dataset.sha256}. If the data was replaced on purpose, update sha256 in "
-            "benchmarks/datasets.toml."
-        )
+        shutil.rmtree(staging, ignore_errors=True)
     return directory
-
-
-def _discard(directory: Path) -> None:
-    """Remove downloaded files that are not the pinned data, so nothing left on disk looks usable."""
-    for name in PINNED_FILES:
-        (directory / name).unlink(missing_ok=True)
 
 
 _STEP = {"week": "1w", "month": "1mo"}
