@@ -13,6 +13,7 @@ from horizon.modules.catalog.application.master_data import (
     read_master_data,
     replace_master_data_in,
 )
+from horizon.modules.catalog.domain.attributes import RefusedRows, refused_attributes
 from horizon.modules.catalog.domain.errors import (
     CatalogError,
     InvalidAttributes,
@@ -29,9 +30,11 @@ __all__: list[str] = [
     "InvalidHierarchy",
     "MasterDataLoad",
     "MasterDataRejected",
+    "RefusedRows",
     "load_master_data",
     "lock_master_data_in",
     "read_known_codes",
     "read_master_data",
+    "refused_attributes",
     "replace_master_data_in",
 ]

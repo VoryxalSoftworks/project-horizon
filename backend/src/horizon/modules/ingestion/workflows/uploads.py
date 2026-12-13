@@ -111,7 +111,7 @@ class IngestionActivities:
         return batch.status.value
 
     @activity.defn(name="ingestion.commit")
-    @audited("snapshot.created", "master_data.loaded")
+    @audited("snapshot.created", "master_data.loaded", "batch.failed")
     async def commit(self, arg: BatchInput) -> str:
         try:
             batch = await commit_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
