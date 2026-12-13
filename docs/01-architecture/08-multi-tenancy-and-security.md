@@ -43,18 +43,20 @@ flowchart LR
 
 Two dimensions: **what** you can do (roles → permissions) and **where** you can do it (data scopes).
 
-| Role (default) | Can |
-|---|---|
-| Tenant admin | Manage users, SSO, connectors, billing; no plan editing unless also a planner |
-| Planning admin | Configure hierarchies, forecast configs, S&OP templates, policies |
-| Demand planner | Edit `statistical` overrides, `consensus`; manage events |
-| Supply planner | Inventory policies, recommendations |
-| Contributor | Edit specific input measures (for example `sales_input`) within a data scope; comment |
-| Approver | Approve stages and publish plans |
-| Viewer | Read |
+| Role (default) | Can | Permissions |
+|---|---|---|
+| Tenant admin (`tenant-admin`) | Manage users, SSO, connectors, billing; read the audit log; load data; no plan editing unless also a planner | `users.manage` · `sso.manage` · `connectors.manage` · `billing.manage` · `audit.read` · `data.ingest` · `data.read` |
+| Planning admin (`planning-admin`) | Configure hierarchies, forecast configs, S&OP templates, policies; load data | `hierarchies.configure` · `forecast_configs.configure` · `sop_templates.configure` · `planning_policies.configure` · `data.ingest` · `data.read` |
+| Demand planner (`demand-planner`) | Edit `statistical` overrides, `consensus`; manage events | `overrides.edit` · `consensus.edit` · `events.manage` · `data.read` |
+| Supply planner (`supply-planner`) | Inventory policies, recommendations | `inventory_policies.manage` · `recommendations.manage` · `data.read` |
+| Contributor (`contributor`) | Edit specific input measures (for example `sales_input`) within a data scope; comment | `input_measures.edit` · `comments.write` · `data.read` |
+| Approver (`approver`) | Approve stages and publish plans | `stages.approve` · `plans.publish` · `data.read` |
+| Viewer (`viewer`) | Read | `data.read` |
 
 - **Data scopes** restrict any permission to a set of hierarchy nodes, for example "Contributor on `sales_input` for location region = South, channel = Key Accounts".
-- Until that engine exists, a `/v1` route names the roles that may call it (`horizon.core.http.roles`): any other caller, or a token with no role of the API, gets `403 forbidden`.
+- Roles are the client roles of `horizon-api` in the access token. A caller holds every permission of each of their roles (`permissions_for`, `horizon.core.permissions`); a role the table does not name grants nothing. A test keeps the table and the code equal.
+- Every `/v1` route declares the one permission it needs (`require_permission`, `horizon.core.http.permissions`); any other caller, or a token with no role of the API, gets `403 forbidden`. A test fails for a route that declares none. A workflow is started only by a route, so its permission is the route's; activities run as the system and check none.
+- A tenant admin sets a member's roles with `PUT /v1/members/{user_id}/roles`, which records `member.roles_changed` (§10). Client roles belong to the Keycloak user, not to an organization, so a user of several organizations is refused (`409 roles_shared`) until roles are per organization ([#193](https://github.com/VoryxalSoftworks/project-horizon/issues/193)).
 - Permissions are evaluated in the `identity` module's policy engine (a pure function: user, action, resource, scope → allow / deny + reason), used by the API, workers, copilot tools and the grid query compiler (which injects scope filters into every query).
 - Stage-based permissions: the S&OP stage can narrow edit rights (for example `sales_input` is editable only during demand review).
 

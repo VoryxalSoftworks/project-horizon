@@ -5,7 +5,8 @@ limits. Then each route declares the rest:
 - a `POST` takes `Depends(idempotency)` (it creates a resource or starts a job) or
   `Depends(not_idempotent("reason"))`;
 - a `GET` that lists answers a `CursorPage`, never a bare list;
-- any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing).
+- any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing);
+- every route needs a permission, `Depends(require_permission(Permission.X))` (horizon.core.http.permissions).
 
 `convention_violations(app)` lists the routes that miss any of this; a test runs it on the real app, so a new
 endpoint without the conventions fails CI.
@@ -27,6 +28,7 @@ from horizon.core.auditing import audited_actions
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
 from horizon.core.http.pagination import CursorPage
+from horizon.core.http.permissions import declared_permission
 from horizon.core.http.rate_limits import rate_limit
 
 PREFIX = "/v1"
@@ -82,6 +84,8 @@ def convention_violations(app: FastAPI) -> list[str]:
             calls = set(_calls(route.dependant))
             if request_identity not in calls or rate_limit not in calls:
                 problems.append(f"{where}: not built with api_router (identity and rate limits)")
+            if not any(declared_permission(call) is not None for call in calls):
+                problems.append(f"{where}: declares no permission (require_permission)")
             if (
                 method == "POST"
                 and idempotency not in calls
