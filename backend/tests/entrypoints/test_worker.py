@@ -289,3 +289,42 @@ def test_the_worker_configures_telemetry_as_the_worker_role(monkeypatch: pytest.
 
     assert main([]) == 0
     assert (roles, handlers) == (["worker"], [handler])
+
+
+def test_the_forecast_queues_load_only_when_served() -> None:
+    import subprocess
+    import sys
+
+    from horizon.entrypoints.worker import FORECAST_COMPUTE_QUEUE, FORECAST_TASK_QUEUE, registration_of
+    from horizon.modules.forecasting import api as forecasting
+
+    assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE) == (
+        forecasting.FORECAST_TASK_QUEUE,
+        forecasting.FORECAST_COMPUTE_QUEUE,
+    )
+    assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
+    compute = registration_of(FORECAST_COMPUTE_QUEUE)
+    assert compute.activity_factories == [forecasting.compute_activities] and compute.max_concurrent_activities == 1
+    # A worker image without the ml group still imports the worker for its other queues. (pyarrow imports numpy
+    # when it is installed, so numpy is not the sign.)
+    probe = (
+        "import sys, horizon.entrypoints.worker; heavy = ('polars', 'statsforecast', 'horizon.ml', "
+        "'horizon.modules.forecasting'); print(sorted(m for m in sys.modules if m.startswith(heavy)))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)  # noqa: S603
+    assert loaded.stdout.strip() == "[]"
+
+
+def test_every_forecast_activity_is_tenant_scoped_and_audited() -> None:
+    import inspect
+    import typing
+
+    from horizon.core.workflows.conventions import TenantScoped
+    from horizon.modules.forecasting import api as forecasting
+
+    made = forecasting.ForecastActivities(None, None, "test")  # type: ignore[arg-type]
+    for activity in (made.register, made.compute, made.verify, made.complete, made.publish, made.end):
+        hints = typing.get_type_hints(activity)
+        first = next(iter(inspect.signature(activity).parameters))
+        assert issubclass(hints[first], TenantScoped), activity
+        assert audited_actions(activity) is not None, activity

@@ -47,6 +47,7 @@ class Resources:
 
     unit_of_work: UnitOfWork
     storage: ObjectStorage
+    code_version: str = "unknown"  # the commit the image was built from (settings.commit)
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,34 @@ REGISTRY: dict[str, Registration] = {
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
 }
+
+# Queues whose code needs the `ml` dependency group: imported only by a worker that serves them, so a worker
+# image without the group still runs the others.
+FORECAST_TASK_QUEUE = "horizon-forecast"
+FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
+
+
+def _forecast() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    return Registration(workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities])
+
+
+def _forecast_compute() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    # One run holds a tenant's panel in memory: one compute at a time per process.
+    return Registration(workflows=(), activity_factories=[forecasting.compute_activities], max_concurrent_activities=1)
+
+
+LAZY_REGISTRY: dict[str, Callable[[], Registration]] = {
+    FORECAST_TASK_QUEUE: _forecast,
+    FORECAST_COMPUTE_QUEUE: _forecast_compute,
+}
+
+
+def registration_of(task_queue: str) -> Registration:
+    return REGISTRY[task_queue] if task_queue in REGISTRY else LAZY_REGISTRY[task_queue]()
 
 
 class _Runnable(Protocol):
@@ -112,7 +141,7 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
-    registration = REGISTRY[task_queue]
+    registration = registration_of(task_queue)
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
@@ -124,7 +153,9 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
         slots = min(slots, registration.max_concurrent_activities)
     resources: Resources | None = None
     if registration.activity_factories:
-        resources = Resources(UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings))
+        resources = Resources(
+            UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings), settings.commit
+        )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
     try:
@@ -153,7 +184,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horizon.entrypoints.worker")
-    parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted(REGISTRY))
+    parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted([*REGISTRY, *LAZY_REGISTRY]))
     args = parser.parse_args(argv)
     try:
         settings = load_settings(local_database_role=WORKER)

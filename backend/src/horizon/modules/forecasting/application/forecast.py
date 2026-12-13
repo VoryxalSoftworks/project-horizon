@@ -1,0 +1,136 @@
+"""The forecast of a run: each series by the model its backtest chose, after the as-of date (04-forecasting-engine
+§12.1). The run's backtest must be finished: its `selection` names the model of every series.
+
+The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from uuid import UUID
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from horizon.core.lake import TenantLake
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml import backtest, cleansing, forecast
+from horizon.ml.backtest import Model, Runner
+from horizon.ml.cleansing import CleansingSettings
+from horizon.ml.panel import PanelBuilder
+from horizon.modules.forecasting.application.backtesting import SELECTION
+from horizon.modules.forecasting.application.run_tables import (
+    KEYS,
+    RunTables,
+    keyed_table,
+    read_history,
+    read_run_table,
+)
+from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.ingestion import api as ingestion
+
+FORECAST = "forecast"
+logger = logging.getLogger("horizon.forecasting")
+
+
+def forecast_schema(quantiles: Sequence[float]) -> pa.Schema:
+    return pa.schema(
+        KEYS
+        + [
+            pa.field("model", pa.string(), nullable=False),
+            pa.field("lag", pa.int32(), nullable=False),
+            pa.field("period_start", pa.date32(), nullable=False),
+            pa.field("forecast", pa.float64(), nullable=False),
+            *(pa.field(f"p{100 * q:g}", pa.float64(), nullable=False) for q in quantiles),
+        ]
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastInputs:
+    """With the models and the method versions, all that the forecast depends on. `window` and `cleansing` are
+    the backtest's: the selection must be of the same series."""
+
+    snapshot_id: UUID
+    as_of: date
+    window: int
+    horizon: int
+    quantiles: tuple[float, ...] = (0.1, 0.5, 0.9)
+    cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+
+    def as_json(self, models: Sequence[str]) -> bytes:
+        methods = {"forecast": forecast.METHOD, "cleansing": cleansing.METHOD}
+        return json.dumps(
+            {**asdict(self), "methods": methods, "models": list(models)}, default=str, sort_keys=True
+        ).encode()
+
+
+async def forecast_series(
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    context: TenantContext,
+    run_id: UUID,
+    inputs: ForecastInputs,
+    *,
+    models: Mapping[str, Model] | None = None,
+    runner: Runner = map,
+) -> list[str]:
+    """Write the run's `forecast` and return its name. `models` are the backtest's, without seasonal naive.
+    Repeating it changes nothing; raises `RunInputsChanged` for other inputs."""
+    zoo = backtest.with_benchmark(models or {})
+    tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo)))
+    if await tables.finished(FORECAST) is not None:
+        return [FORECAST]
+    selection = await read_run_table(storage, context, run_id, SELECTION)
+    snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
+    builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
+    await read_history(storage, context, snapshot, builder)
+    panel = await asyncio.to_thread(builder.build)
+    keys = panel.series.column_names
+    if not selection.select(keys).cast(panel.series.schema).equals(panel.series):
+        raise RunInputsChanged("the run's selection is of other series")
+    position = pc.index_in(selection.column("model"), value_set=pa.array(list(zoo), pa.string()))
+    if position.null_count:
+        raise RunInputsChanged("the run's selection names a model that is not among the models")
+    choice = np.asarray(position, dtype=np.int64)
+    made = await asyncio.to_thread(
+        forecast.forecast_future,
+        panel,
+        choice,
+        zoo,
+        horizon=inputs.horizon,
+        quantiles=inputs.quantiles,
+        cleansing=inputs.cleansing,
+        runner=runner,
+    )
+    await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, list(zoo), inputs))
+    logger.info(
+        "series forecast",
+        extra={"run_id": str(run_id), "series": len(made.series), "horizon": inputs.horizon, "models": len(zoo)},
+    )
+    return [FORECAST]
+
+
+async def read_forecast(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
+    return await read_run_table(storage, context, run_id, FORECAST)
+
+
+def _table(made: forecast.Future, series: pa.Table, models: list[str], inputs: ForecastInputs) -> pa.Table:
+    count, lags = made.point.shape
+    columns: dict[str, object] = {
+        "model": np.array(models, dtype=object)[np.repeat(made.model, lags)],
+        "lag": np.tile(np.arange(1, lags + 1, dtype=np.int32), count),
+        "period_start": pa.array(np.tile(made.periods, count)),
+        "forecast": made.point.reshape(-1),
+    }
+    for position, quantile in enumerate(inputs.quantiles):
+        columns[f"p{100 * quantile:g}"] = made.quantiles[..., position].reshape(-1)
+    return keyed_table(series.take(np.repeat(made.series, lags)), columns, forecast_schema(inputs.quantiles))

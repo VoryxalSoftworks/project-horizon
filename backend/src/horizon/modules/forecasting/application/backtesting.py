@@ -119,7 +119,7 @@ class BacktestInputs:
 
     def as_json(self, models: Sequence[str], choose: Choose) -> bytes:
         methods = {"backtest": backtest.METHOD, "cleansing": cleansing.METHOD}
-        body = {**asdict(self), "methods": methods, "models": list(models), "choose": _rule_name(choose)}
+        body = {**asdict(self), "methods": methods, "models": list(models), "choose": rule_name(choose)}
         return json.dumps(body, default=str, sort_keys=True).encode()
 
 
@@ -133,9 +133,10 @@ async def backtest_series(
     models: Mapping[str, Model] | None = None,
     choose: Choose = backtest.choose_benchmark,
     runner: Runner = map,
-) -> None:
+) -> list[str]:
     """Backtest seasonal naive and `models`, choose one per series with `choose`, and score the choice on the
-    holdout. Repeating it for the same run changes nothing. Raises `RunInputsChanged` for other inputs.
+    holdout; returns the names of the run's tables it made, in the order written. Repeating it for the same run
+    changes nothing. Raises `RunInputsChanged` for other inputs.
 
     `runner` says where the parts of the series are computed, one by one by default; it does not change the
     results."""
@@ -143,13 +144,15 @@ async def backtest_series(
     cuts = settings.rolling_cuts(inputs.window)  # raises when the window is too short, before any work
     zoo = backtest.with_benchmark(models or {})
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo), choose))
-    if await tables.finished(SCORES) is not None:
-        return
-
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     grain, holdout = snapshot.grain, inputs.window - settings.horizon
-    builder = PanelBuilder(grain, as_of=inputs.as_of, window=inputs.window)
     periods = complete_periods(grain.bucket, inputs.as_of, inputs.window)
+    written = [_origin_name(periods[cut], model) for cut in cuts for model in zoo]
+    written += [SELECTION, *(_origin_name(periods[holdout], model) for model in zoo), SCORES]
+    if await tables.finished(SCORES) is not None:
+        return written
+
+    builder = PanelBuilder(grain, as_of=inputs.as_of, window=inputs.window)
     last_season = periods[max(holdout - SEASON_LENGTH[grain.bucket], 0) : holdout]
     totals = _SeriesTotals(sorted(grain.keys), last_season)
     await read_history(storage, context, snapshot, builder, also=totals.add)
@@ -157,7 +160,7 @@ async def backtest_series(
 
     async def origin_at(history: Panel, cut: int) -> Origin:
         """The origin without its quantiles, which are in the lake: the scores do not need them."""
-        names = {model: f"backtest/origin={history.periods[cut]}/model={model}" for model in zoo}
+        names = {model: _origin_name(history.periods[cut], model) for model in zoo}
         points: dict[str, Matrix] = {}
         scale: Vector = np.empty(0)
         series = await asyncio.to_thread(backtest.known_series, history, cut)
@@ -201,6 +204,11 @@ async def backtest_series(
             "models": len(zoo),
         },
     )
+    return written
+
+
+def _origin_name(origin: object, model: str) -> str:
+    return f"backtest/origin={origin}/model={model}"
 
 
 async def read_backtest(
@@ -255,7 +263,7 @@ def _quantile(quantile: float) -> str:
     return f"p{100 * quantile:g}"
 
 
-def _rule_name(choose: Choose) -> str:
+def rule_name(choose: Choose) -> str:
     """What names the rule in a run's inputs. Two rules must not share a name, so a lambda, a function inside
     another or a `partial` is refused: what makes it different would not be in the name."""
     name = getattr(choose, "__qualname__", "<unnamed>")

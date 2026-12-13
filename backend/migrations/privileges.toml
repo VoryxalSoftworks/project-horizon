@@ -4,6 +4,8 @@
 
 [api_rt]
 "audit.events" = ["INSERT", "SELECT"]
+"forecasting.runs" = ["SELECT"]
+"forecasting.published_runs" = ["SELECT"]
 "catalog.items" = ["SELECT"]
 "catalog.locations" = ["SELECT"]
 "catalog.customers" = ["SELECT"]
@@ -33,6 +35,9 @@
 
 [worker_rt]
 "audit.events" = ["INSERT"]
+"core.outbox" = ["INSERT", "SELECT"]
+"forecasting.runs" = ["INSERT", "SELECT", "UPDATE"]
+"forecasting.published_runs" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.items" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.locations" = ["INSERT", "SELECT", "UPDATE"]
 "catalog.customers" = ["INSERT", "SELECT", "UPDATE"]

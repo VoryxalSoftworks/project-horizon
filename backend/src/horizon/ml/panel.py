@@ -61,6 +61,21 @@ def complete_periods(bucket: Bucket, as_of: date, window: int) -> Periods:
     raise ValueError(f"bucket is one of {BUCKETS}, got {bucket!r}")
 
 
+def periods_after(bucket: Bucket, last: np.datetime64, count: int) -> Periods:
+    """The first day of each of the `count` periods after the period that starts on `last`."""
+    if count < 1:
+        raise ValueError(f"the number of periods must be positive, got {count}")
+    ahead = np.arange(1, count + 1)
+    day = np.datetime64(last, "D")
+    if bucket == "day":
+        return np.asarray(day + ahead.astype("timedelta64[D]"))
+    if bucket == "week":
+        return np.asarray(day + (7 * ahead).astype("timedelta64[D]"))
+    if bucket == "month":
+        return np.asarray(day.astype("datetime64[M]") + ahead.astype("timedelta64[M]"), dtype="datetime64[D]")
+    raise ValueError(f"bucket is one of {BUCKETS}, got {bucket!r}")
+
+
 class PanelBuilder:
     """Collects canonical `demand_history` tables into a panel. Rows outside the window, so any row after the
     as-of date, are ignored: nothing computed from the panel can have seen them."""
