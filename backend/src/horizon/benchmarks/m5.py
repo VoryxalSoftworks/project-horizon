@@ -36,19 +36,32 @@ class Prepared:
     last_period: date
 
 
-def _days(source: Path) -> pl.DataFrame:
-    calendar = pl.read_csv(source / "calendar.csv", columns=["date", "d"], schema_overrides={"date": pl.Date})
+def _days(source: Path) -> pl.LazyFrame:
+    """Each M5 day (`d_1`, ...) with the Monday that starts its week, for full weeks only."""
+    calendar = pl.scan_csv(source / "calendar.csv", schema_overrides={"date": pl.Date}).select("date", "d")
     weeks = calendar.with_columns(period_start=pl.col("date").dt.truncate("1w"))  # Monday starts
     full = weeks.group_by("period_start").len().filter(pl.col("len") == 7).select("period_start")
     return weeks.join(full, on="period_start").select("d", "period_start")
 
 
-def _sales(source: Path, store: str) -> pl.DataFrame:
-    sales = pl.scan_csv(source / "sales_train_evaluation.csv").filter(pl.col("store_id") == store).collect()
-    if sales.is_empty():
-        raise ValueError(f"no store {store} in {source / 'sales_train_evaluation.csv'}")
-    days = [name for name in sales.columns if name.startswith("d_")]
-    return sales.select("item_id", *days).unpivot(index="item_id", on=days, variable_name="d", value_name="quantity")
+def _weekly(source: Path, store: str) -> pl.DataFrame:
+    """Unit sales per item and week in one store, lazily: the wide file (one column per day, ~2 000) is
+    read and turned into rows without holding the whole of it, so a larger store or all of M5 fits."""
+    path = source / "sales_train_evaluation.csv"
+    days = [name for name in pl.scan_csv(path).collect_schema().names() if name.startswith("d_")]
+    weekly = (
+        pl.scan_csv(path, schema_overrides=dict.fromkeys(days, pl.Int32))  # daily unit sales fit in 32 bits
+        .filter(pl.col("store_id") == store)
+        .select("item_id", *days)
+        .unpivot(index="item_id", on=days, variable_name="d", value_name="quantity")
+        .join(_days(source), on="d")
+        .group_by("item_id", "period_start")
+        .agg(pl.col("quantity").sum().cast(pl.Int64))  # unit sales are whole
+        .collect(engine="streaming")
+    )
+    if weekly.is_empty():
+        raise ValueError(f"no store {store} in {path}")
+    return weekly
 
 
 def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
@@ -60,7 +73,7 @@ def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
         # sum over parallel chunks is not, and the pinned sha256 needs the same bytes every run.
         .agg(cents=(pl.col("sell_price") * 100).round(0).cast(pl.Int64).sum(), weeks=pl.len())
         .select("item_id", unit_price=(pl.col("cents") / pl.col("weeks") / 100).round(4))
-        .collect()
+        .collect(engine="streaming")
     )
     found = pl.DataFrame({"item_id": items}).join(prices, on="item_id", how="left")
     missing = found.filter(pl.col("unit_price").is_null())["item_id"]
@@ -71,13 +84,7 @@ def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
 
 def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
     """Write the canonical pair for one M5 store into `out_dir` and return what the manifest pins."""
-    weekly = (
-        _sales(source, store)
-        .join(_days(source), on="d")
-        .group_by("item_id", "period_start")
-        .agg(pl.col("quantity").sum().cast(pl.Int64))  # unit sales are whole
-        .sort("item_id", "period_start")
-    )
+    weekly = _weekly(source, store)
     first_sale = weekly.filter(pl.col("quantity") > 0).group_by("item_id").agg(first=pl.col("period_start").min())
     listed = weekly["item_id"].n_unique()
     # Joins do not keep row order: sort, so the same input always gives the same bytes.
