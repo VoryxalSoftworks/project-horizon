@@ -95,6 +95,8 @@ def with_api(scenario: Callable[[Api], Awaitable[Any]]) -> Any:  # noqa: ANN401
     async def run() -> Any:  # noqa: ANN401
         app = create_app(load_settings())
         app.add_middleware(HeaderIdentity)
+        # `_starter` is the test seam for the app's starter: a helper that builds the app without this override
+        # puts its workflows on the shared `horizon-ingest` queue, where another run's worker takes them.
         app.dependency_overrides[ingestion_router._starter] = starter
         client = await connect(load_settings())
         async with runtime(WORKER) as (work, storage):
