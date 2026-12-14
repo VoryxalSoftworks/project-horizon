@@ -10,6 +10,14 @@ The chain is Temporal's `first_execution_run_id`: continue-as-new, a workflow re
 and a new start gets a new one. The worker's workflow interceptor puts it in each activity's header from
 `workflow.info()`, which a workflow's input cannot change (interceptor.py).
 
+Until the first activity runs, no chain owns the grant: a copy started again in that window, from the honest
+run's history, would own it, and the honest run would fail closed. The window lasts until the first activity
+(a workflow's first step), and the payload codec keeps grants out of readable history (08 §4.2).
+
+A grant's key is its signed message, which names the workflow id and the second it was issued: two grants for
+one id issued in one second share a key, and only the first chain runs. An honest start never makes that
+second grant, because an id runs once (conventions.py).
+
 Cost: each worker remembers the owner of every grant it has asked about (bounded, like verified grants), and
 concurrent first activities of one grant share one query, so a run costs one database round trip per worker,
 not one per activity. A database outage is an ordinary, retried failure.

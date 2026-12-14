@@ -45,6 +45,7 @@ class ChainInput(TenantScoped):
     continues: int = 0  # how many times the workflow continues as new
     fail_first: bool = False  # the first attempt of each activity fails, and the retry succeeds
     hold: bool = False  # wait for the `release` signal after the first activity
+    local: bool = False  # run the step as a local activity
 
 
 ran: list[tuple[str, str]] = []  # (label, tenant) of each activity that ran past the interceptor
@@ -70,12 +71,13 @@ class ChainWorkflow:
 
     @workflow.run
     async def run(self, arg: ChainInput) -> str:
-        await workflow.execute_activity(
-            step,
-            arg,
-            start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(initial_interval=timedelta(milliseconds=100), maximum_attempts=3),
-        )
+        retry = RetryPolicy(initial_interval=timedelta(milliseconds=100), maximum_attempts=3)
+        if arg.local:
+            await workflow.execute_local_activity(
+                step, arg, start_to_close_timeout=timedelta(seconds=30), retry_policy=retry
+            )
+        else:
+            await workflow.execute_activity(step, arg, start_to_close_timeout=timedelta(seconds=30), retry_policy=retry)
         if arg.hold:
             await workflow.wait_condition(lambda: self._released)
         if arg.continues:
@@ -223,6 +225,20 @@ def test_a_reset_run_keeps_its_chain() -> None:
 
     assert chain == first_run
     assert [label for label, _ in ran] == ["honest", "honest"]  # the reset run ran its activity again
+
+
+def test_a_local_activity_carries_the_chain() -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(stack: Stack) -> tuple[str, list[str]]:
+        handle = await stack.start(context, label="honest", local=True, continues=1)
+        await handle.result()
+        return handle.first_execution_run_id, await stack.recorded(context)
+
+    first_run, recorded = with_stack(scenario)
+
+    assert recorded == [first_run]
+    assert [label for label, _ in ran] == ["honest", "honest"]
 
 
 def test_the_record_is_isolated_per_tenant() -> None:
