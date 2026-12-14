@@ -87,6 +87,13 @@ async def _published(connection: AsyncConnection, run_id: UUID) -> None:
 
 
 async def move_pointer(connection: AsyncConnection, scope: str, run_id: UUID) -> None:
+    # The outgoing run keeps the time it became published (a run published before `runs.published_at` has it
+    # only on the pointer).
+    await connection.execute(
+        update(runs)
+        .where(runs.c.id == published_runs.c.run_id, published_runs.c.scope == scope)
+        .values(published_at=func.coalesce(runs.c.published_at, published_runs.c.published_at))
+    )
     await connection.execute(
         update(published_runs).where(published_runs.c.scope == scope).values(run_id=run_id, published_at=func.now())
     )

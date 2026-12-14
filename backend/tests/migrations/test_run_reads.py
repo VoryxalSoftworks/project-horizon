@@ -272,7 +272,11 @@ def test_a_superseded_run_keeps_its_published_time(
     async def scenario(r: Review) -> None:
         older = await r.run(as_of=week(WEEKS - 1))
         await runs.publish_run(r.work, r.acme, older, actor=ACTOR)
-        published = (await r.get(f"/forecast-runs/{older}")).json()["published_at"]
+        async with r.work.transaction(r.acme) as connection:  # as if published before `runs.published_at` existed
+            await connection.execute(
+                text("UPDATE forecasting.runs SET published_at = NULL WHERE id = :id"), {"id": older}
+            )
+        published = (await r.get(f"/forecast-runs/{older}")).json()["published_at"]  # from its pointer
         newer = await r.run()
         await runs.publish_run(r.work, r.acme, newer, actor=ACTOR)
         listed = {run["id"]: run["published_at"] for run in (await r.get("/forecast-runs")).json()["items"]}

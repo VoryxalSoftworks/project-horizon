@@ -22,7 +22,7 @@ _SEARCH = (
 # series_id, period) and stops at the page's end: no aggregation over the run's other rows.
 _SERIES_HEAD = (
     "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type FROM forecast "
-    "WHERE run_id = {run:UUID} AND lag = 1 AND series_id > {after:UInt64}"
+    "WHERE run_id = {run:UUID} AND lag = 1 AND series_id >= {start:UInt64}"
 )
 _SERIES_TAIL = " ORDER BY series_id LIMIT {limit:UInt32}"
 _SERIES = _SERIES_HEAD + _SERIES_TAIL
@@ -30,11 +30,11 @@ _SERIES_SEARCHED = _SERIES_HEAD + _SEARCH + _SERIES_TAIL
 
 
 async def list_series(
-    serving: Serving, context: TenantContext, run_id: UUID, after: int, limit: int, search: str | None
+    serving: Serving, context: TenantContext, run_id: UUID, start: int, limit: int, search: str | None
 ) -> list[SeriesKeys]:
-    """Up to `limit` series of the run after `after`, by `series_id` (the table's order after the run)."""
+    """Up to `limit` series of the run from `start` on, by `series_id` (the table's order after the run)."""
     sql = _SERIES_SEARCHED if search else _SERIES
-    params: dict[str, Value] = {"run": run_id, "after": after, "limit": limit}
+    params: dict[str, Value] = {"run": run_id, "start": start, "limit": limit}
     if search:
         params["search"] = search
     rows = await _query(serving, context, sql, params)

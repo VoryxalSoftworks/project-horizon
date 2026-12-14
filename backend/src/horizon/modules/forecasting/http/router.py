@@ -173,7 +173,9 @@ class RunOut(_Model):
     configuration_sha256: str
     created_at: datetime
     finished_at: datetime | None
-    published_at: datetime | None = Field(description="When it became its scope's published run, while it is")
+    published_at: datetime | None = Field(
+        description="When it first became its scope's published run; kept when a newer run supersedes it"
+    )
 
     @classmethod
     def of(cls, summary: review.RunSummary) -> RunOut:

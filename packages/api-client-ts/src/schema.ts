@@ -995,7 +995,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Published At
-             * @description When it became its scope's published run, while it is
+             * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
             published_at: string | null;
         };
@@ -1037,7 +1037,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Published At
-             * @description When it became its scope's published run, while it is
+             * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
             published_at: string | null;
             /** @description Holdout error at the decision lag; null until completed */

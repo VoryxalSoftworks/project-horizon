@@ -1673,7 +1673,7 @@ components:
             format: date-time
           - type: 'null'
           title: Published At
-          description: When it became its scope's published run, while it is
+          description: When it first became its scope's published run; kept when a newer run supersedes it
       additionalProperties: false
       type: object
       required:
@@ -1732,7 +1732,7 @@ components:
             format: date-time
           - type: 'null'
           title: Published At
-          description: When it became its scope's published run, while it is
+          description: When it first became its scope's published run; kept when a newer run supersedes it
         accuracy:
           anyOf:
           - $ref: '#/components/schemas/AccuracyOut'

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from horizon.core.clickhouse import Serving
 from horizon.core.http.errors import InvalidCursor
@@ -19,10 +19,14 @@ from horizon.modules.forecasting.domain import review
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import accuracy_table, projections_table, runs_table, serving_reads
-from horizon.modules.forecasting.infrastructure.runs_table import runs
+from horizon.modules.forecasting.infrastructure.runs_table import published_runs, runs
 from horizon.modules.ingestion import api as ingestion
 
 MAX_SEARCH = 64  # characters of a series search
+
+# The run's own time, or its pointer's for a run published before `runs.published_at` existed and still current.
+_on_pointer = (published_runs.c.scope == runs.c.scope) & (published_runs.c.run_id == runs.c.id)
+_published_at = func.coalesce(runs.c.published_at, published_runs.c.published_at).label("first_published_at")
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +51,7 @@ async def list_runs(
     status: RunStatus | None = None,
 ) -> tuple[list[RunSummary], str | None]:
     """One page of the tenant's runs, newest first."""
-    query = select(runs)
+    query = select(runs, _published_at).outerjoin(published_runs, _on_pointer)
     if scope is not None:
         query = query.where(runs.c.scope == scope)
     if status is not None:
@@ -57,7 +61,7 @@ async def list_runs(
         rows, cursor = await paginate(
             connection, query, [runs.c.created_at, runs.c.id], page, query_id=key, descending=True
         )
-    return [RunSummary(runs_table.record(row._mapping), row._mapping["published_at"]) for row in rows], cursor
+    return [RunSummary(runs_table.record(row._mapping), row._mapping["first_published_at"]) for row in rows], cursor
 
 
 async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunReview:
@@ -65,7 +69,11 @@ async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: U
         run = await runs_table.get_run(connection, run_id)
         if run is None:
             raise RunNotFound("no such forecast run")
-        published = (await connection.execute(select(runs.c.published_at).where(runs.c.id == run_id))).scalar()
+        published = (
+            await connection.execute(
+                select(_published_at).outerjoin(published_runs, _on_pointer).where(runs.c.id == run_id)
+            )
+        ).scalar()
         accuracy = await accuracy_table.get_accuracy(connection, run_id)
         loaded = await projections_table.get_loaded(connection, run_id)
     return RunReview(RunSummary(run, published), accuracy, loaded is not None)
@@ -82,13 +90,16 @@ async def list_series(
     """One page of the run's series by id, those whose codes contain `search` (case ignored) when it is given."""
     await _projected(unit_of_work, context, run_id)
     key = query_digest("forecast-run-series", str(run_id), search or "")
-    after = 0
+    start = 0  # the first series id to list; 0 is a valid id
     if page.cursor is not None:
         (value,) = decode_cursor(page.cursor, key, [int])
         after = int(str(value))
         if not 0 <= after < 2**64:  # a series id is a UInt64
             raise InvalidCursor("the cursor is not valid for this list")
-    found = await serving_reads.list_series(serving, context, run_id, after, page.limit + 1, search or None)
+        if after == 2**64 - 1:
+            return [], None  # the largest id was the last
+        start = after + 1
+    found = await serving_reads.list_series(serving, context, run_id, start, page.limit + 1, search or None)
     if len(found) <= page.limit:
         return found, None
     found = found[: page.limit]
