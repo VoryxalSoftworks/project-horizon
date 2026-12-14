@@ -11,6 +11,14 @@ class ForecastingError(HorizonError):
     title = "Forecasting request rejected"
 
 
+class InvalidRunRequest(ForecastingError):
+    """The settings of a run asked for through the API cannot make a run."""
+
+    code = "invalid_run_request"
+    status = 422
+    title = "Invalid forecast run request"
+
+
 class RunInputsChanged(ForecastingError):
     """A run has results already, made from other inputs. A run's results never change: use a new run."""
 

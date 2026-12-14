@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-14 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -112,6 +112,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
+| `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
@@ -189,6 +190,8 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
+
+A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, and settings that cannot make a run are `422`.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

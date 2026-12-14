@@ -450,6 +450,92 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs:
+    post:
+      tags:
+      - forecasting
+      summary: Start Run
+      description: 'Start a forecast run of a committed snapshot. The run computes in the background: poll
+
+        `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
+
+        `failed`).'
+      operationId: start_run_v1_forecast_runs_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunStartRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStartedOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - forecasting
+      summary: List Runs
+      description: The tenant's forecast runs, newest first.
+      operationId: list_runs_v1_forecast_runs_get
+      parameters:
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+          - type: 'null'
+          title: Scope
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/RunStatus'
+          - type: 'null'
+          title: Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_RunOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/forecast-runs/{run_id}/exports:
     post:
       tags:
@@ -529,63 +615,6 @@ paths:
       responses:
         '307':
           description: Successful Response
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /v1/forecast-runs:
-    get:
-      tags:
-      - forecasting
-      summary: List Runs
-      description: The tenant's forecast runs, newest first.
-      operationId: list_runs_v1_forecast_runs_get
-      parameters:
-      - name: scope
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            pattern: ^[a-z][a-z0-9_-]{0,63}$
-          - type: 'null'
-          title: Scope
-      - name: status
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - $ref: '#/components/schemas/RunStatus'
-          - type: 'null'
-          title: Status
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 1000
-          minimum: 1
-          default: 100
-          title: Limit
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            minLength: 1
-            maxLength: 1024
-          - type: 'null'
-          title: Cursor
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CursorPage_RunOut_'
         '422':
           description: Validation Error
           content:
@@ -878,6 +907,43 @@ components:
       - ip
       - user_agent
       title: AuditEventOut
+    BacktestRequest:
+      properties:
+        horizon:
+          type: integer
+          maximum: 260.0
+          minimum: 1.0
+          title: Horizon
+          description: Periods forecast at each origin, and the holdout's length
+        step:
+          type: integer
+          maximum: 260.0
+          minimum: 1.0
+          title: Step
+          description: Periods between rolling origins
+        decision_lag:
+          prefixItems:
+          - type: integer
+          - type: integer
+          type: array
+          maxItems: 2
+          minItems: 2
+          title: Decision Lag
+          description: First and last lead time planners decide at, inside the backtest horizon; they choose the model
+        origins:
+          type: integer
+          maximum: 52.0
+          minimum: 1.0
+          title: Origins
+          description: Rolling origins; the holdout is one more
+          default: 4
+      additionalProperties: false
+      type: object
+      required:
+      - horizon
+      - step
+      - decision_lag
+      title: BacktestRequest
     BatchOut:
       properties:
         id:
@@ -1789,6 +1855,76 @@ components:
       - channel_code
       - demand_type
       title: RunSeriesOut
+    RunStartRequest:
+      properties:
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+          description: The committed demand snapshot to forecast from
+        scope:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          title: Scope
+          description: What the run publishes for
+          default: default
+        as_of:
+          type: string
+          format: date
+          title: As Of
+          description: The day the forecast is made at; its first period is the one after the history
+        horizon:
+          type: integer
+          maximum: 260.0
+          minimum: 1.0
+          title: Horizon
+          description: Periods forecast
+        window:
+          type: integer
+          maximum: 3660.0
+          minimum: 1.0
+          title: Window
+          description: Periods of history used, the backtest's holdout included
+        backtest:
+          $ref: '#/components/schemas/BacktestRequest'
+      additionalProperties: false
+      type: object
+      required:
+      - snapshot_id
+      - as_of
+      - horizon
+      - window
+      - backtest
+      title: RunStartRequest
+    RunStartedOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+        as_of:
+          type: string
+          format: date
+          title: As Of
+        horizon:
+          type: integer
+          title: Horizon
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - snapshot_id
+      - as_of
+      - horizon
+      title: RunStartedOut
     RunStatus:
       type: string
       enum:

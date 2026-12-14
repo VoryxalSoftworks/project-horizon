@@ -23,7 +23,8 @@ from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.forecasting.application.projections import project_run
 from horizon.modules.forecasting.domain.errors import ForecastingError
-from horizon.modules.forecasting.workflows.forecast_run import PROJECT, ProjectInput
+from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
+from horizon.modules.forecasting.workflows.run_input import PROJECT
 from horizon.modules.ingestion.api import IngestionError
 
 LOADS_AT_ONCE = 4  # per process: the cluster-wide cap of 02-data-platform §4.5 with one process

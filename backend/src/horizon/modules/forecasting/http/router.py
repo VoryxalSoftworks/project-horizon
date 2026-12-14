@@ -1,5 +1,5 @@
-"""HTTP routes of the forecasting module: the forecast review (issue #102) and exports of a completed forecast run
-(issue #151).
+"""HTTP routes of the forecasting module: starting a forecast run (#152), the forecast review (#102) and
+exports of a completed run (#151).
 
 - The tenant comes only from the verified access token (in the local environment, from the development identity
   of a request without one); another tenant's run or export is not found (404).
@@ -7,6 +7,8 @@
   module's policy engine).
 - A run's series and charts are read from its projections in ClickHouse, as the tenant's reader: `409
   run_not_projected` until they are loaded, `503 serving_unavailable` where ClickHouse is not configured.
+- Starting a run needs `tenant-admin` or `planning-admin`. The run appears in the run's reads once the worker
+  registers it, seconds later; `Idempotency-Key` makes a retried start return the same run.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
 - This router imports nothing from the `ml` dependency group, which the API's image does not have: the API
   imports it directly, not through the module's `api.py`, which does.
@@ -14,30 +16,33 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import Depends, Path, Query
-from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from horizon.core.auditing import audited
 from horizon.core.http.conventions import api_router
-from horizon.core.http.idempotency import not_idempotent
+from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, ServingStore, Workflows
-from horizon.core.http.roles import require_any_role
+from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import exports as service
-from horizon.modules.forecasting.application import review
+from horizon.modules.forecasting.application import review, run_requests
 from horizon.modules.forecasting.domain import review as review_domain
 from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord
 from horizon.modules.forecasting.domain.review import SeriesChart, SeriesKeys
-from horizon.modules.forecasting.domain.runs import SCOPE_PATTERN, RunAccuracy, RunStatus
+from horizon.modules.forecasting.domain.runs import SCOPE_PATTERN, RunAccuracy, RunRequest, RunStatus
 from horizon.modules.forecasting.workflows.export_starter import start_export
+from horizon.modules.forecasting.workflows.starter import start_forecast_run
 
 router = api_router(tags=["forecasting"])
 
@@ -50,6 +55,17 @@ def _starter(workflows: Workflows) -> service.StartExport:
 
 
 Starter = Annotated[service.StartExport, Depends(_starter)]
+
+
+def _run_starter(workflows: Workflows) -> run_requests.StartRun:
+    async def start(context: TenantContext, request: RunRequest, run_id: UUID) -> UUID:
+        return await start_forecast_run(workflows.client, workflows.grants, context, request, run_id=run_id)
+
+    return start
+
+
+RunStarter = Annotated[run_requests.StartRun, Depends(_run_starter)]
+_RUN_IDS = uuid.UUID("0b4f6c2e-1f9d-4c3a-9e4b-5a7d2c8e1f60")  # namespace of run ids made from Idempotency-Keys
 
 
 class _Model(BaseModel):
@@ -94,6 +110,88 @@ class ExportOut(_Model):
             finished_at=export.finished_at,
             expires_at=export.expires_at,
         )
+
+
+class BacktestRequest(_Model):
+    horizon: int = Field(ge=1, le=260, description="Periods forecast at each origin, and the holdout's length")
+    step: int = Field(ge=1, le=260, description="Periods between rolling origins")
+    decision_lag: tuple[int, int] = Field(
+        description="First and last lead time planners decide at, inside the backtest horizon; they choose the model"
+    )
+    origins: int = Field(default=4, ge=1, le=52, description="Rolling origins; the holdout is one more")
+
+    @model_validator(mode="after")
+    def _lags_inside(self) -> Self:
+        first, last = self.decision_lag
+        if not 1 <= first <= last <= self.horizon:
+            raise ValueError("the decision lag must lie inside the backtest horizon")
+        return self
+
+
+class RunStartRequest(_Model):
+    snapshot_id: UUID = Field(description="The committed demand snapshot to forecast from")
+    scope: str = Field(default="default", pattern=SCOPE_PATTERN, description="What the run publishes for")
+    as_of: date = Field(description="The day the forecast is made at; its first period is the one after the history")
+    horizon: int = Field(ge=1, le=260, description="Periods forecast")
+    window: int = Field(ge=1, le=3660, description="Periods of history used, the backtest's holdout included")
+    backtest: BacktestRequest
+
+
+class RunStartedOut(_Model):
+    id: UUID
+    scope: str
+    snapshot_id: UUID
+    as_of: date
+    horizon: int
+
+
+@router.post(
+    "/forecast-runs",
+    status_code=202,
+    response_model=RunStartedOut,
+    dependencies=[Depends(require_roles(TENANT_ADMIN, PLANNING_ADMIN, action="start forecast runs"))],
+)
+@audited("forecast_run.requested")
+async def start_run(
+    body: RunStartRequest,
+    identity: Identity,
+    actor: Caller,
+    idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
+    database: Database,
+    starter: RunStarter,
+) -> Response:
+    """Start a forecast run of a committed snapshot. The run computes in the background: poll
+    `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
+    `failed`)."""
+    request = RunRequest(
+        scope=body.scope,
+        snapshot_id=body.snapshot_id,
+        as_of=body.as_of,
+        horizon=body.horizon,
+        window=body.window,
+        backtest_horizon=body.backtest.horizon,
+        step=body.backtest.step,
+        decision_lag=body.backtest.decision_lag,
+        origins=body.backtest.origins,
+    )
+    tenant = identity.tenant
+    key = idempotent.workflow_key  # a retried start after a rollback starts the same run, not another
+    run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}") if key is not None else uuid7()
+    async with database.transaction(tenant) as connection:
+
+        async def create() -> Response:
+            await run_requests.request_run(connection, database, starter, tenant, request, run_id, actor=actor)
+            out = RunStartedOut(
+                id=run_id,
+                scope=request.scope,
+                snapshot_id=request.snapshot_id,
+                as_of=request.as_of,
+                horizon=request.horizon,
+            )
+            location = {"Location": f"/v1/forecast-runs/{run_id}"}
+            return JSONResponse(out.model_dump(mode="json"), status_code=202, headers=location)
+
+        return await idempotent.respond(connection, create)
 
 
 @router.post(
