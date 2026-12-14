@@ -57,8 +57,9 @@ async def set_flag(
     actor: Actor,
     cache: TenantCache | None = None,
 ) -> None:
-    """The tenant's choice for `key`, recorded as `feature_flag.changed` with the state it replaces. Setting what is
-    set records nothing. Raises FlagNotFound, or FlagNotTenantChoice for a flag set per environment."""
+    """The tenant's choice for `key`, recorded as `feature_flag.changed` with the choice it replaces (`previous` is
+    `default` when the tenant had made none, whatever the default was). Setting what is set records nothing.
+    Raises FlagNotFound, or FlagNotTenantChoice for a flag set per environment."""
     flag = flags.find(flags.REGISTRY, key)
     if not flag.tenant_choice:
         raise FlagNotTenantChoice("this flag is set per environment, not by a tenant")

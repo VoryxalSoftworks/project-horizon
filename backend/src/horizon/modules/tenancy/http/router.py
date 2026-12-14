@@ -22,7 +22,7 @@ from horizon.modules.tenancy.application import flags as service
 
 router = api_router(tags=["tenancy"])
 
-FlagKey = Annotated[str, Path(min_length=3, max_length=100, description="The flag's key, `<module>.<name>`")]
+FlagKey = Annotated[str, Path(min_length=3, max_length=101, description="The flag's key, `<module>.<name>`")]
 
 
 class _Model(BaseModel):

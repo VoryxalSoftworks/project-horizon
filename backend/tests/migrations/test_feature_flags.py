@@ -121,6 +121,29 @@ def test_a_change_records_an_audit_event(migrated: str, tenants: list[TenantCont
     ]
 
 
+def test_two_first_changes_at_once_are_recorded_one_after_the_other(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario() -> list[tuple[Any, ...]]:
+        async with runtime(API) as (work, _):
+            acme = await new_tenant(tenants, "acme")
+            await asyncio.gather(
+                tenancy.set_flag(work, acme, "planning.scenarios", True, actor=ACTOR),
+                tenancy.set_flag(work, acme, "planning.scenarios", False, actor=ACTOR),
+            )
+            async with work.transaction(acme) as conn:
+                result = await conn.exec_driver_sql(
+                    "SELECT details FROM audit.events WHERE action = 'feature_flag.changed' ORDER BY occurred_at"
+                )
+                return [row[0] for row in result]
+
+    events = asyncio.run(scenario())  # in either order: `occurred_at` is when each transaction began
+
+    first, second = sorted(events, key=lambda details: details["previous"] != "default")
+    assert first["previous"] == "default"
+    assert second["previous"] == first["state"] != second["state"]
+
+
 def test_a_change_is_seen_at_once_despite_the_cache(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario() -> list[bool]:
         url = load_settings().cache_url

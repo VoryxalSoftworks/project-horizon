@@ -565,7 +565,7 @@ paths:
         schema:
           type: string
           minLength: 3
-          maxLength: 100
+          maxLength: 101
           description: The flag's key, `<module>.<name>`
           title: Key
         description: The flag's key, `<module>.<name>`
