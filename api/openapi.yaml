@@ -535,6 +535,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/feature-flags:
+    get:
+      tags:
+      - tenancy
+      summary: Read Feature Flags
+      description: Every feature flag and whether it is on for the caller's tenant.
+      operationId: read_feature_flags_v1_feature_flags_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureFlagsOut'
+  /v1/feature-flags/{key}:
+    put:
+      tags:
+      - tenancy
+      summary: Update Feature Flag
+      description: 'Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant''s choice:
+
+        `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.'
+      operationId: update_feature_flag_v1_feature_flags__key__put
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: The flag's key, `<module>.<name>`
+          title: Key
+        description: The flag's key, `<module>.<name>`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlagChoice'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlagOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -956,6 +1009,19 @@ components:
       - kind
       - format
       title: ExportRequest
+    FeatureFlagsOut:
+      properties:
+        flags:
+          items:
+            $ref: '#/components/schemas/FlagOut'
+          type: array
+          title: Flags
+          description: Every flag, in key order
+      additionalProperties: false
+      type: object
+      required:
+      - flags
+      title: FeatureFlagsOut
     FindingOut:
       properties:
         rule:
@@ -991,6 +1057,32 @@ components:
       - first_rows
       title: FindingOut
       description: 'A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.'
+    FlagChoice:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+          description: Whether the flag is on for the tenant
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      title: FlagChoice
+    FlagOut:
+      properties:
+        key:
+          type: string
+          title: Key
+          description: '`<module>.<name>`'
+        enabled:
+          type: boolean
+          title: Enabled
+      additionalProperties: false
+      type: object
+      required:
+      - key
+      - enabled
+      title: FlagOut
     GrainIn:
       properties:
         keys:
