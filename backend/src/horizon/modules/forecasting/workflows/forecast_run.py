@@ -29,7 +29,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
     from horizon.modules.audit.api import Actor
-    from horizon.modules.forecasting.application import runs
+    from horizon.modules.forecasting.application import export_files, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
     from horizon.modules.forecasting.domain.runs import RunManifest, RunStatus
     from horizon.modules.ingestion.api import IngestionError
@@ -195,8 +195,16 @@ class ForecastActivities:
     @audited("forecast_run.completed")
     async def complete(self, arg: CompleteInput) -> str:
         try:
+            accuracy = await export_files.holdout_accuracy(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id)
+            )
             run = await runs.complete_run(
-                self._unit_of_work, _tenant(), UUID(arg.run_id), arg.output_manifest_sha256, actor=_actor()
+                self._unit_of_work,
+                _tenant(),
+                UUID(arg.run_id),
+                arg.output_manifest_sha256,
+                actor=_actor(),
+                accuracy=accuracy,
             )
         except ForecastingError as error:
             raise _final(error) from None

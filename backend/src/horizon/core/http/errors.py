@@ -124,3 +124,11 @@ class RateLimited(HorizonError):
         super().__init__(message)
         self.retry_after = retry_after
         self.headers = headers
+
+
+class ServingUnavailable(HorizonError):
+    """The API has no serving store (ClickHouse) configured, so it cannot read projections here."""
+
+    code = "serving_unavailable"
+    status = 503
+    title = "Serving store unavailable"

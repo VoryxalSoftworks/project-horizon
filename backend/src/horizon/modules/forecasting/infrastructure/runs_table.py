@@ -50,7 +50,7 @@ async def insert_run(connection: AsyncConnection, tenant_id: UUID, run_id: UUID,
 async def get_run(connection: AsyncConnection, run_id: UUID, *, lock: bool = False) -> RunRecord | None:
     query = select(runs).where(runs.c.id == run_id)
     row = (await connection.execute(query.with_for_update() if lock else query)).mappings().first()
-    return None if row is None else _record(row)
+    return None if row is None else record(row)
 
 
 async def finish_run(
@@ -82,7 +82,7 @@ async def move_pointer(connection: AsyncConnection, scope: str, run_id: UUID) ->
     )
 
 
-def _record(row: RowMapping) -> RunRecord:
+def record(row: RowMapping) -> RunRecord:
     as_of: date = row["as_of"]
     created: datetime = row["created_at"]
     return RunRecord(

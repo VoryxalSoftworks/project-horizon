@@ -535,6 +535,185 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs:
+    get:
+      tags:
+      - forecasting
+      summary: List Runs
+      description: The tenant's forecast runs, newest first.
+      operationId: list_runs_v1_forecast_runs_get
+      parameters:
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+          - type: 'null'
+          title: Scope
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/RunStatus'
+          - type: 'null'
+          title: Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_RunOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs/{run_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Run
+      description: The run's manifest, when it was published, and its error at the decision lag.
+      operationId: read_run_v1_forecast_runs__run_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReviewOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs/{run_id}/series:
+    get:
+      tags:
+      - forecasting
+      summary: List Run Series
+      description: The run's series, those whose item, location, customer or channel code contains `search` (case ignored).
+      operationId: list_run_series_v1_forecast_runs__run_id__series_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: search
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          title: Search
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_RunSeriesOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs/{run_id}/series/{series_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Series Chart
+      description: 'One series: its recorded history, the forecast with its range, and seasonal naive.'
+      operationId: read_series_chart_v1_forecast_runs__run_id__series__series_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: series_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{1,20}$
+          description: A series of the run, as `GET …/series` names it
+          title: Series Id
+        description: A series of the run, as `GET …/series` names it
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChartOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -578,6 +757,51 @@ paths:
                 title: Response Version Version Get
 components:
   schemas:
+    AccuracyOut:
+      properties:
+        lag_first:
+          type: integer
+          title: Lag First
+          description: The decision lag range, in periods after the as-of date
+        lag_last:
+          type: integer
+          title: Lag Last
+        series:
+          type: integer
+          title: Series
+        wape:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Wape
+          description: Weighted absolute percentage error, as a fraction of the demand
+        bias:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Bias
+          description: Forecast minus actual, as a fraction of the demand
+        seasonal_naive_wape:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Seasonal Naive Wape
+        seasonal_naive_bias:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Seasonal Naive Bias
+      additionalProperties: false
+      type: object
+      required:
+      - lag_first
+      - lag_last
+      - series
+      - wape
+      - bias
+      - seasonal_naive_wape
+      - seasonal_naive_bias
+      title: AccuracyOut
     AuditEventOut:
       properties:
         id:
@@ -734,6 +958,35 @@ components:
       - finished_at
       - snapshot_id
       title: BatchOut
+    ChartOut:
+      properties:
+        series:
+          $ref: '#/components/schemas/RunSeriesOut'
+        history:
+          items:
+            $ref: '#/components/schemas/PeriodValue'
+          type: array
+          title: History
+          description: Recorded demand before the as-of date, every period
+        forecast:
+          items:
+            $ref: '#/components/schemas/ForecastPointOut'
+          type: array
+          title: Forecast
+        seasonal_naive:
+          items:
+            $ref: '#/components/schemas/PeriodValue'
+          type: array
+          title: Seasonal Naive
+          description: The benchmark over the forecast's periods
+      additionalProperties: false
+      type: object
+      required:
+      - series
+      - history
+      - forecast
+      - seasonal_naive
+      title: ChartOut
     CursorPage_AuditEventOut_:
       properties:
         items:
@@ -751,6 +1004,40 @@ components:
       - items
       - next_cursor
       title: CursorPage[AuditEventOut]
+    CursorPage_RunOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RunOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[RunOut]
+    CursorPage_RunSeriesOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RunSeriesOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[RunSeriesOut]
     CursorPage_SeriesOut_:
       properties:
         items:
@@ -991,6 +1278,36 @@ components:
       - first_rows
       title: FindingOut
       description: 'A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.'
+    ForecastPointOut:
+      properties:
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        lag:
+          type: integer
+          title: Lag
+        model:
+          type: string
+          title: Model
+        forecast:
+          type: number
+          title: Forecast
+        quantiles:
+          items:
+            $ref: '#/components/schemas/QuantileOut'
+          type: array
+          title: Quantiles
+          description: Lowest level first
+      additionalProperties: false
+      type: object
+      required:
+      - period_start
+      - lag
+      - model
+      - forecast
+      - quantiles
+      title: ForecastPointOut
     GrainIn:
       properties:
         keys:
@@ -1227,6 +1544,24 @@ components:
       additionalProperties: false
       type: object
       title: OptionsIn
+    PeriodValue:
+      properties:
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+          description: Null where the period is unknown
+      additionalProperties: false
+      type: object
+      required:
+      - period_start
+      - value
+      title: PeriodValue
     ProblemOut:
       properties:
         rule:
@@ -1257,6 +1592,20 @@ components:
       - rule
       title: ProblemOut
       description: 'A rule the file broke: counts and row numbers (from 0, after the header), never values.'
+    QuantileOut:
+      properties:
+        level:
+          type: number
+          title: Level
+        value:
+          type: number
+          title: Value
+      additionalProperties: false
+      type: object
+      required:
+      - level
+      - value
+      title: QuantileOut
     ReadinessPartOut:
       properties:
         name:
@@ -1280,6 +1629,174 @@ components:
       - weight
       - value
       title: ReadinessPartOut
+    RunOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+          description: running, completed, failed or cancelled
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+        as_of:
+          type: string
+          format: date
+          title: As Of
+          description: The first forecast period
+        horizon:
+          type: integer
+          title: Horizon
+        configuration_sha256:
+          type: string
+          title: Configuration Sha256
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        published_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Published At
+          description: When it became its scope's published run, while it is
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - status
+      - snapshot_id
+      - as_of
+      - horizon
+      - configuration_sha256
+      - created_at
+      - finished_at
+      - published_at
+      title: RunOut
+    RunReviewOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+          description: running, completed, failed or cancelled
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+        as_of:
+          type: string
+          format: date
+          title: As Of
+          description: The first forecast period
+        horizon:
+          type: integer
+          title: Horizon
+        configuration_sha256:
+          type: string
+          title: Configuration Sha256
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        published_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Published At
+          description: When it became its scope's published run, while it is
+        accuracy:
+          anyOf:
+          - $ref: '#/components/schemas/AccuracyOut'
+          - type: 'null'
+          description: Holdout error at the decision lag; null until completed
+        projected:
+          type: boolean
+          title: Projected
+          description: Whether its series can be read
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - status
+      - snapshot_id
+      - as_of
+      - horizon
+      - configuration_sha256
+      - created_at
+      - finished_at
+      - published_at
+      - accuracy
+      - projected
+      title: RunReviewOut
+    RunSeriesOut:
+      properties:
+        series_id:
+          type: string
+          title: Series Id
+          description: 'An opaque id: a 64-bit number, so a string'
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          type: string
+          title: Location Code
+        customer_code:
+          type: string
+          title: Customer Code
+        channel_code:
+          type: string
+          title: Channel Code
+        demand_type:
+          type: string
+          title: Demand Type
+      additionalProperties: false
+      type: object
+      required:
+      - series_id
+      - item_code
+      - location_code
+      - customer_code
+      - channel_code
+      - demand_type
+      title: RunSeriesOut
+    RunStatus:
+      type: string
+      enum:
+      - running
+      - completed
+      - failed
+      - cancelled
+      title: RunStatus
     SeriesOut:
       properties:
         keys:

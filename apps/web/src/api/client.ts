@@ -6,7 +6,7 @@
  */
 import { createApiClient } from "@horizon/api-client-ts";
 
-const api = createApiClient({
+export const api = createApiClient({
   baseUrl: `${window.location.origin}/api`,
   fetch: (request) => globalThis.fetch(request), // looked up per call, so tests can stub it
 });

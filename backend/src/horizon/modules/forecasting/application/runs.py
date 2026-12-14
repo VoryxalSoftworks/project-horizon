@@ -41,6 +41,7 @@ from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
     Json,
     OutputsInvalid,
+    RunAccuracy,
     RunManifest,
     RunNotCompleted,
     RunNotFound,
@@ -50,7 +51,7 @@ from horizon.modules.forecasting.domain.runs import (
     canonical,
     supersedes,
 )
-from horizon.modules.forecasting.infrastructure import runs_table
+from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
 COMPLETED_TOPIC = "forecasting.run_completed"
@@ -289,10 +290,17 @@ async def verify_run(storage: ObjectStorage, context: TenantContext, run_id: UUI
 
 
 async def complete_run(
-    unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, output_manifest_sha256: str, *, actor: audit.Actor
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    output_manifest_sha256: str,
+    *,
+    actor: audit.Actor,
+    accuracy: RunAccuracy | None = None,
 ) -> RunRecord:
-    """Mark the run completed and write its `forecasting.run_completed` event, in one transaction. A completed
-    run is returned as it is; one that failed or was cancelled raises `RunNotRunning`."""
+    """Mark the run completed, with its `accuracy` at the decision lag, and write its `forecasting.run_completed`
+    event, in one transaction. A completed run is returned as it is; one that failed or was cancelled raises
+    `RunNotRunning`."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id, lock=True)
         if run is None:
@@ -302,6 +310,8 @@ async def complete_run(
         if run.status is not RunStatus.RUNNING:
             raise RunNotRunning(f"the run is {run.status.value}")
         await runs_table.finish_run(connection, run_id, RunStatus.COMPLETED, output_manifest_sha256)
+        if accuracy is not None:
+            await accuracy_table.record_accuracy(connection, context.tenant_id, run_id, accuracy)
         payload = {
             "run_id": str(run_id),
             "scope": run.scope,

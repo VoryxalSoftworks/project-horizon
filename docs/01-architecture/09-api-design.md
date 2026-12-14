@@ -36,7 +36,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
-├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
+├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
@@ -129,9 +129,12 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
+| `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
+| `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
+| `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -193,6 +196,15 @@ Exports leave the same way, without passing through the API ([data platform §7]
 3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
 
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. Any role of the tenant may export, as any role reads forecasts.
+
+The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
+
+1. `GET /v1/forecast-runs`, paginated and newest first, filtered by `scope` and `status`.
+2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `published_at` while the run is its scope's published run, `accuracy` at the decision lag, and `projected`.
+3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
+4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
+
+Series reads answer `409 run_not_projected` until the run's projection is loaded, and `503 serving_unavailable` without ClickHouse.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

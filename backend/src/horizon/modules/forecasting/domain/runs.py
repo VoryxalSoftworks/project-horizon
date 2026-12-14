@@ -13,7 +13,8 @@ from uuid import UUID
 
 from horizon.modules.forecasting.domain.errors import ForecastingError
 
-SCOPE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+SCOPE_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
+SCOPE = re.compile(SCOPE_PATTERN.strip("^$"))
 DEFAULT_SCOPE = "default"
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
@@ -81,6 +82,21 @@ class RunManifest:
 def canonical(value: Mapping[str, Json]) -> bytes:
     """One byte string per value: sorted keys, no spaces."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+@dataclass(frozen=True, slots=True)
+class RunAccuracy:
+    """The holdout error of a run's chosen models over every series, at its decision lag, and seasonal naive's.
+    WAPE and bias are fractions of the demand; None where the holdout had no demand."""
+
+    lag_first: int
+    lag_last: int
+    series: int
+    demand: float
+    wape: float | None
+    bias: float | None
+    seasonal_naive_wape: float | None
+    seasonal_naive_bias: float | None
 
 
 @dataclass(frozen=True, slots=True)

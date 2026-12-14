@@ -283,6 +283,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description The tenant's forecast runs, newest first.
+         */
+        get: operations["list_runs_v1_forecast_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Run
+         * @description The run's manifest, when it was published, and its error at the decision lag.
+         */
+        get: operations["read_run_v1_forecast_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-runs/{run_id}/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Series
+         * @description The run's series, those whose item, location, customer or channel code contains `search` (case ignored).
+         */
+        get: operations["list_run_series_v1_forecast_runs__run_id__series_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-runs/{run_id}/series/{series_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Series Chart
+         * @description One series: its recorded history, the forecast with its range, and seasonal naive.
+         */
+        get: operations["read_series_chart_v1_forecast_runs__run_id__series__series_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -347,6 +427,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccuracyOut */
+        AccuracyOut: {
+            /**
+             * Lag First
+             * @description The decision lag range, in periods after the as-of date
+             */
+            lag_first: number;
+            /** Lag Last */
+            lag_last: number;
+            /** Series */
+            series: number;
+            /**
+             * Wape
+             * @description Weighted absolute percentage error, as a fraction of the demand
+             */
+            wape: number | null;
+            /**
+             * Bias
+             * @description Forecast minus actual, as a fraction of the demand
+             */
+            bias: number | null;
+            /** Seasonal Naive Wape */
+            seasonal_naive_wape: number | null;
+            /** Seasonal Naive Bias */
+            seasonal_naive_bias: number | null;
+        };
         /** AuditEventOut */
         AuditEventOut: {
             /**
@@ -449,10 +555,40 @@ export interface components {
              */
             waiting_for?: string[];
         };
+        /** ChartOut */
+        ChartOut: {
+            series: components["schemas"]["RunSeriesOut"];
+            /**
+             * History
+             * @description Recorded demand before the as-of date, every period
+             */
+            history: components["schemas"]["PeriodValue"][];
+            /** Forecast */
+            forecast: components["schemas"]["ForecastPointOut"][];
+            /**
+             * Seasonal Naive
+             * @description The benchmark over the forecast's periods
+             */
+            seasonal_naive: components["schemas"]["PeriodValue"][];
+        };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {
             /** Items */
             items: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[RunOut] */
+        CursorPage_RunOut_: {
+            /** Items */
+            items: components["schemas"]["RunOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[RunSeriesOut] */
+        CursorPage_RunSeriesOut_: {
+            /** Items */
+            items: components["schemas"]["RunSeriesOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -607,6 +743,25 @@ export interface components {
             /** First Rows */
             first_rows: number[];
         };
+        /** ForecastPointOut */
+        ForecastPointOut: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Lag */
+            lag: number;
+            /** Model */
+            model: string;
+            /** Forecast */
+            forecast: number;
+            /**
+             * Quantiles
+             * @description Lowest level first
+             */
+            quantiles: components["schemas"]["QuantileOut"][];
+        };
         /**
          * GrainIn
          * @description What one row of the file is, for example an item at a location in a week.
@@ -748,6 +903,19 @@ export interface components {
              */
             decimal_separator: string;
         };
+        /** PeriodValue */
+        PeriodValue: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Value
+             * @description Null where the period is unknown
+             */
+            value: number | null;
+        };
         /**
          * ProblemOut
          * @description A rule the file broke: counts and row numbers (from 0, after the header), never values.
@@ -763,6 +931,13 @@ export interface components {
             rows?: number | null;
             /** First Rows */
             first_rows?: number[];
+        };
+        /** QuantileOut */
+        QuantileOut: {
+            /** Level */
+            level: number;
+            /** Value */
+            value: number;
         };
         /** ReadinessPartOut */
         ReadinessPartOut: {
@@ -782,6 +957,120 @@ export interface components {
              */
             value: number | null;
         };
+        /** RunOut */
+        RunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /**
+             * Status
+             * @description running, completed, failed or cancelled
+             */
+            status: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * As Of
+             * Format: date
+             * @description The first forecast period
+             */
+            as_of: string;
+            /** Horizon */
+            horizon: number;
+            /** Configuration Sha256 */
+            configuration_sha256: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Published At
+             * @description When it became its scope's published run, while it is
+             */
+            published_at: string | null;
+        };
+        /** RunReviewOut */
+        RunReviewOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /**
+             * Status
+             * @description running, completed, failed or cancelled
+             */
+            status: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * As Of
+             * Format: date
+             * @description The first forecast period
+             */
+            as_of: string;
+            /** Horizon */
+            horizon: number;
+            /** Configuration Sha256 */
+            configuration_sha256: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Published At
+             * @description When it became its scope's published run, while it is
+             */
+            published_at: string | null;
+            /** @description Holdout error at the decision lag; null until completed */
+            accuracy: components["schemas"]["AccuracyOut"] | null;
+            /**
+             * Projected
+             * @description Whether its series can be read
+             */
+            projected: boolean;
+        };
+        /** RunSeriesOut */
+        RunSeriesOut: {
+            /**
+             * Series Id
+             * @description An opaque id: a 64-bit number, so a string
+             */
+            series_id: string;
+            /** Item Code */
+            item_code: string;
+            /** Location Code */
+            location_code: string;
+            /** Customer Code */
+            customer_code: string;
+            /** Channel Code */
+            channel_code: string;
+            /** Demand Type */
+            demand_type: string;
+        };
+        /**
+         * RunStatus
+         * @enum {string}
+         */
+        RunStatus: "running" | "completed" | "failed" | "cancelled";
         /** SeriesOut */
         SeriesOut: {
             /**
@@ -1434,6 +1723,139 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_v1_forecast_runs_get: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                status?: components["schemas"]["RunStatus"] | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_RunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_run_v1_forecast_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_run_series_v1_forecast_runs__run_id__series_get: {
+        parameters: {
+            query?: {
+                search?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_RunSeriesOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_series_chart_v1_forecast_runs__run_id__series__series_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                /** @description A series of the run, as `GET …/series` names it */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartOut"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -30,11 +30,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from horizon.core.db_roles import ADMIN, API, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.http.roles import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -138,6 +140,10 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "horizon-api"
     oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
+    # The development identity (horizon.core.http.dev_identity): the caller of every request without a token,
+    # for the local web app until Keycloak. Only with `HORIZON_ENVIRONMENT=local`; anywhere else, no start.
+    dev_tenant: UUID | None = None
+    dev_roles: str = "planning-admin"  # comma-separated client roles (08 §3)
 
     s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint
@@ -283,6 +289,21 @@ class Settings(BaseSettings):
         if not self.is_local and not self.ch_url.startswith("https://"):
             raise ValueError(f"{ENV_PREFIX}CH_URL must be https:// outside the local environments")
         return self
+
+    @model_validator(mode="after")
+    def _dev_identity_only_in_local(self) -> Settings:
+        if self.dev_tenant is None:
+            return self
+        if self.environment != "local":
+            raise ValueError(f"{ENV_PREFIX}DEV_TENANT is for HORIZON_ENVIRONMENT=local only")
+        unknown = set(self.dev_role_set) - ROLES
+        if not self.dev_role_set or unknown:
+            raise ValueError(f"{ENV_PREFIX}DEV_ROLES names roles that do not exist: {sorted(unknown)}")
+        return self
+
+    @property
+    def dev_role_set(self) -> frozenset[str]:
+        return frozenset(role.strip() for role in self.dev_roles.split(",") if role.strip())
 
     @model_validator(mode="after")
     def _database_all_or_nothing(self) -> Settings:
