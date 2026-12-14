@@ -50,4 +50,4 @@ def test_a_request_survives_the_workflow_input() -> None:
 def test_a_request_that_cannot_make_a_run_is_refused(change: dict[str, object]) -> None:
     fields = {**{name: getattr(REQUEST, name) for name in RunRequest.__dataclass_fields__}, **change}
     with pytest.raises(ValueError):  # noqa: PT011 - the domain's validation
-        RunRequest(**fields)  # type: ignore[arg-type]
+        RunRequest(**fields)
