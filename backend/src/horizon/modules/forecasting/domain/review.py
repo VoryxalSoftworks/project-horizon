@@ -16,7 +16,7 @@ from horizon.core.canonical.contracts import Bucket
 from horizon.modules.forecasting.domain.errors import ForecastingError
 
 SEASON_LENGTH: dict[Bucket, int] = {"day": 7, "week": 52, "month": 12}  # as horizon.ml.panel.SEASON_LENGTH
-SEASONS_SHOWN = 3  # history drawn before the as-of date, in seasons
+SEASONS_SHOWN = 3  # history drawn before the first forecast period, in seasons
 
 
 def step(day: date, periods: int, bucket: Bucket) -> date:
@@ -33,9 +33,10 @@ def periods(first: date, count: int, bucket: Bucket) -> list[date]:
     return [step(first, number, bucket) for number in range(count)]
 
 
-def history_start(as_of: date, bucket: Bucket, horizon: int) -> date:
-    """The first period drawn: three seasons before the as-of date, or twice the horizon if that is longer."""
-    return step(as_of, -max(SEASONS_SHOWN * SEASON_LENGTH[bucket], 2 * horizon), bucket)
+def history_start(start: date, bucket: Bucket, horizon: int) -> date:
+    """The first period drawn: three seasons before the forecast's first period `start`, or twice the horizon if
+    that is longer."""
+    return step(start, -max(SEASONS_SHOWN * SEASON_LENGTH[bucket], 2 * horizon), bucket)
 
 
 def seasonal_naive(history: Sequence[float | None], horizon: int, season_length: int) -> list[float | None]:

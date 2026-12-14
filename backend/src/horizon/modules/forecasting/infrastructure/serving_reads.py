@@ -6,25 +6,25 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from horizon.core.clickhouse import Row, Serving, Value
+from horizon.core.clickhouse import RETRYABLE, ClickHouseError, Row, Serving, Value
+from horizon.core.http.errors import ServingBusy
 from horizon.core.tenancy import TenantContext
 from horizon.modules.forecasting.domain.review import ForecastPoint, SeriesKeys
 
-_KEY_COLUMNS = ("item_code", "location_code", "customer_code", "channel_code", "demand_type")
-# Aliases differ from the columns: the search's WHERE must read the columns, not the aggregates.
-_KEYS = ", ".join(f"any({column}) AS any_{column}" for column in _KEY_COLUMNS)
 _SEARCH = (
-    " AND (positionCaseInsensitive(item_code, {search:String}) > 0"
-    " OR positionCaseInsensitive(location_code, {search:String}) > 0"
-    " OR positionCaseInsensitive(customer_code, {search:String}) > 0"
-    " OR positionCaseInsensitive(channel_code, {search:String}) > 0)"
+    " AND (positionCaseInsensitiveUTF8(item_code, {search:String}) > 0"
+    " OR positionCaseInsensitiveUTF8(location_code, {search:String}) > 0"
+    " OR positionCaseInsensitiveUTF8(customer_code, {search:String}) > 0"
+    " OR positionCaseInsensitiveUTF8(channel_code, {search:String}) > 0)"
 )
 
+# Every series has one row at lag 1, so the list reads one row per series in the table's order (tenant, run,
+# series_id, period) and stops at the page's end: no aggregation over the run's other rows.
 _SERIES_HEAD = (
-    f"SELECT series_id, {_KEYS} FROM forecast "  # noqa: S608 - module constants only
-    "WHERE run_id = {run:UUID} AND series_id > {after:UInt64}"
+    "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type FROM forecast "
+    "WHERE run_id = {run:UUID} AND lag = 1 AND series_id > {after:UInt64}"
 )
-_SERIES_TAIL = " GROUP BY series_id ORDER BY series_id LIMIT {limit:UInt32}"
+_SERIES_TAIL = " ORDER BY series_id LIMIT {limit:UInt32}"
 _SERIES = _SERIES_HEAD + _SERIES_TAIL
 _SERIES_SEARCHED = _SERIES_HEAD + _SEARCH + _SERIES_TAIL
 
@@ -37,14 +37,15 @@ async def list_series(
     params: dict[str, Value] = {"run": run_id, "after": after, "limit": limit}
     if search:
         params["search"] = search
-    rows = await serving.query(context, sql, params)
-    return [_keys({"series_id": row["series_id"]} | {c: row[f"any_{c}"] for c in _KEY_COLUMNS}) for row in rows]
+    rows = await _query(serving, context, sql, params)
+    return [_keys(row) for row in rows]
 
 
 async def series_forecast(
     serving: Serving, context: TenantContext, run_id: UUID, series_id: int
 ) -> tuple[SeriesKeys | None, list[ForecastPoint]]:
-    rows = await serving.query(
+    rows = await _query(
+        serving,
         context,
         "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type, period_start, lag, "
         "model, forecast, quantile_levels, quantiles FROM forecast "
@@ -69,8 +70,10 @@ async def series_forecast(
 async def series_history(
     serving: Serving, context: TenantContext, snapshot_id: UUID, series_id: int, first: date, before: date
 ) -> dict[date, float | None]:
-    """The recorded quantity of each period of the series in the snapshot, from `first` to before `before`."""
-    rows = await serving.query(
+    """The recorded quantity of each period of the series in the snapshot, from `first` to before `before`. A
+    snapshot's files cover distinct periods of a series, so the sum adds no period twice."""
+    rows = await _query(
+        serving,
         context,
         "SELECT period_start, sum(quantity) AS quantity FROM demand_history "
         "WHERE source IN (SELECT source FROM snapshot_files WHERE snapshot_id = {snapshot:UUID}) "
@@ -82,6 +85,16 @@ async def series_history(
         date.fromisoformat(str(row["period_start"])): None if row["quantity"] is None else float(str(row["quantity"]))
         for row in rows
     }
+
+
+async def _query(serving: Serving, context: TenantContext, sql: str, params: dict[str, Value]) -> list[Row]:
+    """`serving.query`, with the refusals a later attempt may not get answered as `ServingBusy` (503)."""
+    try:
+        return await serving.query(context, sql, params)
+    except ClickHouseError as error:
+        if error.code in RETRYABLE:
+            raise ServingBusy("the serving store did not answer; try again") from error
+        raise
 
 
 def _keys(row: Row) -> SeriesKeys:

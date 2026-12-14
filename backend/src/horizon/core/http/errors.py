@@ -132,3 +132,12 @@ class ServingUnavailable(HorizonError):
     code = "serving_unavailable"
     status = 503
     title = "Serving store unavailable"
+
+
+class ServingBusy(HorizonError):
+    """The serving store did not answer a read this time (busy, a tenant's concurrent-query cap, a timeout): the
+    same read may work a moment later."""
+
+    code = "serving_busy"
+    status = 503
+    title = "Serving store busy"

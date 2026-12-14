@@ -1,7 +1,8 @@
 """HTTP routes of the forecasting module: the forecast review (issue #102) and exports of a completed forecast run
 (issue #151).
 
-- The tenant comes only from the verified access token; another tenant's run or export is not found (404).
+- The tenant comes only from the verified access token (in the local environment, from the development identity
+  of a request without one); another tenant's run or export is not found (404).
 - Any role of the tenant reads forecasts, so any role exports and downloads them (08 §3, until the identity
   module's policy engine).
 - A run's series and charts are read from its projections in ClickHouse, as the tenant's reader: `409

@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from horizon.core.clickhouse import Serving
+from horizon.core.http.errors import InvalidCursor
 from horizon.core.http.pagination import PageParams, decode_cursor, encode_cursor, paginate, query_digest
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -18,7 +19,7 @@ from horizon.modules.forecasting.domain import review
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import accuracy_table, projections_table, runs_table, serving_reads
-from horizon.modules.forecasting.infrastructure.runs_table import published_runs, runs
+from horizon.modules.forecasting.infrastructure.runs_table import runs
 from horizon.modules.ingestion import api as ingestion
 
 MAX_SEARCH = 64  # characters of a series search
@@ -27,7 +28,7 @@ MAX_SEARCH = 64  # characters of a series search
 @dataclass(frozen=True, slots=True)
 class RunSummary:
     run: RunRecord
-    published_at: datetime | None  # when the run became its scope's published run, while it still is
+    published_at: datetime | None  # when the run first became its scope's published run; kept when superseded
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +47,7 @@ async def list_runs(
     status: RunStatus | None = None,
 ) -> tuple[list[RunSummary], str | None]:
     """One page of the tenant's runs, newest first."""
-    query = select(runs, published_runs.c.published_at).outerjoin(
-        published_runs, (published_runs.c.scope == runs.c.scope) & (published_runs.c.run_id == runs.c.id)
-    )
+    query = select(runs)
     if scope is not None:
         query = query.where(runs.c.scope == scope)
     if status is not None:
@@ -66,13 +65,7 @@ async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: U
         run = await runs_table.get_run(connection, run_id)
         if run is None:
             raise RunNotFound("no such forecast run")
-        published = (
-            await connection.execute(
-                select(published_runs.c.published_at).where(
-                    published_runs.c.scope == run.scope, published_runs.c.run_id == run_id
-                )
-            )
-        ).scalar()
+        published = (await connection.execute(select(runs.c.published_at).where(runs.c.id == run_id))).scalar()
         accuracy = await accuracy_table.get_accuracy(connection, run_id)
         loaded = await projections_table.get_loaded(connection, run_id)
     return RunReview(RunSummary(run, published), accuracy, loaded is not None)
@@ -93,6 +86,8 @@ async def list_series(
     if page.cursor is not None:
         (value,) = decode_cursor(page.cursor, key, [int])
         after = int(str(value))
+        if not 0 <= after < 2**64:  # a series id is a UInt64
+            raise InvalidCursor("the cursor is not valid for this list")
     found = await serving_reads.list_series(serving, context, run_id, after, page.limit + 1, search or None)
     if len(found) <= page.limit:
         return found, None
@@ -103,19 +98,21 @@ async def list_series(
 async def chart(
     unit_of_work: UnitOfWork, serving: Serving, context: TenantContext, run_id: UUID, series_id: int
 ) -> SeriesChart:
-    """One series of the run: its recorded history before the as-of date, the forecast with its quantiles, and
-    seasonal naive over the forecast's periods."""
+    """One series of the run: its recorded history before the first forecast period, the forecast with its
+    quantiles, and seasonal naive over the forecast's periods. The periods come from the forecast, which starts at
+    a period boundary, not from the as-of date, which need not be one."""
     run = await _projected(unit_of_work, context, run_id)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     bucket = snapshot.grain.bucket
     keys, points = await serving_reads.series_forecast(serving, context, run_id, series_id)
     if keys is None:
         raise SeriesNotFound("the run has no such series")
-    first = review.history_start(run.as_of, bucket, run.horizon)
-    recorded = await serving_reads.series_history(serving, context, run.snapshot_id, series_id, first, run.as_of)
+    start = points[0].period_start
+    first = review.history_start(start, bucket, run.horizon)
+    recorded = await serving_reads.series_history(serving, context, run.snapshot_id, series_id, first, start)
     shown = []
     day = first
-    while day < run.as_of:
+    while day < start:
         shown.append((day, recorded.get(day)))
         day = review.step(day, 1, bucket)
     days = [point.period_start for point in points]

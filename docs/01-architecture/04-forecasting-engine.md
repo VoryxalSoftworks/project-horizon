@@ -252,9 +252,9 @@ PostgreSQL decides what is visible, object storage holds immutable inputs and re
 
 **Forecast review** (#102). When the worker completes a run, it records the holdout error at the run's decision lag in `forecasting.run_accuracy`, in the same transaction: WAPE and bias over every series, for the chosen models and for seasonal naive. The API serves the review without the lake or the `ml` group:
 - The runs, their manifests and their accuracy come from PostgreSQL.
-- A run's series and one series' chart come from its ClickHouse projection, read as the tenant's reader. The chart holds the recorded history (three seasons, or twice the horizon), the forecast with its quantiles, and seasonal naive.
+- A run's series and one series' chart come from its ClickHouse projection, read as the tenant's reader. The chart holds the recorded history before the first forecast period (three seasons, or twice the horizon), the forecast with its quantiles, and seasonal naive.
 - Seasonal naive is recomputed from the recorded history with the backtest's rule (`forecasting.domain.review`), so it can differ from the backtest's benchmark where cleansing corrected a period.
-- A run is "published" while it is its scope's published run.
+- `runs.published_at` is when the run first became its scope's published run; it stays when a newer run supersedes it.
 
 The web app's review screen draws the chart with Apache ECharts and lists the same numbers in a table.
 
