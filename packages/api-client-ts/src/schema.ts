@@ -226,6 +226,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description The tenant's forecast runs, newest first.
+         */
+        get: operations["list_runs_v1_forecast_runs_get"];
+        put?: never;
+        /**
+         * Start Run
+         * @description Start a forecast run of a committed snapshot. The run computes in the background: poll
+         *     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
+         *     `failed`).
+         */
+        post: operations["start_run_v1_forecast_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/forecast-runs/{run_id}/exports": {
         parameters: {
             query?: never;
@@ -275,26 +301,6 @@ export interface paths {
          * @description A redirect to the file, by a link that lasts 60 seconds. Each download is audited.
          */
         get: operations["download_export_v1_exports__export_id__download_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/forecast-runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Runs
-         * @description The tenant's forecast runs, newest first.
-         */
-        get: operations["list_runs_v1_forecast_runs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -502,6 +508,33 @@ export interface components {
             ip: string | null;
             /** User Agent */
             user_agent: string | null;
+        };
+        /** BacktestRequest */
+        BacktestRequest: {
+            /**
+             * Horizon
+             * @description Periods forecast at each origin, and the holdout's length
+             */
+            horizon: number;
+            /**
+             * Step
+             * @description Periods between rolling origins
+             */
+            step: number;
+            /**
+             * Decision Lag
+             * @description First and last lead time planners decide at, inside the backtest horizon; they choose the model
+             */
+            decision_lag: [
+                number,
+                number
+            ];
+            /**
+             * Origins
+             * @description Rolling origins; the holdout is one more
+             * @default 4
+             */
+            origins: number;
         };
         /** BatchOut */
         BatchOut: {
@@ -1065,6 +1098,60 @@ export interface components {
             channel_code: string;
             /** Demand Type */
             demand_type: string;
+        };
+        /** RunStartRequest */
+        RunStartRequest: {
+            /**
+             * Snapshot Id
+             * Format: uuid
+             * @description The committed demand snapshot to forecast from
+             */
+            snapshot_id: string;
+            /**
+             * Scope
+             * @description What the run publishes for
+             * @default default
+             */
+            scope: string;
+            /**
+             * As Of
+             * Format: date
+             * @description The day the forecast is made at; its first period is the one after the history
+             */
+            as_of: string;
+            /**
+             * Horizon
+             * @description Periods forecast
+             */
+            horizon: number;
+            /**
+             * Window
+             * @description Periods of history used, the backtest's holdout included
+             */
+            window: number;
+            backtest: components["schemas"]["BacktestRequest"];
+        };
+        /** RunStartedOut */
+        RunStartedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Horizon */
+            horizon: number;
         };
         /**
          * RunStatus
@@ -1640,6 +1727,73 @@ export interface operations {
             };
         };
     };
+    list_runs_v1_forecast_runs_get: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                status?: components["schemas"]["RunStatus"] | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_RunOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_v1_forecast_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStartedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     request_export_v1_forecast_runs__run_id__exports_post: {
         parameters: {
             query?: never;
@@ -1723,40 +1877,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_runs_v1_forecast_runs_get: {
-        parameters: {
-            query?: {
-                scope?: string | null;
-                status?: components["schemas"]["RunStatus"] | null;
-                limit?: number;
-                cursor?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CursorPage_RunOut_"];
-                };
             };
             /** @description Validation Error */
             422: {

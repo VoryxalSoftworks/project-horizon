@@ -235,7 +235,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-url", required=True, help="the API's root, e.g. http://127.0.0.1:18080")
     parser.add_argument("--token-file", type=Path, required=True, help="a file holding a bearer access token")
     parser.add_argument("--extract", type=Path, required=True, help="the SD2 sales extract (CSV)")
-    parser.add_argument("--storage-address", help="host:port to send uploads to, keeping the URL's host")
+    parser.add_argument(
+        "--storage-address", help="host:port to reach the storage at (uploads and downloads), keeping the URL's host"
+    )
     arguments = parser.parse_args(argv)
 
     async def go() -> Outcome:
