@@ -4,7 +4,7 @@
  */
 import type { components } from "@horizon/api-client-ts";
 
-import { api } from "../../api/client";
+import { API_BASE, api } from "../../api/client";
 
 export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
@@ -81,6 +81,8 @@ export function getExport(exportId: string): Promise<Export> {
 }
 
 /** Where the browser downloads a ready export: the API answers 307 to a link that lasts 60 seconds. */
+// The browser opens it itself and follows its redirect to storage, so it carries no Authorization header: it works
+// with the local development identity; the signed-in web app (#85) needs a way to send its caller.
 export function downloadUrl(exportId: string): string {
-  return `${window.location.origin}/api/v1/exports/${encodeURIComponent(exportId)}/download`;
+  return `${API_BASE}/v1/exports/${encodeURIComponent(exportId)}/download`;
 }

@@ -60,5 +60,7 @@
   "review.status.running": "Running",
   "review.status.completed": "Completed",
   "review.status.failed": "Failed",
-  "review.status.cancelled": "Cancelled"
+  "review.status.cancelled": "Cancelled",
+  "review.more": "Load more",
+  "review.accuracy.method": "Method"
 }

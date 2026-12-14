@@ -70,4 +70,30 @@ describe("RunReviewPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["review.error.run_not_found"]);
   });
+
+  it("loads the next page of series on request", async () => {
+    const other = { ...chart.series, series_id: "7", item_code: "B" };
+    const fetch = vi.fn((request: Request) => {
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/forecast-runs/${RUN_ID}`)
+        return Promise.resolve(Response.json(run));
+      if (url.pathname.endsWith("/series"))
+        return Promise.resolve(
+          Response.json(
+            url.searchParams.get("cursor") === "next"
+              ? { items: [other], next_cursor: null }
+              : { items: [chart.series], next_cursor: "next" },
+          ),
+        );
+      return Promise.resolve(Response.json(chart));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(withIntl(<RunReviewPage runId={RUN_ID} />));
+
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["review.more"] }));
+
+    expect(await screen.findByRole("button", { name: "B · SP" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A · SP" })).toBeInTheDocument(); // the first page stays
+    expect(screen.queryByRole("button", { name: ptBR["review.more"] })).not.toBeInTheDocument();
+  });
 });

@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Card, TextField } from "../../design-system";
+import { Button, Card, TextField } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { getChart, getRun, listSeries, type RunReview, type Series } from "./api";
 import { ExportButton } from "./ExportButton";
 import { errorMessage, statusMessage } from "./messages";
 import { useLoad } from "./useLoad";
+import { usePages } from "./usePages";
 
 // ECharts is loaded with the first chart, not with the app.
 const SeriesChart = lazy(() =>
@@ -122,7 +123,11 @@ function Accuracy({ run }: { run: RunReview }) {
           <table className="w-full text-sm">
             <thead className="text-left text-fg-muted">
               <tr>
-                <th scope="col" />
+                <th scope="col">
+                  <span className="sr-only">
+                    {intl.formatMessage({ id: "review.accuracy.method" })}
+                  </span>
+                </th>
                 <th scope="col">{intl.formatMessage({ id: "review.accuracy.error" })}</th>
                 <th scope="col">{intl.formatMessage({ id: "review.accuracy.bias" })}</th>
               </tr>
@@ -163,9 +168,8 @@ function SeriesView({ runId }: { runId: string }) {
       clearTimeout(timer);
     };
   }, [typed]);
-  const series = useLoad(() => listSeries(runId, search), `${runId}\u0000${search}`);
-  const selected =
-    chosen ?? (series.kind === "ready" ? series.value.items[0]?.series_id : undefined);
+  const series = usePages((cursor) => listSeries(runId, search, cursor), `${runId}\u0000${search}`);
+  const selected = chosen ?? series.items[0]?.series_id;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
@@ -178,18 +182,20 @@ function SeriesView({ runId }: { runId: string }) {
             setTyped(event.target.value);
           }}
         />
-        {series.kind === "failed" && (
-          <p role="alert">{intl.formatMessage({ id: errorMessage(series.code) })}</p>
+        {series.state === "failed" && (
+          <p role="alert">
+            {intl.formatMessage({ id: errorMessage(series.code ?? "unexpected") })}
+          </p>
         )}
-        {series.kind === "ready" && (
+        {series.state === "ready" && (
           <ul
             className="mt-3 flex max-h-96 flex-col gap-1 overflow-auto"
             aria-label={intl.formatMessage({ id: "review.series.title" })}
           >
-            {series.value.items.length === 0 && (
+            {series.items.length === 0 && (
               <li>{intl.formatMessage({ id: "review.series.none" })}</li>
             )}
-            {series.value.items.map((one) => (
+            {series.items.map((one) => (
               <li key={one.series_id}>
                 <button
                   type="button"
@@ -204,6 +210,14 @@ function SeriesView({ runId }: { runId: string }) {
               </li>
             ))}
           </ul>
+        )}
+        {series.more !== undefined && (
+          <Button size="sm" variant="secondary" className="mt-3" onClick={series.more}>
+            {intl.formatMessage({ id: "review.more" })}
+          </Button>
+        )}
+        {series.code !== undefined && (
+          <p role="alert">{intl.formatMessage({ id: errorMessage(series.code) })}</p>
         )}
       </Card>
       {selected !== undefined && <ChartCard runId={runId} seriesId={selected} />}

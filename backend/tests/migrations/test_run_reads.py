@@ -7,12 +7,13 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
 import pytest
-from test_backtest_runs import history
+from sqlalchemy import text
+from test_backtest_runs import WEEKS, history, week
 from test_clickhouse_projections import serving
 from test_demand_snapshots import committed
 from test_forecast_runs import ACTOR, manifest, produced
@@ -21,6 +22,7 @@ from test_upload_routes import VIEWER, Api, HeaderIdentity
 
 from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import WORKER
+from horizon.core.http.pagination import encode_cursor, query_digest
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.entrypoints.api import create_app
@@ -41,9 +43,10 @@ class Review:
     snapshot: Any
     tenants: list[TenantContext]
 
-    async def run(self, *, project: bool = True, scope: str = "default") -> uuid.UUID:
+    async def run(self, *, project: bool = True, scope: str = "default", as_of: date | None = None) -> uuid.UUID:
         """A completed run with its accuracy, projected unless `project` is false."""
-        run_id, digest = await produced(self.work, self.storage, self.acme, manifest(self.snapshot.id, scope=scope))
+        plan = manifest(self.snapshot.id, scope=scope) if as_of is None else manifest(self.snapshot.id, as_of=as_of)
+        run_id, digest = await produced(self.work, self.storage, self.acme, plan)
         accuracy = await export_files.holdout_accuracy(self.work, self.storage, self.acme, run_id)
         await runs.complete_run(self.work, self.acme, run_id, digest, actor=ACTOR, accuracy=accuracy)
         if project:
@@ -224,5 +227,78 @@ def test_run_accuracy_is_isolated_per_tenant(
             own = (await connection.exec_driver_sql("SELECT count(*) FROM forecasting.run_accuracy")).scalar()
 
         assert (seen, own) == (0, 1)
+
+    reviewing(tenants, scenario)
+
+
+def test_the_chart_ends_its_history_before_the_first_forecast_period(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(r: Review) -> None:
+        run_id = await r.run(as_of=week(WEEKS) + timedelta(days=2))  # a Wednesday, inside the week it forecasts
+        found = (await r.get(f"/forecast-runs/{run_id}/series", search="b")).json()["items"]
+        body = (await r.get(f"/forecast-runs/{run_id}/series/{found[0]['series_id']}")).json()
+
+        assert body["forecast"][0]["period_start"] == week(WEEKS).isoformat()
+        assert body["history"][-1]["period_start"] == week(WEEKS - 1).isoformat()
+        values = [period["value"] for period in body["history"]]
+        assert values[-WEEKS:] == [6 if number % 3 == 0 else 0 for number in range(WEEKS)]  # B's recorded weeks
+        assert set(values[:-WEEKS]) == {None}  # before the data starts
+
+    reviewing(tenants, scenario)
+
+
+def test_a_forged_or_reused_series_cursor_is_400(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(r: Review) -> None:
+        run_id = await r.run()
+        key = query_digest("forecast-run-series", str(run_id), "")
+        page = (await r.get(f"/forecast-runs/{run_id}/series", limit="1")).json()
+        answers = [
+            await r.get(f"/forecast-runs/{run_id}/series", cursor=encode_cursor(key, [-1])),
+            await r.get(f"/forecast-runs/{run_id}/series", cursor=encode_cursor(key, [2**64])),
+            await r.get(f"/forecast-runs/{run_id}/series", cursor=page["next_cursor"], search="b"),
+        ]
+
+        assert [(answer.status_code, answer.json()["code"]) for answer in answers] == [(400, "invalid_cursor")] * 3
+
+    reviewing(tenants, scenario)
+
+
+def test_a_superseded_run_keeps_its_published_time(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(r: Review) -> None:
+        older = await r.run(as_of=week(WEEKS - 1))
+        await runs.publish_run(r.work, r.acme, older, actor=ACTOR)
+        published = (await r.get(f"/forecast-runs/{older}")).json()["published_at"]
+        newer = await r.run()
+        await runs.publish_run(r.work, r.acme, newer, actor=ACTOR)
+        listed = {run["id"]: run["published_at"] for run in (await r.get("/forecast-runs")).json()["items"]}
+
+        assert published is not None
+        assert listed[str(older)] == published and listed[str(newer)] is not None
+        assert (await forecasting.published_run(r.work, r.acme, "default")).id == newer  # type: ignore[union-attr]
+
+    reviewing(tenants, scenario)
+
+
+def test_a_tenant_cannot_write_accuracy_for_another_tenants_run(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(r: Review) -> None:
+        run_id = await r.run(project=False)
+        globex = await new_tenant(r.tenants, "globex")
+        with pytest.raises(Exception, match="row-level security|violates"):
+            async with r.work.transaction(globex) as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO forecasting.run_accuracy (tenant_id, run_id, lag_first, lag_last, series,"
+                        " demand, wape, bias, seasonal_naive_wape, seasonal_naive_bias)"
+                        " VALUES (:tenant, :run, 1, 1, 1, 1, 0, 0, 0, 0)"
+                    ),
+                    {"tenant": r.acme.tenant_id, "run": run_id},
+                )
 
     reviewing(tenants, scenario)

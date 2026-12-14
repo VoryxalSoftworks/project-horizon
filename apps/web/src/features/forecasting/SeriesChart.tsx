@@ -52,11 +52,15 @@ export function SeriesChart({ chart }: { chart: Chart }) {
     const resize = () => {
       instance.resize();
     };
+    // The container, not only the window, changes size (the sidebar, the layout's columns).
+    const box = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
+    box?.observe(element);
     const themes = new MutationObserver(draw); // the theme toggle changes `data-theme` on <html>
     themes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     window.addEventListener("resize", resize);
     return () => {
       themes.disconnect();
+      box?.disconnect();
       window.removeEventListener("resize", resize);
       instance.dispose();
     };

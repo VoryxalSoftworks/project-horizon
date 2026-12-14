@@ -35,6 +35,7 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities, RunInput
 from horizon.modules.ingestion import api as ingestion
 
@@ -368,6 +369,9 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
 
         assert await handle_of(client, acme, run_id).result() is True
         assert made.failed == {"register", "compute", "complete", "publish"}  # each step ran twice
+        async with work.transaction(acme) as connection:  # the complete step recorded it, once
+            accuracy = await accuracy_table.get_accuracy(connection, run_id)
+        assert accuracy is not None and accuracy.lag_first == min(SETTINGS.decision_lag)
         run = await forecasting.get_run(work, acme, run_id)
         assert run.status == "completed" and (await forecasting.published_run(work, acme, "default")).id == run_id  # type: ignore[union-attr]
         assert [event["payload"]["run_id"] for event in await events(work, acme)] == [str(run_id)]  # once

@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ptBR, withIntl } from "../../test/intl";
 import type { Export } from "./api";
-import { ExportButton, POLL_MS } from "./ExportButton";
+import { ExportButton, POLL_LIMIT, POLL_MS } from "./ExportButton";
 import { RUN_ID } from "./fixtures";
 
 const EXPORT_ID = "9a1b2c3d-0000-4000-8000-000000000151";
@@ -76,6 +77,55 @@ describe("ExportButton", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
 
     expect(await screen.findByText(ptBR["review.error.export_too_large"])).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("finishes under StrictMode, whose trial unmount runs the effects twice", async () => {
+    stubApi((request) =>
+      Response.json(exported(request.method === "POST" ? "queued" : "ready"), {
+        status: request.method === "POST" ? 202 : 200,
+      }),
+    );
+    const navigate = vi.fn();
+    render(
+      <StrictMode>{withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />)}</StrictMode>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("button", { name: ptBR["review.export.action"] })).toBeEnabled();
+  });
+
+  it("stops asking once the page is left", async () => {
+    const fetch = stubApi((request) =>
+      Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
+    );
+    const navigate = vi.fn();
+    const { unmount } = render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+
+    fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    unmount();
+    const asked = fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+
+    expect(fetch.mock.calls.length).toBe(asked);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("gives up after its time limit and says to try later", async () => {
+    stubApi((request) =>
+      Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
+    );
+    const navigate = vi.fn();
+    render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+
+    fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
+    await vi.advanceTimersByTimeAsync(POLL_MS * (POLL_LIMIT + 1));
+
+    expect(await screen.findByText(ptBR["review.error.export_timeout"])).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
   });
 });

@@ -1,31 +1,31 @@
 import { Link } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
 
-import { Badge, Card } from "../../design-system";
+import { Badge, Button, Card } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { listRuns } from "./api";
 import { errorMessage, statusMessage } from "./messages";
-import { useLoad } from "./useLoad";
+import { usePages } from "./usePages";
 
 /** The tenant's forecast runs, newest first; each opens its review. */
 export function RunsPage() {
   const intl = useIntl();
   const { date } = useFormat();
-  const runs = useLoad(() => listRuns(), "runs");
+  const runs = usePages((cursor) => listRuns(cursor), "runs");
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
       <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "review.runs.title" })}</h1>
-      {runs.kind === "loading" && (
+      {runs.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "review.loading" })}</p>
       )}
-      {runs.kind === "failed" && (
-        <p role="alert">{intl.formatMessage({ id: errorMessage(runs.code) })}</p>
+      {runs.state === "failed" && (
+        <p role="alert">{intl.formatMessage({ id: errorMessage(runs.code ?? "unexpected") })}</p>
       )}
-      {runs.kind === "ready" && runs.value.items.length === 0 && (
+      {runs.state === "ready" && runs.items.length === 0 && (
         <p>{intl.formatMessage({ id: "review.runs.empty" })}</p>
       )}
-      {runs.kind === "ready" && runs.value.items.length > 0 && (
+      {runs.state === "ready" && runs.items.length > 0 && (
         <Card>
           <table className="w-full text-sm">
             <thead className="text-left text-fg-muted">
@@ -37,7 +37,7 @@ export function RunsPage() {
               </tr>
             </thead>
             <tbody>
-              {runs.value.items.map((run) => (
+              {runs.items.map((run) => (
                 <tr key={run.id} className="border-t border-line-subtle">
                   <th scope="row" className="py-2 text-left font-normal">
                     <Link
@@ -65,6 +65,14 @@ export function RunsPage() {
               ))}
             </tbody>
           </table>
+          {runs.more !== undefined && (
+            <Button size="sm" variant="secondary" className="mt-3" onClick={runs.more}>
+              {intl.formatMessage({ id: "review.more" })}
+            </Button>
+          )}
+          {runs.code !== undefined && (
+            <p role="alert">{intl.formatMessage({ id: errorMessage(runs.code) })}</p>
+          )}
         </Card>
       )}
     </div>

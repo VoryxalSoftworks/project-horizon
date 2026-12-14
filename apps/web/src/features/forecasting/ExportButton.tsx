@@ -25,12 +25,12 @@ export function ExportButton({
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [state, setState] = useState<State>({ kind: "idle" });
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true; // again after StrictMode's trial unmount
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function start() {
     setState({ kind: "working" });
