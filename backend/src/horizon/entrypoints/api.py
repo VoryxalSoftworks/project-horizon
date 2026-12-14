@@ -200,6 +200,8 @@ def create_app(
     telemetry = configure_telemetry(settings, role="api")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
     configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)
+    if development is not None:  # a request without a token acts as this tenant: say so where it shows
+        logger.warning("development identity on", extra={"roles": sorted(development.roles)})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

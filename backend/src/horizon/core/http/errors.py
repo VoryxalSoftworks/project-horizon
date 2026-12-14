@@ -141,3 +141,4 @@ class ServingBusy(HorizonError):
     code = "serving_busy"
     status = 503
     title = "Serving store busy"
+    retry_after = 1
