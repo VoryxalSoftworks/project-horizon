@@ -1,0 +1,96 @@
+"""`POST /v1/forecast-runs` (#152): who may start a run, what it refuses before anything starts, and a retried start
+with the same Idempotency-Key that returns the same run. The workflow itself runs in test_workflow.py."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from test_ingestion import SD2_MAPPING as MAPPING
+from test_ingestion import new_tenant, runtime
+from test_upload_routes import VIEWER, Api, ingested, uploaded, with_api
+from workflow import BACKTEST, as_of_after
+
+from horizon.core.db_roles import API
+from horizon.core.http.pagination import PageParams
+from horizon.core.tenancy import TenantContext
+from horizon.modules.audit import api as audit
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
+
+
+def body(snapshot_id: str, sd2: bytes, **changes: Any) -> dict[str, Any]:  # noqa: ANN401
+    return {
+        "snapshot_id": snapshot_id,
+        "as_of": as_of_after(sd2).isoformat(),
+        "horizon": 4,
+        "window": 104,
+        "backtest": BACKTEST,
+        **changes,
+    }
+
+
+async def snapshot_of(api: Api, tenant: TenantContext, sd2: bytes) -> str:
+    upload = await uploaded(api, tenant, sd2)
+    batch = await ingested(api, tenant, upload["id"], MAPPING)
+    assert batch["status"] == "committed", batch
+    return str(batch["snapshot_id"])
+
+
+def test_a_planner_starts_a_run_once_per_idempotency_key(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> tuple[list[Any], Any]:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await snapshot_of(api, acme, sd2)
+        headers = {**api.caller(acme), "Idempotency-Key": "run-1"}
+        answers = [await api.http.post("/v1/forecast-runs", json=body(snapshot, sd2), headers=headers) for _ in "12"]
+        async with runtime(API) as (work, _):
+            events, _ = await audit.list_events(
+                work, acme, audit.EventFilter(action="forecast_run.requested"), PageParams(10, None)
+            )
+        return answers, events
+
+    (first, again), events = with_api(scenario)
+
+    assert first.status_code == 202, first.text
+    run_id = first.json()["id"]
+    assert first.headers["location"] == f"/v1/forecast-runs/{run_id}"
+    assert (again.status_code, again.json()["id"], again.headers["idempotent-replayed"]) == (202, run_id, "true")
+    assert [(event.action, event.target_id) for event in events] == [("forecast_run.requested", run_id)]
+
+
+def test_a_viewer_cannot_start_a_run(migrated: str, sd2: bytes, tenants: list[TenantContext]) -> None:
+    async def scenario(api: Api) -> Any:  # noqa: ANN401
+        acme = await new_tenant(tenants, "acme")
+        return await api.http.post(
+            "/v1/forecast-runs", json=body(str(uuid.uuid4()), sd2), headers=api.caller(acme, VIEWER)
+        )
+
+    assert with_api(scenario).status_code == 403
+
+
+def test_a_run_of_a_snapshot_the_tenant_lacks_or_bad_settings_never_starts(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> list[Any]:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        snapshot = await snapshot_of(api, acme, sd2)
+        post = api.http.post
+        return [
+            await post("/v1/forecast-runs", json=body(snapshot, sd2), headers=api.caller(globex)),
+            await post("/v1/forecast-runs", json=body(str(uuid.uuid4()), sd2), headers=api.caller(acme)),
+            await post(
+                "/v1/forecast-runs",
+                json=body(snapshot, sd2, backtest={**BACKTEST, "decision_lag": [3, 9]}),
+                headers=api.caller(acme),
+            ),
+            await post("/v1/forecast-runs", json=body(snapshot, sd2, scope="Not A Scope"), headers=api.caller(acme)),
+        ]
+
+    other_tenant, missing, lags, scope = with_api(scenario)
+
+    assert (other_tenant.status_code, other_tenant.json()["code"]) == (404, "demand_snapshot_not_found")
+    assert missing.status_code == 404
+    assert lags.status_code == 422 and scope.status_code == 422
