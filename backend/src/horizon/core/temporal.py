@@ -9,6 +9,9 @@
 Connect once per process and share the client: it is safe for concurrent use and multiplexes one gRPC
 connection. The certificate and key are read at start, so a rotated certificate takes effect on restart.
 
+Every client encrypts workflow payloads with the tenant's key (horizon.core.workflows.codec): without a key
+service and `HORIZON_TENANT_KEY_PATTERN`, no client connects, so a payload is never sent in plaintext.
+
 Every client carries the trace of whoever starts a workflow into the workflow and its activities
 (12-observability-and-reliability §2): the API puts it in the start's headers, and a worker built on a
 client inherits its interceptor. A worker also passes `build_runtime(settings)`, so the SDK's own metrics
@@ -17,16 +20,19 @@ leave over the same OTLP endpoint as the rest of its telemetry.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from temporalio.client import Client
 from temporalio.contrib.opentelemetry import TracingInterceptor
+from temporalio.converter import DataConverter
 from temporalio.runtime import OpenTelemetryConfig, Runtime, TelemetryConfig
 from temporalio.service import TLSConfig
 
+from horizon.core.platform.key_service import key_service_from_settings
 from horizon.core.settings import ENV_PREFIX, SettingsError
+from horizon.core.workflows.codec import TenantKeys, TenantPayloadCodec
 
 if TYPE_CHECKING:
     from horizon.core.settings import Settings
@@ -78,10 +84,22 @@ def build_runtime(settings: Settings) -> Runtime:
     return Runtime(telemetry=runtime_telemetry(settings))
 
 
+def payload_codec(settings: Settings) -> TenantPayloadCodec:
+    """The codec of every payload. Raises `SettingsError` when the key service or the tenant key pattern is not
+    configured."""
+    keys = key_service_from_settings(settings)
+    if keys is None or settings.tenant_key_pattern is None:
+        raise SettingsError(
+            f"workflow payloads are encrypted; set {ENV_PREFIX}KEY_SERVICE and {ENV_PREFIX}TENANT_KEY_PATTERN"
+        )
+    return TenantPayloadCodec(TenantKeys(keys, settings.tenant_key_pattern))
+
+
 async def connect(settings: Settings, *, lazy: bool = False, runtime: Runtime | None = None) -> Client:
     """A client of the configured server. `lazy`: connect on the first call instead of now, so a process that
     only sometimes starts workflows (the API) starts while Temporal is down; that call then fails instead."""
     target = temporal_target(settings)
+    converter = replace(DataConverter.default, payload_codec=payload_codec(settings))
     return await Client.connect(
         target.address,
         namespace=target.namespace,
@@ -89,4 +107,5 @@ async def connect(settings: Settings, *, lazy: bool = False, runtime: Runtime | 
         lazy=lazy,
         runtime=runtime,
         interceptors=[TracingInterceptor()],
+        data_converter=converter,
     )

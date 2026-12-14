@@ -10,6 +10,7 @@ from temporalio.runtime import OpenTelemetryConfig
 
 from horizon.core.settings import SettingsError, load_settings
 from horizon.core.temporal import build_runtime, runtime_telemetry, temporal_target
+from horizon.core.workflows.codec import TenantPayloadCodec
 
 CERT = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
 KEY = "-----BEGIN PRIVATE KEY-----\nMIIEfake-private-material\n-----END PRIVATE KEY-----\n"
@@ -105,6 +106,9 @@ def test_connect_passes_the_target_to_the_client(
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "dev" if mtls else "sandbox")
     monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal.example:7233")
     monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-x")
+    monkeypatch.setenv("HORIZON_KEY_SERVICE", "aws-kms")
+    monkeypatch.setenv("HORIZON_KMS_REGION", "sa-east-1")
+    monkeypatch.setenv("HORIZON_TENANT_KEY_PATTERN", "alias/horizon-x-tenant-{tenant_id}")
     if mtls:
         (tmp_path / "HORIZON_TEMPORAL_TLS_CERT").write_text(CERT, encoding="utf-8")
         (tmp_path / "HORIZON_TEMPORAL_TLS_KEY").write_text(KEY, encoding="utf-8")
@@ -122,6 +126,7 @@ def test_connect_passes_the_target_to_the_client(
     assert (address, kwargs["namespace"]) == ("temporal.example:7233", "horizon-x")
     assert [type(interceptor) for interceptor in kwargs["interceptors"]] == [TracingInterceptor]  # type: ignore[attr-defined]
     assert kwargs["runtime"] is None  # the SDK default, unless the process brings its own
+    assert isinstance(kwargs["data_converter"].payload_codec, TenantPayloadCodec)  # type: ignore[attr-defined]
     if mtls:
         assert kwargs["tls"] == temporal_target(load_settings()).tls
     else:
@@ -158,3 +163,21 @@ def test_without_an_endpoint_the_runtime_exports_no_metrics(monkeypatch: pytest.
     monkeypatch.setenv("HORIZON_OTLP_ENDPOINT", "")  # local environments default to the stack's collector
 
     assert runtime_telemetry(load_settings()).metrics is None
+
+
+def test_no_client_connects_without_the_payload_codec(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from horizon.core.temporal import connect
+
+    monkeypatch.setenv("HORIZON_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("HORIZON_TEMPORAL_ADDRESS", "temporal.example:7233")
+    monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", "horizon-x")
+
+    with pytest.raises(SettingsError, match="TENANT_KEY_PATTERN"):
+        asyncio.run(connect(load_settings()))
+
+
+@pytest.mark.parametrize("pattern", ["alias/fixed", "a-{tenant_id}-{tenant_id}", "a-{tenant_id}-{x}"])
+def test_the_tenant_key_pattern_names_the_tenant_once(monkeypatch: pytest.MonkeyPatch, pattern: str) -> None:
+    monkeypatch.setenv("HORIZON_TENANT_KEY_PATTERN", pattern)
+    with pytest.raises(SettingsError, match="TENANT_KEY_PATTERN"):
+        load_settings()

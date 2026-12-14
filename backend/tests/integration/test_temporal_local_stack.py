@@ -12,6 +12,11 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from temporalio.api.common.v1 import Payload, WorkflowType
+from temporalio.api.enums.v1 import EventType
+from temporalio.api.history.v1 import HistoryEvent
+from temporalio.api.taskqueue.v1 import TaskQueue
+from temporalio.api.workflowservice.v1 import StartWorkflowExecutionRequest
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
@@ -20,6 +25,7 @@ from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
+from horizon.core.workflows.codec import ENCODING, TENANT
 from horizon.core.workflows.conventions import TENANT_ID, start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
@@ -164,3 +170,87 @@ def test_a_grant_for_another_workflow_type_fails() -> None:
         return rejection(failed.value)
 
     assert with_worker(scenario).type == REJECTED
+
+
+async def _history(client: Client, workflow_id: str) -> list[HistoryEvent]:
+    return [event async for event in client.get_workflow_handle(workflow_id).fetch_history_events()]
+
+
+def test_temporal_stores_only_ciphertext() -> None:
+    context = TenantContext(uuid.uuid4())
+    secret = f"subject-{uuid.uuid4().hex}"
+
+    async def scenario(client: Client, queue: str) -> tuple[SampleResult, bytes, Payload]:
+        handle = await start_tenant_workflow(
+            client,
+            local_grants(),
+            context,
+            SampleWorkflow.run,
+            lambda grant: SampleInput(grant=grant, subject=secret),
+            kind="sample",
+            key=uuid.uuid4().hex,
+            task_queue=queue,
+        )
+        result = await handle.result()
+        events = await _history(client, handle.id)
+        raw = b"".join(event.SerializeToString() for event in events)
+        (started,) = [e for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED]
+        return result, raw, started.workflow_execution_started_event_attributes.input.payloads[0]
+
+    result, history, payload = with_worker(scenario)
+
+    assert result.greeting == f"hello, {secret}"  # the worker decrypts
+    assert secret.encode() not in history  # the server never sees the input, the activity's, or the result
+    assert b"hello" not in history and b"grant" not in history and b"mac" not in history
+    assert payload.metadata["encoding"] == ENCODING
+    assert payload.metadata[TENANT] == str(context.tenant_id).encode()
+
+
+def test_another_tenants_payload_never_reaches_a_workflow() -> None:
+    acme, globex = TenantContext(uuid.uuid4()), TenantContext(uuid.uuid4())
+
+    async def scenario(client: Client, queue: str) -> list[HistoryEvent]:
+        honest = await start_tenant_workflow(
+            client,
+            local_grants(),
+            acme,
+            SampleWorkflow.run,
+            lambda grant: SampleInput(grant=grant, subject="acme's input"),
+            kind="sample",
+            key=uuid.uuid4().hex,
+            task_queue=queue,
+        )
+        await honest.result()
+        (started,) = [
+            e
+            for e in await _history(client, honest.id)
+            if e.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED
+        ]
+        copied = started.workflow_execution_started_event_attributes.input
+        # A raw start, past any codec: acme's ciphertext as the input of a workflow of globex.
+        target = workflow_id(str(globex.tenant_id), "sample", uuid.uuid4().hex)
+        await client.workflow_service.start_workflow_execution(
+            StartWorkflowExecutionRequest(
+                namespace=client.namespace,
+                workflow_id=target,
+                workflow_type=WorkflowType(name="sample"),
+                task_queue=TaskQueue(name=queue),
+                input=copied,
+                request_id=str(uuid.uuid4()),
+            )
+        )
+        try:
+            async with asyncio.timeout(30):
+                while True:
+                    events = await _history(client, target)
+                    if any(e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED for e in events):
+                        return events
+                    await asyncio.sleep(0.2)
+        finally:
+            await client.get_workflow_handle(target).terminate("test")
+
+    events = with_worker(scenario)
+
+    (failed, *_) = [e for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED]
+    assert "another tenant" in failed.workflow_task_failed_event_attributes.failure.message
+    assert not any(e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED for e in events)
