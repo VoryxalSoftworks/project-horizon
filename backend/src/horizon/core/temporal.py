@@ -9,7 +9,8 @@
 Connect once per process and share the client: it is safe for concurrent use and multiplexes one gRPC
 connection. The certificate and key are read at start, so a rotated certificate takes effect on restart.
 
-Every client encrypts workflow payloads with the tenant's key (horizon.core.workflows.codec): without a key
+Every client encrypts workflow payloads, and the message and stack trace of every failure, with the tenant's
+key (horizon.core.workflows.codec): without a key
 service and `HORIZON_TENANT_KEY_PATTERN`, no client connects, so a payload is never sent in plaintext.
 
 Every client carries the trace of whoever starts a workflow into the workflow and its activities
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING
 
 from temporalio.client import Client
 from temporalio.contrib.opentelemetry import TracingInterceptor
-from temporalio.converter import DataConverter
+from temporalio.converter import DataConverter, DefaultFailureConverterWithEncodedAttributes
 from temporalio.runtime import OpenTelemetryConfig, Runtime, TelemetryConfig
 from temporalio.service import TLSConfig
 
@@ -99,7 +100,12 @@ async def connect(settings: Settings, *, lazy: bool = False, runtime: Runtime | 
     """A client of the configured server. `lazy`: connect on the first call instead of now, so a process that
     only sometimes starts workflows (the API) starts while Temporal is down; that call then fails instead."""
     target = temporal_target(settings)
-    converter = replace(DataConverter.default, payload_codec=payload_codec(settings))
+    # Failure messages and stack traces may hold values: they travel encrypted too, inside the failure.
+    converter = replace(
+        DataConverter.default,
+        payload_codec=payload_codec(settings),
+        failure_converter_class=DefaultFailureConverterWithEncodedAttributes,
+    )
     return await Client.connect(
         target.address,
         namespace=target.namespace,

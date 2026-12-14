@@ -11,9 +11,14 @@ the id names the tenant (`t-<tenant>:<kind>:<key>`, conventions.py). So:
 - A payload is encrypted for the tenant its workflow id names; with no tenant in the context, nothing is
   encoded: plaintext never leaves the process.
 - A payload is decrypted only for the tenant of its workflow: a payload of tenant A in a workflow of tenant B
-  is refused before any key is asked for, and its data key unwraps only under A's key anyway. Without a
-  context (a process reading a history it holds), the payload's own tenant is used, under that tenant's key.
+  is refused before any key is asked for, and its data key unwraps only under A's key anyway (the key service
+  binds a wrapped key to its reference). With no tenant in the context, nothing is decoded either.
 - A plain payload is refused: Temporal never hands a worker unencrypted input.
+- Failure messages and stack traces travel inside an encoded failure (horizon.core.temporal).
+
+Within one tenant, a payload is not bound to its workflow: a payload copied from one of the tenant's workflows
+into another decrypts there. Payloads cross no tenant this way, and what an activity may act on is bound to
+its workflow by the grant (horizon.core.grants).
 
 Cost: each process keeps one data key per tenant for encrypting, renewed after `DATA_KEY_TTL` or
 `MAX_MESSAGES`, and the data keys it has unwrapped for decrypting, for `DATA_KEY_TTL` so that a disabled or
@@ -201,6 +206,8 @@ class TenantPayloadCodec(PayloadCodec, WithSerializationContext):
         return [await self._open(payload) for payload in payloads]
 
     async def _open(self, payload: Payload) -> Payload:
+        if self._tenant is None:
+            raise PayloadRejected("a payload outside a tenant workflow is never read")
         if payload.metadata.get("encoding") != ENCODING:
             raise PayloadRejected("the payload is not encrypted")
         try:
@@ -209,7 +216,7 @@ class TenantPayloadCodec(PayloadCodec, WithSerializationContext):
             raise PayloadRejected("the payload names no tenant") from None
         if tenant_of(f"t-{tenant}:") != tenant:
             raise PayloadRejected("the payload names no tenant")
-        if self._tenant is not None and tenant != self._tenant:
+        if tenant != self._tenant:
             raise PayloadRejected("the payload is another tenant's")
         wrapped = payload.metadata.get(DATA_KEY, b"")
         data = payload.data

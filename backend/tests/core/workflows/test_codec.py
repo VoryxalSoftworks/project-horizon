@@ -17,6 +17,7 @@ from horizon.core.workflows.codec import (
     DATA_KEY,
     DATA_KEY_TTL,
     ENCODING,
+    MAX_MESSAGES,
     TENANT,
     PayloadRejected,
     TenantKeys,
@@ -88,11 +89,30 @@ def test_an_activity_context_names_the_workflow_tenant() -> None:
     assert sealed.metadata[TENANT] == ACME.encode()
 
 
-def test_nothing_is_sent_outside_a_tenant_workflow() -> None:
+def test_nothing_is_sent_or_read_outside_a_tenant_workflow() -> None:
     keys = TenantKeys(CountingKeys(), PATTERN)
+    (sealed,) = asyncio.run(codec(keys, ACME).encode([plain()]))
     for unbound in (TenantPayloadCodec(keys), codec(keys, None)):
         with pytest.raises(PayloadRejected):
             asyncio.run(unbound.encode([plain()]))
+        with pytest.raises(PayloadRejected):
+            asyncio.run(unbound.decode([sealed]))
+
+
+def test_a_data_key_is_renewed_before_its_message_limit() -> None:
+    service = CountingKeys()
+    keys = TenantKeys(service, PATTERN)
+
+    async def scenario() -> None:
+        await codec(keys, ACME).encode([plain()])
+        (await keys.sealing(ACME, 0)).used = MAX_MESSAGES - 1
+        await codec(keys, ACME).encode([plain()])  # the last message the key may seal
+        assert service.generated == 1
+        await codec(keys, ACME).encode([plain(), plain()])  # past the limit: a new key
+
+    asyncio.run(scenario())
+
+    assert service.generated == 2
 
 
 def test_another_tenants_payload_is_refused_before_any_key_is_asked() -> None:
@@ -113,8 +133,6 @@ def test_a_payload_relabelled_for_another_tenant_does_not_decrypt() -> None:
     # The data key is wrapped under acme's key: globex's key does not unwrap it.
     with pytest.raises(KeyServiceError):
         asyncio.run(codec(TenantKeys(service, PATTERN), GLOBEX).decode([relabelled]))
-    with pytest.raises(KeyServiceError):  # nor without a context, where the payload's own tenant is used
-        asyncio.run(TenantPayloadCodec(TenantKeys(service, PATTERN)).decode([relabelled]))
 
 
 def test_another_tenants_data_key_does_not_decrypt() -> None:

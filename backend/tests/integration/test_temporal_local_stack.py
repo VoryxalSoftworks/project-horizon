@@ -14,10 +14,12 @@ from typing import Any
 import pytest
 from temporalio.api.common.v1 import Payload, WorkflowType
 from temporalio.api.enums.v1 import EventType
+from temporalio.api.failure.v1 import Failure
 from temporalio.api.history.v1 import HistoryEvent
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import StartWorkflowExecutionRequest
 from temporalio.client import Client, WorkflowFailureError
+from temporalio.converter import WorkflowSerializationContext
 from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
@@ -206,10 +208,28 @@ def test_temporal_stores_only_ciphertext() -> None:
     assert payload.metadata[TENANT] == str(context.tenant_id).encode()
 
 
+def test_failure_messages_reach_temporal_encrypted() -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(client: Client, queue: str) -> tuple[bytes, BaseException]:
+        stolen = await local_grants().issue(context, workflow_id(str(context.tenant_id), "sample", "a"))
+        other = workflow_id(str(context.tenant_id), "sample", uuid.uuid4().hex)
+        with pytest.raises(WorkflowFailureError) as failed:
+            await _start_raw(client, queue, SampleInput(grant=stolen, subject="x"), other)
+        raw = b"".join(event.SerializeToString() for event in await _history(client, other))
+        return raw, failed.value
+
+    history, failure = with_worker(scenario)
+
+    assert b"another workflow" not in history  # the message
+    assert b"interceptor.py" not in history  # the stack trace; the error type, a fixed name, stays readable
+    assert rejection(failure).type == REJECTED  # the client, through the codec, reads it all
+
+
 def test_another_tenants_payload_never_reaches_a_workflow() -> None:
     acme, globex = TenantContext(uuid.uuid4()), TenantContext(uuid.uuid4())
 
-    async def scenario(client: Client, queue: str) -> list[HistoryEvent]:
+    async def scenario(client: Client, queue: str) -> tuple[list[HistoryEvent], Failure, BaseException]:
         honest = await start_tenant_workflow(
             client,
             local_grants(),
@@ -244,13 +264,18 @@ def test_another_tenants_payload_never_reaches_a_workflow() -> None:
                 while True:
                     events = await _history(client, target)
                     if any(e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED for e in events):
-                        return events
+                        (failed, *_) = [e for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED]
+                        failure = failed.workflow_task_failed_event_attributes.failure
+                        # As globex's own worker reads it: through the codec, in its workflow's context.
+                        context = WorkflowSerializationContext(namespace=client.namespace, workflow_id=target)
+                        read = await client.data_converter.with_context(context).decode_failure(failure)
+                        return events, failure, read
                     await asyncio.sleep(0.2)
         finally:
             await client.get_workflow_handle(target).terminate("test")
 
-    events = with_worker(scenario)
+    events, failure, read = with_worker(scenario)
 
-    (failed, *_) = [e for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED]
-    assert "another tenant" in failed.workflow_task_failed_event_attributes.failure.message
+    assert "another tenant" not in failure.message  # encrypted for globex, whose workflow failed
+    assert "another tenant" in str(read)
     assert not any(e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED for e in events)
