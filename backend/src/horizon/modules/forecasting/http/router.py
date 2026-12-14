@@ -182,10 +182,11 @@ async def start_run(
     key = idempotent.workflow_key
     digest = hashlib.sha256(request_json(request).encode()).hexdigest()
     run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
+    await run_requests.check_snapshot(database, tenant, request)
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:
-            await run_requests.request_run(connection, database, starter, tenant, request, run_id, actor=actor)
+            await run_requests.request_run(connection, starter, tenant, request, run_id, actor=actor)
             out = RunStartedOut(
                 id=run_id,
                 scope=request.scope,

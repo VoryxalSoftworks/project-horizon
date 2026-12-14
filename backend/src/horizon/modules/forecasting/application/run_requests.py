@@ -1,5 +1,5 @@
-"""Asking for a forecast run through the API (#152). Light: the API checks the snapshot, records the request and
-starts the workflow; the worker resolves the request into the run's manifest and registers the run."""
+"""Asking for a forecast run through the API (#152). Light: the API checks the snapshot, then records the request
+and starts the workflow; the worker resolves the request into the run's manifest and registers the run."""
 
 from __future__ import annotations
 
@@ -17,9 +17,14 @@ from horizon.modules.ingestion import api as ingestion
 StartRun = Callable[[TenantContext, RunRequest, UUID], Awaitable[UUID]]
 
 
+async def check_snapshot(unit_of_work: UnitOfWork, context: TenantContext, request: RunRequest) -> None:
+    """Raise for a snapshot the tenant does not have (`demand_snapshot_not_found`). In its own short transaction,
+    before the request's: a request never holds two of the pool's connections at once."""
+    await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
+
+
 async def request_run(
     connection: AsyncConnection,
-    unit_of_work: UnitOfWork,
     start: StartRun,
     context: TenantContext,
     request: RunRequest,
@@ -27,9 +32,8 @@ async def request_run(
     *,
     actor: audit.Actor,
 ) -> UUID:
-    """Start the run `run_id` for `request` and record who asked, in `connection`'s transaction. Raises for a
-    snapshot the tenant does not have (`demand_snapshot_not_found`), before anything starts."""
-    await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
+    """Start the run `run_id` for `request` and record who asked, in `connection`'s transaction. Call
+    `check_snapshot` first."""
     details = {"scope": request.scope, "snapshot_id": str(request.snapshot_id), "as_of": request.as_of.isoformat()}
     await audit.record(
         connection, context.tenant_id, actor, "forecast_run.requested", target=(RUN, run_id), details=details
