@@ -34,6 +34,7 @@
 "catalog.channels_history" = ["SELECT"]
 "platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
+"tenancy.feature_flags" = ["INSERT", "SELECT", "UPDATE"]
 
 [worker_rt]
 "audit.events" = ["INSERT"]
@@ -68,3 +69,4 @@
 "catalog.customers_history" = ["INSERT", "SELECT"]
 "catalog.channels_history" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]
+"tenancy.feature_flags" = ["SELECT"]
