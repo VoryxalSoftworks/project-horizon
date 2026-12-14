@@ -33,6 +33,7 @@ from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
@@ -85,7 +86,7 @@ def with_exports(
                     task_queue=forecasting.EXPORT_TASK_QUEUE,
                     workflows=list(forecasting.EXPORT_WORKFLOWS),
                     activities=list(forecasting.export_activities(_Resources(work, storage))),
-                    interceptors=[TenantGrantInterceptor(grants())],
+                    interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
                 ),
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as http,
             ):

@@ -40,6 +40,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
@@ -489,7 +490,7 @@ def projected_workflow(
                 await provision_tenant(s.clickhouse, s.admin, s.identities, acme.tenant_id)
             made = ForecastActivities(work, storage, "test", [forecasting.projection_ready(work)])
             loads = ProjectionActivities(work, storage, s.clickhouse, s.identities)
-            interceptors = [TenantGrantInterceptor(grants())]
+            interceptors = [TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))]
             steps = [made.register, made.verify, made.complete, made.projections, made.publish, made.end]
             async with (
                 Worker(

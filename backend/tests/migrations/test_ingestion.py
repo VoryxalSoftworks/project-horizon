@@ -42,6 +42,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.application import processing
@@ -503,7 +504,7 @@ def with_stack(scenario: Callable[[Stack], Awaitable[Any]]) -> Any:  # noqa: ANN
                 task_queue=queue,
                 workflows=list(ingestion.WORKFLOWS),
                 activities=list(activities),
-                interceptors=[TenantGrantInterceptor(grants())],
+                interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(worker_work))],
             ):
                 starter = ingestion.TemporalStarter(client, grants(), task_queue=queue)
                 return await scenario(Stack(client, starter, api_work, api_storage, worker_storage))

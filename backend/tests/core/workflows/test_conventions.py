@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from temporalio.api.common.v1 import Payload
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.opentelemetry import TracingInterceptor
 from temporalio.exceptions import ApplicationError
@@ -25,7 +26,8 @@ from horizon.core.logging import configure_logging
 from horizon.core.platform.local_keys import LocalKeyService
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant
 from horizon.core.workflows.conventions import TENANT_ID, TenantScoped, start_tenant_workflow, workflow_id
-from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
+from horizon.core.workflows.interceptor import REJECTED, RUN_CHAIN, TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
 
 CONTEXT = TenantContext(uuid.uuid4())
@@ -102,12 +104,27 @@ def test_the_input_must_carry_the_issued_grant() -> None:
 # The interceptor, run the way the worker runs it: inside an activity context, around the activity.
 
 
+def memory_runs() -> GrantRuns:
+    owners: dict[bytes, str] = {}
+
+    async def record(_context: TenantContext, _grant: TenantGrant, digest: bytes, chain: str) -> str:
+        return owners.setdefault(digest, chain)
+
+    return GrantRuns(record)
+
+
+def chain(first_run_id: str = "chain-a") -> dict[str, Payload]:
+    # As the workflow side of the interceptor stamps it.
+    return {RUN_CHAIN: Payload(metadata={"encoding": b"binary/plain"}, data=first_run_id.encode())}
+
+
 def run_activity(
     arg: object,
     *,
     workflow: str,
     grants: TenantGrants = GRANTS,
-    headers: dict[str, Any] | None = None,
+    headers: dict[str, Payload] | None = None,
+    runs: GrantRuns | None = None,
     tracing: TracingInterceptor | None = None,
 ) -> Any:  # noqa: ANN401
     environment = ActivityEnvironment()
@@ -119,10 +136,10 @@ def run_activity(
         async def execute_activity(self, input: ExecuteActivityInput) -> Any:  # noqa: ANN401
             return await input.fn(*input.args)
 
-    interceptor = TenantGrantInterceptor(grants).intercept_activity(_Next())  # type: ignore[arg-type]
+    interceptor = TenantGrantInterceptor(grants, runs or memory_runs()).intercept_activity(_Next())  # type: ignore[arg-type]
     if tracing is not None:  # outermost, as the worker orders the client's interceptors before its own
         interceptor = tracing.intercept_activity(interceptor)
-    call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers=headers or {})
+    call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers=chain() if headers is None else headers)
     return asyncio.run(environment.run(interceptor.execute_activity, call))
 
 
@@ -147,6 +164,24 @@ def test_an_input_without_a_grant_fails() -> None:
     with pytest.raises(ApplicationError) as rejected:
         run_activity({"tenant_id": TENANT, "subject": "world"}, workflow=f"t-{TENANT}:sample:run-1")
     assert rejected.value.type == REJECTED
+
+
+def test_an_activity_without_a_run_chain_fails() -> None:
+    with pytest.raises(ApplicationError) as rejected:
+        run_activity(sample(), workflow=f"t-{TENANT}:sample:run-1", headers={})
+    assert rejected.value.type == REJECTED and rejected.value.non_retryable
+
+
+def test_a_grant_runs_only_in_its_first_run_chain() -> None:
+    runs = memory_runs()
+    arg = sample()
+    run_activity(arg, workflow=f"t-{TENANT}:sample:run-1", runs=runs)
+    run_activity(arg, workflow=f"t-{TENANT}:sample:run-1", runs=runs)  # a retry, or after continue-as-new
+
+    with pytest.raises(ApplicationError) as rejected:  # a new start of the same id, with a copy of the grant
+        run_activity(arg, workflow=f"t-{TENANT}:sample:run-1", headers=chain("chain-b"), runs=runs)
+    assert rejected.value.type == REJECTED and rejected.value.non_retryable
+    assert "another run" in str(rejected.value)
 
 
 def test_a_tampered_tenant_fails() -> None:
@@ -189,6 +224,8 @@ def test_a_rejection_is_logged_without_values(capsys: pytest.CaptureFixture[str]
 def test_concurrent_activities_keep_their_own_tenant() -> None:
     contexts = [TenantContext(uuid.uuid4()) for _ in range(8)]
 
+    runs = memory_runs()
+
     async def all_at_once() -> list[SampleResult]:
         async def one(context: TenantContext) -> SampleResult:
             workflow = f"t-{context.tenant_id}:sample:run-1"
@@ -201,8 +238,8 @@ def test_concurrent_activities_keep_their_own_tenant() -> None:
                     await asyncio.sleep(0)  # let the others interleave
                     return await input.fn(*input.args)
 
-            interceptor = TenantGrantInterceptor(GRANTS).intercept_activity(_Next())  # type: ignore[arg-type]
-            call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers={})
+            interceptor = TenantGrantInterceptor(GRANTS, runs).intercept_activity(_Next())  # type: ignore[arg-type]
+            call = ExecuteActivityInput(fn=greet, args=[arg], executor=None, headers=chain())
             return await environment.run(interceptor.execute_activity, call)  # type: ignore[no-any-return]
 
         return list(await asyncio.gather(*(one(c) for c in contexts)))
@@ -245,7 +282,7 @@ def test_the_trace_runs_from_the_starter_to_the_activity(spans: InMemorySpanExpo
     tracing = TracingInterceptor()
     headers, trace_id = traced_start(tracing)
 
-    run_activity(sample(), workflow=f"t-{TENANT}:sample:run-1", headers=headers, tracing=tracing)
+    run_activity(sample(), workflow=f"t-{TENANT}:sample:run-1", headers={**headers, **chain()}, tracing=tracing)
 
     assert activity_span(spans).context.trace_id == trace_id
 

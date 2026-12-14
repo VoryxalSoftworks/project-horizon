@@ -37,6 +37,7 @@
 
 [worker_rt]
 "audit.events" = ["INSERT"]
+"platform.grant_runs" = ["INSERT", "SELECT"]
 "core.outbox" = ["INSERT", "SELECT"]
 "forecasting.runs" = ["INSERT", "SELECT", "UPDATE"]
 "forecasting.published_runs" = ["INSERT", "SELECT", "UPDATE"]

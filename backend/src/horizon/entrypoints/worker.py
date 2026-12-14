@@ -31,6 +31,7 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.ingestion import api as ingestion
 
@@ -58,7 +59,7 @@ class Resources:
 class Registration:
     workflows: Sequence[type]
     activities: Sequence[Callable[..., Any]] = ()
-    # Activities built around the worker's resources; a queue without them opens no database or lake client.
+    # Activities built around the worker's resources; a queue without them opens no lake or ClickHouse client.
     activity_factories: Sequence[Callable[[Resources], Sequence[Callable[..., Any]]]] = ()
     # The most activities one process runs at once, below HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES, for a queue
     # whose activities are heavy. The rest wait in Temporal, where no timeout of an attempt runs.
@@ -183,11 +184,13 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     slots = settings.worker_max_concurrent_activities
     if registration.max_concurrent_activities is not None:
         slots = min(slots, registration.max_concurrent_activities)
+    # Every worker opens the database: each grant's first activity records the run chain it drives (runs.py).
+    unit_of_work = UnitOfWork(create_database_engine(settings))
     resources: Resources | None = None
     if registration.activity_factories:
         projected = settings.clickhouse_configured
         resources = Resources(
-            UnitOfWork(create_database_engine(settings)),
+            unit_of_work,
             ObjectStorage.from_settings(settings),
             settings.commit,
             ClickHouse.from_settings(settings) if projected else None,
@@ -204,7 +207,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
                 workflows=registration.workflows,
                 activities=activities,
                 activity_executor=executor,
-                interceptors=[TenantGrantInterceptor(grants)],
+                interceptors=[TenantGrantInterceptor(grants, GrantRuns.in_postgres(unit_of_work))],
                 graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
                 max_concurrent_activities=slots,
                 max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
@@ -214,8 +217,8 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
             await serve(worker, stop)
     finally:
+        await unit_of_work.engine.dispose()
         if resources is not None:
-            await resources.unit_of_work.engine.dispose()
             resources.storage.close()
             if resources.clickhouse is not None:
                 await resources.clickhouse.aclose()
