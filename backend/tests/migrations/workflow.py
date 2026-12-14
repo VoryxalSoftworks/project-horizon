@@ -131,7 +131,9 @@ async def drive(target: Target, extract: bytes) -> Outcome:
                 if done(body):
                     return body
                 last = f"status {body.get('status')}"
-            elif not (missing_ok and response.status_code == 404):
+            elif missing_ok and response.status_code == 404:
+                last = "not registered: 404"
+            else:
                 raise WorkflowStepFailed(step, where, f"GET {path} answered {response.status_code} {_code(response)}")
             await asyncio.sleep(0.5)
         raise WorkflowStepFailed(step, where, f"not done after {target.step_seconds:.0f} s ({last})")

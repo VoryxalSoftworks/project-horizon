@@ -7,12 +7,13 @@ import uuid
 from typing import Any
 
 import pytest
+from conftest import connect_as
 from test_ingestion import SD2_MAPPING as MAPPING
 from test_ingestion import new_tenant, runtime
 from test_upload_routes import VIEWER, Api, ingested, uploaded, with_api
 from workflow import BACKTEST, as_of_after
 
-from horizon.core.db_roles import API
+from horizon.core.db_roles import ADMIN, API
 from horizon.core.http.pagination import PageParams
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
@@ -94,3 +95,29 @@ def test_a_run_of_a_snapshot_the_tenant_lacks_or_bad_settings_never_starts(
     assert (other_tenant.status_code, other_tenant.json()["code"]) == (404, "demand_snapshot_not_found")
     assert missing.status_code == 404
     assert lags.status_code == 422 and scope.status_code == 422
+
+
+def test_an_expired_key_reused_for_other_settings_starts_another_run(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> list[Any]:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await snapshot_of(api, acme, sd2)
+        headers = {**api.caller(acme), "Idempotency-Key": "run-1"}
+        answers = []
+        for settings in ({}, {}, {"horizon": 8}):
+            answers.append(
+                await api.http.post("/v1/forecast-runs", json=body(snapshot, sd2, **settings), headers=headers)
+            )
+            admin = await connect_as(ADMIN, migrated)
+            try:  # the key's 24 hours have passed
+                await admin.execute("UPDATE platform.idempotency_keys SET created_at = '-infinity'")
+            finally:
+                await admin.close()
+        return answers
+
+    first, again, other = with_api(scenario)
+
+    assert first.status_code == again.status_code == other.status_code == 202
+    assert again.json()["id"] == first.json()["id"]  # the same settings: the same run, never a second one
+    assert other.json()["id"] != first.json()["id"] and other.json()["horizon"] == 8

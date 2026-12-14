@@ -302,7 +302,9 @@ jobs:
       - run: kind load docker-image horizon-api:ci horizon-worker:ci --name preview
       - run: bash infra/scripts/preview-workflow.sh services
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
-      - run: kubectl create namespace horizon && kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
+      - run: |
+          kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
       - run: |
           helm upgrade --install horizon-api infra/helm/horizon-api \
             --namespace horizon \

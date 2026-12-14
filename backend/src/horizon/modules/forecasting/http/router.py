@@ -16,6 +16,7 @@ exports of a completed run (#151).
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import date, datetime
 from typing import Annotated, Self
@@ -42,6 +43,7 @@ from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind,
 from horizon.modules.forecasting.domain.review import SeriesChart, SeriesKeys
 from horizon.modules.forecasting.domain.runs import SCOPE_PATTERN, RunAccuracy, RunRequest, RunStatus
 from horizon.modules.forecasting.workflows.export_starter import start_export
+from horizon.modules.forecasting.workflows.run_input import request_json
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 
 router = api_router(tags=["forecasting"])
@@ -175,8 +177,11 @@ async def start_run(
         origins=body.backtest.origins,
     )
     tenant = identity.tenant
-    key = idempotent.workflow_key  # a retried start after a rollback starts the same run, not another
-    run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}") if key is not None else uuid7()
+    # With a key, a retried start (after a rollback, or once the key has expired) starts the same run, not another;
+    # the request's digest is in the id, so a key reused for other settings never names the earlier run.
+    key = idempotent.workflow_key
+    digest = hashlib.sha256(request_json(request).encode()).hexdigest()
+    run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:

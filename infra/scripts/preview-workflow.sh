@@ -16,7 +16,16 @@ backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 
 case "${1:-}" in
   services)
-    mkdir -p "$work"
+    # A run killed before its `down` (a lost runner) leaves containers and volumes: start clean.
+    compose down -v --remove-orphans
+    rm -rf "$work" && mkdir -p "$work"
+    # The services publish the local stack's ports: say which one another process holds, rather than time out.
+    for port in 5432 6379 7233 8080 8123 8233 9000 9900 9901; do
+      if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "port $port is in use on this runner (a local stack, or another job's services)" >&2
+        exit 1
+      fi
+    done
     compose up -d --wait "${services[@]}"
     for service in "${services[@]}"; do
       docker network connect --alias "$service" kind "$project-$service-1"
@@ -33,6 +42,7 @@ case "${1:-}" in
   check)
     ns="$2"; release="$3"
     kubectl -n "$ns" rollout status deploy/horizon-worker --timeout=300s
+    kubectl -n "$ns" wait pod -l app.kubernetes.io/name=horizon-worker --for=condition=Ready --timeout=120s
     kubectl -n "$ns" port-forward "svc/$release" 18081:80 >"$work/pf.log" 2>&1 &
     pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
     for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
@@ -47,6 +57,7 @@ case "${1:-}" in
   logs)
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
     kubectl -n "$ns" logs deploy/horizon-api --tail=200 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     ;;
