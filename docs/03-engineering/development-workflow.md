@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -180,7 +180,7 @@ uv run --project backend python -m horizon.benchmarks compare <base.json> <head.
 |---|---|
 | Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of every file the harness reads, per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage, downloaded once and checked against the same SHA-256 ([benchmarks/README.md](../../benchmarks/README.md#public-datasets)) |
 | Metrics | `horizon.ml.metrics`: value-weighted WAPE, bias, MASE, pinball loss, 80 % interval coverage, plus absolute error and the share of periods forecast above zero for scopes without demand ([forecasting engine §6](../01-architecture/04-forecasting-engine.md#6-backtesting)) |
-| Models | `horizon.benchmarks.runner.MODELS`. Today only seasonal naive (`horizon.ml.baselines`), the floor every model must beat; challengers are added next to it |
+| Models | `horizon.benchmarks.runner.MODELS`: seasonal naive (`horizon.ml.baselines`), the floor every model must beat, and every challenger a forecast run computes (`horizon.ml.challengers`). `run --every-model` adds the models no run computes yet (AutoARIMA) |
 | Results | `data/benchmarks/results/<dataset>/<commit>.json` (`-dirty` with uncommitted changes), git-ignored: metrics per model, run time, commit, `uv.lock` hash, dataset and manifest-entry hashes, seed and host |
 
 `compare` prints every metric of two results of the same dataset and split with its relative change (and a note when they come from different machines, whose run times are not comparable), and marks WAPE or pinball loss worse by more than 1 % and coverage outside 75–85 %, the thresholds of the release gate. It reports and does not block. The CI sample runs on every pull request as a backend test, twice, to check that the same input gives identical metrics. If the generator's output changes, the pinned SHA-256 no longer matches and the run stops: update the manifest in the same pull request, with the reason. The panel is the demand as uploaded, over every period from the first to the last: recorded quantities, missing periods as zero (even a period with no row in any series, so seasonal lags stay aligned) and censored (stockout) periods at their recorded quantity, in training and in the test window alike, with no cleansing ([#24](https://github.com/VoryxalSoftworks/project-horizon/issues/24)) and one holdout window, not rolling origins ([#25](https://github.com/VoryxalSoftworks/project-horizon/issues/25)).

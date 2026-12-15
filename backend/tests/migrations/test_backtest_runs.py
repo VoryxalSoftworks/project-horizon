@@ -276,7 +276,19 @@ def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
             models=forecasting.CHALLENGERS,
             choose=forecasting.choose_lowest_error,
         )
-        names = ("seasonal_naive", "ets", "tsb", "croston", "sba", "adida")  # a table per model and origin
+        names = (
+            "seasonal_naive",
+            "ets",
+            "tsb",
+            "croston",
+            "sba",
+            "adida",
+            "theta",
+            "naive",
+            "drift",
+            "mean",
+            "window_mean",
+        )
         *origins, selection, scores = await everything(storage, acme, run_id, models=names)
 
         for table in origins:

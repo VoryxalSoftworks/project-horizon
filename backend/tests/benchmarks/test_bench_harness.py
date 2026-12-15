@@ -48,7 +48,10 @@ def test_split_is_the_frozen_one(first: tuple[Result, Path]) -> None:
     assert split.series == 200
 
 
-@pytest.mark.parametrize("model", ["seasonal_naive", "ets", "tsb", "croston", "sba", "adida"])
+@pytest.mark.parametrize(
+    "model",
+    ["seasonal_naive", "ets", "tsb", "croston", "sba", "adida", "theta", "naive", "drift", "mean", "window_mean"],
+)
 def test_every_model_scores_every_metric(first: tuple[Result, Path], model: str) -> None:
     scores = first[0].models[model]
     assert scores.seconds >= 0
@@ -303,3 +306,8 @@ def test_a_dataset_without_intermittent_series_has_no_breakout(
     result, _ = run(manifest, "synthetic-tiny", tmp_path)
     assert result.split.intermittent_series == 0
     assert not [metric for model in result.models.values() for metric in model.metrics if "intermittent" in metric]
+
+
+def test_arima_is_scored_on_request(manifest: Manifest, tmp_path: Path) -> None:
+    result, _ = run(manifest, "synthetic-tiny", tmp_path, every_model=True)
+    assert "arima" in result.models and result.models["arima"].metrics["wape"] is not None
