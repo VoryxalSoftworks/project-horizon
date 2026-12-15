@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -122,6 +122,26 @@ Medians were chosen over STL because they ignore the outliers they are used to f
 | Target transforms | log1p for smooth demand; none + Tweedie loss for intermittent; scaling per series (mean of last 52 weeks) |
 
 Leakage is prevented by construction: features are computed by `mlforecast` with explicit availability lags, and drivers carry an `available_at` timestamp. Only values known at the forecast origin are used (for example planned promotions, but not realised prices).
+
+**Implemented: calendar and events** (`horizon.ml.calendar`, `forecasting.api.read_calendar_features`; #98). No model reads them yet: the global model does (#27), and cleansing keeps the peaks they explain (#231).
+
+- **Holidays** of a location, for any year from 1950 to 2100:
+  - national and state holidays from the `holidays` package;
+  - Carnaval, Ash Wednesday, Corpus Christi, Christmas Eve and New Year's Eve as `optional` days. Retail treats them as holidays and industry often does not;
+  - municipal holidays on fixed dates from `horizon/ml/calendar/municipal.toml`, by IBGE code. It starts with the state capitals; Brasília's holidays are the Federal District's, and a date that is already a state holiday is left out. Locations of a municipality without its own holidays share their state's work and cache. Each line names its sources, and other municipalities are added by a pull request with sources, or by a tenant as events.
+  - A day counts once, as its first kind (national, state, municipal, optional).
+- **Place of a location:** `state` (UF) and `municipality_code` (IBGE) in the `locations` contract ([canonical contracts](../03-engineering/canonical-contracts.md)). A location without them gets national holidays only, and the run logs how many have none.
+- **Commercial dates** by rule: Dia das Mães, Dia dos Namorados, Dia dos Pais, Dia das Crianças, Black Friday and Natal.
+- **Tenant events** (`forecasting.events`, `POST/GET/DELETE /v1/events`): holiday, promotion, campaign, closure or other, with first and last day (at most 367 days) and the locations they apply to (none: all).
+  - An event is never changed: a change is a deletion and a new event.
+  - A tenant has at most 10,000 events that are not deleted.
+- **Features**, per location and period (`calendar_features`, one table per run):
+  - days in the period and working days (Monday to Friday, without the location's national, state and municipal holidays);
+  - holidays by kind;
+  - for each commercial date, whether it falls in the period, and whole weeks to the next and from the last, capped at 8;
+  - days of tenant events by kind, in the period, the next one and the previous one (leads and lags).
+- **One table per run:** a run makes it after profiling, from the first period of its window to the last of its horizon. The backtest's origins and the forecast read their rows from it, so both see the same features. Locations that share a place and the same events share their values: the cost follows distinct groups, and the table is locations × periods of 16-bit integers, built once without a sort (5,000 locations × 300 weeks: 1.5 million rows, about 140 MB). Daily runs over many locations make large tables: 50,000 locations × 1,500 days would be 75 million rows, and are not supported by this one table yet.
+- **Known at the as-of date:** a run reads only the events recorded before its registration and before the end of its as-of date, and not deleted by then. The same moment filters deletions, so every attempt of a run reads the same events, and an event recorded later never reaches it. The table's metadata names the calendar's version (the `holidays` version and the SHA-256 of the municipal file); a deploy that updates the calendar while a run retries keeps the table the run made.
 
 ## 6. Backtesting
 
