@@ -14,7 +14,7 @@ from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.common import RetryPolicy
 from temporalio.service import RPCError, RPCStatusCode
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 from test_ingestion import (
     ACTOR,
@@ -38,6 +38,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.ingestion.infrastructure.tables import MAX_ATTEMPTS
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND, BatchInput, UploadInput
 
 pytestmark = pytest.mark.integration
@@ -295,6 +296,10 @@ def test_a_stage_that_ran_out_of_retries_resumes_from_the_batch_state(
             async with worker(False):  # the real workflow resumes it
                 await ingestion.start_ingestion(work, starter, acme, upload.id, dataset="demand_history", actor=ACTOR)
                 result = await _result(client, acme, STAGE_KIND, f"{upload.id}.r2")
+                resumed = client.get_workflow_handle(workflow_id(str(acme.tenant_id), STAGE_KIND, f"{upload.id}.r2"))
+                await Replayer(
+                    workflows=list(ingestion.WORKFLOWS), data_converter=client.data_converter
+                ).replay_workflow(await resumed.fetch_history())
             done = await ingestion.get_batch(work, acme, batch.id)
             again = await ingestion.start_ingestion(
                 work, starter, acme, upload.id, dataset="demand_history", actor=ACTOR
@@ -307,3 +312,22 @@ def test_a_stage_that_ran_out_of_retries_resumes_from_the_batch_state(
     assert result == "committed"
     assert done.status is ingestion.BatchStatus.COMMITTED and done.run_attempt == 2
     assert again.run_attempt == 2  # a committed batch is never staged again
+
+
+def test_resuming_stops_at_the_last_attempt(migrated: str, sd2: bytes, tenants: list[TenantContext]) -> None:
+    starter = RecordingStarter(runs={n: Run.ENDED for n in range(1, 102)})
+
+    async def scenario() -> int:
+        acme = await new_tenant(tenants, "acme")
+        async with runtime(API) as (work, storage):
+            upload_id = await requested(work, storage, acme, sd2)
+            async with work.transaction(acme) as conn:
+                await conn.exec_driver_sql(
+                    "UPDATE ingestion.uploads SET run_attempt = $1 WHERE id = $2", (MAX_ATTEMPTS - 1, upload_id)
+                )
+            for _ in range(3):
+                await ingestion.complete_upload(work, starter, acme, upload_id)
+            return (await ingestion.get_upload(work, acme, upload_id)).run_attempt
+
+    assert asyncio.run(scenario()) == MAX_ATTEMPTS  # no error, and no attempt past the last
+    assert max(starter.attempts) == MAX_ATTEMPTS

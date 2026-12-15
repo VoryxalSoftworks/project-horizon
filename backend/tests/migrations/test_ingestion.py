@@ -659,7 +659,7 @@ def test_a_retried_stage_activity_rewrites_no_finished_table(
         lake = TenantLake(stack.worker_storage, acme)
         prefix = lake.layout.raw("demand_history", batch.ingest_date, batch.id)
         await lake.write_table(prefix, arrow_schema(CONTRACTS["demand_history"]).empty_table())
-        await stack.starter.start_staging(acme, upload.id, batch.id)
+        await stack.starter.start_staging(acme, upload.id, batch.id, 1)
         await finished(stack, acme, STAGE_KIND, upload.id)
         return await ingestion.get_batch(stack.api, acme, batch.id), prefix.key
 
@@ -714,7 +714,7 @@ def test_a_grant_for_one_tenant_cannot_ingest_another_tenants_upload(
                 ingest_date=date(2026, 12, 11),
             )
         # Globex's grant, naming Acme's batch: the activity runs bound to Globex, where no such batch exists.
-        await stack.starter.start_staging(globex, upload.id, batch.id)
+        await stack.starter.start_staging(globex, upload.id, batch.id, 1)
         try:
             await finished(stack, globex, STAGE_KIND, upload.id)
         except WorkflowFailureError as failure:

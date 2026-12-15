@@ -171,6 +171,8 @@ def _upload(row: RowMapping) -> Upload:
 
 
 # An upload waits for its inspection while `awaiting_file`; a batch for its stage workflow while one of these.
+# The last attempt (the column's CHECK): an attempt that keeps failing is not started again past it.
+MAX_ATTEMPTS = 100
 _BATCH_WAITING = (BatchStatus.STAGING.value, BatchStatus.STAGED.value, BatchStatus.VALIDATED.value)
 
 
@@ -190,7 +192,7 @@ async def next_batch_attempt(conn: AsyncConnection, batch_id: UUID, seen: int) -
 async def _next_attempt(conn: AsyncConnection, of: Table, waiting: ColumnElement[bool], seen: int) -> int | None:
     taken = await conn.execute(
         update(of)
-        .where(waiting, of.c.run_attempt == seen)
+        .where(waiting, of.c.run_attempt == seen, of.c.run_attempt < MAX_ATTEMPTS)
         .values(run_attempt=of.c.run_attempt + 1)
         .returning(of.c.run_attempt)
     )
