@@ -81,12 +81,21 @@ class RecordingStarter:
 
     inspections: list[UUID] = field(default_factory=list)
     stagings: list[tuple[UUID, UUID]] = field(default_factory=list)
+    attempts: list[int] = field(default_factory=list)
+    # What each attempt's workflow is said to be doing, by attempt; STARTED when not named.
+    runs: dict[int, ingestion.Run] = field(default_factory=dict)
 
-    async def start_inspection(self, context: TenantContext, upload_id: UUID) -> None:
+    async def start_inspection(self, context: TenantContext, upload_id: UUID, attempt: int) -> ingestion.Run:
         self.inspections.append(upload_id)
+        self.attempts.append(attempt)
+        return self.runs.get(attempt, ingestion.Run.STARTED)
 
-    async def start_staging(self, context: TenantContext, upload_id: UUID, batch_id: UUID) -> None:
+    async def start_staging(
+        self, context: TenantContext, upload_id: UUID, batch_id: UUID, attempt: int
+    ) -> ingestion.Run:
         self.stagings.append((upload_id, batch_id))
+        self.attempts.append(attempt)
+        return self.runs.get(attempt, ingestion.Run.STARTED)
 
 
 @asynccontextmanager

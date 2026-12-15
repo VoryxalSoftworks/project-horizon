@@ -75,6 +75,7 @@ from horizon.modules.ingestion.domain.uploads import (
     BatchStatus,
     FileFormat,
     Rejection,
+    Run,
     Upload,
     UploadStatus,
 )
@@ -148,6 +149,7 @@ __all__ = [
     "UnsupportedFile",
     "Upload",
     "UploadNotFound",
+    "Run",
     "UploadNotReady",
     "UploadStatus",
     "UploadTicket",

@@ -166,13 +166,17 @@ class StageBatchWorkflow:
         status = await workflow.execute_activity_method(
             IngestionActivities.stage, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
         )
-        if status != BatchStatus.STAGED.value:
+        # A resumed attempt starts from the batch's state: one that already validated goes on to its commit. Only a
+        # resumed attempt finds a validated batch here, so the patch never changes a history that exists.
+        resumed = status == BatchStatus.VALIDATED.value and workflow.patched("resume-validated")
+        if status != BatchStatus.STAGED.value and not resumed:
             return status
-        status = await workflow.execute_activity_method(
-            IngestionActivities.validate, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
-        )
-        if status != BatchStatus.VALIDATED.value:
-            return status
+        if not resumed:
+            status = await workflow.execute_activity_method(
+                IngestionActivities.validate, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+            )
+            if status != BatchStatus.VALIDATED.value:
+                return status
         status = await workflow.execute_activity_method(
             IngestionActivities.commit, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
         )
