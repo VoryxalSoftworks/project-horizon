@@ -2,7 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from horizon.core.errors import HorizonError
+
+
+def raises[F: Callable[..., object]](*errors: type[HorizonError]) -> Callable[[F], F]:
+    """Mark a route, or a dependency of routes, with the errors it answers; the API contract declares them
+    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`."""
+
+    def mark(function: F) -> F:
+        function.__horizon_raises__ = tuple(errors)  # type: ignore[attr-defined]
+        return function
+
+    return mark
+
+
+def declared_errors(function: object) -> tuple[type[HorizonError], ...] | None:
+    """The errors `function` is marked with, () for `raises()`, None without a mark."""
+    marked: tuple[type[HorizonError], ...] | None = getattr(function, "__horizon_raises__", None)
+    return marked
 
 
 class ValidationFailed(HorizonError):

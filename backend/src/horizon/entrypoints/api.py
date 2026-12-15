@@ -24,6 +24,7 @@ from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.body_limit import BodyLimitMiddleware
+from horizon.core.http.contract import install_contract
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
@@ -226,6 +227,7 @@ def create_app(
     app.state.object_storage = None  # set by the lifespan when object storage is configured
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
+    install_contract(app)  # the contract declares those errors, the token and Idempotency-Key
     app.add_middleware(RateLimitHeadersMiddleware)
     app.add_middleware(BodyLimitMiddleware)  # before anything reads the body; inside the request context
     app.add_middleware(RequestContextMiddleware)

@@ -21,7 +21,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from horizon.core.auditing import audited, not_audited
-from horizon.core.canonical.contracts import Bucket, Grain
+from horizon.core.canonical.contracts import Bucket, Grain, InvalidGrain
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -31,7 +32,16 @@ from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_ro
 from horizon.modules.audit.api import Caller
 from horizon.modules.ingestion.application import quality, readiness
 from horizon.modules.ingestion.application import uploads as service
-from horizon.modules.ingestion.domain.errors import MappingNotFound
+from horizon.modules.ingestion.domain.errors import (
+    AlreadyIngested,
+    BatchNotFound,
+    InvalidMapping,
+    MappingNotFound,
+    ReportNotFound,
+    UnsupportedFile,
+    UploadNotFound,
+    UploadNotReady,
+)
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import SeriesCounts, Severity
 from horizon.modules.ingestion.domain.uploads import Batch, Upload
@@ -334,6 +344,7 @@ class DataReadinessOut(_Model):
     dependencies=[Depends(require_roles(*WRITERS, action="upload files"))],
 )
 @audited("upload.requested")
+@raises(UnsupportedFile)
 async def create_upload(
     body: UploadRequest,
     request: Request,
@@ -378,17 +389,20 @@ async def create_upload(
     ],
 )
 @not_audited("it starts the inspection, which records its result")
+@raises(UploadNotFound)
 async def complete_upload(upload_id: UUID, identity: Identity, database: Database, starter: Starter) -> UploadOut:
     """The file is sent: inspect it (size, type from its bytes, checksum, header). Poll the upload for the result."""
     return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
 
 
 @router.get("/uploads/{upload_id}", dependencies=[Depends(require_any_role(action="read uploads"))])
+@raises(UploadNotFound)
 async def read_upload(upload_id: UUID, identity: Identity, database: Database) -> UploadOut:
     return UploadOut.of(await service.get_upload(database, identity.tenant, upload_id))
 
 
 @router.get("/uploads/{upload_id}/mappings/{dataset}", dependencies=[Depends(require_any_role(action="read mappings"))])
+@raises(UploadNotFound, UploadNotReady, MappingNotFound)
 async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, database: Database) -> MappingOut:
     """The tenant's mapping saved for this file's columns and `dataset`."""
     saved = await service.find_mapping(database, identity.tenant, upload_id, dataset)
@@ -402,6 +416,7 @@ async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, da
     dependencies=[Depends(require_roles(*WRITERS, action="save mappings"))],
 )
 @audited("mapping.saved")
+@raises(UploadNotFound, UploadNotReady, InvalidMapping, InvalidGrain)
 async def save_mapping(
     upload_id: UUID, dataset: Dataset, body: MappingIn, identity: Identity, actor: Caller, database: Database
 ) -> MappingOut:
@@ -427,6 +442,7 @@ async def save_mapping(
     ],
 )
 @audited("batch.created")
+@raises(UploadNotFound, UploadNotReady, InvalidMapping, MappingNotFound, AlreadyIngested)
 async def ingest_upload(
     upload_id: UUID, body: IngestRequest, identity: Identity, actor: Caller, database: Database, starter: Starter
 ) -> BatchOut:
@@ -439,17 +455,20 @@ async def ingest_upload(
 
 
 @router.get("/batches/{batch_id}", dependencies=[Depends(require_any_role(action="read batches"))])
+@raises(BatchNotFound)
 async def read_batch(batch_id: UUID, identity: Identity, database: Database) -> BatchOut:
     return BatchOut.of(await service.get_batch(database, identity.tenant, batch_id))
 
 
 @router.get("/batches/{batch_id}/dq-report", dependencies=[Depends(require_any_role(action="read batches"))])
+@raises(BatchNotFound, ReportNotFound)
 async def read_dq_report(batch_id: UUID, identity: Identity, database: Database) -> DqReportOut:
     """The batch's data quality report. 404 until the batch is checked, and for one that failed before."""
     return DqReportOut.of(*await quality.get_report(database, identity.tenant, batch_id))
 
 
 @router.get("/batches/{batch_id}/dq-report/series", dependencies=[Depends(require_any_role(action="read batches"))])
+@raises(BatchNotFound, ReportNotFound)
 async def list_dq_series(
     batch_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
 ) -> CursorPage[SeriesOut]:
@@ -459,6 +478,7 @@ async def list_dq_series(
 
 
 @router.get("/dq-settings", dependencies=[Depends(require_any_role(action="read data quality settings"))])
+@raises()
 async def read_dq_settings(identity: Identity, database: Database) -> DqSettings:
     severity = await quality.get_severity(database, identity.tenant)
     return DqSettings(referential_integrity="blocking" if severity is Severity.BLOCKING else "warning")
@@ -466,6 +486,7 @@ async def read_dq_settings(identity: Identity, database: Database) -> DqSettings
 
 @router.put("/dq-settings", dependencies=[Depends(require_roles(TENANT_ADMIN, action="change data quality settings"))])
 @audited("dq_settings.changed")
+@raises()
 async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller, database: Database) -> DqSettings:
     """Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload."""
     severity = Severity(body.referential_integrity)
@@ -474,6 +495,7 @@ async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller
 
 
 @router.get("/data-readiness", dependencies=[Depends(require_any_role(action="read data readiness"))])
+@raises()
 async def read_data_readiness(identity: Identity, database: Database) -> DataReadinessOut:
     """How ready the tenant's demand history is for forecasting, and the parts of the score."""
     today = datetime.now(UTC).date()

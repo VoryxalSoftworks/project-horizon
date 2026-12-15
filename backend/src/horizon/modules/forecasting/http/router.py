@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import audited
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
@@ -27,7 +28,16 @@ from horizon.core.http.roles import require_any_role
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import exports as service
-from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord
+from horizon.modules.forecasting.domain.exports import (
+    ExportExpired,
+    ExportFormat,
+    ExportKind,
+    ExportNotFound,
+    ExportNotReady,
+    ExportRecord,
+    ExportTooLarge,
+)
+from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound
 from horizon.modules.forecasting.workflows.export_starter import start_export
 
 router = api_router(tags=["forecasting"])
@@ -97,6 +107,7 @@ class ExportOut(_Model):
     ],
 )
 @audited("export.requested")
+@raises(RunNotFound, RunNotCompleted, ExportTooLarge)
 async def request_export(
     run_id: UUID, body: ExportRequest, identity: Identity, actor: Caller, database: Database, starter: Starter
 ) -> JSONResponse:
@@ -109,6 +120,7 @@ async def request_export(
 
 
 @router.get("/exports/{export_id}", dependencies=[Depends(require_any_role(action="read exports"))])
+@raises(ExportNotFound)
 async def read_export(export_id: UUID, identity: Identity, database: Database) -> ExportOut:
     return ExportOut.of(await service.get_export(database, identity.tenant, export_id))
 
@@ -119,6 +131,7 @@ async def read_export(export_id: UUID, identity: Identity, database: Database) -
     response_class=RedirectResponse,
     dependencies=[Depends(require_any_role(action="download exports"))],
 )
+@raises(ExportNotFound, ExportExpired, ExportNotReady)
 async def download_export(
     export_id: UUID, identity: Identity, actor: Caller, database: Database, lake: Lake
 ) -> RedirectResponse:

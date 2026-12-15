@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.http.errors import WorkflowsUnavailable, raises
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
@@ -31,6 +31,7 @@ def _object_storage(request: Request) -> ObjectStorage:
     return found
 
 
+@raises(WorkflowsUnavailable)
 def _tenant_workflows(request: Request) -> TenantWorkflows:
     found = getattr(request.app.state, "tenant_workflows", None)
     if not isinstance(found, TenantWorkflows):
