@@ -442,7 +442,7 @@ async def save_mapping(
     ],
 )
 @audited("batch.created")
-@raises(UploadNotFound, UploadNotReady, InvalidMapping, MappingNotFound, AlreadyIngested)
+@raises(UploadNotFound, UploadNotReady, InvalidMapping, InvalidGrain, MappingNotFound, AlreadyIngested)
 async def ingest_upload(
     upload_id: UUID, body: IngestRequest, identity: Identity, actor: Caller, database: Database, starter: Starter
 ) -> BatchOut:

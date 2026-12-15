@@ -11,6 +11,9 @@ def raises[F: Callable[..., object]](*errors: type[HorizonError]) -> Callable[[F
     """Mark a route, or a dependency of routes, with the errors it answers; the API contract declares them
     (horizon.core.http.contract). A route that answers none of its own says so with `raises()`."""
 
+    if not all(isinstance(error, type) and issubclass(error, HorizonError) for error in errors):
+        raise TypeError("raises takes HorizonError subclasses")
+
     def mark(function: F) -> F:
         function.__horizon_raises__ = tuple(errors)  # type: ignore[attr-defined]
         return function

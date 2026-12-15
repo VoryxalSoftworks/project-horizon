@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi import Depends
 from http_support import conventions_app
 
@@ -52,7 +53,7 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
     spec = _spec()
     for method, path, operation in _operations(spec):
         errors = {status: r for status, r in operation["responses"].items() if status[0] in "45"}
-        assert {"401", "403", "429", "503"} <= errors.keys(), f"{method} {path}"
+        assert {"401", "403", "413", "429", "503"} <= errors.keys(), f"{method} {path}"
         for status, response in errors.items():
             assert list(response["content"]) == [PROBLEM_JSON], f"{method} {path} {status}"
             assert all(code.islower() for code in _codes(operation, status))
@@ -145,11 +146,38 @@ def test_the_guard_names_a_contract_that_lost_a_declaration() -> None:
     del operation["security"]
     operation["parameters"] = [p for p in operation["parameters"] if p["name"] != "Idempotency-Key"]
     operation["responses"]["422"] = {"description": "x", "content": {"application/json": {}}}
+    operation["responses"]["409"] = {"description": "x", "content": {PROBLEM_JSON: {"schema": {"type": "object"}}}}
     app.openapi()["components"]["schemas"]["HTTPValidationError"] = {}
 
     assert contract_violations(app) == [
         "POST /v1/orders: no bearer token (security)",
         "POST /v1/orders: no Idempotency-Key header",
+        "POST /v1/orders: 409 is not a Problem",
         "POST /v1/orders: 422 is not application/problem+json",
         "FastAPI's HTTPValidationError is in the contract",
     ]
+
+
+def test_raises_takes_only_api_errors() -> None:
+    with pytest.raises(TypeError, match="HorizonError"):
+        raises(ValueError)  # type: ignore[arg-type]
+
+
+def test_a_router_added_later_is_declared_too() -> None:
+    app = conventions_app()
+    install_contract(app)
+    assert app.openapi()["paths"] == {}
+    router = api_router()
+
+    @router.get("/late")
+    @raises()
+    async def late() -> None: ...
+
+    app.include_router(router)
+    assert app.openapi()["paths"]["/v1/late"]["get"]["security"] == [{BEARER: []}]
+    assert contract_violations(app) == []
+
+
+def test_a_database_route_may_answer_a_missing_tenant_context() -> None:
+    operation = _spec()["paths"]["/v1/uploads/{upload_id}"]["get"]
+    assert _codes(operation, "500") == ["tenant_context_missing"]

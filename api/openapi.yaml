@@ -120,7 +120,7 @@ paths:
                       enum:
                       - rate_limited
         '500':
-          description: Internal error
+          description: Internal error; Tenant context missing
           content:
             application/problem+json:
               schema:
@@ -132,6 +132,7 @@ paths:
                       type: string
                       enum:
                       - idempotent_response_too_large
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -218,6 +219,19 @@ paths:
                       type: string
                       enum:
                       - upload_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -244,6 +258,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable; Background work unavailable
           content:
@@ -320,6 +347,19 @@ paths:
                       type: string
                       enum:
                       - upload_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -346,6 +386,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -444,6 +497,19 @@ paths:
                       type: string
                       enum:
                       - upload_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -470,6 +536,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -615,6 +694,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -728,7 +820,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Invalid mapping; Request validation failed
+          description: Invalid grain; Invalid mapping; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -739,6 +831,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - invalid_grain
                       - invalid_mapping
                       - validation_failed
         '429':
@@ -754,6 +847,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable; Background work unavailable
           content:
@@ -830,6 +936,19 @@ paths:
                       type: string
                       enum:
                       - batch_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -856,6 +975,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -933,6 +1065,19 @@ paths:
                       enum:
                       - batch_not_found
                       - dq_report_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -959,6 +1104,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1068,6 +1226,19 @@ paths:
                       enum:
                       - batch_not_found
                       - dq_report_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -1094,6 +1265,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1148,6 +1332,19 @@ paths:
                       type: string
                       enum:
                       - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '429':
           description: Too many requests
           content:
@@ -1161,6 +1358,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1260,6 +1470,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1315,6 +1538,19 @@ paths:
                       type: string
                       enum:
                       - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '429':
           description: Too many requests
           content:
@@ -1328,6 +1564,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1470,6 +1719,19 @@ paths:
                       type: string
                       enum:
                       - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -1496,6 +1758,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1631,6 +1906,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable; Background work unavailable
           content:
@@ -1707,6 +1995,19 @@ paths:
                       type: string
                       enum:
                       - export_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -1733,6 +2034,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:
@@ -1831,6 +2145,19 @@ paths:
                       type: string
                       enum:
                       - export_expired
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
           description: Request validation failed
           content:
@@ -1857,6 +2184,19 @@ paths:
                       type: string
                       enum:
                       - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
         '503':
           description: Identity provider unavailable
           content:

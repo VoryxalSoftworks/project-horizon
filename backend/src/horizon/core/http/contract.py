@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute, iter_route_contexts
 
 from horizon.core.errors import HorizonError
@@ -72,10 +71,15 @@ _IDEMPOTENCY_HEADER: dict[str, Any] = {
 def install_contract(app: FastAPI) -> None:
     """Make `app.openapi()` the contract: FastAPI's schema with the declarations above."""
 
+    schema = app.openapi  # FastAPI's: every argument of the app, rebuilt when routes are added
+    declared: list[int] = []  # the id of the schema the declarations were added to
+
     def openapi() -> dict[str, Any]:
-        if app.openapi_schema is None:
-            app.openapi_schema = _contract(app)
-        return app.openapi_schema
+        spec = schema()
+        if declared != [id(spec)]:
+            _declare(app, spec)
+            declared[:] = [id(spec)]
+        return spec
 
     app.openapi = openapi  # type: ignore[method-assign]
 
@@ -91,28 +95,16 @@ def _routes(app: FastAPI) -> Iterator[tuple[str, str, APIRoute, set[Callable[...
             yield method.lower(), path, route, found
 
 
-def _contract(app: FastAPI) -> dict[str, Any]:
-    spec = get_openapi(
-        title=app.title,
-        version=app.version,
-        openapi_version=app.openapi_version,
-        summary=app.summary,
-        description=app.description,
-        routes=app.routes,
-        tags=app.openapi_tags,
-        servers=app.servers,
-        separate_input_output_schemas=app.separate_input_output_schemas,
-    )
+def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
     for method, path, route, found in _routes(app):
         operation = spec["paths"][path][method]
         operation["security"] = [{BEARER: []}]
         errors: set[type[HorizonError]] = set(declared_errors(route.endpoint) or ())
         for call in found:
             errors.update(declared_errors(call) or ())
-        if operation.get("parameters") or "requestBody" in operation:
+        errors.add(RequestTooLarge)  # the body limit reads the declared Content-Length of any request
+        if _validated(operation):
             errors.add(ValidationFailed)
-        if "requestBody" in operation:
-            errors.add(RequestTooLarge)
         if idempotency in found:
             operation.setdefault("parameters", []).append(dict(_IDEMPOTENCY_HEADER))
         responses = {s: r for s, r in operation["responses"].items() if s != "422"}  # FastAPI's shape
@@ -125,7 +117,12 @@ def _contract(app: FastAPI) -> dict[str, Any]:
     schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR})
     components["schemas"] = dict(sorted(schemas.items()))
     components["securitySchemes"] = {BEARER: {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}}
-    return spec
+
+
+def _validated(operation: dict[str, Any]) -> bool:
+    """Whether FastAPI validates something of the request: a body, or a parameter it declares."""
+    declared = [p for p in operation.get("parameters", []) if p["name"] != IDEMPOTENCY_KEY]
+    return bool(declared) or "requestBody" in operation
 
 
 def _problems(errors: set[type[HorizonError]]) -> dict[str, Any]:
@@ -158,10 +155,17 @@ def contract_violations(app: FastAPI) -> list[str]:
         if idempotency in found and IDEMPOTENCY_KEY not in names:
             problems.append(f"{where}: no Idempotency-Key header")
         for status, response in operation["responses"].items():
-            if status[0] in "45" and list(response.get("content", {})) != [PROBLEM_JSON]:
+            if status[0] not in "45":
+                continue
+            content = response.get("content", {})
+            if list(content) != [PROBLEM_JSON]:
                 problems.append(f"{where}: {status} is not {PROBLEM_JSON}")
+            elif content[PROBLEM_JSON].get("schema", {}).get("allOf", [{}])[0] != {"$ref": _PROBLEM_REF}:
+                problems.append(f"{where}: {status} is not a Problem")
         if "401" not in operation["responses"]:
             problems.append(f"{where}: no 401")
+        if _validated(operation) and "422" not in operation["responses"]:
+            problems.append(f"{where}: no 422")
     if any(name in spec.get("components", {}).get("schemas", {}) for name in _FASTAPI_SCHEMAS):
         problems.append("FastAPI's HTTPValidationError is in the contract")
     return problems
