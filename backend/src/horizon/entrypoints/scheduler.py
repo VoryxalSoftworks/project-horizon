@@ -38,6 +38,7 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows import idempotency_purge
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
@@ -58,7 +59,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     async def forecast_run(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
         return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now)
 
-    return {SCHEDULE_KIND: forecast_run}
+    return {
+        SCHEDULE_KIND: forecast_run,
+        idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
+    }
 
 
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-16 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -50,6 +50,7 @@ flowchart LR
 - Alert on **SLO burn rates** (multi-window, multi-burn-rate), not on raw CPU.
 - Every alert has a **runbook link** and an owner. Alerts with no action are deleted.
 - Scheduled starts ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)): alert when `horizon.scheduler.lag`, the age of the oldest due start, stays above 10 minutes, or when `horizon.scheduler.failures` grows for 15 minutes. Either one means runs start late.
+- Idempotency key purge (09 §3.4): each run records a span `idempotency.purge` with the keys removed, the batches and the seconds, and adds to the counter `horizon.idempotency.purged_keys`. Neither names the tenant. The scheduler's lag alert covers a purge that does not start. A warning `idempotency purge stopped: a key stayed locked` now and then is expected; every day for the same deployment means a create holds its transaction open for more than 5 s.
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
 ## 4. Backups and disaster recovery

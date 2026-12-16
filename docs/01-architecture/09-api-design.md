@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-16 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -154,7 +154,15 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 
 All `POST` endpoints that create resources or trigger jobs accept `Idempotency-Key` (1 to 255 visible ASCII characters). Keys are stored for 24 h per tenant; a retry with the same key and request returns the original response (status, body, `Location`) with `Idempotent-Replayed: true`; the same key with another method, path, query, content type, body or user returns `422 idempotency_key_reused`. Without the header a `POST` runs each time.
 
-Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key; a scheduled job removes them, per tenant ([#186](https://github.com/VoryxalSoftworks/project-horizon/issues/186)). Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither.
+Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key.
+
+A daily purge removes them per tenant (`horizon.core.workflows.idempotency_purge`), so the table holds at most about two days of keyed `POST`s (keys expire after a day, and the purge runs once a day):
+- **Scheduling:** a tenant's first key writes its row in `core.due_work` in the same transaction, due a day later. The scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) then takes the row once a day. With no expired key it starts nothing; otherwise it starts one workflow with a grant for that workflow alone.
+- **Deletes:** the worker deletes as `worker_rt`, which may only read and delete keys, in the tenant's context. It deletes 1,000 keys per transaction, oldest first through `(tenant_id, created_at)`, and at most 2 million keys a day per tenant.
+- **Keys taken over:** a key that a request is taking over is waited for (at most 5 s) and checked again, so it stays.
+- **Limits:** a purge stops after 30 min, its grant's TTL, and the rest waits a day. Measured on the local stack: 200,000 keys in about 2 s, and the purge row adds about 0.2 ms to a keyed `POST`. Keys written before the purge existed are purged from the first day after the tenant's next keyed `POST`.
+
+Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither.
 
 ### 3.5 Concurrency control
 
