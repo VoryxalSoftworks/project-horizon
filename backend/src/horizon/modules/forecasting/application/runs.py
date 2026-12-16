@@ -22,6 +22,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from uuid import UUID
 
 from horizon.core.lake import InvalidLakePath, TenantLake
@@ -30,14 +31,16 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml import backtest, cleansing, forecast
-from horizon.ml.backtest import BacktestSettings, Model, Runner
+from horizon.ml.backtest import BacktestSettings, Runner
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
+from horizon.ml.foundation import MAX_HORIZON, PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.backtesting import BacktestInputs, backtest_series, rule_name
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
+from horizon.modules.forecasting.application.pretrained import run_models
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
-from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
     Json,
     OutputsInvalid,
@@ -81,12 +84,13 @@ class RunSettings:
     challengers: tuple[str, ...] = tuple(CHALLENGERS)
 
     def __post_init__(self) -> None:
-        if unknown := set(self.challengers) - set(CHALLENGERS):
+        if unknown := set(self.challengers) - set(CHALLENGERS) - set(PRETRAINED):
             raise ValueError(f"unknown challengers: {sorted(unknown)}")
 
     @property
-    def models(self) -> dict[str, Model]:
-        return {name: CHALLENGERS[name] for name in self.challengers}
+    def pretrained(self) -> dict[str, Json]:
+        """The pretrained models the run names, each with its weights' version."""
+        return {name: PRETRAINED[name].sha256 for name in self.challengers if name in PRETRAINED}
 
     def configuration(self) -> dict[str, Json]:
         """Every setting, the models, the choice rule and the method versions, as JSON."""
@@ -99,11 +103,11 @@ class RunSettings:
             "quantiles": list(self.backtest.quantiles),
         }
         cleansing_settings: dict[str, Json] = dict(asdict(self.cleansing))
-        return {
+        configuration: dict[str, Json] = {
             "window": self.window,
             "backtest": backtest_settings,
             "cleansing": cleansing_settings,
-            "models": list(backtest.with_benchmark(self.models)),
+            "models": [backtest.BENCHMARK, *(name for name in self.challengers if name != backtest.BENCHMARK)],
             "choose": rule_name(backtest.choose_lowest_error),
             "methods": {
                 "backtest": backtest.METHOD,
@@ -111,6 +115,9 @@ class RunSettings:
                 "forecast": forecast.METHOD,
             },
         }
+        if self.pretrained:  # absent otherwise, so runs without them keep their configuration
+            configuration["weights"] = self.pretrained
+        return configuration
 
     @classmethod
     def from_configuration(cls, configuration: Mapping[str, Json]) -> RunSettings:
@@ -193,7 +200,9 @@ async def register_run(
 ) -> RunRecord:
     """Record the run with its manifest, as `running`. The same id with the same manifest returns the run as it
     is; with another, raises `RunInputsChanged`. `code_version` is the worker's that records it."""
-    RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, before any work
+    settings = RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, first
+    if settings.pretrained and max(manifest.horizon, settings.backtest.horizon) > MAX_HORIZON:
+        raise ForecastingError(f"a run with a pretrained model forecasts at most {MAX_HORIZON} periods")
     await ingestion.get_snapshot(unit_of_work, context, manifest.snapshot_id)  # raises for a snapshot not here
     async with unit_of_work.transaction(context) as connection:
         values: dict[str, object] = {
@@ -240,13 +249,20 @@ async def published_run(unit_of_work: UnitOfWork, context: TenantContext, scope:
 
 
 async def compute_run(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, run_id: UUID, *, runner: Runner = map
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    context: TenantContext,
+    run_id: UUID,
+    *,
+    runner: Runner = map,
+    model_cache: Path | None = None,
 ) -> list[str]:
     """Profile, backtest and forecast the run; returns the names of its tables. Raises `RunNotRunning` for a run
-    that failed or was cancelled."""
+    that failed or was cancelled, and `ModelWeightsUnavailable` for a pretrained model without its weights."""
     run = await _running(unit_of_work, context, run_id)
     manifest = RunManifest(run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration)
     settings = RunSettings.from_configuration(run.configuration)
+    models = await run_models(storage, settings.challengers, model_cache)
     names = await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
     names += await backtest_series(
         unit_of_work,
@@ -254,12 +270,12 @@ async def compute_run(
         context,
         run_id,
         settings.backtesting(manifest),
-        models=settings.models,
+        models=models,
         choose=backtest.choose_lowest_error,
         runner=runner,
     )
     names += await forecast_series(
-        unit_of_work, storage, context, run_id, settings.forecasting(manifest), models=settings.models, runner=runner
+        unit_of_work, storage, context, run_id, settings.forecasting(manifest), models=models, runner=runner
     )
     return names
 

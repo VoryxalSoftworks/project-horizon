@@ -16,6 +16,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from uuid import UUID
 
 from temporalio import activity, workflow
@@ -150,7 +151,9 @@ class ForecastActivities:
         storage: ObjectStorage,
         code_version: str,
         projections: Sequence[runs.Projection] = (),
+        model_cache: Path | None = None,
     ) -> None:
+        self._model_cache = model_cache  # where pretrained models' weights are kept; None: the default
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._code_version = code_version
@@ -177,7 +180,9 @@ class ForecastActivities:
     async def compute(self, arg: RunInput) -> list[str]:
         beating = asyncio.create_task(_heartbeat())
         try:
-            return await runs.compute_run(self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id))
+            return await runs.compute_run(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.run_id), model_cache=self._model_cache
+            )
         except (ForecastingError, IngestionError) as error:
             raise _final(error) from None
         finally:

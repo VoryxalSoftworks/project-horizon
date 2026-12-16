@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -174,6 +174,15 @@ Every model change is measured on the same datasets with the same metrics ([test
 make bench                          # synthetic-default: 20 000 series, about 12 s and 630 MB the first time
 make bench DATASET=synthetic-tiny   # the CI sample: 200 series, about 1 s
 uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
+```
+
+A pretrained model is scored from a local copy of its pinned weights, which is checked before it loads. The copy is fetched once from its source at the pinned revision (`horizon.ml.foundation`), and the same copy is what the operator publishes to the lake for runs:
+
+```bash
+uv run --project backend hf download amazon/chronos-bolt-small --revision 772f3d25d38aec6d914c8949dab4462e2d46f5d8 \
+    --include "*.json" "*.safetensors" --local-dir <directory>
+uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --pretrained chronos_bolt_small=<directory>
+uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
 ```
 
 | Piece | Where |

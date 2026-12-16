@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
@@ -25,6 +26,7 @@ from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.db_roles import WORKER
 from horizon.core.lake import TenantLake
+from horizon.core.model_weights import Weights
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -35,6 +37,7 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities, RunInput
 from horizon.modules.ingestion import api as ingestion
 
@@ -431,5 +434,49 @@ def test_publishers_racing_leave_the_newest_run_published(migrated: str, tenants
         moved = await asyncio.gather(*(runs.publish_run(work, acme, middle, actor=ACTOR) for _ in range(4)))
         assert moved == [False] * 4
         assert (await forecasting.published_run(work, acme, "race-b")).id == newest  # type: ignore[union-attr]
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_with_a_pretrained_model_fetches_its_weights_and_scores_it(
+    migrated: str,
+    tenants: list[TenantContext],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    small_chronos: Callable[[Path], Weights],
+) -> None:
+    from horizon.core import model_weights
+    from horizon.core.db_roles import ADMIN
+    from horizon.ml.foundation import PRETRAINED
+
+    weights = replace(small_chronos(tmp_path / "model"), revision=uuid.uuid4().hex + "0" * 8)
+    monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", weights)
+    settings = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS, challengers=("ets", "chronos_bolt_small"))
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        plan = forecasting.RunManifest("default", snapshot.id, AS_OF, HORIZON, settings.configuration())
+        with pytest.raises(forecasting.ForecastingError, match="at most 64 periods"):  # the model's one pass
+            await runs.register_run(work, acme, uuid.uuid4(), replace(plan, horizon=65), code_version="t", actor=ACTOR)
+        missing = uuid.uuid4()
+        await runs.register_run(work, acme, missing, plan, code_version="test", actor=ACTOR)
+        with pytest.raises(forecasting.ModelWeightsUnavailable):  # not published yet
+            await runs.compute_run(work, storage, acme, missing, model_cache=tmp_path / "cache")
+
+        operator = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+        try:
+            await model_weights.publish(operator, weights, tmp_path / "model")
+        finally:
+            operator.close()
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id, model_cache=tmp_path / "cache")
+        await runs.verify_run(storage, acme, run_id, tables)
+
+        run = await forecasting.get_run(work, acme, run_id)
+        assert run.configuration["weights"] == {"chronos_bolt_small": weights.sha256}
+        scores = (await read_run_table(storage, acme, run_id, "backtest_scores")).to_pylist()
+        assert {"seasonal_naive", "ets", "chronos_bolt_small"} <= {r["model"] for r in scores}
+        rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert len(rows) == 3 * HORIZON and all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
 
     scenario_with(tenants, scenario)

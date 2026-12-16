@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from temporalio.worker import Worker
@@ -52,6 +53,7 @@ class Resources:
     # ClickHouse and the tenants' identities there, where it is configured (HORIZON_CH_*): runs are projected.
     clickhouse: ClickHouse | None = None
     identities: TenantIdentities | None = None
+    model_cache: Path | None = None  # pretrained models' weights (HORIZON_MODEL_CACHE_DIR); None: the default
 
 
 @dataclass(frozen=True)
@@ -192,6 +194,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.commit,
             ClickHouse.from_settings(settings) if projected else None,
             TenantIdentities.from_settings(settings) if projected else None,
+            settings.model_cache_dir,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))

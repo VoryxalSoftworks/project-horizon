@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -98,7 +98,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 |---|---|---|---|
 | Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin` (`HORIZON_CH_ADMIN_*`): migrations, and each tenant's users when the tenant is created | — |
 | `api` | `api_rt`: DML on the tables of modules it serves; `NOBYPASSRLS`; not an owner | Tenant read users `t_{tenant}` | Write `uploads/`, read `exports/`, under any tenant prefix; no list, no delete |
-| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `retention`: `ALTER DELETE` on `forecast` only (with retention, 02 §4.4) | Read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
+| `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `retention`: `ALTER DELETE` on `forecast` only (with retention, 02 §4.4) | Read `models/` (pretrained weights, no tenant data); read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
 | `copilot` | `copilot_rt`: read-only on the semantic-layer views, write on `copilot.*` | Tenant read users `t_{tenant}`, with a stricter settings profile | None |
 | Ingestion gateway | `ingest_rt`: agents, batches and job-plan tables only | None | Issue pre-signed uploads to `raw/` only |
 | ML jobs (Ray) | **No database access**; inputs and outputs go through S3 and Temporal activities | None | One run's inputs (read) and outputs (write) |

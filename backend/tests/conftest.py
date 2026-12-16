@@ -1,7 +1,8 @@
 """Shared fixtures for the backend tests."""
 
+import hashlib
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from horizon.core.model_weights import Weights
 from horizon.core.settings import Settings
 from horizon.core.telemetry import configure_telemetry
 
@@ -97,3 +99,50 @@ def database_roles() -> None:
             if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(name)
         asyncio.run(bootstrap_database(load_settings(local_database_role=ADMIN), local_passwords()))
+
+
+SMALL_CHRONOS = {
+    "context_length": 2048,
+    "input_patch_size": 16,
+    "input_patch_stride": 16,
+    "prediction_length": 64,
+    "quantiles": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+    "use_reg_token": True,
+}
+
+
+def _small_chronos(directory: Path, seed: int = 0) -> Weights:
+    """A Chronos-Bolt of one layer with random weights, saved as safetensors, and its pinned weights: a model that
+    runs like the real one without a download. Needs the `foundation` group."""
+    import torch  # noqa: PLC0415 - the foundation group: only the tests that build a model import it
+    from chronos.chronos_bolt import ChronosBoltModelForForecasting  # noqa: PLC0415
+    from transformers import T5Config  # noqa: PLC0415
+
+    config = T5Config(
+        architectures=["ChronosBoltModelForForecasting"],
+        chronos_config=SMALL_CHRONOS,
+        chronos_pipeline_class="ChronosBoltPipeline",
+        d_model=16,
+        d_ff=32,
+        d_kv=8,
+        num_heads=2,
+        num_layers=1,
+        num_decoder_layers=1,
+        vocab_size=2,
+        pad_token_id=0,
+        eos_token_id=1,
+        decoder_start_token_id=0,
+        reg_token_id=1,
+        is_encoder_decoder=True,
+        feed_forward_proj="relu",
+    )
+    torch.manual_seed(seed)
+    ChronosBoltModelForForecasting(config).save_pretrained(directory, safe_serialization=True)
+    files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir() if p.is_file()}
+    return Weights("chronos_bolt_test", "test", "0" * 40, files)
+
+
+@pytest.fixture(scope="session")
+def small_chronos() -> Callable[[Path], Weights]:
+    """Builds a small Chronos-Bolt in a directory (`_small_chronos`)."""
+    return _small_chronos

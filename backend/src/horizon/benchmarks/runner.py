@@ -7,7 +7,7 @@ import platform
 import shutil
 import subprocess  # noqa: S404  # git only, with fixed arguments
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -61,8 +61,29 @@ def _host() -> dict[str, str | int]:
     }
 
 
-def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage = open_lake) -> tuple[Result, Path]:
-    """Score every model on one dataset, write the result file and return it with its path.
+def pretrained(name: str, directory: Path) -> Model:
+    """A pretrained model of `horizon.ml.foundation.PRETRAINED` whose files are in `directory`; they are checked
+    against the pinned SHA-256 before they are loaded. Needs the `foundation` group."""
+    from horizon.ml.foundation import PRETRAINED  # noqa: PLC0415 - torch loads only when one is scored
+    from horizon.ml.foundation.chronos import Pretrained  # noqa: PLC0415
+
+    model = Pretrained(PRETRAINED[name], directory)
+
+    def forecast(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+    return forecast
+
+
+def run(
+    manifest: Manifest,
+    name: str,
+    data_dir: Path,
+    open_storage: OpenStorage = open_lake,
+    *,
+    extra: Mapping[str, Model] | None = None,
+) -> tuple[Result, Path]:
+    """Score every model, and the `extra` ones, on one dataset; write the result file and return it with its path.
 
     `open_storage` is called only for a dataset in object storage that is not on disk yet."""
     dataset = manifest.get(name)
@@ -70,7 +91,7 @@ def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage
     history, actual = split(panel, dataset)
 
     models: dict[str, ModelResult] = {}
-    for model_name, model in MODELS.items():
+    for model_name, model in {**MODELS, **(extra or {})}.items():
         started = time.perf_counter()
         forecast = model(history, dataset.horizon, dataset.season_length, QUANTILES)
         seconds = time.perf_counter() - started

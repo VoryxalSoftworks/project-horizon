@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -220,10 +220,11 @@ s3://horizon-lake-{env}-{region}/
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
     exports/{export_id}/...
+  models/{name}/{revision}/{file}   # pretrained models' weights: public files, the same for every tenant (04 §5)
 ```
 
 - **One prefix per tenant.** `horizon.core.lake` builds every key from a `TenantContext`, so code acting for one tenant cannot name another tenant's objects. `raw/` and `curated/` hold canonical datasets only, and each Parquet file names its contract and version in its schema metadata ([canonical contracts](../03-engineering/canonical-contracts.md)). Parts hold at most 1 million rows each, in row groups of 128 Ki rows, compressed with zstd. A table write ends with `_manifest.json`, listing its parts and their row counts: readers read only what a manifest lists, so they never see a write in progress or a failed one, and a finished table is never rewritten. A retried job rewrites an unfinished one under the same part names. Encoding and decoding run off the event loop, one part ahead of the transfer, so memory stays at about two parts whatever the table's size.
-- **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes and nothing else. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
+- **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes, and reads `models/`; nothing else. Only the operator writes `models/`, once per pinned version of a model's weights (`admin publish-weights`); no runtime can. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
 - **Bucket:** `horizon-lake-{env}-{region}` (`horizon-lake-local` on the local stack), private, versioned, TLS only, encrypted at rest under the environment's key. Per-tenant keys ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)) replace it in a later step.
 - **Object tag `horizon-class`** carries each object's top-level prefix (`uploads`, `raw`, …), and the lifecycle rules (§6) filter on it, because an S3 prefix rule cannot match `tenant=*/raw/` across tenants. OCI's S3 API has no object tags: there the rules match the name pattern `tenant=*/<class>/*` and the runtimes run with `HORIZON_S3_OBJECT_TAGS=false`.
 - Curated snapshots are **logical**: a snapshot manifest in PostgreSQL, not a `_manifest.json`, lists the Parquet files that make it up (§2.4), so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
