@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-16 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -104,6 +104,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 | ML jobs (Ray) | **No database access**; inputs and outputs go through S3 and Temporal activities | None | One run's inputs (read) and outputs (write) |
 
 - PostgreSQL logins on AWS use IAM database authentication bound to each pod's Kubernetes service account (IRSA), so credentials are short-lived and never stored in configuration; Aurora and its roles arrive with [#94](https://github.com/VoryxalSoftworks/project-horizon/issues/94). Locally and on sandbox, which has no IAM, each role has a password: from the local defaults, or from External Secrets on sandbox, where CloudNativePG declares the roles as managed roles ([#91](https://github.com/VoryxalSoftworks/project-horizon/issues/91)).
+- The retention of demand snapshots runs through one `SECURITY DEFINER` function, `ingestion.remove_demand_snapshots` (02 §2.4), with a fixed `search_path`. Only `worker_rt` may execute it, and the runtime roles hold no `UPDATE` or `DELETE` on snapshot tables. The rule (keep the newest 26 and every referenced version) is in the function, so a worker can delete nothing else. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner is a superuser or `BYPASSRLS`, which forced RLS would not bind.
 - Roles belong to the cluster, so migrations never create them; they only grant privileges, recorded in `backend/migrations/privileges.toml`. `horizon.core.db_roles` declares the roles, and locally and in CI `python -m horizon.entrypoints.db_roles` creates them (`make up` runs it).
 - Tenant grants use an HMAC key held by the key service (`HORIZON_GRANT_KEY`). The API may only make MACs and the worker may only check them (`kms:GenerateMac` and `kms:VerifyMac` on AWS), so a compromised worker cannot mint a grant; the KMS key policy names the two roles itself, so no broader IAM policy in the account can use the key. Locally, the `local` key service derives its MAC key from the local key. The OCI Vault adapter ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) brings grants to sandbox; until then a sandbox worker refuses to start.
 - Lake access comes from one definition, `infra/lake/policies/{api,worker}.json`. On AWS each runtime's workload role attaches its IAM policy (with the lake key, through S3 only). On OCI, whose S3 API takes no workload principal, each runtime has an IAM user with a Customer Secret Key that reaches the pod through External Secrets; OCI cannot limit listing to a prefix, so there the worker may list the lake bucket's names. Locally, `make up` creates one MinIO user per runtime, and each process uses its own. Job sessions scoped to one tenant prefix replace the worker's tenant-wide access for ML jobs when they arrive.

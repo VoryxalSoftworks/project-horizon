@@ -34,6 +34,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
+    from horizon.modules.ingestion.application.retention import retain_demand_snapshots
     from horizon.modules.ingestion.application.snapshots import commit_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
@@ -139,6 +140,17 @@ class IngestionActivities:
         except IngestionError as error:
             raise _final(error) from None
 
+    @activity.defn(name="ingestion.retain")
+    @audited("demand_snapshot.removed")
+    async def retain(self, arg: BatchInput) -> int:
+        try:
+            retained = await retain_demand_snapshots(
+                self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+            )
+        except IngestionError as error:
+            raise _final(error) from None
+        return retained.snapshots
+
 
 def _final(error: IngestionError | CatalogError) -> ApplicationError:
     """A domain error as a failure Temporal does not retry: asking again cannot change it (no upload or batch of
@@ -184,4 +196,12 @@ class StageBatchWorkflow:
                 )
             except ActivityError:  # the batch is committed; the next snapshot is profiled again
                 workflow.logger.warning("the snapshot was not profiled for readiness")
+        # Patched: a workflow that started before the retention replays without it.
+        if status == BatchStatus.COMMITTED.value and workflow.patched("snapshot-retention"):
+            try:
+                await workflow.execute_activity_method(
+                    IngestionActivities.retain, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+                )
+            except ActivityError:  # the batch is committed; the next commit of the grain retains again
+                workflow.logger.warning("old snapshots were not retained")
         return status

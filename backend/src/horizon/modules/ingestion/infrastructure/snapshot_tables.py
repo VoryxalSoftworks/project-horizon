@@ -1,12 +1,13 @@
 """The snapshot tables of each fact dataset (migrations 20261212_1900_demand_snapshots and
-20261212_2300_inventory_and_master_history), inside a tenant transaction. Nothing updates or deletes their rows: the
-runtimes hold no such privilege."""
+20261212_2300_inventory_and_master_history), inside a tenant transaction. Nothing updates their rows, and only the
+retention function deletes them: the runtimes hold no such privilege."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -200,3 +201,74 @@ async def _with_files[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S
 def _grain_json(grain: Grain) -> dict[str, object]:
     """One form per grain, so the database compares grains by value."""
     return {"keys": sorted(grain.keys), "bucket": grain.bucket}
+
+
+# ---- retention (02-data-platform §6, migration 20261216_1200_snapshot_retention) ------------------------------ #
+
+
+@dataclass(frozen=True, slots=True)
+class RemovedSnapshot:
+    """A demand snapshot the retention removed, and its files that no remaining snapshot lists."""
+
+    snapshot_id: UUID
+    version: int
+    keys: tuple[str, ...]
+
+
+async def remove_old_demand_snapshots(
+    conn: AsyncConnection, grain: Grain, *, keep: int, max_removed: int
+) -> list[RemovedSnapshot]:
+    """Remove the grain's versions older than the newest `keep` that no run references, at most `max_removed`,
+    through the database's own function (the runtime roles cannot delete snapshot rows). Call it under
+    `lock_grain`."""
+    found = await conn.execute(
+        text(
+            "SELECT snapshot_id, version, object_keys "
+            "FROM ingestion.remove_demand_snapshots(CAST(:grain AS jsonb), :keep, :max_removed)"
+        ),
+        {"grain": json.dumps(_grain_json(grain)), "keep": keep, "max_removed": max_removed},
+    )
+    return [RemovedSnapshot(row.snapshot_id, row.version, tuple(row.object_keys)) for row in found]
+
+
+async def existing_snapshot_ids[S: Snapshot](
+    conn: AsyncConnection, store: SnapshotStore[S], ids: Sequence[UUID]
+) -> set[UUID]:
+    """Which of `ids` are snapshots of the store."""
+    if not ids:
+        return set()
+    query = select(store.snapshots.c.id).where(store.snapshots.c.id.in_(ids))
+    return {row[0] for row in await conn.execute(query)}
+
+
+async def listed_keys[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], keys: Sequence[str]) -> set[str]:
+    """Which of `keys` a snapshot of the store lists."""
+    if not keys:
+        return set()
+    query = select(store.files.c.object_key).where(store.files.c.object_key.in_(keys)).distinct()
+    return {row[0] for row in await conn.execute(query)}
+
+
+async def claim_sweep(
+    conn: AsyncConnection, tenant_id: UUID, now: datetime, every: timedelta, lease: timedelta
+) -> bool:
+    """True when the tenant's lake was not swept within `every`. The claim lasts `lease`: a sweep that fails is
+    taken again after it, and one that ends records itself with `end_sweep`."""
+    claimed = await conn.execute(
+        text(
+            "INSERT INTO ingestion.retention_sweeps (tenant_id, swept_at) VALUES (:tenant_id, :leased) "
+            "ON CONFLICT (tenant_id) DO UPDATE SET swept_at = EXCLUDED.swept_at "
+            "WHERE retention_sweeps.swept_at <= :since "
+            "RETURNING true"
+        ),
+        {"tenant_id": tenant_id, "leased": now - every + lease, "since": now - every},
+    )
+    return claimed.scalar() is not None
+
+
+async def end_sweep(conn: AsyncConnection, tenant_id: UUID, swept_at: datetime) -> None:
+    """Record the tenant's sweep as done at `swept_at`; an earlier time lets the next commit sweep again."""
+    await conn.execute(
+        text("UPDATE ingestion.retention_sweeps SET swept_at = :at WHERE tenant_id = :tenant_id"),
+        {"tenant_id": tenant_id, "at": swept_at},
+    )

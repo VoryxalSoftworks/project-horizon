@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-16 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -49,6 +49,7 @@ flowchart LR
 
 - Alert on **SLO burn rates** (multi-window, multi-burn-rate), not on raw CPU.
 - Every alert has a **runbook link** and an owner. Alerts with no action are deleted.
+- Snapshot retention (02 §2.4): `horizon.ingestion.snapshots_removed` and `horizon.ingestion.files_removed` count what it removed, with no tenant. A warning `old snapshots were not retained` means one commit's retention failed; the next commit of the grain retries it. Any one of them is not worth an alert, but the same warning on most commits for a day is: check the worker's lake and database errors.
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
 ## 4. Backups and disaster recovery

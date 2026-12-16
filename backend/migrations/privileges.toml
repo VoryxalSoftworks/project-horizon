@@ -61,6 +61,7 @@
 "ingestion.dq_settings" = ["SELECT"]
 "ingestion.dq_batch_profiles" = ["INSERT", "SELECT"]
 "ingestion.dq_readiness" = ["INSERT", "SELECT"]
+"ingestion.retention_sweeps" = ["INSERT", "SELECT", "UPDATE"]
 "ingestion.inventory_snapshots" = ["INSERT", "SELECT"]
 "ingestion.inventory_snapshot_files" = ["INSERT", "SELECT"]
 "catalog.items_history" = ["INSERT", "SELECT"]
