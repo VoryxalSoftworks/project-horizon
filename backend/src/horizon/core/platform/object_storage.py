@@ -184,22 +184,12 @@ class ObjectStorage:
 
     async def list_keys(self, prefix: str) -> list[str]:
         """Every key under `prefix`, one listing page (1,000 keys) after another."""
-        return await asyncio.to_thread(self._list, prefix, delimiter=None)
+        return await asyncio.to_thread(self._list, prefix)
 
-    async def list_prefixes(self, prefix: str) -> list[str]:
-        """The next level of prefixes under `prefix` (each ends with `/`), as S3 groups keys by `/`."""
-        return await asyncio.to_thread(self._list, prefix, delimiter="/")
-
-    def _list(self, prefix: str, *, delimiter: str | None) -> list[str]:
+    def _list(self, prefix: str) -> list[str]:
         found: list[str] = []
-        arguments: dict[str, str] = {"Bucket": self.bucket, "Prefix": prefix}
-        if delimiter is not None:
-            arguments["Delimiter"] = delimiter
-        for page in self._client.get_paginator("list_objects_v2").paginate(**arguments):  # type: ignore[arg-type]
-            if delimiter is None:
-                found.extend(item["Key"] for item in page.get("Contents", []))
-            else:
-                found.extend(item["Prefix"] for item in page.get("CommonPrefixes", []))
+        for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            found.extend(item["Key"] for item in page.get("Contents", []))
         return found
 
     async def delete(self, key: str) -> None:

@@ -232,20 +232,24 @@ async def remove_old_demand_snapshots(
 
 
 async def existing_snapshot_ids[S: Snapshot](
-    conn: AsyncConnection, store: SnapshotStore[S], ids: Sequence[UUID]
+    conn: AsyncConnection, store: SnapshotStore[S], tenant_id: UUID, ids: Sequence[UUID]
 ) -> set[UUID]:
     """Which of `ids` are snapshots of the store."""
     if not ids:
         return set()
-    query = select(store.snapshots.c.id).where(store.snapshots.c.id.in_(ids))
+    table = store.snapshots
+    query = select(table.c.id).where(table.c.tenant_id == tenant_id, table.c.id.in_(ids))
     return {row[0] for row in await conn.execute(query)}
 
 
-async def listed_keys[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], keys: Sequence[str]) -> set[str]:
+async def listed_keys[S: Snapshot](
+    conn: AsyncConnection, store: SnapshotStore[S], tenant_id: UUID, keys: Sequence[str]
+) -> set[str]:
     """Which of `keys` a snapshot of the store lists."""
     if not keys:
         return set()
-    query = select(store.files.c.object_key).where(store.files.c.object_key.in_(keys)).distinct()
+    table = store.files
+    query = select(table.c.object_key).where(table.c.tenant_id == tenant_id, table.c.object_key.in_(keys)).distinct()
     return {row[0] for row in await conn.execute(query)}
 
 

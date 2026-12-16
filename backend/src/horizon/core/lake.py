@@ -393,10 +393,6 @@ class TenantLake:
         """Every key under `prefix`."""
         return await self._storage.list_keys(prefix.key)
 
-    async def list_prefixes(self, prefix: LakePrefix) -> list[str]:
-        """The prefixes one level under `prefix`, such as the snapshots of a dataset."""
-        return await self._storage.list_prefixes(prefix.key)
-
     async def delete_keys(self, keys: Sequence[str], *, at_once: int = 8) -> None:
         """Delete these keys of the tenant's, a few at a time. Each key is checked to be the tenant's first. One
         that fails does not stop the others; the first failure is raised once all are tried."""

@@ -289,6 +289,31 @@ def test_the_sweep_deletes_files_a_failed_retention_left_and_keeps_listed_ones(
     asyncio.run(scenario())
 
 
+def test_a_sweep_over_its_limit_carries_on_at_the_next_commit(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(retention, "MAX_SWEPT", 1)
+
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        first = await committed(acme, HISTORY)
+        now = datetime.now(UTC)
+        keys = []
+        async with runtime(WORKER) as (_, storage):
+            lake = TenantLake(storage, acme)
+            for hours in (25, 26):
+                prefix = lake.layout.curated("demand_history", _uuid7_at(now - timedelta(hours=hours)))
+                body = io.BytesIO(b"x")
+                keys.append(await lake.write_file(prefix, "part-0.parquet", body, "application/octet-stream"))
+
+        assert (await retain(acme, first.batch_id, now=now)).orphans == 1
+        assert (await retain(acme, first.batch_id, now=now + timedelta(minutes=1))).orphans == 1
+        assert (await retain(acme, first.batch_id, now=now + timedelta(minutes=2))).orphans == 0
+        assert not [key for key in keys if await exists(acme, key)]
+
+    asyncio.run(scenario())
+
+
 def test_a_sweep_that_fails_is_taken_again_after_its_lease(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario() -> None:
         acme = await new_tenant(tenants, "acme")

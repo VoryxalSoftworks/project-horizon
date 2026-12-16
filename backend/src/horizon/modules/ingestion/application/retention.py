@@ -40,7 +40,8 @@ MAX_REMOVED = 50  # versions per commit
 ORPHAN_AGE = timedelta(hours=24)  # far beyond a commit attempt's 15 minutes
 SWEEP_EVERY = timedelta(days=1)
 SWEEP_LEASE = timedelta(minutes=30)  # beyond the activity's 15 minutes: a failed sweep is taken again after it
-MAX_SWEPT = 200  # attempt prefixes per sweep
+MAX_SWEPT = 5_000  # files deleted per sweep
+CHUNK = 1_000  # ids or keys per database query
 DEMAND = snapshot_tables.DEMAND
 _ATTEMPT = re.compile(r"snapshot=([0-9a-f-]{36})/")
 _meter = metrics.get_meter("horizon.ingestion")
@@ -107,37 +108,41 @@ async def retain_demand_snapshots(
 
 async def sweep_orphans(unit_of_work: UnitOfWork, lake: TenantLake, context: TenantContext, *, now: datetime) -> int:
     """Delete the tenant's demand files that no snapshot lists, in prefixes of attempts older than `ORPHAN_AGE`
-    that are not snapshots; at most once per `SWEEP_EVERY`. Returns how many files it deleted."""
+    that are not snapshots; at most once per `SWEEP_EVERY`. Returns how many files it deleted.
+
+    One listing of the dataset: a removed version's prefix keeps the files newer versions share, so such prefixes
+    stay for as long as those versions, and a sweep that walked prefixes would revisit them every day."""
     async with unit_of_work.transaction(context) as conn:
         if not await snapshot_tables.claim_sweep(conn, context.tenant_id, now, SWEEP_EVERY, SWEEP_LEASE):
             return 0
-    attempts = {}
-    for prefix in await lake.list_prefixes(lake.layout.curated_dataset(DEMAND.contract.name)):
-        found = _ATTEMPT.search(prefix)
+    by_attempt: dict[UUID, list[str]] = {}
+    for key in await lake.list_keys(lake.layout.curated_dataset(DEMAND.contract.name)):
+        found = _ATTEMPT.search(key)
         if found is None:
             continue
         attempt = UUID(found.group(1))
         if attempt.version == 7 and created_at(attempt) < now - ORPHAN_AGE:  # noqa: PLR2004 - uuid7 only
-            attempts[attempt] = prefix
-    snapshots: set[UUID] = set()
-    if attempts:
+            by_attempt.setdefault(attempt, []).append(key)
+    unlisted: list[str] = []
+    attempts = sorted(by_attempt)
+    for start in range(0, len(attempts), CHUNK):
+        chunk = attempts[start : start + CHUNK]
         async with unit_of_work.transaction(context) as conn:
-            snapshots = await snapshot_tables.existing_snapshot_ids(conn, DEMAND, list(attempts))
-    orphaned = sorted(set(attempts) - snapshots)
-    deleted = 0
-    for attempt in orphaned[:MAX_SWEPT]:
-        keys = await lake.list_keys(lake.layout.curated(DEMAND.contract.name, attempt))
-        async with unit_of_work.transaction(context) as conn:
-            listed = await snapshot_tables.listed_keys(conn, DEMAND, keys)
-        unlisted = [key for key in keys if key not in listed]
-        await lake.delete_keys(unlisted)
-        deleted += len(unlisted)
-        _files_removed.add(len(unlisted))
+            snapshots = await snapshot_tables.existing_snapshot_ids(conn, DEMAND, context.tenant_id, chunk)
+        candidates = [key for attempt in chunk if attempt not in snapshots for key in by_attempt[attempt]]
+        for first in range(0, len(candidates), CHUNK):
+            keys = candidates[first : first + CHUNK]
+            async with unit_of_work.transaction(context) as conn:
+                listed = await snapshot_tables.listed_keys(conn, DEMAND, context.tenant_id, keys)
+            unlisted.extend(key for key in keys if key not in listed)
+    doomed = unlisted[:MAX_SWEPT]
+    await lake.delete_keys(doomed)
+    _files_removed.add(len(doomed))
     # More than one sweep's worth: the next commit carries on, instead of a day later.
-    swept_at = now - SWEEP_EVERY if len(orphaned) > MAX_SWEPT else now
+    swept_at = now - SWEEP_EVERY if len(unlisted) > MAX_SWEPT else now
     async with unit_of_work.transaction(context) as conn:
         await snapshot_tables.end_sweep(conn, context.tenant_id, swept_at)
-    return deleted
+    return len(doomed)
 
 
 def created_at(attempt: UUID) -> datetime:
