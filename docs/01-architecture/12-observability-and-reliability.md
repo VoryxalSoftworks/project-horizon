@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-16 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -49,6 +49,7 @@ flowchart LR
 
 - Alert on **SLO burn rates** (multi-window, multi-burn-rate), not on raw CPU.
 - Every alert has a **runbook link** and an owner. Alerts with no action are deleted.
+- Outbox delivery (02 §5): `horizon.outbox.dispatch_lag` is the age of a tenant's oldest pending event when the scheduler looks. Alert when its p99 stays above 5 minutes for 15 minutes. The starter records it, so a stopped scheduler records nothing: the scheduler's own lag alert (next item) covers that. Alert on any increase of `horizon.outbox.events_parked`: an event whose consumers kept failing is waiting for a person. `horizon.outbox.events_delivered` and `horizon.outbox.events_purged` count the rest. None carries a tenant.
 - Scheduled starts ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)): alert when `horizon.scheduler.lag`, the age of the oldest due start, stays above 10 minutes, or when `horizon.scheduler.failures` grows for 15 minutes. Either one means runs start late.
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
