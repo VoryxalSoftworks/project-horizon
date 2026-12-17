@@ -135,7 +135,9 @@ def test_deactivating_a_user_ends_refresh_sessions_and_sign_in(migrated: str, ad
 
     assert deactivate(UUID(user.id)) == [tenant.id]
 
-    assert admin.get(f"/users/{user.id}")["enabled"] is False
+    kept = admin.get(f"/users/{user.id}")
+    assert kept["enabled"] is False
+    assert kept["email"] == f"{user.username}@example.test"  # the partial update changed nothing else
     assert admin.get(f"/users/{user.id}/sessions") == []
     refused = refresh(login.tokens)
     assert (refused.status_code, refused.json()["error"]) == (400, "invalid_grant")

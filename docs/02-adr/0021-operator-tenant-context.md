@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) |
 | **Date** | 2026-12-17 |
-| **Deciders** | Maintainers |
+| **Deciders** | Recorded in [#195](https://github.com/VoryxalSoftworks/project-horizon/issues/195) |
 | **Related** | [08 §2, §4.1, §10](../01-architecture/08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from) · [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [#195](https://github.com/VoryxalSoftworks/project-horizon/issues/195) |
 
 ## Context
@@ -19,7 +19,9 @@ Operator commands are a fourth, narrow place that makes a tenant context. `horiz
 
 What vouches for the tenant id is the operator's own access, not a credential of the tenant. The command runs as a one-off operator job with the platform's database and Keycloak admin credentials. Every change it makes is recorded with an operator actor.
 
-The first commands are `deactivate-user` and `remove-member` (#195).
+The first commands are `deactivate-user` and `remove-member` (#195). `remove-member` acts only on a tenant that an organization in Keycloak names; `deactivate-user` takes its tenants from the user's organizations.
+
+Like the other three places, the guard is the import contract plus review: application services take a context, or a function that makes one, and cannot tell where it came from.
 
 ## Alternatives considered
 
@@ -32,5 +34,5 @@ The first commands are `deactivate-user` and `remove-member` (#195).
 ## Consequences
 
 - **Positive:** revocation is audited in the tenant's own log, and the Keycloak admin credential stays in the operator job.
-- **Negative:** a fourth place makes a context, from an id an operator typed. A wrong id writes an event to the wrong tenant's log. It cannot read or change another tenant's business data, since the commands only remove a membership, disable a user and record the event.
-- **Follow-ups:** the tenant admin's own removal of a member (user invitations) acts in the admin's token context. It hands the Keycloak change to the operator side, through a queue or a privileged worker, without the api pods holding the credential. Revisit this ADR if operator commands start to read or change tenant business data.
+- **Negative:** a fourth place makes a context, from an id an operator typed. The operator client's `manage-users` reaches every user of the realm: it can create users, reset credentials and map `horizon-api` roles such as `tenant-admin`, though not the realm's admin roles or impersonation. It stays in the operator job, and the realm's admin events record its changes. A wrong id writes an event to the wrong tenant's log. It cannot read or change another tenant's business data, since the commands only remove a membership, disable a user and record the event.
+- **Follow-ups:** the tenant admin's own removal of a member (user invitations) acts in the admin's token context. It hands the Keycloak change to the operator side, through a queue or a privileged worker, without the api pods holding the credential. Narrow `manage-users` with Keycloak's fine-grained admin permissions ([#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307)). Revisit this ADR if operator commands start to read or change tenant business data.

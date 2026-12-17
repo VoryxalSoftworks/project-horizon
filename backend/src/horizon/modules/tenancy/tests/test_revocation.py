@@ -19,6 +19,7 @@ from horizon.modules.tenancy.application import revocation
 from horizon.modules.tenancy.application.organizations import Organization
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
+    ManagedMember,
     OrganizationConflict,
     TenantNotFound,
     UserNotFound,
@@ -176,6 +177,8 @@ def test_the_adapter_revokes_through_the_admin_api() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, request.content))
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": str(USER), "membershipType": "UNMANAGED"})
         return httpx.Response(204)
 
     adapter = keycloak(handler)
@@ -190,8 +193,22 @@ def test_the_adapter_revokes_through_the_admin_api() -> None:
     assert seen == [
         ("PUT", f"{base}/users/{USER}", b'{"enabled":false}'),
         ("POST", f"{base}/users/{USER}/logout", b""),
+        ("GET", f"{base}/organizations/kc-a/members/{USER}", b""),
         ("DELETE", f"{base}/organizations/kc-a/members/{USER}", b""),
     ]
+
+
+@pytest.mark.parametrize("member", [{"membershipType": "MANAGED"}, {"id": str(USER)}], ids=["managed", "unknown"])
+def test_a_member_the_identity_provider_brought_in_is_not_removed(member: dict[str, str]) -> None:
+    methods: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return httpx.Response(200, json=member)
+
+    with pytest.raises(ManagedMember):  # Keycloak would delete the user, and so every tenant of theirs
+        asyncio.run(keycloak(handler).remove_member("kc-a", USER))
+    assert methods == ["GET"]
 
 
 def test_an_unknown_user_or_membership_is_told_apart_from_a_fault() -> None:

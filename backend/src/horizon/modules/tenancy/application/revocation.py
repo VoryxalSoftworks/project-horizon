@@ -7,7 +7,10 @@ in the identity provider, after disabling the user or removing the membership. S
 organization: removing one membership signs the user out of every tenant.
 
 The identity provider is changed first, then the audit log, one event per tenant concerned. Both are idempotent:
-a call that failed in between is completed by the same call again, which records the events again.
+a call that failed in between is completed by the same call again, which records the events again. A removal finds
+no membership on such a retry, so it still ends the sessions and records `member.removed` with `membership: absent`;
+the same holds for a user who was never a member of the tenant named. Removing a managed member (one the tenant's
+identity provider brought in) is refused: Keycloak would delete the user from every tenant.
 """
 
 from __future__ import annotations
@@ -35,7 +38,8 @@ class MemberDirectory(Protocol):
         ...
 
     async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
-        """Remove the membership; `False` when there was none."""
+        """Remove the membership; `False` when there was none. Raises `ManagedMember` for a member the
+        organization's identity provider brought in."""
         ...
 
     async def disable_user(self, user_id: UUID) -> None:
@@ -72,7 +76,7 @@ async def remove_member(
 ) -> bool:
     """Remove the user from the context's tenant, end their sessions and record `member.removed` there. `False`
     when they were not a member (the sessions end all the same). Raises `TenantNotFound` when no organization names
-    the tenant, `UserNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
+    the tenant, `ManagedMember`, `UserNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
     organization = await directory.organization_of_tenant(context.tenant_id)
     if organization is None:
         raise TenantNotFound("no organization names this tenant")

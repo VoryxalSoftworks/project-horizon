@@ -27,7 +27,12 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationExists,
     tenant_id_of,
 )
-from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, OrganizationConflict, UserNotFound
+from horizon.modules.tenancy.domain.errors import (
+    IdentityProviderUnavailable,
+    ManagedMember,
+    OrganizationConflict,
+    UserNotFound,
+)
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
@@ -122,8 +127,17 @@ class KeycloakOrganizations:
         return _organizations(_json(response))
 
     async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
-        response = await self._request("DELETE", f"/organizations/{organization_id}/members/{user_id}", allowed=(404,))
-        return response.status_code != 404
+        member = f"/organizations/{organization_id}/members/{user_id}"
+        found = await self._request("GET", member, allowed=(404,))
+        if found.status_code == 404:
+            return False
+        membership = _json(found)
+        if not isinstance(membership, dict) or membership.get("membershipType") != "UNMANAGED":
+            # Keycloak deletes a managed member (one its organization's identity provider brought in) on removal,
+            # which would end every tenant of the user, not this one.
+            raise ManagedMember("the member came through the tenant's identity provider")
+        await self._request("DELETE", member, allowed=(404,))
+        return True
 
     async def disable_user(self, user_id: UUID) -> None:
         response = await self._request("PUT", f"/users/{user_id}", json={"enabled": False}, allowed=(404,))

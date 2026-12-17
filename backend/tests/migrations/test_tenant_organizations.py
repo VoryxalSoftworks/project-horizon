@@ -197,6 +197,8 @@ def test_the_provisioner_cannot_manage_the_realm_or_grant_admin_roles(admin: Any
             headers=headers,
         )
         assert granted.status_code == 403  # manage-users cannot hand out the realm's admin roles
+        impersonated = http.post(f"{base}/users/{account['id']}/impersonation", headers=headers)
+        assert impersonated.status_code == 403  # nor act as another user
 
 
 def test_a_member_of_a_new_tenant_signs_in_and_the_api_binds_the_tenant(migrated: str, admin: Any) -> None:  # noqa: ANN401

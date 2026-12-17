@@ -66,3 +66,13 @@ class UserNotFound(TenancyError):
     code = "user_not_found"
     status = 404
     title = "User not found"
+
+
+class ManagedMember(TenancyError):
+    """The member came through the tenant's identity provider (a managed member): Keycloak deletes such a user when
+    the membership is removed, which would end every tenant of the user. Disable them in that identity provider, and
+    with `deactivate-user` here."""
+
+    code = "managed_member"
+    status = 409
+    title = "Managed member"
