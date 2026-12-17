@@ -6,7 +6,10 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
 
-Creating a tenant also creates its ClickHouse users where ClickHouse is configured, with the ClickHouse
+Creating a tenant first creates its organization in Keycloak (alias the slug, attribute `tenant_id`) as the
+realm's client `horizon-provisioner` (HORIZON_KEYCLOAK_PROVISIONER_SECRET), then the tenant row: the same command
+again, with the same slug and name, completes a creation that failed in between, or prints the tenant it made.
+It also creates its ClickHouse users where ClickHouse is configured, with the ClickHouse
 administrator's credentials (HORIZON_CH_ADMIN_*). `clickhouse-identities` does it again for existing tenants: after
 a failed creation, for tenants made before ClickHouse, or for a rotation (`provision_tenant`): a pass with the new
 HORIZON_CH_PASSWORD_VERSION, then, once every runtime has it, a pass with `--retire-previous`. Tenants are listed
@@ -26,6 +29,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
+import httpx
+
 from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentities, admin_credentials, provision_tenant
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
@@ -34,13 +39,20 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
 
+_IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
+
 
 async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
     engine = create_database_engine(settings)
     try:
-        return await tenancy.create_tenant(
-            UnitOfWork(engine), slug=slug, name=name, actor=Actor.operator("create-tenant")
-        )
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.create_tenant(
+                UnitOfWork(engine),
+                slug=slug,
+                name=name,
+                actor=Actor.operator("create-tenant"),
+                organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
     finally:
         await engine.dispose()
 
@@ -111,6 +123,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
     except tenancy.TenancyError as error:
         print(f"{error.code}: {error}", file=sys.stderr)
         return 1

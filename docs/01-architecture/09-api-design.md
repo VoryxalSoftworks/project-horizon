@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-17 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -97,6 +97,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
+| `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
@@ -122,6 +123,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
+| `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |

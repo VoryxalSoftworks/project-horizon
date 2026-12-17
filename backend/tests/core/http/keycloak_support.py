@@ -102,6 +102,15 @@ class Admin:
         self._created.append(f"/organizations/{organization}")
         return organization
 
+    def get(self, path: str, **params: str) -> object:
+        """A JSON answer of the realm's admin API; `None` for 404."""
+        response = self._http.get(path, params=params)
+        return None if response.status_code == 404 else response.raise_for_status().json()
+
+    def track(self, path: str) -> None:
+        """Delete this admin API path on close, as what the tests made themselves."""
+        self._created.append(path)
+
     def user(
         self, *organizations: str, roles: tuple[str, ...] = ("viewer",), tenant_id: uuid.UUID | None = None
     ) -> User:
