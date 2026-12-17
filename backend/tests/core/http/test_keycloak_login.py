@@ -15,7 +15,17 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from keycloak_support import ISSUER, KEYCLOAK, REALM_FILE, REDIRECT, WEB_CLIENT, Admin, User, browser_login
+from keycloak_support import (
+    ISSUER,
+    KEYCLOAK,
+    REALM_FILE,
+    REDIRECT,
+    WEB_CLIENT,
+    Admin,
+    Browser,
+    User,
+    browser_login,
+)
 
 from horizon.core.http.access_tokens import AccessTokenVerifier, Caller
 from horizon.core.http.conventions import api_router
@@ -112,13 +122,116 @@ def test_users_of_two_tenants_each_get_their_own(admin: Admin) -> None:
     ]
 
 
-def test_a_user_in_no_or_several_organizations_is_refused(admin: Admin) -> None:
-    alone = admin.user()
-    both = admin.user(admin.organization(uuid.uuid4()), admin.organization(uuid.uuid4()))
+def test_a_user_in_no_organization_is_refused(admin: Admin) -> None:
+    (outcome,) = verify(access_token(admin.user()))
 
-    outcomes = verify(access_token(alone), access_token(both))
+    assert isinstance(outcome, Unauthenticated)
 
-    assert all(isinstance(outcome, Unauthenticated) for outcome in outcomes)
+
+def tenant_of(token: str) -> uuid.UUID | None:
+    (outcome,) = verify(token)
+    return outcome.tenant.tenant_id if isinstance(outcome, Caller) else None
+
+
+def member_of_two(admin: Admin) -> tuple[User, dict[uuid.UUID, str]]:
+    """A user of two tenants, and the organization alias of each tenant."""
+    tenants = {uuid.uuid4(): "", uuid.uuid4(): ""}
+    organizations = {tenant: admin.organization(tenant) for tenant in tenants}
+    user = admin.user(*organizations.values())
+    return user, {tenant: admin.alias(organization) for tenant, organization in organizations.items()}
+
+
+def test_a_user_in_several_organizations_chooses_one(admin: Admin) -> None:
+    user, aliases = member_of_two(admin)
+    first, second = aliases
+
+    with Browser() as browser:
+        signed_in = browser.sign_in(user, scope="openid organization")  # the password first, no choice yet
+        chosen = browser.sign_in(user, scope="openid organization", choose=aliases[second])
+
+    assert signed_in.asked_password and signed_in.offered == ()
+    assert signed_in.tokens is not None and tenant_of(signed_in.tokens["access_token"]) is None
+    assert not chosen.asked_password and sorted(chosen.offered) == sorted(aliases.values())
+    assert chosen.tokens is not None and list(claims(chosen.tokens["access_token"])["tenant_organizations"]) == [
+        aliases[second]
+    ]
+    assert tenant_of(chosen.tokens["access_token"]) == second != first
+
+
+def test_a_user_in_one_organization_is_not_asked(admin: Admin) -> None:
+    user = admin.tenant_user()
+
+    with Browser() as browser:
+        signed_in = browser.sign_in(user, scope="openid organization")
+        again = browser.sign_in(user, scope="openid organization")
+
+    for result in (signed_in, again):
+        assert result.offered == () and result.tokens is not None
+        assert tenant_of(result.tokens["access_token"]) == user.tenant_id
+
+
+def test_the_choice_is_never_offered_before_the_password(admin: Admin) -> None:
+    user, _ = member_of_two(admin)
+
+    with Browser() as browser:
+        result = browser.sign_in(user, scope="openid organization")
+
+    assert result.asked_password and result.offered == ()  # no list of a user's tenants to a stranger
+
+
+def test_signing_in_again_switches_tenant_without_a_password(admin: Admin) -> None:
+    user, aliases = member_of_two(admin)
+    first, second = aliases
+
+    with Browser() as browser:
+        browser.sign_in(user, scope=f"openid organization:{aliases[first]}")
+        switched = browser.sign_in(user, scope=f"openid organization:{aliases[second]}")
+        back = browser.sign_in(user, scope=f"openid organization:{aliases[first]}")
+
+    assert not switched.asked_password and switched.tokens is not None
+    assert tenant_of(switched.tokens["access_token"]) == second
+    assert not back.asked_password and back.tokens is not None
+    assert tenant_of(back.tokens["access_token"]) == first
+
+
+def test_a_refresh_keeps_the_chosen_tenant(admin: Admin) -> None:
+    user, aliases = member_of_two(admin)
+    _, second = aliases
+    with Browser() as browser:
+        result = browser.sign_in(user, scope=f"openid organization:{aliases[second]}")
+    assert result.tokens is not None
+
+    refreshed = httpx.post(
+        f"{ISSUER}/protocol/openid-connect/token",
+        data={"grant_type": "refresh_token", "client_id": WEB_CLIENT, "refresh_token": result.tokens["refresh_token"]},
+    ).raise_for_status()
+
+    assert tenant_of(refreshed.json()["access_token"]) == second
+
+
+def test_an_organization_the_user_is_not_in_cannot_be_chosen(admin: Admin) -> None:
+    user, _ = member_of_two(admin)
+    other = admin.alias(admin.organization(uuid.uuid4()))
+
+    with Browser() as browser:
+        browser.sign_in(user, scope="openid organization")
+        picked = browser.sign_in(user, scope="openid organization", choose=other)  # a forged selection
+        named = browser.sign_in(user, scope=f"openid organization:{other}")
+
+    for result in (picked, named):
+        assert result.tokens is None or tenant_of(result.tokens["access_token"]) is None
+
+
+def test_a_token_naming_two_organizations_is_refused(admin: Admin) -> None:
+    user, aliases = member_of_two(admin)
+
+    with Browser() as browser:
+        browser.sign_in(user)
+        everything = browser.sign_in(user, scope="openid organization:*")
+
+    assert everything.tokens is not None
+    assert sorted(claims(everything.tokens["access_token"])["tenant_organizations"]) == sorted(aliases.values())
+    assert tenant_of(everything.tokens["access_token"]) is None
 
 
 def test_the_api_serves_a_signed_in_user(admin: Admin) -> None:
@@ -158,6 +271,19 @@ def test_a_tenant_admin_must_set_up_a_second_factor(admin: Admin) -> None:
     assert without_code.tokens is None and 'name="otp"' in without_code.page  # every later login asks for it
     with_code = browser_login(tenant_admin, otp_secret=enrolled.otp_secret)
     assert with_code.tokens is not None
+
+
+def test_naming_an_organization_does_not_skip_the_second_factor(admin: Admin) -> None:
+    tenant = uuid.uuid4()
+    organization = admin.organization(tenant)
+    tenant_admin = admin.user(organization, roles=("tenant-admin",), tenant_id=tenant)
+    enrolled = browser_login(tenant_admin, set_up_otp=True)
+    assert enrolled.otp_secret is not None
+
+    with Browser() as browser:
+        without_code = browser.sign_in(tenant_admin, scope=f"openid organization:{admin.alias(organization)}")
+
+    assert without_code.tokens is None and 'name="otp"' in without_code.page
 
 
 def test_other_users_are_not_asked_for_a_second_factor(admin: Admin) -> None:
