@@ -177,7 +177,7 @@ class Browser:
         for header in response.headers.get_list("set-cookie"):
             name, _, rest = header.partition("=")
             value = rest.split(";", 1)[0]
-            if value and "max-age=0" not in header.lower():
+            if value and "max-age=0" not in header.lower() and "1970" not in header:  # deleted: past expiry
                 self._cookies[name] = value
             else:
                 self._cookies.pop(name, None)
@@ -192,12 +192,13 @@ class Browser:
         client_id: str = WEB_CLIENT,
         set_up_otp: bool = False,
         otp_secret: str | None = None,
+        parameters: dict[str, str] | None = None,
     ) -> LoginResult:
         """Sign in as a browser does: authorization request with PKCE, then the pages Keycloak shows, then the
         code exchange. A password form gets the user's password; an organization selection page gets `choose`
         (or ends the login when it is None); with `set_up_otp` an OTP setup page is completed; with `otp_secret`
         an OTP form is answered (with the code of the next period, which the realm's look-ahead accepts and which
-        no earlier login used)."""
+        no earlier login used). `parameters` adds to the authorization request (`prompt`, `max_age`)."""
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         answer = self._send(
@@ -211,6 +212,7 @@ class Browser:
                 "state": secrets.token_urlsafe(8),
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                **(parameters or {}),
             },
         )
         set_up: str | None = None

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -143,14 +144,14 @@ def member_of_two(admin: Admin) -> tuple[User, dict[uuid.UUID, str]]:
 
 def test_a_user_in_several_organizations_chooses_one(admin: Admin) -> None:
     user, aliases = member_of_two(admin)
-    first, second = aliases
+    first, second = list(aliases)
 
     with Browser() as browser:
         signed_in = browser.sign_in(user, scope="openid organization")  # the password first, no choice yet
         chosen = browser.sign_in(user, scope="openid organization", choose=aliases[second])
 
     assert signed_in.asked_password and signed_in.offered == ()
-    assert signed_in.tokens is not None and tenant_of(signed_in.tokens["access_token"]) is None
+    assert signed_in.tokens is not None and not claims(signed_in.tokens["access_token"]).get("tenant_organizations")
     assert not chosen.asked_password and sorted(chosen.offered) == sorted(aliases.values())
     assert chosen.tokens is not None and list(claims(chosen.tokens["access_token"])["tenant_organizations"]) == [
         aliases[second]
@@ -181,7 +182,7 @@ def test_the_choice_is_never_offered_before_the_password(admin: Admin) -> None:
 
 def test_signing_in_again_switches_tenant_without_a_password(admin: Admin) -> None:
     user, aliases = member_of_two(admin)
-    first, second = aliases
+    first, second = list(aliases)
 
     with Browser() as browser:
         browser.sign_in(user, scope=f"openid organization:{aliases[first]}")
@@ -196,7 +197,7 @@ def test_signing_in_again_switches_tenant_without_a_password(admin: Admin) -> No
 
 def test_a_refresh_keeps_the_chosen_tenant(admin: Admin) -> None:
     user, aliases = member_of_two(admin)
-    _, second = aliases
+    _, second = list(aliases)
     with Browser() as browser:
         result = browser.sign_in(user, scope=f"openid organization:{aliases[second]}")
     assert result.tokens is not None
@@ -218,8 +219,9 @@ def test_an_organization_the_user_is_not_in_cannot_be_chosen(admin: Admin) -> No
         picked = browser.sign_in(user, scope="openid organization", choose=other)  # a forged selection
         named = browser.sign_in(user, scope=f"openid organization:{other}")
 
+    assert picked.offered  # the selection page was there, and got an alias it did not offer
     for result in (picked, named):
-        assert result.tokens is None or tenant_of(result.tokens["access_token"]) is None
+        assert result.tokens is None or not claims(result.tokens["access_token"]).get("tenant_organizations")
 
 
 def test_a_token_naming_two_organizations_is_refused(admin: Admin) -> None:
@@ -273,17 +275,34 @@ def test_a_tenant_admin_must_set_up_a_second_factor(admin: Admin) -> None:
     assert with_code.tokens is not None
 
 
-def test_naming_an_organization_does_not_skip_the_second_factor(admin: Admin) -> None:
+@pytest.mark.parametrize("forced", [{"prompt": "login"}, {"max_age": "1"}])
+@pytest.mark.parametrize("scope", ["openid organization", "openid organization:{alias}"])
+def test_forced_re_authentication_still_asks_for_the_password(admin: Admin, forced: dict[str, str], scope: str) -> None:
+    user, aliases = member_of_two(admin)
+    alias = next(iter(aliases.values()))
+
+    with Browser() as browser:
+        browser.sign_in(user)
+        if "max_age" in forced:
+            time.sleep(2)  # the session is now older than max_age (Keycloak counts whole seconds)
+        again = browser.sign_in(user, scope=scope.format(alias=alias), choose=alias, parameters=forced)
+
+    assert again.asked_password
+
+
+def test_the_organization_step_does_not_skip_the_second_factor(admin: Admin) -> None:
     tenant = uuid.uuid4()
     organization = admin.organization(tenant)
     tenant_admin = admin.user(organization, roles=("tenant-admin",), tenant_id=tenant)
-    enrolled = browser_login(tenant_admin, set_up_otp=True)
-    assert enrolled.otp_secret is not None
 
     with Browser() as browser:
-        without_code = browser.sign_in(tenant_admin, scope=f"openid organization:{admin.alias(organization)}")
+        enrolled = browser.sign_in(tenant_admin, set_up_otp=True)  # signed in with OTP: an SSO session
+        assert enrolled.otp_secret is not None
+        forced = browser.sign_in(
+            tenant_admin, scope=f"openid organization:{admin.alias(organization)}", parameters={"prompt": "login"}
+        )
 
-    assert without_code.tokens is None and 'name="otp"' in without_code.page
+    assert forced.asked_password and forced.tokens is None and 'name="otp"' in forced.page
 
 
 def test_other_users_are_not_asked_for_a_second_factor(admin: Admin) -> None:
