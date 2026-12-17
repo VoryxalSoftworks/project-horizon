@@ -167,9 +167,12 @@
       "protocol": "openid-connect",
       "attributes": {
         "oauth2.device.authorization.grant.enabled": "false",
-        "oidc.ciba.grant.enabled": "false"
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
       },
-      "defaultClientScopes": [],
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
       "optionalClientScopes": []
     }
   ],
@@ -199,6 +202,15 @@
           "contributor",
           "approver",
           "viewer"
+        ]
+      }
+    ],
+    "realm-management": [
+      {
+        "client": "horizon-provisioner",
+        "roles": [
+          "manage-organizations",
+          "view-organizations"
         ]
       }
     ]

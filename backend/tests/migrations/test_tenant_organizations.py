@@ -160,7 +160,8 @@ def test_the_provisioner_holds_only_organization_roles(admin: Any) -> None:  # n
     account = admin.get(f"/clients/{client['id']}/service-account-user")
     management = admin.client("realm-management")
     effective = admin.get(f"/users/{account['id']}/role-mappings/clients/{management['id']}/composite")
-    assert {role["name"] for role in effective} == {"manage-organizations", "view-organizations"}
+    # view-organizations includes query-organizations
+    assert {role["name"] for role in effective} == {"manage-organizations", "view-organizations", "query-organizations"}
     realm_roles = admin.get(f"/users/{account['id']}/role-mappings/realm/composite")
     assert not {role["name"] for role in realm_roles} & {"admin", "realm-admin", "create-realm"}
 

@@ -11,7 +11,11 @@ from horizon.core.provisioning import provisioning_transaction
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.tenancy.application.organizations import OrganizationDirectory, claim_organization
+from horizon.modules.tenancy.application.organizations import (
+    IdentityProviderRefused,
+    OrganizationDirectory,
+    claim_organization,
+)
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
     OrganizationConflict,
@@ -53,11 +57,11 @@ async def create_tenant(
                 raise OrganizationConflict("the organization's tenant has another slug") from None
             if existing.name == name:
                 return existing  # made before: by an earlier call, or a concurrent one
-            raise
+            raise TenantSlugTaken("the tenant of this slug exists with another name") from None
         if created:  # the slug is another tenant's, which predates its organization: undo this call's one
             try:
                 await organizations.delete(organization.id)
-            except IdentityProviderUnavailable:
+            except (IdentityProviderUnavailable, IdentityProviderRefused):
                 logger.warning(
                     "an organization made for a taken slug was left", extra={"organization": organization.id}
                 )

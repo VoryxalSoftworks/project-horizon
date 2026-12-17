@@ -26,10 +26,16 @@ class Organization:
     id: str  # the identity provider's id
     alias: str
     tenant_id: UUID | None  # None: the attribute is missing, repeated or not a UUID
+    enabled: bool = True  # a disabled organization's members cannot sign in
 
 
 class OrganizationExists(Exception):
     """Another organization has the alias or name (a concurrent creation, or an earlier one)."""
+
+
+class IdentityProviderRefused(RuntimeError):
+    """The identity provider refused the provisioning client, or answered what it never should: a deployment fault
+    (the client, its secret or its roles), not one a retry fixes."""
 
 
 class OrganizationDirectory(Protocol):
@@ -70,4 +76,6 @@ async def claim_organization(directory: OrganizationDirectory, slug: str) -> tup
                 raise OrganizationConflict("another organization holds this slug as its name or alias") from None
     if found.tenant_id is None:
         raise OrganizationConflict("the slug's organization names no tenant id")
+    if not found.enabled:
+        raise OrganizationConflict("the slug's organization is disabled")
     return found, created

@@ -15,3 +15,12 @@
 Redirect URIs are the local web app's; each environment adds its own when it is provisioned ([#90](https://github.com/VoryxalSoftworks/project-horizon/issues/90)).
 
 Locally, Compose imports the file on start when the realm is missing (`--import-realm`), and `make up` sets the provisioner's synthetic local secret (`tools/keycloak_local.py`). CI starts Keycloak before the checkout, so the integration tests import the same file through the admin API (`tools/keycloak_local.py`, `backend/tests/core/http/keycloak_support.py`). A realm imported before `horizon-provisioner` existed lacks it: delete the local realm and restart Keycloak, or run `make reset`.
+
+## The provisioner's secret
+
+The realm import gives `horizon-provisioner` a random secret that nothing reads. Per environment, a human with realm-admin rights:
+
+1. Regenerates the client's secret (admin console: Clients → `horizon-provisioner` → Credentials → Regenerate; or `kcadm.sh create clients/<id>/client-secret -r horizon`).
+2. Stores it in the environment's secret store as `HORIZON_KEYCLOAK_PROVISIONER_SECRET`, mounted only into the operator job that runs `horizon.entrypoints.admin`. The api and worker processes refuse to start with it outside the local environments.
+
+To rotate it, regenerate the secret and update the stored value: the old one stops working at once, and only the next operator job needs the new one. Locally `make up` sets a synthetic value (`tools/keycloak_local.py`).

@@ -13,6 +13,7 @@ import pytest
 
 from horizon.core.settings import Settings, SettingsError
 from horizon.modules.tenancy.application.organizations import (
+    IdentityProviderRefused,
     Organization,
     OrganizationExists,
     claim_organization,
@@ -73,8 +74,9 @@ def test_a_concurrent_creation_is_read_back() -> None:
     [
         Directory(Organization("kc-1", "acme", None)),
         Directory(taken_meanwhile=Organization("kc-3", "other-alias", TENANT)),
+        Directory(Organization("kc-1", "acme", TENANT, enabled=False)),
     ],
-    ids=["no tenant id", "name taken by another alias"],
+    ids=["no tenant id", "name taken by another alias", "disabled"],
 )
 def test_an_organization_that_is_not_the_slugs_tenant_is_refused(directory: Directory) -> None:
     with pytest.raises(OrganizationConflict):
@@ -129,7 +131,7 @@ def test_find_matches_the_alias_exactly_and_reads_the_tenant_id() -> None:
             200,
             json=[
                 {"id": "kc-0", "alias": "acme-foods", "attributes": {"tenant_id": [str(UUID(int=1))]}},
-                {"id": "kc-1", "alias": "acme", "attributes": {"tenant_id": [str(TENANT)]}},
+                {"id": "kc-1", "alias": "acme", "enabled": True, "attributes": {"tenant_id": [str(TENANT)]}},
             ],
         )
 
@@ -176,15 +178,51 @@ def raises_connect(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
 
-@pytest.mark.parametrize("handler", [lambda _: httpx.Response(503), raises_connect], ids=["fails", "cannot be reached"])
+@pytest.mark.parametrize(
+    "handler",
+    [lambda _: httpx.Response(503), raises_connect, lambda _: httpx.Response(429), lambda _: httpx.Response(408)],
+    ids=["fails", "cannot be reached", "limits the rate", "times out"],
+)
 def test_a_keycloak_that_fails_is_unavailable(handler: Handler) -> None:
     with pytest.raises(IdentityProviderUnavailable):
         asyncio.run(keycloak(handler).find("acme"))
 
 
-def test_a_refusal_is_a_deployment_fault() -> None:
-    with pytest.raises(RuntimeError, match="refused GET with 403"):
-        asyncio.run(keycloak(lambda _: httpx.Response(403)).find("acme"))
+@pytest.mark.parametrize(
+    ("handler", "message"),
+    [
+        (lambda _: httpx.Response(403), "refused GET with 403"),
+        (lambda _: httpx.Response(200, text="<html>a proxy's page</html>"), "other than JSON"),
+        (lambda _: httpx.Response(200, json={"organizations": []}), "other than a list"),
+    ],
+    ids=["refused", "not JSON", "not a list"],
+)
+def test_a_refusal_or_a_foreign_answer_is_a_deployment_fault(handler: Handler, message: str) -> None:
+    with pytest.raises(IdentityProviderRefused, match=message):
+        asyncio.run(keycloak(handler).find("acme"))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.Response(200, text="<html></html>"), httpx.Response(200, json={"token_type": "Bearer"})],
+    ids=["not JSON", "no access token"],
+)
+def test_a_token_answer_without_a_token_is_a_deployment_fault(answer: httpx.Response) -> None:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: answer))
+    organizations = KeycloakOrganizations(
+        issuer=ISSUER, client_id="horizon-provisioner", client_secret=SYNTHETIC, http=http
+    )
+    with pytest.raises(IdentityProviderRefused):
+        asyncio.run(organizations.find("acme"))
+
+
+def test_find_reads_whether_the_organization_is_enabled() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json=[{"id": "kc-1", "alias": "acme", "enabled": False, "attributes": {"tenant_id": [str(TENANT)]}}]
+        )
+
+    assert asyncio.run(keycloak(handler).find("acme")) == Organization("kc-1", "acme", TENANT, enabled=False)
 
 
 def test_no_directory_without_the_provisioners_secret() -> None:

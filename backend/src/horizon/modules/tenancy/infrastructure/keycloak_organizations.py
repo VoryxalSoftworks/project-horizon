@@ -5,8 +5,10 @@ It is the only code that calls Keycloak's admin API. It authenticates as the rea
 `manage-organizations` and `view-organizations` of `realm-management` (infra/keycloak/horizon-realm.json). It runs
 in the operator job (`horizon.entrypoints.admin`), never in api or worker pods.
 
-Keycloak that cannot be reached, or that fails (5xx), raises `IdentityProviderUnavailable`: a retry completes the
-tenant. Any other refusal is a deployment fault (the client, its secret or its roles) and raises `RuntimeError`.
+Keycloak that cannot be reached, fails (5xx), times out (408) or limits the rate (429) raises
+`IdentityProviderUnavailable`: a retry completes the tenant. Any other refusal, or an answer that is not the admin
+API's JSON, is a deployment fault (the client, its secret, its roles or a proxy in between) and raises
+`IdentityProviderRefused`.
 """
 
 from __future__ import annotations
@@ -17,10 +19,23 @@ from uuid import UUID
 import httpx
 
 from horizon.core.settings import Settings, SettingsError
-from horizon.modules.tenancy.application.organizations import Organization, OrganizationExists, tenant_id_of
+from horizon.modules.tenancy.application.organizations import (
+    IdentityProviderRefused,
+    Organization,
+    OrganizationExists,
+    tenant_id_of,
+)
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
+_RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
+
+
+def _json(response: httpx.Response) -> object:
+    try:
+        return response.json()
+    except ValueError:
+        raise IdentityProviderRefused("the identity provider answered something other than JSON") from None
 
 
 class KeycloakOrganizations:
@@ -51,9 +66,14 @@ class KeycloakOrganizations:
             "",
             params={"search": alias, "exact": "true", "briefRepresentation": "false", "max": str(_FOUND_AT_MOST)},
         )
-        for found in response.json():
-            if isinstance(found, dict) and found.get("alias") == alias:
-                return Organization(str(found["id"]), alias, tenant_id_of(found.get("attributes")))
+        found = _json(response)
+        if not isinstance(found, list):
+            raise IdentityProviderRefused("the identity provider answered a search with something other than a list")
+        for each in found:
+            if isinstance(each, dict) and each.get("alias") == alias and isinstance(each.get("id"), str):
+                return Organization(
+                    each["id"], alias, tenant_id_of(each.get("attributes")), enabled=each.get("enabled") is True
+                )
         return None
 
     async def create(self, alias: str, tenant_id: UUID) -> Organization:
@@ -67,7 +87,7 @@ class KeycloakOrganizations:
             raise OrganizationExists
         organization_id = response.headers.get("location", "").rsplit("/", 1)[-1]
         if not organization_id:
-            raise RuntimeError("the identity provider made an organization without naming it")
+            raise IdentityProviderRefused("the identity provider made an organization without naming it")
         return Organization(organization_id, alias, tenant_id)
 
     async def delete(self, organization_id: str) -> None:
@@ -96,11 +116,13 @@ class KeycloakOrganizations:
                 raise IdentityProviderUnavailable("the identity provider could not be reached") from error
             if response.status_code == 401 and attempt == 1:
                 continue  # the token expired or was revoked: get a new one, once
-            if response.status_code >= 500:
+            if response.status_code >= 500 or response.status_code in _RETRY_LATER:
                 raise IdentityProviderUnavailable("the identity provider failed")
             if response.is_success or response.status_code in allowed:
                 return response
-            raise RuntimeError(f"the identity provider's admin API refused {method} with {response.status_code}")
+            raise IdentityProviderRefused(
+                f"the identity provider's admin API refused {method} with {response.status_code}"
+            )
         raise AssertionError("unreachable")  # pragma: no cover
 
     async def _access_token(self, *, renew: bool) -> str:
@@ -112,9 +134,15 @@ class KeycloakOrganizations:
             )
         except httpx.HTTPError as error:
             raise IdentityProviderUnavailable("the identity provider could not be reached") from error
-        if response.status_code >= 500:
+        if response.status_code >= 500 or response.status_code in _RETRY_LATER:
             raise IdentityProviderUnavailable("the identity provider failed")
         if not response.is_success:
-            raise RuntimeError(f"the identity provider refused the provisioning client ({response.status_code})")
-        self._token = str(response.json()["access_token"])
+            raise IdentityProviderRefused(
+                f"the identity provider refused the provisioning client ({response.status_code})"
+            )
+        body = _json(response)
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise IdentityProviderRefused("the identity provider's token answer has no access token")
+        self._token = token
         return self._token

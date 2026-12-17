@@ -129,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except tenancy.TenancyError as error:
         print(f"{error.code}: {error}", file=sys.stderr)
         return 1
-    except RuntimeError as error:  # the identity provider refused the provisioning client: its secret or roles
+    except tenancy.IdentityProviderRefused as error:  # the provisioning client's secret or roles, a proxy
         print(f"identity provider: {error}", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")

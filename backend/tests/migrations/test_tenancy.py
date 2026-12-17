@@ -236,7 +236,7 @@ def test_the_slug_of_a_tenant_with_another_name_is_taken_and_its_organization_ke
             await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
             await tenancy.create_tenant(work, slug="acme", name="Other", actor=ACTOR, organizations=organizations)
 
-    with pytest.raises(tenancy.TenantSlugTaken):
+    with pytest.raises(tenancy.TenantSlugTaken, match="exists with another name"):
         asyncio.run(scenario())
     assert "acme" in organizations.by_alias and organizations.deleted == []
 
@@ -282,6 +282,24 @@ def test_a_slug_taken_without_an_organization_undoes_the_one_this_call_made(migr
     with pytest.raises(tenancy.TenantSlugTaken):
         asyncio.run(scenario())
     assert (now.by_alias, now.deleted) == ({}, ["acme"])
+
+
+class RefusingDelete(InMemoryOrganizations):
+    async def delete(self, organization_id: str) -> None:
+        raise tenancy.IdentityProviderRefused("the identity provider's admin API refused DELETE with 403")
+
+
+def test_a_failed_undo_still_reports_the_taken_slug(migrated: str) -> None:
+    earlier, now = InMemoryOrganizations(), RefusingDelete()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier)
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=now)
+
+    with pytest.raises(tenancy.TenantSlugTaken):
+        asyncio.run(scenario())
+    assert "acme" in now.by_alias  # left, and logged
 
 
 def test_concurrent_creations_of_one_slug_make_one_tenant(migrated: str) -> None:

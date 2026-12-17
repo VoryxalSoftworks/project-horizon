@@ -8,7 +8,12 @@ It is the admin interface for now: the operator command `python -m horizon.entry
 calls it, and the HTTP endpoint comes with authentication.
 """
 
-from horizon.modules.tenancy.application.organizations import Organization, OrganizationDirectory, OrganizationExists
+from horizon.modules.tenancy.application.organizations import (
+    IdentityProviderRefused,
+    Organization,
+    OrganizationDirectory,
+    OrganizationExists,
+)
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
@@ -23,6 +28,7 @@ from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 
 __all__: list[str] = [
+    "IdentityProviderRefused",
     "IdentityProviderUnavailable",
     "InvalidSlug",
     "InvalidTenantName",
