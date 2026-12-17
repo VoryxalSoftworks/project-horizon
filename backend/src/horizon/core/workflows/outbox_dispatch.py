@@ -19,8 +19,9 @@
     event pending in its place, and the next look starts a new run. An outage thus holds the tenant's events in
     order instead of parking them one after another. After `MAX_FAILED_RUNS` failed runs (about an hour) the
     event is parked and the next one goes on.
-  A rejected grant or a cancelled run fails the run and parks nothing. A run ends itself after `RUN_LIMIT`, well
-  within its 30-minute budget, so a run is never cut off by its timeout while an activity still delivers.
+  A rejected grant or a cancelled run fails the run and parks nothing. A run starts no delivery after `RUN_LIMIT`,
+  and a delivery takes at most `DELIVERY_WINDOW`, so a run ends within its 30-minute budget instead of being cut
+  off while an activity still delivers.
 - **Purge.** Each run ends with `outbox.purge`: delivered events older than `RETENTION`, and consumers' records of
   the same age, `PURGE_BATCH` rows per statement and at most `MAX_PURGE_STATEMENTS` statements of each. A record of
   an event that is not delivered (pending or parked) is kept: re-driving a parked event must not repeat an effect.
@@ -75,20 +76,21 @@ BUDGET = timedelta(minutes=30)  # the workflow's execution timeout, and its gran
 LOOK = timedelta(minutes=1)  # while events are pending, the starter looks again after this
 BATCH = 100  # pending events read at a time
 MAX_BATCHES = 20  # per run; the starter's next look starts the rest
-RUN_LIMIT = timedelta(minutes=20)  # a run reads no more events after this, so it ends within BUDGET
+RUN_LIMIT = timedelta(minutes=18)  # a run starts no delivery after this, so it ends within BUDGET
 MAX_FAILED_RUNS = 12  # runs whose delivery of one event failed, a run a few minutes, before the event is parked
 RETENTION = timedelta(days=7)  # delivered events, and consumers' records, are kept this long
 PURGE_BATCH = 1_000  # rows per delete statement
 MAX_PURGE_STATEMENTS = 50  # per run and table
 ACTIVITY_TIMEOUT = timedelta(minutes=2)
-# A consumer that fails waits 1 s, 2 s, 4 s …, eight attempts in all (about 4 minutes); then the run stops, or the
-# event is parked (see the module notes).
+# A consumer that fails waits 1 s, 2 s, 4 s …, eight attempts in all, and one delivery takes at most
+# `DELIVERY_WINDOW`, hung attempts included; then the run stops, or the event is parked (see the module notes).
 DELIVERY_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=5),
     maximum_attempts=8,
 )
+DELIVERY_WINDOW = timedelta(minutes=6)  # one delivery, its retries included: RUN_LIMIT + this stays within BUDGET
 _FAILURE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
 
 _instruments: dict[str, Counter | Histogram] = {}  # made on first use: the sandbox runs this body for each run
@@ -340,6 +342,7 @@ class OutboxDispatchWorkflow:
                         EventInput(grant=arg.grant, event_id=event_id),
                         result_type=bool,
                         start_to_close_timeout=ACTIVITY_TIMEOUT,
+                        schedule_to_close_timeout=DELIVERY_WINDOW,
                         retry_policy=DELIVERY_RETRY,
                     )
                     delivered += int(done)
