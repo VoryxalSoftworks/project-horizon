@@ -6,6 +6,8 @@ makes the tenant's organization in the identity provider through an `Organizatio
 deployed, and a test double in tests.
 It is the admin interface for now: the operator command `python -m horizon.entrypoints.admin create-tenant`
 calls it, and the HTTP endpoint comes with authentication.
+`deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
+`deactivate-user` and `remove-member` call them.
 """
 
 from horizon.modules.tenancy.application.organizations import (
@@ -14,6 +16,7 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationDirectory,
     OrganizationExists,
 )
+from horizon.modules.tenancy.application.revocation import MemberDirectory, deactivate_user, remove_member
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
@@ -23,6 +26,7 @@ from horizon.modules.tenancy.domain.errors import (
     TenancyError,
     TenantNotFound,
     TenantSlugTaken,
+    UserNotFound,
 )
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
@@ -33,6 +37,7 @@ __all__: list[str] = [
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
+    "MemberDirectory",
     "Organization",
     "OrganizationConflict",
     "OrganizationDirectory",
@@ -42,6 +47,9 @@ __all__: list[str] = [
     "TenantNotFound",
     "TenantSlugTaken",
     "TenantStatus",
+    "UserNotFound",
     "create_tenant",
+    "deactivate_user",
     "get_tenant",
+    "remove_member",
 ]

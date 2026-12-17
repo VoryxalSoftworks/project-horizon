@@ -7,8 +7,8 @@
 | Organizations | On: one per tenant, with the tenant id in the attribute `tenant_id` ([#192](https://github.com/VoryxalSoftworks/project-horizon/issues/192) creates them) |
 | `horizon-web` | Public client: Authorization Code + PKCE S256 only; no password grant, implicit flow or service account. Emits the audience `horizon-api` and the claim `tenant_organizations` (the user's organizations with their attributes). Name and e-mail only on request (optional scopes) |
 | `horizon-api` | Bearer-only: the audience of access tokens, and the client roles of 08 §3 |
-| `horizon-provisioner` | Confidential client of tenant provisioning, client credentials only: its service account holds only `manage-organizations` and `view-organizations` of `realm-management`. Used by the operator command `create-tenant`, never by api or worker pods. The secret is set per environment as `HORIZON_KEYCLOAK_PROVISIONER_SECRET` |
-| Tokens | RS256; access 5 min; refresh tokens rotate and can be used once |
+| `horizon-provisioner` | Confidential client of tenant provisioning, client credentials only: its service account holds only `manage-organizations`, `view-organizations` and `manage-users` of `realm-management` (`manage-users` cannot grant the realm's admin roles). Used by the operator commands `create-tenant`, `deactivate-user` and `remove-member`, never by api or worker pods. The secret is set per environment as `HORIZON_KEYCLOAK_PROVISIONER_SECRET` |
+| Tokens | RS256; access 270 s, so with the API's 30 s of clock skew a revoked user's access ends within 5 minutes; refresh tokens rotate and can be used once. Ending a user's sessions revokes their refresh tokens |
 | Login | Browser flow `horizon browser`: password, then OTP for `tenant-admin` (set up at first sign-in) and for anyone who set it up; brute-force protection on |
 | Events | Login and admin events kept 30 days |
 

@@ -145,6 +145,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
+| `user_not_found` | 404 | User not found | `modules.tenancy.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 

@@ -3,6 +3,8 @@ with the API's database role and the ClickHouse administrator), never inside a r
 refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.check_runtime`).
 
     python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
+    python -m horizon.entrypoints.admin deactivate-user --user <id>
+    python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
 
@@ -15,6 +17,12 @@ a failed creation, for tenants made before ClickHouse, or for a rotation (`provi
 HORIZON_CH_PASSWORD_VERSION, then, once every runtime has it, a pass with `--retire-previous`. Tenants are listed
 explicitly, or one id per line in `--tenants-file`: the operator's own tenant inventory, since the tenants table is
 readable one tenant at a time (forced RLS).
+
+`deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
+end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
+record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
+is Keycloak's user id, the `sub` of their tokens. These commands are the one place that makes a tenant context from
+an id the operator gives (`horizon.core.operator`, ADR-0021).
 
 Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
 platform-admin role.
@@ -34,6 +42,7 @@ import httpx
 from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentities, admin_credentials, provision_tenant
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
+from horizon.core.operator import operator_context
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
@@ -52,6 +61,36 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 name=name,
                 actor=Actor.operator("create-tenant"),
                 organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _deactivate_user(settings: Settings, user_id: UUID) -> list[UUID]:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.deactivate_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                actor=Actor.operator("deactivate-user"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.remove_member(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                user_id=user_id,
+                actor=Actor.operator("remove-member"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
             )
     finally:
         await engine.dispose()
@@ -94,6 +133,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     identities.add_argument(
         "--retire-previous", action="store_true", help="accept only the current password version (a rotation's end)"
     )
+    deactivate = commands.add_parser("deactivate-user", help="disable a user and end their sessions")
+    deactivate.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
+    remove.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    remove.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     arguments = parser.parse_args(argv)
 
     if arguments.command == "clickhouse-identities":
@@ -122,6 +166,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command == "deactivate-user":
+            tenants = asyncio.run(_deactivate_user(settings, arguments.user))
+            print(f"user deactivated, sessions ended; audited in {len(tenants)} tenant(s)")
+            return 0
+        if arguments.command == "remove-member":
+            removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))
+            print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
+            return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)

@@ -17,7 +17,7 @@
   "maxFailureWaitSeconds": 900,
   "maxDeltaTimeSeconds": 43200,
   "defaultSignatureAlgorithm": "RS256",
-  "accessTokenLifespan": 300,
+  "accessTokenLifespan": 270,
   "accessCodeLifespan": 60,
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 36000,
@@ -184,7 +184,8 @@
       "clientRoles": {
         "realm-management": [
           "manage-organizations",
-          "view-organizations"
+          "view-organizations",
+          "manage-users"
         ]
       }
     }
@@ -210,7 +211,8 @@
         "client": "horizon-provisioner",
         "roles": [
           "manage-organizations",
-          "view-organizations"
+          "view-organizations",
+          "manage-users"
         ]
       }
     ]

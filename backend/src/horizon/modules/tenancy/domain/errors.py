@@ -58,3 +58,11 @@ class IdentityProviderUnavailable(TenancyError):
     code = "identity_provider_unavailable"
     status = 503
     title = "Identity provider unavailable"
+
+
+class UserNotFound(TenancyError):
+    """The identity provider has no user with this id."""
+
+    code = "user_not_found"
+    status = 404
+    title = "User not found"

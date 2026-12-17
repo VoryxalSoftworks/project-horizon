@@ -149,7 +149,7 @@ def test_an_organization_that_names_no_single_tenant_is_refused(
     assert organization(admin, name)["attributes"] == attributes  # type: ignore[index]  # left as it was
 
 
-def test_the_provisioner_holds_only_organization_roles(admin: Any) -> None:  # noqa: ANN401
+def test_the_provisioner_holds_only_organization_and_user_roles(admin: Any) -> None:  # noqa: ANN401
     client = admin.client("horizon-provisioner")
     assert (client["publicClient"], client["serviceAccountsEnabled"]) == (False, True)
     assert (client["standardFlowEnabled"], client["directAccessGrantsEnabled"], client["implicitFlowEnabled"]) == (
@@ -160,16 +160,24 @@ def test_the_provisioner_holds_only_organization_roles(admin: Any) -> None:  # n
     account = admin.get(f"/clients/{client['id']}/service-account-user")
     management = admin.client("realm-management")
     effective = admin.get(f"/users/{account['id']}/role-mappings/clients/{management['id']}/composite")
-    # view-organizations includes query-organizations
-    assert {role["name"] for role in effective} == {"manage-organizations", "view-organizations", "query-organizations"}
+    # view-organizations includes query-organizations; manage-users is for revoking access (#195)
+    assert {role["name"] for role in effective} == {
+        "manage-organizations",
+        "view-organizations",
+        "query-organizations",
+        "manage-users",
+    }
     realm_roles = admin.get(f"/users/{account['id']}/role-mappings/realm/composite")
     assert not {role["name"] for role in realm_roles} & {"admin", "realm-admin", "create-realm"}
 
 
-def test_the_provisioner_cannot_manage_users_or_the_realm() -> None:
+def test_the_provisioner_cannot_manage_the_realm_or_grant_admin_roles(admin: Any) -> None:  # noqa: ANN401
     settings = load_settings()
     assert settings.keycloak_provisioner_secret is not None
     base = support.KEYCLOAK + "/admin/realms/" + support.REALM
+    management = admin.client("realm-management")
+    realm_admin = admin.get(f"/clients/{management['id']}/roles/realm-admin")
+    account = admin.get(f"/clients/{admin.client('horizon-provisioner')['id']}/service-account-user")
     with httpx.Client(timeout=10) as http:
         token = (
             http.post(
@@ -181,10 +189,14 @@ def test_the_provisioner_cannot_manage_users_or_the_realm() -> None:
             .json()["access_token"]
         )
         headers = {"Authorization": f"Bearer {token}"}
-        assert http.get(f"{base}/users", headers=headers).status_code == 403
-        assert http.post(f"{base}/users", json={"username": slug()}, headers=headers).status_code == 403
         assert http.put(base, json={"registrationAllowed": True}, headers=headers).status_code == 403
         assert http.get(f"{base}/clients", headers=headers).status_code == 403
+        granted = http.post(
+            f"{base}/users/{account['id']}/role-mappings/clients/{management['id']}",
+            json=[realm_admin],
+            headers=headers,
+        )
+        assert granted.status_code == 403  # manage-users cannot hand out the realm's admin roles
 
 
 def test_a_member_of_a_new_tenant_signs_in_and_the_api_binds_the_tenant(migrated: str, admin: Any) -> None:  # noqa: ANN401
