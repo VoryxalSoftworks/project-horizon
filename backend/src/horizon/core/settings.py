@@ -374,3 +374,13 @@ def _load() -> Settings:
             for error in exc.errors(include_input=False, include_url=False)
         )
         raise SettingsError(f"invalid configuration: {problems}") from None
+
+
+def refuse_job_credentials(settings: Settings) -> None:
+    """Refuse a runtime (api, worker) that holds tenant provisioning's Keycloak secret, outside the local
+    environments. Its service account manages every organization, and an organization's `tenant_id` is what the
+    API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it (08 §2)."""
+    if not settings.is_local and settings.keycloak_provisioner_secret is not None:
+        raise SettingsError(
+            "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"
+        )

@@ -26,7 +26,7 @@ from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
 from horizon.core.unit_of_work import UnitOfWork
@@ -174,6 +174,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
     # The run workflow publishes after the projection load, and the load needs ClickHouse.
     check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
+    refuse_job_credentials(settings)  # the provisioner manages every organization
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)

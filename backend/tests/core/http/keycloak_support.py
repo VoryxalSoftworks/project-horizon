@@ -107,6 +107,10 @@ class Admin:
         response = self._http.get(path, params=params)
         return None if response.status_code == 404 else response.raise_for_status().json()
 
+    def post(self, path: str, body: object) -> None:
+        """Send a JSON body to the realm's admin API; any refusal fails the test."""
+        self._http.post(path, json=body).raise_for_status()
+
     def track(self, path: str) -> None:
         """Delete this admin API path on close, as what the tests made themselves."""
         self._created.append(path)

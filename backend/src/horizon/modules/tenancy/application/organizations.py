@@ -66,8 +66,8 @@ async def claim_organization(directory: OrganizationDirectory, slug: str) -> tup
             found, created = await directory.create(slug, uuid7()), True
         except OrganizationExists:
             found = await directory.find(slug)  # made meanwhile by a concurrent creation
-            if found is None:  # the name is taken by an organization of another alias
-                raise OrganizationConflict("an organization of another alias has this slug as its name") from None
+            if found is None:  # an organization holds the slug as its name, or as its alias under another name
+                raise OrganizationConflict("another organization holds this slug as its name or alias") from None
     if found.tenant_id is None:
         raise OrganizationConflict("the slug's organization names no tenant id")
     return found, created

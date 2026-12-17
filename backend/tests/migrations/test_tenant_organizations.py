@@ -136,9 +136,8 @@ def test_an_organization_that_names_no_single_tenant_is_refused(
     attributes: dict[str, list[str]],
 ) -> None:
     name = slug()
-    admin._http.post(  # made by someone else, not by provisioning
-        "/organizations", json={"name": name, "alias": name, "enabled": True, "attributes": attributes}
-    ).raise_for_status()
+    made_elsewhere = {"name": name, "alias": name, "enabled": True, "attributes": attributes}
+    admin.post("/organizations", made_elsewhere)  # by someone else, not by provisioning
     organization(admin, name)
 
     async def scenario() -> None:
