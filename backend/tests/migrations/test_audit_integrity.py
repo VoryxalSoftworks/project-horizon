@@ -19,6 +19,7 @@ from test_ingestion import new_tenant, runtime
 from horizon.core.db_roles import AUDITOR, OWNER, WORKER
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
+from horizon.entrypoints import admin
 from horizon.modules.audit.application.integrity import check_period, seal_pending
 from horizon.modules.audit.domain.chain import genesis
 from horizon.modules.audit.domain.integrity import Finding, FindingKind
@@ -237,3 +238,23 @@ def test_the_digest_holds_ids_and_hashes_only(migrated: str, tenants: list[Tenan
         assert "tenant.created" not in json.dumps(body)
 
     asyncio.run(scenario())
+
+
+def test_the_operator_commands_seal_and_name_a_finding(
+    migrated: str, tenants: list[TenantContext], connect: Connect, capsys: pytest.CaptureFixture[str]
+) -> None:
+    acme = asyncio.run(new_tenant(tenants, "acme"))
+    past = datetime.now(UTC).date() - 3 * ONE_DAY  # closed: the commands seal and check as of now
+    _, earliest = insert(acme, datetime.combine(past, time(12), UTC))
+    asyncio.run(as_owner(connect, migrated, acme, earliest))
+
+    assert admin.main(["audit-seal", "--tenant", str(acme.tenant_id)]) == 0
+    assert admin.main(["audit-check", "--tenant", str(acme.tenant_id), "--from", past.isoformat()]) == 0
+    event_id, added = insert(acme, datetime.combine(past + ONE_DAY, time(1), UTC))
+    asyncio.run(as_owner(connect, migrated, acme, added))
+    capsys.readouterr()
+
+    assert admin.main(["audit-check", "--tenant", str(acme.tenant_id), "--from", past.isoformat()]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"{acme.tenant_id} {(past + ONE_DAY).isoformat()} added {event_id}"
+    ]
