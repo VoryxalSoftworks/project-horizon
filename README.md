@@ -145,6 +145,7 @@ The [ADR index](docs/02-adr/README.md) lists every significant decision, the alt
 | Document | What it answers |
 |---|---|
 | [Incident response](docs/04-operations/incident-response.md) | Severity levels, on-call, communication |
+| [Audit integrity](docs/04-operations/audit-integrity.md) | What each finding of the audit check means and what to do |
 | [Customer onboarding](docs/04-operations/customer-onboarding.md) | From signed contract to first published forecast |
 | [Self-hosted CI runner](docs/04-operations/self-hosted-runner.md) | Running CI on a WSL2 runner while the repository is private |
 

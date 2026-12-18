@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-18 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0011](../02-adr/0011-keycloak-identity.md) · [SECURITY.md](../../SECURITY.md) |
 
 Our customers give us their most sensitive commercial data: what they sell, to whom, at what price. Security is quality attribute #1 ([overview §1.1](00-overview.md#11-quality-attributes-in-priority-order)).
@@ -99,6 +99,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 | Migration job (pre-deploy only) | `horizon_owner`: owns the schemas; the only role that can run DDL. Never mounted in a runtime pod. | `ddl_admin` (`HORIZON_CH_ADMIN_*`): migrations, and each tenant's users when the tenant is created | — |
 | `api` | `api_rt`: DML on the tables of modules it serves; `NOBYPASSRLS`; not an owner | Tenant read users `t_{tenant}` | Write `uploads/`, read `exports/`, under any tenant prefix; no list, no delete |
 | `worker` | `worker_rt`: DML on ingestion, planning, inventory tables | Tenant batch users `t_{tenant}_batch`: `INSERT` only on the projection tables, and only rows of their tenant; `retention`: `ALTER DELETE` on `forecast` only (with retention, 02 §4.4) | Read / write the tenant prefixes (`uploads` … `exports`), list them; nothing outside `tenant=*/`; no bucket settings |
+| Audit worker | `audit_rt`: `SELECT` on `audit.events` only, one tenant at a time | None | Its own audit bucket: write each digest once with its retention, read it back, list `audit/tenant=*`; no delete, nothing in the lake |
 | `copilot` | `copilot_rt`: read-only on the semantic-layer views, write on `copilot.*` | Tenant read users `t_{tenant}`, with a stricter settings profile | None |
 | Ingestion gateway | `ingest_rt`: agents, batches and job-plan tables only | None | Issue pre-signed uploads to `raw/` only |
 | ML jobs (Ray) | **No database access**; inputs and outputs go through S3 and Temporal activities | None | One run's inputs (read) and outputs (write) |
@@ -184,7 +185,12 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 - The event is written in the transaction of the change (`record`, [`horizon.modules.audit.api`](../../backend/src/horizon/modules/audit/api.py)), so both are kept or neither is. A request that changes nothing, such as a repeated one, leaves no event.
 - A service that changes state takes the actor as a required argument: a user (the token's subject), the system (the workflow's id) or an operator (the command). A route other than a `GET`, and every workflow activity, declares the actions it may record, or why it records none (`horizon.core.auditing`). A test fails for one that declares nothing.
 - Append-only: `api_rt` may insert and read, `worker_rt` may only insert. No runtime role may update, delete or truncate, on the table or on a partition.
-- Planned: a hash chain per tenant per day, with a daily digest in object storage under Object Lock (compliance mode), so that a change made by the table's owner can be detected too ([#213](https://github.com/VoryxalSoftworks/project-horizon/issues/213)).
+- Tamper evidence ([#213](https://github.com/VoryxalSoftworks/project-horizon/issues/213)): a change made with the owner's or an administrator's credentials can be detected.
+  - Each tenant's events of a UTC day form a hash chain. An event's hash covers every column, in a versioned encoding (`horizon.modules.audit.domain.chain`). The chain starts at the previous day's digest, or at the tenant's genesis value on its first day (the day of its `tenant.created`), and adds the events in key order. Its last value is the day's digest.
+  - The chain is computed when the day is sealed, not when an event is written, so a write waits for no other transaction. A day is sealed once it is over and an hour has passed, as events are timed at their insert and may commit a little later. A day without events still gets a digest.
+  - The audit worker (`audit_rt`, which only reads the log) writes each digest once to its own bucket, under Object Lock in compliance mode until the end of the day's month plus five years, as long as the log keeps it. The object holds the previous digest, the count and each event's id and hash: references only. On OCI, a locked retention rule on the bucket does the same.
+  - A check recomputes a period from the log and compares it with the digests. It names the tenant, the day and the event of each finding: `changed`, `missing`, `added`, `chain` (a digest that does not follow the previous one), `no-digest`, `rewritten` (a digest's key written again). Runbook: [audit integrity](../04-operations/audit-integrity.md).
+  - Operators run both with `admin audit-seal` and `admin audit-check`. The daily run per tenant, and the alerts on a missing seal or a finding, come with the tenant scheduler ([#270](https://github.com/VoryxalSoftworks/project-horizon/issues/270)).
 - Tenant admins, and no other role, read their tenant's log at `GET /v1/audit-events`. Later: a screen, an export, and streaming to the customer's SIEM (Phase 3).
 - The IP is the connection's. Behind a proxy, it is the one the proxy reports, only when the proxy's address is in `FORWARDED_ALLOW_IPS` (uvicorn). An environment with a gateway sets this to the gateway's addresses, never to `*` where pods can be reached another way. Without it, events hold the gateway's address.
 
