@@ -25,9 +25,8 @@ import numpy as np
 import polars as pl
 
 from horizon.benchmarks.manifest import Dataset
-from horizon.core.db_roles import ADMIN
 from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
-from horizon.core.settings import load_settings
+from horizon.core.settings import LOCAL_BENCHMARK_LAKE_USER, load_settings
 from horizon.ml.metrics import Matrix
 from horizon.synthetic import resolve, write_dataset
 
@@ -58,11 +57,10 @@ OpenStorage = Callable[[], Storage]
 
 
 def open_lake() -> Storage:
-    """The configured bucket. Locally, as the stack's administrator: the runtime identities may read only
-    tenant prefixes (infra/lake/policies), and the benchmark data is under `benchmarks/`. This is a
-    local-only exception: deployed, the credentials are the environment's runtime identity, which needs read
-    access to `benchmarks/public/` (#256)."""
-    return ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+    """The configured bucket, as the benchmark identity: it may read only `benchmarks/public/`
+    (infra/lake/policies/benchmark.json), never a tenant prefix. Locally that is the stack's
+    `horizon-benchmark` user; elsewhere `HORIZON_S3_*` carry the environment's benchmark key."""
+    return ObjectStorage.from_settings(load_settings(local_lake_user=LOCAL_BENCHMARK_LAKE_USER))
 
 
 @dataclass(frozen=True, slots=True)

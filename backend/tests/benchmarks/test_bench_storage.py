@@ -7,11 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, open_lake
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.runner import run
-from horizon.core.db_roles import ADMIN
+from horizon.core.db_roles import ADMIN, WORKER
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 
@@ -24,7 +25,7 @@ def test_dataset_round_trips_through_minio(tmp_path: Path) -> None:
     manifest = load_manifest(MANIFEST)
     generated, _ = run(manifest, "synthetic-tiny", tmp_path / "generated")
     directory = tmp_path / "generated" / "datasets" / "synthetic-tiny"
-    prefix = f"benchmarks/test-{uuid.uuid4().hex}/"
+    prefix = f"benchmarks/public/test-{uuid.uuid4().hex}/"
     storage = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
     try:
         for name in (DEMAND_FILE, ITEMS_FILE):
@@ -50,3 +51,18 @@ def test_dataset_round_trips_through_minio(tmp_path: Path) -> None:
     pinned_elsewhere = replace(public, name="pinned", sha256="0" * 64)
     with pytest.raises(DatasetMismatch, match="sha256"):
         run(replace(manifest, datasets={"pinned": pinned_elsewhere}), "pinned", tmp_path / "read")
+
+
+def test_the_harness_reads_as_the_benchmark_identity() -> None:
+    """Not as the administrator: the harness reaches no tenant prefix."""
+    key = f"tenant={uuid.uuid4()}/raw/x"
+    worker = ObjectStorage.from_settings(load_settings(local_database_role=WORKER))
+    storage = open_lake()
+    try:
+        asyncio.run(worker.put(key, io.BytesIO(b"a"), tags={}, content_type="text/csv"))
+        with pytest.raises(ClientError) as refused:
+            asyncio.run(storage.get(key))
+        assert refused.value.response["Error"]["Code"] == "AccessDenied"
+    finally:
+        worker.close()
+        storage.close()

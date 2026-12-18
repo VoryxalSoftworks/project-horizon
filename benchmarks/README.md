@@ -31,6 +31,25 @@ docker compose -f infra/docker/compose.yaml exec minio sh -c \
 make bench DATASET=m5-ca1-weekly
 ```
 
-Locally the harness reads the bucket as the stack's administrator, a local-only exception: the runtime identities may read only tenant prefixes (`infra/lake/policies`). Elsewhere it reads the same prefix from the environment's configured lake bucket with that environment's credentials; the `uri` names the local stack's bucket, and the pinned `sha256`, not the bucket name, decides whether the files are the right ones. Running on sandbox needs read access to `benchmarks/public/` there ([#256](https://github.com/VoryxalSoftworks/project-horizon/issues/256)).
+The harness reads the lake as the benchmark identity (`infra/lake/policies/benchmark.json`): it may read and list only `benchmarks/public/`, never write, and never reach a tenant prefix. Locally that is the stack's `horizon-benchmark` user, which `make up` creates. Elsewhere it reads the same prefix from the environment's lake bucket with that environment's benchmark key, set in `HORIZON_S3_ACCESS_KEY` and `HORIZON_S3_SECRET_KEY`. The `uri` names the local stack's bucket; the pinned `sha256`, not the bucket name, decides whether the files are the right ones.
+
+### On sandbox
+
+Terraform creates the benchmark identity with the rest of the lake (`modules/oci-compact-environment`: the user and group `horizon-sandbox-lake-benchmark`). These steps are done by hand with an operator's OCI access, and nothing they print is committed:
+
+1. Create a Customer Secret Key for the benchmark user (OCI console or `oci iam customer-secret-key create`), and keep it outside the repository.
+2. Upload the files from step 2 above with an operator identity, since the benchmark identity cannot write:
+   `oci os object bulk-upload --bucket-name horizon-lake-sandbox-sa-saopaulo-1 --src-dir ~/m5-ca1-weekly --object-prefix benchmarks/public/m5-ca1-weekly/`
+3. Run the harness against the sandbox lake with the benchmark key:
+
+```bash
+HORIZON_ENVIRONMENT=sandbox \
+HORIZON_S3_ENDPOINT=https://<namespace>.compat.objectstorage.sa-saopaulo-1.oraclecloud.com \
+HORIZON_S3_REGION=sa-saopaulo-1 HORIZON_S3_BUCKET=horizon-lake-sandbox-sa-saopaulo-1 HORIZON_S3_OBJECT_TAGS=false \
+HORIZON_S3_ACCESS_KEY=<key id> HORIZON_S3_SECRET_KEY=<secret> \
+  make bench DATASET=m5-ca1-weekly
+```
+
+The run downloads the files, checks them against the pinned `sha256` and stops on a mismatch, the same check as locally. The benchmark user has no listing on OCI (a bucket-wide listing would show tenant ids), so a missing file is refused as access denied rather than reported as missing.
 
 `prepare-m5` writes the same bytes for the same input files: rows are sorted and prices are averaged in whole cents. The CSV formatting comes from polars, so a polars upgrade in `backend/uv.lock` can change the bytes; if `prepare-m5` then prints another sha256, re-upload and update the manifest.
