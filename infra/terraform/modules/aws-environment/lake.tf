@@ -156,6 +156,6 @@ data "aws_iam_policy_document" "lake_runtime" {
 resource "aws_iam_policy" "lake_runtime" {
   for_each    = local.lake_runtimes
   name        = "${local.name}-lake-${each.key}"
-  description = "Lake access of the ${each.key} runtime (infra/lake/policies/${each.key}.json)"
+  description = "Lake access of the ${each.key == "benchmark" ? "benchmark harness" : "${each.key} runtime"} (infra/lake/policies/${each.key}.json)"
   policy      = data.aws_iam_policy_document.lake_runtime[each.key].json
 }

@@ -6,6 +6,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 
@@ -14,7 +15,7 @@ from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.runner import run
 from horizon.core.db_roles import ADMIN, WORKER
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import load_settings
+from horizon.core.settings import load_settings, local_lake_credentials
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -66,3 +67,18 @@ def test_the_harness_reads_as_the_benchmark_identity() -> None:
     finally:
         worker.close()
         storage.close()
+        _remove_every_version(key)
+
+
+def _remove_every_version(key: str) -> None:
+    settings = load_settings(local_database_role=ADMIN)
+    user, secret = local_lake_credentials(ADMIN) or ("", "")
+    admin = boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        region_name=settings.s3_region,
+        aws_access_key_id=user,
+        aws_secret_access_key=secret,
+    )
+    for version in admin.list_object_versions(Bucket=settings.s3_bucket or "", Prefix=key).get("Versions", []):
+        admin.delete_object(Bucket=settings.s3_bucket or "", Key=key, VersionId=version["VersionId"])

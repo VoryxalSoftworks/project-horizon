@@ -10,7 +10,8 @@
 #   benchmark identity reads known keys and never lists.
 # - Name patterns take `*` only at the start or end: `tenant=*/raw/*` is written `/*/raw/*/`, "contains /raw/".
 #   horizon.core.lake never puts a data class name deeper in a key, so the two match the same keys. A grant
-#   outside tenant prefixes, such as `benchmarks/public/*`, is its own name prefix: `/benchmarks/public/*/`.
+#   outside tenant prefixes, such as `benchmarks/public/*`, is its own name prefix: `/benchmarks/public/*/`,
+#   "starts with benchmarks/public/".
 #
 # Each runtime authenticates as its own IAM user with a Customer Secret Key (the S3 API takes no instance or
 # workload principal). Keys are created outside Terraform, so none lands in the state, and reach the pods through
@@ -20,6 +21,8 @@ locals {
   lake_bucket    = "horizon-lake-${var.environment}-${var.region}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
   lake_runtimes  = toset(["api", "worker", "benchmark"])
+  # What each identity is, in resource descriptions: the benchmark harness is not a runtime.
+  lake_holder = { for runtime in local.lake_runtimes : runtime => runtime == "benchmark" ? "benchmark harness" : "${runtime} runtime" }
 
   # S3 actions of infra/lake/policies → OCI Object Storage permissions.
   lake_object_permissions = {
@@ -143,7 +146,7 @@ resource "oci_identity_group" "lake" {
   for_each       = local.lake_runtimes
   compartment_id = var.tenancy_ocid
   name           = "${local.name}-lake-${each.key}"
-  description    = "The ${each.key} runtime's lake user (infra/lake/policies/${each.key}.json)"
+  description    = "The ${local.lake_holder[each.key]}'s lake user (infra/lake/policies/${each.key}.json)"
   freeform_tags  = local.tags
 }
 
@@ -151,7 +154,7 @@ resource "oci_identity_user" "lake" {
   for_each       = local.lake_runtimes
   compartment_id = var.tenancy_ocid
   name           = "${local.name}-lake-${each.key}"
-  description    = "S3 API identity of the ${each.key} runtime; no console password, no API key"
+  description    = "S3 API identity of the ${local.lake_holder[each.key]}; no console password, no API key"
   freeform_tags  = local.tags
 }
 
@@ -176,7 +179,7 @@ resource "oci_identity_policy" "lake" {
   for_each       = local.lake_runtimes
   compartment_id = var.compartment_ocid
   name           = "${local.name}-lake-${each.key}"
-  description    = "Lake access of the ${each.key} runtime (infra/lake/policies/${each.key}.json)"
+  description    = "Lake access of the ${local.lake_holder[each.key]} (infra/lake/policies/${each.key}.json)"
   statements = concat(
     [
       "Allow group id ${oci_identity_group.lake[each.key].id} to read buckets in compartment id ${var.compartment_ocid} where target.bucket.name = '${local.lake_bucket}'",
