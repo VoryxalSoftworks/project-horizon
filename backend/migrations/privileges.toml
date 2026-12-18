@@ -71,5 +71,3 @@
 
 [audit_rt]
 "audit.events" = ["SELECT"]
-"tenancy.tenants(id)" = ["SELECT"]
-"tenancy.tenants(created_at)" = ["SELECT"]

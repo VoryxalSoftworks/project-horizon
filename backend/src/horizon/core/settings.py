@@ -156,6 +156,10 @@ class Settings(BaseSettings):
     # Connections of the process's one client. The worker runs up to worker_max_concurrent_activities at once.
     s3_max_connections: int = Field(default=64, gt=0, le=1_000)
 
+    # How long a sealed audit day's digest stays locked. None: as long as the audit log keeps the day's month
+    # (02-data-platform §6). Only the local environments shorten it.
+    audit_lock_days: int | None = Field(default=None, gt=0)
+
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
     # OTLP/HTTP base URL; signals go to /v1/traces, /v1/metrics and /v1/logs. None: export nothing.
