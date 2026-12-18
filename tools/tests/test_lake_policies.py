@@ -63,10 +63,45 @@ def test_both_clouds_read_the_same_definitions() -> None:
         assert '"${path.module}/../../../lake/retention.json"' in text, module
         assert '"${path.module}/../../../lake/policies/${' in text, module
         assert 'toset(["api", "worker"])' in text, module
-    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker"}
+    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker", "audit"}
 
 
 def test_bucket_names_follow_the_naming_rule() -> None:
     for module in ("aws-environment", "oci-compact-environment"):
         text = (ROOT / f"infra/terraform/modules/{module}/lake.tf").read_text(encoding="utf-8")
         assert re.search(r'lake_bucket\s+= "horizon-lake-\$\{var\.environment\}-\$\{', text), module
+
+
+# The audit bucket (08 §10; issue #213): its own bucket, written once by the audit worker.
+
+
+def test_the_audit_worker_writes_and_reads_digests_and_deletes_nothing() -> None:
+    granted = {action for statement in statements("audit") for action in statement["Action"]}  # type: ignore[union-attr]
+    assert granted == {
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention",
+        "s3:PutObject",
+        "s3:PutObjectRetention",
+    }
+    for statement in statements("audit"):
+        assert statement["Effect"] == "Allow"
+        for resource in statement["Resource"]:  # type: ignore[union-attr]
+            assert resource in {"arn:aws:s3:::${bucket}", "arn:aws:s3:::${bucket}/audit/tenant=*"}
+        if "s3:ListBucket" in statement["Action"]:  # type: ignore[operator]
+            assert statement["Condition"] == {"StringLike": {"s3:prefix": ["audit/tenant=*"]}}
+
+
+def test_both_clouds_lock_the_audit_bucket() -> None:
+    aws = (ROOT / "infra/terraform/modules/aws-environment/audit.tf").read_text(encoding="utf-8")
+    assert "object_lock_enabled = true" in aws
+    assert re.search(r'mode\s+= "COMPLIANCE"', aws)
+    assert '"${path.module}/../../../lake/policies/audit.json"' in aws
+    oci = (ROOT / "infra/terraform/modules/oci-compact-environment/audit.tf").read_text(encoding="utf-8")
+    assert "retention_rules" in oci and "time_rule_locked" in oci
+    assert "OBJECT_OVERWRITE" not in oci and "OBJECT_DELETE" not in oci
+    for text in (aws, oci):
+        assert re.search(r'audit_bucket\s+= "horizon-audit-\$\{var\.environment\}-\$\{', text)

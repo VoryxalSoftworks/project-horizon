@@ -19,3 +19,13 @@ output "tenant_grant_key" {
   description = "HORIZON_GRANT_KEY of the api and worker runtimes."
   value       = aws_kms_alias.tenant_grants.arn
 }
+
+output "audit_bucket" {
+  description = "HORIZON_S3_BUCKET of the audit worker."
+  value       = aws_s3_bucket.audit.id
+}
+
+output "audit_policy_arn" {
+  description = "The audit worker's bucket policy, for its workload role."
+  value       = aws_iam_policy.audit_runtime.arn
+}
