@@ -1,0 +1,30 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "FindTheBucket",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::${bucket}"]
+    },
+    {
+      "Sid": "ListDigests",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": ["arn:aws:s3:::${bucket}"],
+      "Condition": {"StringLike": {"s3:prefix": ["audit/tenant=*"]}}
+    },
+    {
+      "Sid": "WriteOnceAndReadDigests",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention",
+        "s3:PutObject",
+        "s3:PutObjectRetention"
+      ],
+      "Resource": ["arn:aws:s3:::${bucket}/audit/tenant=*"]
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 - `horizon_owner`, used by migrations only: owns the schemas and tables and runs DDL; still subject to forced RLS.
 - `api_rt` and `worker_rt`, the `api` and `worker` runtimes: connect, plus the DML each migration grants
   (`backend/migrations/privileges.toml`); `NOBYPASSRLS`, owners of nothing, not members of the owner.
+- `audit_rt`, the audit worker that seals and checks the audit log's days (08 §10): reads the log, one tenant
+  at a time, and nothing else. A runtime of its own, so the worker keeps inserting events without reading them.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through
@@ -25,7 +27,8 @@ if TYPE_CHECKING:
 OWNER = "horizon_owner"
 API = "api_rt"
 WORKER = "worker_rt"
-RUNTIME_ROLES: tuple[str, ...] = (API, WORKER)
+AUDITOR = "audit_rt"
+RUNTIME_ROLES: tuple[str, ...] = (API, WORKER, AUDITOR)
 ADMIN = "horizon"  # the local stack's superuser (compose POSTGRES_USER): runs the bootstrap, never a runtime
 LOCAL_DATABASE_ROLES: frozenset[str] = frozenset({OWNER, *RUNTIME_ROLES, ADMIN})
 

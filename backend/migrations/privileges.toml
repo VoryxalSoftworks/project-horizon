@@ -68,3 +68,8 @@
 "catalog.customers_history" = ["INSERT", "SELECT"]
 "catalog.channels_history" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]
+
+[audit_rt]
+"audit.events" = ["SELECT"]
+"tenancy.tenants(id)" = ["SELECT"]
+"tenancy.tenants(created_at)" = ["SELECT"]

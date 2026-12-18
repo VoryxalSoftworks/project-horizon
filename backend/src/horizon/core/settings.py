@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, AUDITOR, LOCAL_DATABASE_ROLES, WORKER, local_password
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -77,7 +77,13 @@ _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", 
 # Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
 # its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
 LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
-LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker"}  # PostgreSQL role → lake user
+LOCAL_LAKE_USERS: dict[str, str] = {  # PostgreSQL role → lake user
+    API: "horizon-api",
+    WORKER: "horizon-worker",
+    AUDITOR: "horizon-audit",
+}
+# The audit worker's bucket: the sealed days' digests, under Object Lock (08 §10). Its own bucket, never the lake.
+LOCAL_AUDIT_BUCKET = "horizon-audit-local"  # horizon-audit-{env}-{region} deployed
 
 
 def local_lake_credentials(role: str) -> tuple[str, str] | None:
@@ -210,6 +216,8 @@ class Settings(BaseSettings):
                 lake = local_lake_credentials(role)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
+                if role == AUDITOR:
+                    defaults["s3_bucket"] = LOCAL_AUDIT_BUCKET
                 if data.get("temporal_address") is not None:
                     del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
                 return {**defaults, **data}
@@ -311,6 +319,12 @@ class Settings(BaseSettings):
             return self.s3_object_tags
         host = urlsplit(self.s3_endpoint or "").hostname or ""
         return not host.endswith(".oraclecloud.com")
+
+    @property
+    def object_retention(self) -> bool:
+        """Whether the store takes Object Lock retention per object. OCI's S3 API does not: an OCI bucket locks
+        its objects with a retention rule instead (infra/terraform/modules/oci-compact-environment)."""
+        return not (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
 
     @property
     def object_storage_configured(self) -> bool:

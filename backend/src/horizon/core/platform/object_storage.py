@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import io
 import re
 from collections.abc import Mapping
@@ -64,6 +66,24 @@ class PresignedGet:
     expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class ObjectVersion:
+    version_id: str
+    last_modified: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Retention:
+    """An object version's Object Lock: `COMPLIANCE` cannot be shortened or removed by anyone until `until`."""
+
+    mode: str
+    until: datetime
+
+
+class ObjectAlreadyExists(Exception):
+    """A write-once put found an object at the key already."""
+
+
 class ObjectNotFound(Exception):
     """No object at the key. The message names the bucket only: keys hold tenant ids."""
 
@@ -71,10 +91,13 @@ class ObjectNotFound(Exception):
 class ObjectStorage:
     """The configured bucket on an S3-API object store (MinIO locally, S3 or OCI Object Storage deployed)."""
 
-    def __init__(self, client: S3Client, bucket: str, *, object_tags: bool = True) -> None:
+    def __init__(
+        self, client: S3Client, bucket: str, *, object_tags: bool = True, object_retention: bool = True
+    ) -> None:
         self._client = client
         self.bucket = bucket
         self._object_tags = object_tags  # off where the store's S3 API has no object tags (OCI)
+        self._object_retention = object_retention  # off where it has no per-object Object Lock (OCI)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ObjectStorage:
@@ -93,7 +116,12 @@ class ObjectStorage:
             # the size, type and write-once conditions of `presign_put` would not hold.
             signature_version="s3v4",
         )
-        return cls(_client(settings, config), _bucket(settings), object_tags=settings.object_tags)
+        return cls(
+            _client(settings, config),
+            _bucket(settings),
+            object_tags=settings.object_tags,
+            object_retention=settings.object_retention,
+        )
 
     @classmethod
     def for_probe(cls, settings: Settings) -> ObjectStorage:
@@ -125,6 +153,69 @@ class ObjectStorage:
         if self._object_tags:
             extra["Tagging"] = urlencode(tags)
         await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
+
+    async def put_locked(self, key: str, body: bytes, *, content_type: str, retain_until: datetime) -> None:
+        """Write `body` once, locked in compliance mode until `retain_until`: nobody, not even the bucket's owner,
+        can delete or shorten it before then. Raises `ObjectAlreadyExists` when the key holds an object already.
+
+        The bucket must have Object Lock enabled. Where the store has no per-object retention (OCI), the bucket's
+        locked retention rule does the same, and only the write-once condition is sent.
+        """
+        params: dict[str, object] = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "Body": body,
+            "ContentType": content_type,
+            "IfNoneMatch": "*",
+            # A put with Object Lock headers must carry its checksum; MD5 is the one every S3 API takes.
+            "ContentMD5": base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode(),
+        }
+        if self._object_retention:
+            params |= {"ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": retain_until}
+        try:
+            await asyncio.to_thread(self._client.put_object, **params)  # type: ignore[arg-type]
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) in {"PreconditionFailed", "412"}:
+                raise ObjectAlreadyExists(f"an object is already at the key in bucket {self.bucket}") from None
+            raise
+
+    async def versions(self, key: str) -> list[ObjectVersion]:
+        """Every version of the object at `key`, the oldest first; delete markers are not versions."""
+        found: list[ObjectVersion] = []
+        paginator = self._client.get_paginator("list_object_versions")
+        pages = await asyncio.to_thread(lambda: list(paginator.paginate(Bucket=self.bucket, Prefix=key)))
+        for page in pages:
+            for item in page.get("Versions", []):
+                if item["Key"] == key:
+                    found.append(ObjectVersion(item["VersionId"], item["LastModified"]))
+        return sorted(found, key=lambda version: version.last_modified)
+
+    async def get_version(self, key: str, version_id: str) -> bytes:
+        """One version's bytes. Raises `ObjectNotFound` when there is no such version."""
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object, Bucket=self.bucket, Key=key, VersionId=version_id
+            )
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) in _MISSING_OBJECT_CODES | {"NoSuchVersion"}:
+                raise ObjectNotFound(f"no such object in bucket {self.bucket}") from None
+            raise
+        return await asyncio.to_thread(response["Body"].read)
+
+    async def retention(self, key: str, version_id: str) -> Retention | None:
+        """The version's Object Lock retention, or None when it has none."""
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object_retention, Bucket=self.bucket, Key=key, VersionId=version_id
+            )
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) == "NoSuchObjectLockConfiguration":
+                return None
+            raise
+        lock = response.get("Retention", {})
+        if "Mode" not in lock or "RetainUntilDate" not in lock:
+            return None
+        return Retention(lock["Mode"], lock["RetainUntilDate"])
 
     def presign_put(
         self, key: str, *, content_type: str, content_length: int, tags: Mapping[str, str], expires: timedelta
