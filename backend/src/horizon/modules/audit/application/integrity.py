@@ -18,7 +18,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.domain.chain import DayChain, genesis, seal_day
-from horizon.modules.audit.domain.errors import AuditError
 from horizon.modules.audit.domain.event import Event
 from horizon.modules.audit.domain.integrity import Finding, FindingKind, compare_day
 from horizon.modules.audit.infrastructure.digests import DigestStore
@@ -28,12 +27,10 @@ SEAL_GRACE = timedelta(hours=1)
 ONE_DAY = timedelta(days=1)
 
 
-class SealBlocked(AuditError):
-    """A day cannot be sealed: the digest it would follow is not a digest. Run the check, then an incident."""
+class SealBlocked(RuntimeError):
+    """A day cannot be sealed: the digest it would follow is not a digest. Run the check, then an incident.
 
-    code = "audit_seal_blocked"
-    status = 409
-    title = "Audit day cannot be sealed"
+    Raised only to the audit worker and the operator commands, never over HTTP."""
 
 
 @dataclass(frozen=True, slots=True)
