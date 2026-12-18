@@ -10,8 +10,8 @@ tenant. A token is accepted only when:
   `exp` / `nbf` / `iat` hold with `LEEWAY` of clock skew;
 - `typ` is `Bearer`: an ID token or a refresh token is not an access token;
 - `tenant_organizations` holds exactly one organization with exactly one `tenant_id` (a UUID). The realm's
-  organization mapper writes it (infra/keycloak); a user in no or several organizations is refused (choosing
-  one at login is not supported yet).
+  organization mapper writes it (infra/keycloak) for the organization chosen at sign-in (08 §2); a token naming
+  no or several organizations is refused.
 
 Keys are verified locally: no call to the identity provider per request. The JWKS is cached in memory. A token
 signed with a key not in the cache (the provider rotated its keys) refreshes it, once for all requests waiting
