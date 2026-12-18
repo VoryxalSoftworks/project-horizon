@@ -93,6 +93,11 @@ def test_the_audit_worker_writes_and_reads_digests_and_deletes_nothing() -> None
             assert resource in {"arn:aws:s3:::${bucket}", "arn:aws:s3:::${bucket}/audit/tenant=*"}
         if "s3:ListBucket" in statement["Action"]:  # type: ignore[operator]
             assert statement["Condition"] == {"StringLike": {"s3:prefix": ["audit/tenant=*"]}}
+        if "s3:PutObject" in statement["Action"]:  # type: ignore[operator]
+            assert statement["Condition"] == {  # a put without a compliance lock is refused
+                "StringEquals": {"s3:object-lock-mode": "COMPLIANCE"},
+                "Null": {"s3:object-lock-retain-until-date": "false"},
+            }
 
 
 def test_both_clouds_lock_the_audit_bucket() -> None:
@@ -103,5 +108,6 @@ def test_both_clouds_lock_the_audit_bucket() -> None:
     oci = (ROOT / "infra/terraform/modules/oci-compact-environment/audit.tf").read_text(encoding="utf-8")
     assert "retention_rules" in oci and "time_rule_locked" in oci
     assert "OBJECT_OVERWRITE" not in oci and "OBJECT_DELETE" not in oci
+    assert 'versioning     = "Disabled"' in oci  # OCI refuses retention rules on a versioned bucket
     for text in (aws, oci):
         assert re.search(r'audit_bucket\s+= "horizon-audit-\$\{var\.environment\}-\$\{', text)

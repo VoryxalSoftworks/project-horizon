@@ -175,7 +175,13 @@ class ObjectStorage:
         try:
             await asyncio.to_thread(self._client.put_object, **params)  # type: ignore[arg-type]
         except ClientError as exc:
-            if str(exc.response.get("Error", {}).get("Code")) in {"PreconditionFailed", "412"}:
+            # 412: the key holds an object; 409: another write-once put of the key is in flight (S3).
+            if str(exc.response.get("Error", {}).get("Code")) in {
+                "PreconditionFailed",
+                "412",
+                "ConditionalRequestConflict",
+                "409",
+            }:
                 raise ObjectAlreadyExists(f"an object is already at the key in bucket {self.bucket}") from None
             raise
 
@@ -266,6 +272,12 @@ class ObjectStorage:
                 raise ObjectNotFound(f"no such object in bucket {self.bucket}") from None
             raise
         return buffer.getbuffer()  # the downloaded bytes themselves: no second copy
+
+    async def first_key(self, prefix: str) -> str | None:
+        """The first key under `prefix` in the store's order (UTF-8 bytes), or None when there is none."""
+        listing = await asyncio.to_thread(self._client.list_objects_v2, Bucket=self.bucket, Prefix=prefix, MaxKeys=1)
+        contents = listing.get("Contents", [])
+        return contents[0]["Key"] if contents else None
 
     async def exists(self, key: str) -> bool:
         """Whether an object is at `key`. A one-key listing, not HeadObject: S3 answers HeadObject on a missing

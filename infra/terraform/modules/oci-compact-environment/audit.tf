@@ -2,9 +2,13 @@
 # worker and kept for as long as the audit log (5 years, 02-data-platform §6).
 #
 # OCI's S3 API takes no per-object Object Lock. A retention rule on the bucket does the same: while it holds, no
-# object can be overwritten or deleted. Once locked (`audit_retention_lock_at`), nobody can shorten or remove the
-# rule, as in S3's compliance mode. OCI makes the lock take effect at least 14 days after it is set, so locking is
-# a separate, deliberate apply.
+# object can be overwritten or deleted. OCI refuses retention rules on a versioned bucket, so this one is not
+# versioned; the rule refuses overwrites instead. The rule counts from each object's creation (the seal), so it
+# lasts five years and a month: a day's digest outlives its month in the log, as on S3.
+#
+# Until the rule is locked (`audit_retention_lock_at`), a tenancy administrator can still remove it: the bucket is
+# not tamper-proof before that apply. Once locked, nobody can shorten or remove the rule, as in S3's compliance
+# mode. OCI makes the lock take effect at least 14 days after it is set, so locking is a separate apply.
 #
 # The audit worker's user may create and read objects and list the bucket (it holds digests only), never
 # overwrite or delete. Its Customer Secret Key is created outside Terraform, as the lake users' are.
@@ -18,15 +22,15 @@ resource "oci_objectstorage_bucket" "audit" {
   namespace      = data.oci_objectstorage_namespace.this.namespace
   name           = local.audit_bucket
   access_type    = "NoPublicAccess"
-  versioning     = "Enabled"
+  versioning     = "Disabled"
   kms_key_id     = oci_kms_key.this.id
   freeform_tags  = local.tags
 
   retention_rules {
     display_name = "audit-log-retention"
     duration {
-      time_amount = 5
-      time_unit   = "YEARS"
+      time_amount = 1858 # five years and a month, in days
+      time_unit   = "DAYS"
     }
     time_rule_locked = var.audit_retention_lock_at
   }

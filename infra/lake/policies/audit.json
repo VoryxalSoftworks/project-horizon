@@ -15,16 +15,20 @@
       "Condition": {"StringLike": {"s3:prefix": ["audit/tenant=*"]}}
     },
     {
-      "Sid": "WriteOnceAndReadDigests",
+      "Sid": "ReadDigests",
       "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:GetObjectVersion",
-        "s3:GetObjectRetention",
-        "s3:PutObject",
-        "s3:PutObjectRetention"
-      ],
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:GetObjectRetention"],
       "Resource": ["arn:aws:s3:::${bucket}/audit/tenant=*"]
+    },
+    {
+      "Sid": "WriteLockedDigests",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:PutObjectRetention"],
+      "Resource": ["arn:aws:s3:::${bucket}/audit/tenant=*"],
+      "Condition": {
+        "StringEquals": {"s3:object-lock-mode": "COMPLIANCE"},
+        "Null": {"s3:object-lock-retain-until-date": "false"}
+      }
     }
   ]
 }

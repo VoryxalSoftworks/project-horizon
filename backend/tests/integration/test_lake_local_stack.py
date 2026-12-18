@@ -3,6 +3,8 @@
 infra/lake/retention.json. Run `make up` first, then `uv run --directory backend pytest -m integration`."""
 
 import asyncio
+import base64
+import hashlib
 import io
 import json
 import time
@@ -284,18 +286,45 @@ def test_a_digest_cannot_be_deleted_or_overwritten() -> None:
             VersionId=first.version_id,
             Retention={"Mode": "GOVERNANCE", "RetainUntilDate": datetime.now(UTC) + timedelta(seconds=5)},
         )
-    # A plain put adds a version, which the check reports; the locked first version stays as it was.
-    client(AUDITOR).put_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, Body=b'{"digest": "c"}')
+    # A locked put without the write-once condition adds a version, which the check reports; the locked first
+    # version stays as it was.
+    _locked_put(client(AUDITOR), key, b'{"digest": "c"}')
     versions = asyncio.run(storage.versions(key))
     assert len(versions) == 2
     assert versions[0] == first
     assert asyncio.run(storage.get_version(key, first.version_id)) == b'{"digest": "a"}'
 
 
+def _locked_put(s3: S3Client, key: str, body: bytes) -> None:
+    s3.put_object(
+        Bucket=LOCAL_AUDIT_BUCKET,
+        Key=key,
+        Body=body,
+        ContentMD5=base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode(),
+        ObjectLockMode="COMPLIANCE",
+        ObjectLockRetainUntilDate=datetime.now(UTC) + timedelta(minutes=2),
+    )
+
+
+def test_the_audit_worker_writes_only_locked_digests() -> None:
+    key = f"audit/tenant={uuid.uuid4()}/date=2026-12-18/digest.json"
+    with pytest.raises(ClientError, match="AccessDenied"):
+        client(AUDITOR).put_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, Body=b"{}")
+
+
+def test_a_locked_put_fails_on_a_bucket_without_object_lock(bucket: str, tenant: str) -> None:
+    lake = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+    until = datetime.now(UTC) + timedelta(minutes=2)
+    with pytest.raises(ClientError):
+        asyncio.run(
+            lake.put_locked(f"{tenant}raw/digest.json", b"{}", content_type="application/json", retain_until=until)
+        )
+
+
 def test_the_audit_worker_deletes_nothing_and_reaches_only_its_bucket(bucket: str, tenant: str) -> None:
     audit = client(AUDITOR)
     key = f"audit/tenant={uuid.uuid4()}/date=2026-12-18/digest.json"
-    audit.put_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, Body=b"{}")
+    _locked_put(audit, key, b"{}")
     with pytest.raises(ClientError, match="AccessDenied"):
         audit.delete_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key)
     with pytest.raises(ClientError, match="AccessDenied"):

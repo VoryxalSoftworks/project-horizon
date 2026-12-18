@@ -18,8 +18,9 @@ readable one tenant at a time (forced RLS).
 
 `audit-seal` seals the tenants' closed audit days that have no digest yet, and `audit-check` compares a period of
 their log with the digests (08 §10). Both run as the audit worker: its database role (`audit_rt`) and the audit
-bucket's identity. `audit-check` prints one line per finding, as `<tenant> <day> <kind> [<event id>]`, and exits
-with 1 when it finds anything.
+bucket's identity. The operator names the tenants, as for `clickhouse-identities`. `audit-check` prints one line
+per finding, as `<tenant> <day> <kind> [<event id>]`, and exits with 1 when it finds anything. A tenant that
+fails is named on stderr, the others still run, and the command exits with 1.
 
 Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
 platform-admin role.
@@ -71,27 +72,33 @@ async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_pre
         await clickhouse.aclose()
 
 
-async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[date, date] | None) -> int:
-    """Seal (`period` None) or check the tenants' audit days; the number of findings."""
+async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[date, date] | None) -> bool:
+    """Seal (`period` None) or check the tenants' audit days. True when every tenant ran and nothing was found."""
     engine = create_database_engine(settings)
     storage = ObjectStorage.from_settings(settings)
-    digests = audit.DigestStore(storage, lock_days=settings.audit_lock_days)
-    found = 0
+    digests = audit.DigestStore(storage, lock_days=settings.audit_lock_days, versioned=settings.object_retention)
+    clean = True
     try:
         for tenant_id in tenant_ids:
             context, now = TenantContext(tenant_id), datetime.now(UTC)
-            if period is None:
-                result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)
-                print(f"{tenant_id} sealed {len(result.sealed)} day(s), through {result.through or '-'}")
+            try:
+                if period is None:
+                    result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)
+                    print(f"{tenant_id} sealed {len(result.sealed)} day(s), through {result.through or '-'}")
+                    continue
+                findings = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
+            except Exception as error:  # noqa: BLE001 - one tenant's failure must not stop the others
+                print(f"{tenant_id} failed: {type(error).__name__}", file=sys.stderr)
+                clean = False
                 continue
-            for finding in await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now):
-                found += 1
+            for finding in findings:
+                clean = False
                 event = "" if finding.event_id is None else f" {finding.event_id}"
                 print(f"{finding.tenant_id} {finding.day.isoformat()} {finding.kind.value}{event}")
     finally:
         await engine.dispose()
         storage.close()
-    return found
+    return clean
 
 
 def _clickhouse_settings() -> Settings:
@@ -141,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"configuration: {error}", file=sys.stderr)
             return 2
         period = None if arguments.command == "audit-seal" else (arguments.start, arguments.end or date.max)
-        return 1 if asyncio.run(_audit(settings, tenant_ids, period)) else 0
+        return 0 if asyncio.run(_audit(settings, tenant_ids, period)) else 1
 
     if arguments.command == "clickhouse-identities":
         try:

@@ -254,3 +254,16 @@ def test_sandbox_limits_match_its_capacity_budget() -> None:
     limits = _environment_values()["sandbox"]["limits"]
 
     assert limits == {"series_per_run": 5000, "run_concurrency": 1, "tenants": 10, "upload_mb": 50}
+
+
+def test_only_the_local_environments_shorten_the_audit_lock(deployed: None) -> None:
+    assert load_settings().audit_lock_days is None  # deployed: as long as the audit log keeps the day's month
+
+
+def test_local_audit_digests_are_locked_for_a_day() -> None:
+    from horizon.core.db_roles import AUDITOR
+    from horizon.core.settings import LOCAL_AUDIT_BUCKET
+
+    settings = load_settings(local_database_role=AUDITOR)
+    assert settings.audit_lock_days == 1
+    assert settings.s3_bucket == LOCAL_AUDIT_BUCKET

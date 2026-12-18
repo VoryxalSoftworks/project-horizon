@@ -65,6 +65,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
+    "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
 # The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
 LOCAL_CLICKHOUSE_ADMIN = ("horizon", "horizon")
@@ -321,14 +322,17 @@ class Settings(BaseSettings):
     def object_tags(self) -> bool:
         if self.s3_object_tags is not None:
             return self.s3_object_tags
-        host = urlsplit(self.s3_endpoint or "").hostname or ""
-        return not host.endswith(".oraclecloud.com")
+        return not self._oci_object_storage
 
     @property
     def object_retention(self) -> bool:
         """Whether the store takes Object Lock retention per object. OCI's S3 API does not: an OCI bucket locks
         its objects with a retention rule instead (infra/terraform/modules/oci-compact-environment)."""
-        return not (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
+        return not self._oci_object_storage
+
+    @property
+    def _oci_object_storage(self) -> bool:
+        return (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
 
     @property
     def object_storage_configured(self) -> bool:

@@ -20,7 +20,7 @@ from horizon.core.db_roles import AUDITOR, OWNER, WORKER
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.entrypoints import admin
-from horizon.modules.audit.application.integrity import check_period, seal_pending
+from horizon.modules.audit.application.integrity import SealBlocked, check_period, seal_pending
 from horizon.modules.audit.domain.chain import genesis
 from horizon.modules.audit.domain.integrity import Finding, FindingKind
 from horizon.modules.audit.infrastructure.digests import DigestStore
@@ -260,3 +260,73 @@ def test_the_operator_commands_seal_and_name_a_finding(
 
     assert admin.main(["audit-check", "--tenant", str(acme.tenant_id), "--from", past.isoformat()]) == 1
     assert capsys.readouterr().out.splitlines() == [f"{acme.tenant_id} {(past + ONE_DAY).isoformat()} added {event_id}"]
+
+
+def test_a_check_from_mid_history_follows_the_previous_digest(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        first = await created_on(acme)
+        await seal(acme, after(first + 2 * ONE_DAY))
+        assert await check(acme, first + ONE_DAY, first + 2 * ONE_DAY, after(first + 2 * ONE_DAY)) == []
+
+    asyncio.run(scenario())
+
+
+def test_deleting_the_first_days_events_is_still_named(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        first = await created_on(acme)
+        second, sql = insert(acme, datetime.combine(first + ONE_DAY, time(12), UTC))
+        await as_owner(connect, migrated, acme, sql)
+        await seal(acme, after(first + ONE_DAY))
+        (created,) = (await digest(acme, first))["ids"]  # type: ignore[misc]
+        await as_owner(connect, migrated, acme, f"DELETE FROM audit.events WHERE id = '{created}'")  # noqa: S608
+
+        # The log now starts a day later; the first digest still anchors the tenant's first day.
+        last = after(first + ONE_DAY)
+        assert await check(acme, first, first + ONE_DAY, last) == [
+            Finding(acme.tenant_id, first, FindingKind.MISSING, created)
+        ]
+        assert await check(acme, first + ONE_DAY, first + ONE_DAY, last) == []
+        assert second in (await digest(acme, first + ONE_DAY))["ids"]  # type: ignore[operator]
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_seals_write_each_day_once(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        first = await created_on(acme)
+        now = after(first + 2 * ONE_DAY)
+        runs = await asyncio.gather(seal(acme, now), seal(acme, now), seal(acme, now))
+        assert sorted(day for run in runs for day in run) == [first, first + ONE_DAY, first + 2 * ONE_DAY]
+        assert await check(acme, first, first + 2 * ONE_DAY, now) == []
+
+    asyncio.run(scenario())
+
+
+def test_an_object_that_is_not_the_days_digest_is_a_broken_chain(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme, beta = await new_tenant(tenants, "acme"), await new_tenant(tenants, "beta")
+        first = await created_on(acme)
+        await seal(beta, after(first))
+        async with runtime(AUDITOR) as (_, storage):
+            until = datetime.now(UTC) + timedelta(minutes=2)
+            beta_key = f"audit/tenant={beta.tenant_id}/date={first.isoformat()}/digest.json"
+            (version,) = await storage.versions(beta_key)
+            copied = await storage.get_version(beta_key, version.version_id)
+            for day, body in ((first, copied), (first + ONE_DAY, b"not a digest")):  # beta's digest; garbage
+                key = f"audit/tenant={acme.tenant_id}/date={day.isoformat()}/digest.json"
+                await storage.put_locked(key, bytes(body), content_type="application/json", retain_until=until)
+
+        last = after(first + ONE_DAY)
+        assert await check(acme, first, first + ONE_DAY, last) == [
+            Finding(acme.tenant_id, first, FindingKind.CHAIN),
+            Finding(acme.tenant_id, first + ONE_DAY, FindingKind.CHAIN),
+        ]
+        with pytest.raises(SealBlocked):
+            await seal(acme, after(first + 2 * ONE_DAY))
+
+    asyncio.run(scenario())
