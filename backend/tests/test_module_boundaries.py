@@ -166,7 +166,7 @@ def test_code_that_uses_an_adapter_keeps_the_contract(src: Path) -> None:
 
 
 # Binding a tenant without a context is reserved to tenant creation (08-multi-tenancy-and-security §4.1).
-PROVISIONING = "Tenants are bound only by the unit of work and tenant creation"
+PROVISIONING = "Tenants are bound only by the unit of work, provisioning, admin"
 
 
 @pytest.mark.parametrize(
@@ -178,6 +178,7 @@ PROVISIONING = "Tenants are bound only by the unit of work and tenant creation"
     [
         "from horizon.core.provisioning import provisioning_transaction",
         "from horizon.core.tenant_binding import bound_transaction",
+        "from horizon.core.operator_context import operator_tenant_context",
     ],
 )
 def test_binding_a_tenant_outside_the_unit_of_work_and_tenancy_breaks_the_contract(
@@ -199,6 +200,13 @@ def test_tenant_creation_may_not_bind_a_tenant_directly(src: Path) -> None:
 )
 def test_tenant_creation_may_bind_the_new_tenant(src: Path, where: str) -> None:
     add(src, where, "from horizon.core import provisioning\n")
+
+    result = lint_imports(src)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_an_operator_command_may_name_its_tenants(src: Path) -> None:
+    add(src, "entrypoints/admin.py", "from horizon.core.operator_context import operator_tenant_context\n")
 
     result = lint_imports(src)
     assert result.returncode == 0, result.stdout + result.stderr

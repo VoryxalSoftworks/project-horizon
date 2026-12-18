@@ -39,9 +39,9 @@ from uuid import UUID
 from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentities, admin_credentials, provision_tenant
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, AUDITOR
+from horizon.core.operator_context import operator_tenant_context
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings
-from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
@@ -80,7 +80,7 @@ async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[d
     clean = True
     try:
         for tenant_id in tenant_ids:
-            context, now = TenantContext(tenant_id), datetime.now(UTC)
+            context, now = operator_tenant_context(tenant_id), datetime.now(UTC)
             try:
                 if period is None:
                     result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)

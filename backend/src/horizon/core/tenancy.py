@@ -3,7 +3,9 @@
 Only the type, a reader and a binder live here so far. Where a `TenantContext` may be created is decided
 with the tenant model (ADR-0016): exactly three places, each from a verified credential. All other code
 receives a context and never builds one from a raw id. Creating a tenant binds the new id without
-making a context (horizon.core.provisioning, 08-multi-tenancy-and-security §4.1).
+making a context (horizon.core.provisioning), and an operator's command gets the context of the tenants the
+operator names (horizon.core.operator_context), both guarded by an import-linter contract
+(08-multi-tenancy-and-security §4.1).
 
 Binding a context also tags the active span with `tenant.id`, and the telemetry span processor tags every
 span started while it is bound (horizon.core.telemetry), so traces can be filtered per tenant.
@@ -26,7 +28,8 @@ TENANT_ID_ATTRIBUTE = "tenant.id"
 class TenantContext:
     """The tenant a unit of work acts for.
 
-    Construct it only where ADR-0016 allows (request middleware, ingestion gateway, workers) and in tests.
+    Construct it only where ADR-0016 allows (request middleware, ingestion gateway, workers, operator commands
+    through `horizon.core.operator_context`) and in tests.
     """
 
     tenant_id: UUID
