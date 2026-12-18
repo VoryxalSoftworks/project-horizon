@@ -103,6 +103,24 @@ def test_a_federated_user_signs_in_without_a_second_factor(admin: Admin) -> None
     assert admin.credential_types(replace(federated, id=broker_user)) == []  # no password and no OTP of ours
 
 
+def test_an_identity_provider_cannot_take_over_a_local_account_with_its_e_mail(admin: Admin, mailbox: Mailbox) -> None:
+    tenant = uuid.uuid4()
+    organization = admin.organization(tenant)
+    alias = admin.identity_provider(organization)
+    local = admin.user(organization, tenant_id=tenant)  # with OTP
+    federated = admin.customer_user(organization, tenant, email=local.email)  # the provider asserts that e-mail
+
+    with Browser() as browser:
+        result = browser.sign_in(federated, scope="openid organization", parameters={"kc_idp_hint": alias})
+
+    assert result.tokens is None  # no account linked by e-mail: its second factor would be skipped from then on
+    assert "Add to existing account" not in result.page
+    assert admin.get(f"/users/{local.id}/federated-identity") == []
+    assert admin.broker_user(alias, federated) is None
+    with pytest.raises(AssertionError, match="no mail"):
+        mailbox.link_to(local.email, wait=2)  # nor a linking mail to its owner
+
+
 def test_a_local_sign_in_carries_no_identity_provider(admin: Admin) -> None:
     result = browser_login(admin.tenant_user())
 

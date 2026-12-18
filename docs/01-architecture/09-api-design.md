@@ -95,6 +95,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
+| `federated_user` | 409 | Federated user | `modules.tenancy.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |

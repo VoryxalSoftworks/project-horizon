@@ -302,7 +302,7 @@ class Admin:
         self._http.post(f"/organizations/{organization}/identity-providers", json=alias).raise_for_status()
         return alias
 
-    def customer_user(self, organization: str, tenant_id: uuid.UUID | None = None) -> User:
+    def customer_user(self, organization: str, tenant_id: uuid.UUID | None = None, *, email: str | None = None) -> User:
         """A user of the customer's identity provider, with a password only: its MFA is the provider's. Their e-mail
         is in the organization's domain, if it has one, so their first sign-in makes them a member, as Keycloak
         does for a tenant's single sign-on."""
@@ -318,7 +318,7 @@ class Admin:
             "/users",
             json={
                 "username": username,
-                "email": f"{username}@{domain}",
+                "email": email or f"{username}@{domain}",
                 "firstName": "Federated",
                 "lastName": "User",
                 "enabled": True,

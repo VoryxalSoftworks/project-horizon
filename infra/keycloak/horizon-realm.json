@@ -245,6 +245,7 @@
   },
   "browserFlow": "horizon browser",
   "resetCredentialsFlow": "horizon reset credentials",
+  "firstBrokerLoginFlow": "horizon first broker login",
   "authenticationFlows": [
     {
       "alias": "horizon browser",
@@ -522,6 +523,61 @@
           "authenticatorFlow": false
         }
       ]
+    },
+    {
+      "alias": "horizon first broker login",
+      "description": "A user's first sign-in through a tenant's identity provider: a new account, never one linked to an existing local account, whose second factor it would skip",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "idp-review-profile",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "review profile when missing"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "create unique user"
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon organization member",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon organization member",
+      "description": "Adds the user to the organization of the identity provider, when its e-mail is in the organization's domain",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "idp-add-organization-member",
+          "authenticatorFlow": false
+        }
+      ]
     }
   ],
   "authenticatorConfig": [
@@ -537,6 +593,18 @@
       "config": {
         "flow_to_check": "horizon security key",
         "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "review profile when missing",
+      "config": {
+        "update.profile.on.first.login": "missing"
+      }
+    },
+    {
+      "alias": "create unique user",
+      "config": {
+        "require.password.update.after.registration": "false"
       }
     },
     {
