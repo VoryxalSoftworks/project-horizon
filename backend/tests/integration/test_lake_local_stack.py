@@ -22,7 +22,12 @@ from mypy_boto3_s3 import S3Client
 from horizon.core.db_roles import ADMIN, API, WORKER
 from horizon.core.lake import CLASS_TAG, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import load_settings, local_lake_credentials
+from horizon.core.settings import (
+    LOCAL_BENCHMARK_LAKE_USER,
+    load_settings,
+    local_lake_credentials,
+    local_lake_user_credentials,
+)
 from horizon.core.tenancy import TenantContext
 from horizon.synthetic import resolve, write_dataset
 
@@ -30,9 +35,11 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 RETENTION = json.loads((Path(__file__).resolve().parents[3] / "infra/lake/retention.json").read_text(encoding="utf-8"))
 
 
-def client(role: str) -> S3Client:
+def client(role: str, *, lake_user: str | None = None) -> S3Client:
     settings = load_settings(local_database_role=role)
-    user, secret = local_lake_credentials(role)
+    credentials = local_lake_credentials(role) if lake_user is None else local_lake_user_credentials(lake_user)
+    assert credentials is not None
+    user, secret = credentials
     return boto3.client(
         "s3",
         endpoint_url=settings.s3_endpoint,
@@ -95,6 +102,29 @@ def test_the_worker_stays_inside_tenant_prefixes(bucket: str, tenant: str) -> No
     assert not allowed(lambda: worker.list_objects_v2(Bucket=bucket))
     assert not allowed(lambda: worker.delete_bucket_lifecycle(Bucket=bucket))
     assert not allowed(lambda: worker.delete_bucket_policy(Bucket=bucket))
+
+
+def test_the_benchmark_identity_reads_only_public_benchmarks(bucket: str, tenant: str) -> None:
+    benchmark, admin = client(ADMIN, lake_user=LOCAL_BENCHMARK_LAKE_USER), client(ADMIN)
+    public = f"benchmarks/public/test-{uuid.uuid4().hex}/"
+    admin.put_object(Bucket=bucket, Key=f"{public}canonical/items.csv", Body=b"a")
+    admin.put_object(Bucket=bucket, Key=f"benchmarks/private-{uuid.uuid4().hex}/items.csv", Body=b"a")
+    client(WORKER).put_object(Bucket=bucket, Key=f"{tenant}raw/x", Body=b"a")
+    try:
+        assert allowed(lambda: benchmark.get_object(Bucket=bucket, Key=f"{public}canonical/items.csv"))
+        assert allowed(lambda: benchmark.list_objects_v2(Bucket=bucket, Prefix=public))
+        assert not allowed(lambda: benchmark.put_object(Bucket=bucket, Key=f"{public}canonical/x.csv", Body=b"a"))
+        assert not allowed(lambda: benchmark.delete_object(Bucket=bucket, Key=f"{public}canonical/items.csv"))
+        assert not allowed(lambda: benchmark.get_object(Bucket=bucket, Key=f"{tenant}raw/x"))
+        assert not allowed(lambda: benchmark.put_object(Bucket=bucket, Key=f"{tenant}uploads/x", Body=b"a"))
+        assert not allowed(lambda: benchmark.list_objects_v2(Bucket=bucket, Prefix=tenant))
+        assert not allowed(lambda: benchmark.list_objects_v2(Bucket=bucket, Prefix="benchmarks/"))
+        assert not allowed(lambda: benchmark.list_objects_v2(Bucket=bucket))
+    finally:
+        for page in admin.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix="benchmarks/"):
+            for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
+                if "test-" in entry["Key"] or "private-" in entry["Key"]:
+                    admin.delete_object(Bucket=bucket, Key=entry["Key"], VersionId=entry["VersionId"])
 
 
 def test_anonymous_requests_are_refused(bucket: str, tenant: str) -> None:

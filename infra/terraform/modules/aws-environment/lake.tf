@@ -1,13 +1,19 @@
 # The lake (02-data-platform §3): one private bucket per environment, encrypted with the environment's KMS key,
 # versioned, TLS only, with the lifecycle and the per-runtime access of infra/lake (one definition for every
-# substrate). The runtimes' workload roles arrive with their deployment; they attach the policies below.
+# substrate). The runtimes' workload roles arrive with their deployment; they attach the policies below. The
+# `benchmark` identity reads only benchmarks/public/ (the benchmark harness), never a tenant prefix.
 
 data "aws_region" "current" {}
 
 locals {
   lake_bucket    = "horizon-lake-${var.environment}-${data.aws_region.current.name}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
-  lake_runtimes  = toset(["api", "worker"])
+  lake_runtimes  = toset(["api", "worker", "benchmark"])
+  # An identity that never writes may only decrypt with the lake key.
+  lake_writes = { for runtime in local.lake_runtimes : runtime => anytrue([
+    for statement in jsondecode(file("${path.module}/../../../lake/policies/${runtime}.json")).Statement :
+    contains(statement.Action, "s3:PutObject")
+  ]) }
 }
 
 resource "aws_kms_key" "lake" {
@@ -137,7 +143,7 @@ data "aws_iam_policy_document" "lake_runtime" {
   statement {
     sid       = "UseTheLakeKey"
     effect    = "Allow"
-    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    actions   = local.lake_writes[each.key] ? ["kms:GenerateDataKey", "kms:Decrypt"] : ["kms:Decrypt"]
     resources = [aws_kms_key.lake.arn]
     condition {
       test     = "StringEquals"

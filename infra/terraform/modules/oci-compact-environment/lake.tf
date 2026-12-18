@@ -5,9 +5,12 @@
 # Differences from S3, both from the OCI S3 API:
 # - No object tags: the lifecycle matches `tenant=*/<class>/*` name patterns, and the runtimes run with
 #   HORIZON_S3_OBJECT_TAGS=false.
-# - Listing cannot be limited to a prefix: the worker may list the whole lake bucket (names only).
+# - Listing cannot be limited to a prefix: the worker may list the whole lake bucket (names only). A listing
+#   limited to any other prefix is dropped rather than widened, since the bucket's names include tenant ids: the
+#   benchmark identity reads known keys and never lists.
 # - Name patterns take `*` only at the start or end: `tenant=*/raw/*` is written `/*/raw/*/`, "contains /raw/".
-#   horizon.core.lake never puts a data class name deeper in a key, so the two match the same keys.
+#   horizon.core.lake never puts a data class name deeper in a key, so the two match the same keys. A grant
+#   outside tenant prefixes, such as `benchmarks/public/*`, is its own name prefix: `/benchmarks/public/*/`.
 #
 # Each runtime authenticates as its own IAM user with a Customer Secret Key (the S3 API takes no instance or
 # workload principal). Keys are created outside Terraform, so none lands in the state, and reach the pods through
@@ -16,7 +19,7 @@
 locals {
   lake_bucket    = "horizon-lake-${var.environment}-${var.region}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
-  lake_runtimes  = toset(["api", "worker"])
+  lake_runtimes  = toset(["api", "worker", "benchmark"])
 
   # S3 actions of infra/lake/policies → OCI Object Storage permissions.
   lake_object_permissions = {
@@ -33,17 +36,22 @@ locals {
   lake_statements = {
     for runtime in local.lake_runtimes : runtime => flatten([
       for statement in local.lake_policy[runtime].Statement : [
-        for resource in statement.Resource : {
-          pattern = "/*/${split("/", trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/"))[1]}/*/"
+        for path in [
+          for resource in statement.Resource : trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/")
+          if startswith(resource, "arn:aws:s3:::${local.lake_bucket}/")
+          ] : {
+          pattern = startswith(path, "tenant=*/") ? "/*/${split("/", path)[1]}/*/" : "/${path}/"
           permissions = distinct(flatten([
             for action in statement.Action : lookup(local.lake_object_permissions, action, [])
           ]))
-        } if startswith(resource, "arn:aws:s3:::${local.lake_bucket}/")
+        }
       ]
     ])
   }
   lake_lists = { for runtime in local.lake_runtimes : runtime => anytrue([
-    for statement in local.lake_policy[runtime].Statement : contains(statement.Action, "s3:ListBucket")
+    for statement in local.lake_policy[runtime].Statement : contains(statement.Action, "s3:ListBucket") && alltrue([
+      for prefix in try(statement.Condition.StringLike["s3:prefix"], [""]) : startswith(prefix, "tenant=")
+    ])
   ]) }
 }
 
