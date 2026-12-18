@@ -39,8 +39,8 @@ from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentitie
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, AUDITOR
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.tenancy import TenantContext
 from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor

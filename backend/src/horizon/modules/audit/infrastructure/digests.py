@@ -81,7 +81,10 @@ class DigestStore:
         until = lock_until(chain.day, self._lock_days, now=datetime.now(UTC))
         try:
             await self._storage.put_locked(
-                digest_key(chain.tenant_id, chain.day), encode(chain), content_type="application/json", retain_until=until
+                digest_key(chain.tenant_id, chain.day),
+                encode(chain),
+                content_type="application/json",
+                retain_until=until,
             )
         except ObjectAlreadyExists:
             return False

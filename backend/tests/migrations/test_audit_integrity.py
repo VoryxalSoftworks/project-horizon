@@ -50,11 +50,9 @@ async def as_owner(connect: Connect, database: str, tenant: TenantContext, *stat
 
 def insert(tenant: TenantContext, at: datetime, action: str = "upload.requested") -> tuple[UUID, str]:
     event_id = uuid7()
-    return event_id, (
-        "INSERT INTO audit.events (tenant_id, id, occurred_at, actor_type, actor_id, action, target_type, target_id,"
-        f" details) VALUES ('{tenant.tenant_id}', '{event_id}', '{at.isoformat()}', 'operator', 'test', '{action}',"
-        " 'upload', 'u-1', '{\"rows\": 1}')"
-    )
+    columns = "tenant_id, id, occurred_at, actor_type, actor_id, action, target_type, target_id, details"
+    values = f"'{tenant.tenant_id}', '{event_id}', '{at.isoformat()}', 'operator', 'test', '{action}', 'upload', 'u-1'"
+    return event_id, f"INSERT INTO audit.events ({columns}) VALUES ({values}, '{{\"rows\": 1}}')"  # noqa: S608
 
 
 async def created_on(tenant: TenantContext) -> date:
@@ -214,8 +212,12 @@ def test_the_audit_worker_cannot_alter_the_log(migrated: str, tenants: list[Tena
         acme = await new_tenant(tenants, "acme")
         connection = await connect(AUDITOR, migrated)
         try:
-            for statement in (insert(acme, datetime.now(UTC))[1], "UPDATE audit.events SET actor_id = 'x'",
-                              "DELETE FROM audit.events", "TRUNCATE audit.events"):
+            for statement in (
+                insert(acme, datetime.now(UTC))[1],
+                "UPDATE audit.events SET actor_id = 'x'",
+                "DELETE FROM audit.events",
+                "TRUNCATE audit.events",
+            ):
                 with pytest.raises(asyncpg.InsufficientPrivilegeError):
                     await connection.execute(statement)
         finally:
@@ -231,9 +233,11 @@ def test_the_digest_holds_ids_and_hashes_only(migrated: str, tenants: list[Tenan
         await seal(acme, after(first))
         async with runtime(AUDITOR) as (_, storage):
             (version,) = await storage.versions(f"audit/tenant={acme.tenant_id}/date={first.isoformat()}/digest.json")
-            body = json.loads(await storage.get_version(
-                f"audit/tenant={acme.tenant_id}/date={first.isoformat()}/digest.json", version.version_id
-            ))
+            body = json.loads(
+                await storage.get_version(
+                    f"audit/tenant={acme.tenant_id}/date={first.isoformat()}/digest.json", version.version_id
+                )
+            )
         assert set(body) == {"format", "tenant", "day", "previous", "count", "digest", "events"}
         assert "tenant.created" not in json.dumps(body)
 
@@ -255,6 +259,4 @@ def test_the_operator_commands_seal_and_name_a_finding(
     capsys.readouterr()
 
     assert admin.main(["audit-check", "--tenant", str(acme.tenant_id), "--from", past.isoformat()]) == 1
-    assert capsys.readouterr().out.splitlines() == [
-        f"{acme.tenant_id} {(past + ONE_DAY).isoformat()} added {event_id}"
-    ]
+    assert capsys.readouterr().out.splitlines() == [f"{acme.tenant_id} {(past + ONE_DAY).isoformat()} added {event_id}"]
