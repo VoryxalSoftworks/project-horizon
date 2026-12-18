@@ -419,7 +419,7 @@
     },
     {
       "alias": "horizon reset second factor",
-      "description": "The same second factor as at sign-in, after the mailed link: a mailbox alone resets nothing",
+      "description": "The second factor the user already has, after the mailed link: a mailbox alone resets nothing, and an account without one (not enrolled, or federated) is refused",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -436,6 +436,13 @@
           "priority": 20,
           "userSetupAllowed": false,
           "flowAlias": "horizon reset one-time code",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset refused",
           "authenticatorFlow": true
         }
       ]
@@ -465,7 +472,7 @@
     },
     {
       "alias": "horizon reset one-time code",
-      "description": "Anyone who gave no key gives OTP; one without OTP sets it up (CONFIGURE_TOTP) before any token",
+      "description": "A user with OTP and no key gives OTP; none is set up here",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -482,7 +489,46 @@
           "requirement": "REQUIRED",
           "priority": 20,
           "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
           "authenticator": "auth-otp-form",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset refused",
+      "description": "A user who gave neither has no second factor: an operator resets such an account",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset security key"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset one-time code"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "authenticator": "deny-access-authenticator",
           "authenticatorFlow": false
         }
       ]
@@ -611,6 +657,13 @@
       "alias": "no reset security key",
       "config": {
         "flow_to_check": "horizon reset security key",
+        "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "no reset one-time code",
+      "config": {
+        "flow_to_check": "horizon reset one-time code",
         "check_result": "not-executed"
       }
     }

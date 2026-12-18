@@ -79,8 +79,8 @@ def new_tenant(admin: Any) -> tuple[tenancy.Tenant, str]:  # noqa: ANN401 - keyc
     return tenant, organization_id
 
 
-def reset(user_id: UUID) -> int:
-    async def run() -> int:
+def reset(user_id: UUID) -> tenancy.SecondFactorReset:
+    async def run() -> tenancy.SecondFactorReset:
         async with operator() as (work, directory):
             return await tenancy.reset_second_factor(
                 work, user_id=user_id, actor=ACTOR, directory=directory, contexts=operator_context
@@ -114,7 +114,7 @@ def test_a_reset_makes_the_user_enrol_again_and_is_audited_in_each_tenant(
     with support.Browser() as browser:
         browser.sign_in(user)  # a session, which the reset ends
 
-    assert reset(UUID(user.id)) == 1
+    assert reset(UUID(user.id)) == tenancy.SecondFactorReset(1, sorted([first.id, second.id]))
 
     assert admin.credential_types(user) == ["password"]  # the password stays
     assert admin.get(f"/users/{user.id}/sessions") == []

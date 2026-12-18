@@ -14,6 +14,7 @@ federated user (linked to a tenant's identity provider) is refused: their second
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
@@ -22,6 +23,12 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
 from horizon.modules.tenancy.domain.errors import FederatedUser
+
+
+@dataclass(frozen=True)
+class SecondFactorReset:
+    credentials: int  # deleted by this call: a retry after a partial failure counts only what was left
+    tenants: list[UUID]  # whose audit logs record it; none for a user of no tenant
 
 
 class SecondFactorDirectory(Protocol):
@@ -51,14 +58,17 @@ async def reset_second_factor(
     actor: Actor,
     directory: SecondFactorDirectory,
     contexts: Callable[[UUID], TenantContext],
-) -> int:
+) -> SecondFactorReset:
     """Delete the user's second factors, end their sessions and record `user.second_factor_reset` in each tenant they
-    are a member of. How many credentials were deleted. `contexts` makes the context of each tenant:
+    are a member of. What was deleted and audited. `contexts` makes the context of each tenant:
     `horizon.core.operator.operator_context` for an operator command. Raises `UserNotFound`, `FederatedUser` or
     `IdentityProviderUnavailable`."""
     tenants = sorted({each.tenant_id for each in await directory.organizations_of(user_id) if each.tenant_id})
     if await directory.is_federated(user_id):
-        raise FederatedUser("the user signs in through a tenant's identity provider, which resets their second factor")
+        raise FederatedUser(
+            "the user is linked to a tenant's identity provider, which resets their second factor; "
+            "for an account that also signs in locally, remove the link first"
+        )
     removed = await directory.remove_second_factors(user_id)
     await directory.end_sessions(user_id)
     for tenant_id in tenants:
@@ -71,4 +81,4 @@ async def reset_second_factor(
                 target=("user", user_id),
                 details={"credentials": removed},
             )
-    return removed
+    return SecondFactorReset(removed, tenants)

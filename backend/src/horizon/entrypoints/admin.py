@@ -100,7 +100,7 @@ async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> 
         await engine.dispose()
 
 
-async def _reset_second_factor(settings: Settings, user_id: UUID) -> int:
+async def _reset_second_factor(settings: Settings, user_id: UUID) -> tenancy.SecondFactorReset:
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
@@ -198,8 +198,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
             return 0
         if arguments.command == "reset-second-factor":
-            credentials = asyncio.run(_reset_second_factor(settings, arguments.user))
-            print(f"{credentials} second-factor credential(s) deleted, sessions ended; enrols again at next sign-in")
+            done = asyncio.run(_reset_second_factor(settings, arguments.user))
+            print(
+                f"{done.credentials} second-factor credential(s) deleted, sessions ended; "
+                f"audited in {len(done.tenants)} tenant(s); the user enrols again at the next sign-in"
+            )
             return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
     except SettingsError as error:

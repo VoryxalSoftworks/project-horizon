@@ -4,8 +4,8 @@ through the admin API, and a real browser login (Authorization Code + PKCE) driv
 Every user and organization is new per test (random names and passwords), so tests never depend on each other
 or on fixed credentials. The admin credentials are the compose defaults of the local stack. Every local account
 signs in with a second factor, so a user is made with an OTP credential unless the test asks otherwise; a
-federated user comes from a second realm (`customer-idp`) that stands in for a tenant's identity provider. Mail
-that Keycloak sends is read from the local Mailpit."""
+federated user comes from a second realm (`customer-…`, one per `Admin`) that stands in for a tenant's identity
+provider. Mail that Keycloak sends is read from the local Mailpit."""
 
 from __future__ import annotations
 
@@ -34,8 +34,7 @@ WEB_CLIENT = "horizon-web"
 REDIRECT = "http://localhost:5173/callback"
 _ADMIN = ("admin", "admin")  # KC_BOOTSTRAP_ADMIN_* defaults of the local stack, never used elsewhere
 REALM_FILE = Path(__file__).resolve().parents[4] / "infra/keycloak/horizon-realm.json"
-CUSTOMER_REALM = "customer-idp"  # a tenant's identity provider, for federated sign-ins
-MAILPIT = "http://127.0.0.1:8025"
+MAILPIT = os.environ.get("HORIZON_TEST_MAILPIT", "http://127.0.0.1:8025")
 _BROKER_SECRET = secrets.token_urlsafe(24)  # of the customer realm, which a test run makes and deletes
 _PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)(?::([^}]*))?\}")
 _ANY_FORM_ACTION = re.compile(r'<form[^>]*action="([^"]+)"')
@@ -149,6 +148,7 @@ class Admin:
         self._created: list[str] = []  # admin API paths of what the tests made, deleted on close
         self._customer: httpx.Client | None = None
         self._made_customer_realm = False
+        self._customer_realm = f"customer-{secrets.token_hex(4)}"  # each Admin's own: test modules can run at once
 
     def ensure_realm(self) -> None:
         """Import the realm file unless the realm exists: Compose imports it on start (`--import-realm`); CI's
@@ -252,11 +252,10 @@ class Admin:
         """Link a new OIDC identity provider, the customer realm, to the organization, as a tenant's single
         sign-on is set up. Its alias, for `kc_idp_hint`."""
         if not self._made_customer_realm:
-            self._root.delete(f"/{CUSTOMER_REALM}")  # one left by an interrupted run holds another secret
             self._root.post(
                 "",
                 json={
-                    "realm": CUSTOMER_REALM,
+                    "realm": self._customer_realm,
                     "enabled": True,
                     "sslRequired": "none",
                     "clients": [
@@ -273,7 +272,7 @@ class Admin:
             ).raise_for_status()
             self._made_customer_realm = True
         alias = f"idp-{secrets.token_hex(4)}"
-        issuer = f"{KEYCLOAK}/realms/{CUSTOMER_REALM}"
+        issuer = f"{KEYCLOAK}/realms/{self._customer_realm}"
         self._http.post(
             "/identity-provider/instances",
             json={
@@ -310,7 +309,7 @@ class Admin:
         domain = domains[0]["name"] if domains else "customer.example.test"
         if self._customer is None:
             self._customer = httpx.Client(
-                base_url=f"{KEYCLOAK}/admin/realms/{CUSTOMER_REALM}", headers=self._http.headers, timeout=10
+                base_url=f"{KEYCLOAK}/admin/realms/{self._customer_realm}", headers=self._http.headers, timeout=10
             )
         username = f"f-{secrets.token_hex(6)}"
         password = secrets.token_urlsafe(18)
@@ -343,7 +342,7 @@ class Admin:
         if self._customer is not None:
             self._customer.close()
         if self._made_customer_realm:
-            self._root.delete(f"/{CUSTOMER_REALM}")
+            self._root.delete(f"/{self._customer_realm}")
         self._http.close()
         self._root.close()
 

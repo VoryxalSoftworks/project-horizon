@@ -18,13 +18,13 @@ USER = UUID("01937a2b-0000-7000-8000-0000000000aa")
 def test_a_reset_says_how_many_credentials_it_deleted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def reset(settings: Settings, user_id: UUID) -> int:
+    async def reset(settings: Settings, user_id: UUID) -> tenancy.SecondFactorReset:
         assert user_id == USER
-        return 2
+        return tenancy.SecondFactorReset(2, [UUID(int=1)])
 
     monkeypatch.setattr(admin, "_reset_second_factor", reset)
     assert admin.main(["reset-second-factor", "--user", str(USER)]) == 0
-    assert "2 second-factor credential(s) deleted, sessions ended" in capsys.readouterr().out
+    assert "2 second-factor credential(s) deleted, sessions ended; audited in 1 tenant(s)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -40,7 +40,7 @@ def test_a_reset_says_how_many_credentials_it_deleted(
 def test_a_failed_reset_exits_1_with_its_reason(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception
 ) -> None:
-    async def reset(settings: Settings, user_id: UUID) -> int:
+    async def reset(settings: Settings, user_id: UUID) -> tenancy.SecondFactorReset:
         raise error
 
     monkeypatch.setattr(admin, "_reset_second_factor", reset)

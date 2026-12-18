@@ -18,7 +18,11 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationExists,
 )
 from horizon.modules.tenancy.application.revocation import MemberDirectory, deactivate_user, remove_member
-from horizon.modules.tenancy.application.second_factor_reset import SecondFactorDirectory, reset_second_factor
+from horizon.modules.tenancy.application.second_factor_reset import (
+    SecondFactorDirectory,
+    SecondFactorReset,
+    reset_second_factor,
+)
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
 from horizon.modules.tenancy.domain.errors import (
     FederatedUser,
@@ -49,6 +53,7 @@ __all__: list[str] = [
     "OrganizationDirectory",
     "OrganizationExists",
     "SecondFactorDirectory",
+    "SecondFactorReset",
     "TenancyError",
     "Tenant",
     "TenantNotFound",

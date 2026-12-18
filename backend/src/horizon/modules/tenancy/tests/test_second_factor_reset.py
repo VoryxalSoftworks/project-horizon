@@ -88,15 +88,15 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, str, dict[str,
     return events
 
 
-def reset(directory: Directory) -> tuple[Work, int]:
+def reset(directory: Directory) -> tuple[Work, second_factor_reset.SecondFactorReset]:
     fake = Work()
     unit_of_work: UnitOfWork = fake  # type: ignore[assignment]  # the part of UnitOfWork the service uses
-    removed = asyncio.run(
+    done = asyncio.run(
         second_factor_reset.reset_second_factor(
             unit_of_work, user_id=USER, actor=ACTOR, directory=directory, contexts=TenantContext
         )
     )
-    return fake, removed
+    return fake, done
 
 
 def test_a_reset_removes_the_factors_ends_the_sessions_then_audits_each_tenant(recorded: list[Any]) -> None:
@@ -107,9 +107,9 @@ def test_a_reset_removes_the_factors_ends_the_sessions_then_audits_each_tenant(r
         removed=2,
     )
 
-    fake, removed = reset(directory)
+    fake, done = reset(directory)
 
-    assert removed == 2
+    assert done == second_factor_reset.SecondFactorReset(2, [TENANT_A, TENANT_B])
     assert directory.calls == ["organizations_of", "is_federated", "remove_second_factors", "end_sessions"]
     assert fake.tenants == [TENANT_A, TENANT_B]  # an organization with no tenant id has no audit log
     assert recorded == [
@@ -119,9 +119,9 @@ def test_a_reset_removes_the_factors_ends_the_sessions_then_audits_each_tenant(r
 
 
 def test_a_reset_again_removes_nothing_and_is_audited_again(recorded: list[Any]) -> None:
-    _, removed = reset(Directory(Organization("kc-a", "a", TENANT_A), removed=0))
+    _, done = reset(Directory(Organization("kc-a", "a", TENANT_A), removed=0))
 
-    assert removed == 0
+    assert done.credentials == 0
     assert recorded == [(TENANT_A, "user.second_factor_reset", {"credentials": 0})]
 
 

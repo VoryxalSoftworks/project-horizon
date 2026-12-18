@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
@@ -145,6 +146,30 @@ def test_a_password_reset_by_mail_still_asks_for_the_second_factor(admin: Admin,
     assert asks_for_otp(without_code) and 'name="password-new"' not in without_code  # a mailbox alone is not enough
     assert old.tokens is None and new.tokens is not None
     assert "otp" in admin.credential_types(user)  # the reset kept the second factor
+
+
+@pytest.mark.parametrize("who", ["not enrolled", "federated"])
+def test_a_mailbox_alone_resets_no_account_without_a_second_factor(admin: Admin, mailbox: Mailbox, who: str) -> None:
+    tenant = uuid.uuid4()
+    organization = admin.organization(tenant)
+    if who == "federated":  # a password of ours would be a way in that skips the provider's MFA
+        alias = admin.identity_provider(organization)
+        federated = admin.customer_user(organization, tenant)
+        with Browser() as browser:
+            assert browser.sign_in(federated, parameters={"kc_idp_hint": alias}).tokens is not None
+        broker_user = admin.broker_user(alias, federated)
+        assert broker_user is not None
+        user = replace(federated, id=broker_user)
+    else:
+        user = admin.user(organization, tenant_id=tenant, second_factor=None)
+
+    with Browser() as browser:
+        browser.ask_for_password_reset(user)
+        page = browser.follow_mail_link(mailbox.link_to(user.email), user, new_password=secrets.token_urlsafe(18))
+
+    assert 'name="password-new"' not in page and 'name="totpSecret"' not in page
+    assert "password" not in admin.credential_types(user) or who == "not enrolled"
+    assert "otp" not in admin.credential_types(user)
 
 
 def test_a_local_user_with_an_unverified_address_gets_a_verification_mail(admin: Admin, mailbox: Mailbox) -> None:
