@@ -85,23 +85,21 @@ def test_a_federated_user_signs_in_without_a_second_factor(admin: Admin) -> None
     tenant = uuid.uuid4()
     organization = admin.organization(tenant)
     alias = admin.identity_provider(organization)
-    federated = admin.customer_user(tenant)
+    federated = admin.customer_user(organization, tenant)
     hint = {"kc_idp_hint": alias}
 
     with Browser() as first_browser:
         first = first_browser.sign_in(federated, scope="openid organization", parameters=hint)
-    broker_user = admin.broker_user(alias, federated)
-    assert broker_user is not None
-    admin.post(f"/organizations/{organization}/members", broker_user)  # membership, as provisioning makes it
     with Browser() as later_browser:
         later = later_browser.sign_in(federated, scope="openid organization", parameters=hint)
+    broker_user = admin.broker_user(alias, federated)
 
     for result in (first, later):
         assert result.tokens is not None, result.page  # the provider's sign-in only: no OTP, no enrolment
-        assert claims(result.tokens["access_token"])["idp"] == alias  # tells a federated sign-in from a local one
-    assert later.tokens is not None
-    organizations = claims(later.tokens["access_token"])["tenant_organizations"]
-    assert [each["tenant_id"] for each in organizations.values()] == [[str(tenant)]]
+        token = claims(result.tokens["access_token"])
+        assert token["idp"] == alias  # tells a federated sign-in from a local one
+        assert [each["tenant_id"] for each in token["tenant_organizations"].values()] == [[str(tenant)]]
+    assert broker_user is not None
     assert admin.credential_types(replace(federated, id=broker_user)) == []  # no password and no OTP of ours
 
 

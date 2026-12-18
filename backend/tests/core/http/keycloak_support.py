@@ -302,8 +302,12 @@ class Admin:
         self._http.post(f"/organizations/{organization}/identity-providers", json=alias).raise_for_status()
         return alias
 
-    def customer_user(self, tenant_id: uuid.UUID | None = None) -> User:
-        """A user of the customer's identity provider, with a password only: its MFA is the provider's."""
+    def customer_user(self, organization: str, tenant_id: uuid.UUID | None = None) -> User:
+        """A user of the customer's identity provider, with a password only: its MFA is the provider's. Their e-mail
+        is in the organization's domain, if it has one, so their first sign-in makes them a member, as Keycloak
+        does for a tenant's single sign-on."""
+        domains = self._http.get(f"/organizations/{organization}").raise_for_status().json().get("domains") or []
+        domain = domains[0]["name"] if domains else "customer.example.test"
         if self._customer is None:
             self._customer = httpx.Client(
                 base_url=f"{KEYCLOAK}/admin/realms/{CUSTOMER_REALM}", headers=self._http.headers, timeout=10
@@ -314,7 +318,7 @@ class Admin:
             "/users",
             json={
                 "username": username,
-                "email": f"{username}@customer.example.test",
+                "email": f"{username}@{domain}",
                 "firstName": "Federated",
                 "lastName": "User",
                 "enabled": True,
