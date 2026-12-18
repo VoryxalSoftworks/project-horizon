@@ -1401,6 +1401,21 @@ acceptance = [
 ]
 prereqs = ["p0-benchmark-m5", "p0-infra-sandbox"]
 
+# #310
+[[issue]]
+key = "p0-sandbox-benchmark-run"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: run the public benchmark dataset on sandbox"
+outcome = "`m5-ca1-weekly` runs on sandbox: its canonical files are in the sandbox lake bucket, and the harness reads them there as the benchmark identity and gets the pinned sha256."
+acceptance = [
+  "The canonical files of `m5-ca1-weekly` are uploaded under `benchmarks/public/m5-ca1-weekly/` in the sandbox lake bucket with an operator identity (a human step, `benchmarks/README.md` \"On sandbox\")",
+  "The benchmark user has a Customer Secret Key, kept outside the repository, and `make bench DATASET=m5-ca1-weekly` with the sandbox settings matches the pinned sha256; the run's output is posted on this issue",
+  "Anything the runbook got wrong on the real sandbox is fixed in `benchmarks/README.md`",
+]
+prereqs = ["p0-sandbox-benchmark-data", "p0-infra-sandbox"]
+evidence = "acceptance"
+
 # #261
 [[issue]]
 key = "p0-bench-default-pin"
