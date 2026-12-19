@@ -9,7 +9,13 @@ on:
       environment:
         type: string
         required: true
-      digest:
+      api_digest:
+        type: string
+        required: true
+      worker_digest:
+        type: string
+        required: true
+      web_digest:
         type: string
         required: true
       require_deployed:
@@ -121,12 +127,19 @@ jobs:
           kubectl -n horizon create secret docker-registry ghcr-pull \
             --docker-server=ghcr.io --docker-username=horizon-deploy --docker-password="$GHCR_PULL_TOKEN" \
             --dry-run=client -o yaml | kubectl apply -f -
+      # Every role in one release: the migration Job runs first (a pre-upgrade hook), then the roles roll out
+      # together, and a failure anywhere rolls all of them back (infra/helm/horizon).
       - name: Helm upgrade (atomic, rolls back on failure)
         run: |
-          helm upgrade --install horizon-api infra/helm/horizon-api --namespace horizon \
+          helm upgrade --install horizon infra/helm/horizon --namespace horizon \
+            -f "infra/environments/${{ inputs.environment }}/horizon.values.yaml" \
             -f "infra/environments/${{ inputs.environment }}/api.values.yaml" \
-            --set image.digest="${{ inputs.digest }}" --set image.tag="${{ github.sha }}" \
-            --set "imagePullSecrets[0].name=ghcr-pull" \
-            --atomic --wait --timeout 5m
+            -f "infra/environments/${{ inputs.environment }}/worker.values.yaml" \
+            -f "infra/environments/${{ inputs.environment }}/web.values.yaml" \
+            --set api.image.digest="${{ inputs.api_digest }}" \
+            --set worker.image.digest="${{ inputs.worker_digest }}" \
+            --set web.image.digest="${{ inputs.web_digest }}" \
+            --set api.image.tag="${{ github.sha }}" --set worker.image.tag="${{ github.sha }}" --set web.image.tag="${{ github.sha }}" \
+            --atomic --wait --timeout 10m
       - name: Smoke checks
-        run: bash infra/scripts/smoke.sh horizon horizon-api "${{ inputs.environment }}" "${{ github.sha }}"
+        run: bash infra/scripts/smoke.sh horizon horizon "${{ inputs.environment }}" "${{ github.sha }}"

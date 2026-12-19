@@ -55,16 +55,20 @@ jobs:
           echo "sandbox=$sandbox dev=$dev staging=$staging production=$production (HORIZON_AWS_DELIVERY=${AWS_DELIVERY:-unset})"
           { echo "sandbox=$sandbox"; echo "dev=$dev"; echo "staging=$staging"; echo "production=$production"; } >> "$GITHUB_OUTPUT"
 
+  # One image per runtime role, built once for this commit and promoted by digest. The three deploy together
+  # (infra/helm/horizon), so they always come from the same commit.
   build:
     needs: plan
     if: needs.plan.outputs.production != 'true'
     runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
     outputs:
-      digest: ${{ steps.push.outputs.digest }}
+      api_digest: ${{ steps.api.outputs.digest }}
+      worker_digest: ${{ steps.worker.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -74,7 +78,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: push
+      - id: api
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -83,6 +87,28 @@ jobs:
           push: true
           build-args: HORIZON_COMMIT=${{ github.sha }}
           tags: ghcr.io/voryxalsoftworks/horizon-api:${{ github.sha }}
+          provenance: true
+          sbom: true
+      - id: worker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/worker.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: HORIZON_COMMIT=${{ github.sha }}
+          tags: ghcr.io/voryxalsoftworks/horizon-worker:${{ github.sha }}
+          provenance: true
+          sbom: true
+      - id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: HORIZON_COMMIT=${{ github.sha }}
+          tags: ghcr.io/voryxalsoftworks/horizon-web:${{ github.sha }}
           provenance: true
           sbom: true
 
@@ -98,7 +124,9 @@ jobs:
     with:
       environment: sandbox
       substrate: oci-compact
-      digest: ${{ needs.build.outputs.digest }}
+      api_digest: ${{ needs.build.outputs.api_digest }}
+      worker_digest: ${{ needs.build.outputs.worker_digest }}
+      web_digest: ${{ needs.build.outputs.web_digest }}
     secrets: inherit
 
   dev:
@@ -114,7 +142,9 @@ jobs:
     uses: ./.github/workflows/_deploy.yml
     with:
       environment: dev
-      digest: ${{ needs.build.outputs.digest }}
+      api_digest: ${{ needs.build.outputs.api_digest }}
+      worker_digest: ${{ needs.build.outputs.worker_digest }}
+      web_digest: ${{ needs.build.outputs.web_digest }}
       require_deployed: sandbox
     secrets: inherit
 
@@ -131,11 +161,13 @@ jobs:
     uses: ./.github/workflows/_deploy.yml
     with:
       environment: staging
-      digest: ${{ needs.build.outputs.digest }}
+      api_digest: ${{ needs.build.outputs.api_digest }}
+      worker_digest: ${{ needs.build.outputs.worker_digest }}
+      web_digest: ${{ needs.build.outputs.web_digest }}
       require_deployed: dev
     secrets: inherit
 
-  # Production never rebuilds: it deploys the exact image digest that was built for this
+  # Production never rebuilds: it deploys the exact image digests that were built for this
   # commit on main and already passed dev and staging.
   promote:
     needs: plan
@@ -146,7 +178,9 @@ jobs:
       contents: read
       packages: read
     outputs:
-      digest: ${{ steps.resolve.outputs.digest }}
+      api_digest: ${{ steps.resolve.outputs.api_digest }}
+      worker_digest: ${{ steps.resolve.outputs.worker_digest }}
+      web_digest: ${{ steps.resolve.outputs.web_digest }}
     steps:
       - uses: docker/login-action@v3
         with:
@@ -155,13 +189,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: resolve
         run: |
-          image="ghcr.io/voryxalsoftworks/horizon-api:${{ github.sha }}"
-          digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest) || true
-          if [ -z "$digest" ] || [ "$digest" = null ]; then
-            echo "::error::No image was built for ${{ github.sha }} on main; production only promotes images that went through dev and staging."
-            exit 1
-          fi
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          for role in api worker web; do
+            image="ghcr.io/voryxalsoftworks/horizon-${role}:${{ github.sha }}"
+            digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest) || true
+            if [ -z "$digest" ] || [ "$digest" = null ]; then
+              echo "::error::No $role image was built for ${{ github.sha }} on main; production only promotes images that went through dev and staging."
+              exit 1
+            fi
+            echo "${role}_digest=$digest" >> "$GITHUB_OUTPUT"
+          done
 
   production:
     needs: [plan, promote]
@@ -174,7 +210,9 @@ jobs:
     uses: ./.github/workflows/_deploy.yml
     with:
       environment: production
-      digest: ${{ needs.promote.outputs.digest }}
+      api_digest: ${{ needs.promote.outputs.api_digest }}
+      worker_digest: ${{ needs.promote.outputs.worker_digest }}
+      web_digest: ${{ needs.promote.outputs.web_digest }}
       require_deployed: staging
       require_role: maintain
     secrets: inherit
