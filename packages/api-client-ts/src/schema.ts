@@ -527,7 +527,7 @@ export interface components {
          * ExportFormat
          * @enum {string}
          */
-        ExportFormat: "csv" | "xlsx";
+        ExportFormat: "csv" | "xlsx" | "parquet";
         /**
          * ExportKind
          * @enum {string}
@@ -582,7 +582,7 @@ export interface components {
         ExportRequest: {
             /** @description `forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive */
             kind: components["schemas"]["ExportKind"];
-            /** @description `csv`, or `xlsx` for up to 1,048,575 rows under the header */
+            /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
             format: components["schemas"]["ExportFormat"];
         };
         /**
