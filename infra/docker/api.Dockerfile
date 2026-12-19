@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Image for the `api` runtime role. Built once per commit, promoted by digest.
+# Image for the `api` runtime role, and for the migration Job of every deploy (infra/helm/horizon): it carries
+# backend/migrations and the alembic configuration in /app. Built once per commit, promoted by digest.
 # Dependencies come only from backend/uv.lock (--locked fails if it is out of date).
 FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
@@ -21,6 +22,8 @@ ENV PATH=/opt/venv/bin:$PATH \
     HORIZON_COMMIT=${HORIZON_COMMIT}
 RUN useradd --uid 10001 --create-home horizon
 COPY --from=build /opt/venv /opt/venv
+COPY backend/pyproject.toml /app/pyproject.toml
+COPY backend/migrations /app/migrations
 USER 10001
 EXPOSE 8000
 CMD ["uvicorn", "horizon.entrypoints.api:app", "--host", "0.0.0.0", "--port", "8000"]
