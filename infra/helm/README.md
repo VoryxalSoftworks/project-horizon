@@ -17,4 +17,6 @@ helm template horizon infra/helm/horizon \
   -f infra/environments/preview/worker.values.yaml -f infra/environments/preview/web.values.yaml
 ```
 
+The release was `horizon-api` (the api chart alone) before this chart. An environment that still has that release removes it once (`helm uninstall horizon-api -n horizon`) before its first `horizon` deploy, since the new release owns resources of the same names; no environment had one when the chart changed.
+
 `tools/tests/test_helm_values.py` renders every environment (CI `infra` job); the CI `preview` job deploys it to kind.

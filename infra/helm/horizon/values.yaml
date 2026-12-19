@@ -10,7 +10,7 @@ global:
 migrations:
   enabled: true
   envFrom: []
-  timeoutSeconds: 600
+  timeoutSeconds: 300  # well inside the deploy's `helm upgrade --timeout`, which also covers the rollout
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }

@@ -15,6 +15,7 @@ forward() {  # forward <service> <local port>
   kubectl -n "$ns" port-forward "svc/$1" "$2:80" >"/tmp/pf-$1.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$2/healthz" >/dev/null 2>&1 && return; sleep 1; done
+  echo "svc/$1: no answer on /healthz after 30 s"; cat "/tmp/pf-$1.log"; exit 1
 }
 
 # api: up, ready (its dependencies answer), and the expected environment and commit.

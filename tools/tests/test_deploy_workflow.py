@@ -88,3 +88,21 @@ def test_every_role_chart_shares_the_same_conventions() -> None:
     helpers = {(charts / role / "templates/_helpers.tpl").read_text(encoding="utf-8") for role in ROLES}
 
     assert len(helpers) == 1
+
+
+def test_the_release_repeats_the_api_image_defaults_exactly() -> None:
+    """The migration Job runs the api image, and a parent chart cannot read a subchart's defaults."""
+
+    def image_block(path: Path, indent: str) -> list[str]:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = lines.index(f"{indent}image:")
+        block = []
+        for line in lines[start + 1 :]:
+            if not line.startswith(indent + "  "):
+                break
+            if not line.strip().startswith("#"):
+                block.append(line.strip())
+        return block
+
+    chart = ROOT / "infra/helm/horizon"
+    assert image_block(chart / "values.yaml", "  ") == image_block(chart / "charts/api/values.yaml", "")

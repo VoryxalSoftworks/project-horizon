@@ -129,7 +129,7 @@ The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3
 | Valkey | 1 | 0.05 | 0.25 GiB | Cache only |
 | Temporal (frontend, history, matching, worker) | 1 each | 0.30 | 1.25 GiB | |
 | Keycloak | 1 | 0.20 | 1.0 GiB | |
-| Horizon `api`, `worker`, `web`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.0 GiB | Today: api 0.10 + worker 5 × 0.05 + web 0.01 vCPU; `tools/tests/test_helm_values.py` keeps the chart within this row |
+| Horizon `api`, `worker`, `web`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.0 GiB | Today: api 0.10 + worker 5 × 0.05 + web 0.01 vCPU; `tools/tests/test_helm_values.py` keeps the chart within this row; the migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom |
 | Forecast run: `RayJob` head + 1 worker | 0–1 run | 0.50 | 4.0 GiB | Serialised by Temporal (§5.3) |
 | **Total** | | **2.85** | **16.0 GiB** | ≤ 80 % of allocatable |
 
