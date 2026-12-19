@@ -1,12 +1,11 @@
-# Defaults; per-environment overrides live in infra/environments/<env>/api.values.yaml.
+# Defaults of the `api` role; per-environment overrides live in infra/environments/<env>/api.values.yaml, under
+# `api:`. `global` (the environment, pull secrets) comes from the `horizon` chart.
 image:
   repository: ghcr.io/voryxalsoftworks/horizon-api
   # Deployments pin the image by digest; the tag is only for humans.
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
-imagePullSecrets: []
-environment: local
 # Workload caps, rendered as HORIZON_LIMITS_* (13-hosting-substrates-and-sandbox §5.3). Required in every
 # deployed environment: the chart refuses to render without them, and the API refuses to start.
 limits: {}

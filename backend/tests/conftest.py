@@ -25,7 +25,7 @@ def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
-# What every deployed environment must set (infra/environments/<env>/api.values.yaml renders them).
+# What every deployed environment must set (`api.limits` in infra/environments/<env>/api.values.yaml).
 DEPLOYED_LIMITS = {
     "HORIZON_LIMITS_SERIES_PER_RUN": "5000",
     "HORIZON_LIMITS_RUN_CONCURRENCY": "1",

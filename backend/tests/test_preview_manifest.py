@@ -1,6 +1,6 @@
 """The preview's workflow manifest (infra/environments/preview/workflow.yaml, #152) matches the code: every
-variable it sets is a setting, the settings load from it alone, and each worker container polls a queue the
-worker entrypoint knows."""
+variable it sets is a setting, and the settings load from it alone. In every environment, each worker container
+of the chart (infra/environments/<env>/worker.values.yaml) polls a queue the worker entrypoint knows."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ import yaml
 from horizon.core.settings import ENV_PREFIX, Settings, load_settings
 from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY
 
-MANIFEST = Path(__file__).resolve().parents[2] / "infra/environments/preview/workflow.yaml"
+ENVIRONMENTS = Path(__file__).resolve().parents[2] / "infra/environments"
+MANIFEST = ENVIRONMENTS / "preview/workflow.yaml"
 
 
 def _documents() -> dict[str, Any]:
@@ -37,9 +38,10 @@ def test_the_preview_settings_are_settings_and_load(monkeypatch: pytest.MonkeyPa
     assert settings.clickhouse_configured  # runs are published with their projections
 
 
-def test_every_preview_worker_polls_a_known_queue() -> None:
-    containers = _documents()["Deployment"]["spec"]["template"]["spec"]["containers"]
-    queues = [container["args"][container["args"].index("--task-queue") + 1] for container in containers]
+@pytest.mark.parametrize("env", ["preview", "sandbox", "dev", "staging", "production"])
+def test_every_worker_polls_a_known_queue(env: str) -> None:
+    values = yaml.safe_load((ENVIRONMENTS / env / "worker.values.yaml").read_text(encoding="utf-8"))
+    queues = [queue["name"] for queue in values["worker"]["queues"]]
 
-    assert set(queues) <= {*REGISTRY, *LAZY_REGISTRY}
+    assert queues and set(queues) <= {*REGISTRY, *LAZY_REGISTRY}
     assert len(set(queues)) == len(queues)

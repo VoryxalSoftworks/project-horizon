@@ -1,0 +1,23 @@
+# Defaults of the `web` role; per-environment overrides live in infra/environments/<env>/web.values.yaml, under
+# `web:`. `global` (the environment, pull secrets) comes from the `horizon` chart. The app calls the API on its
+# own origin under /api (apps/web/src/api/client.ts): the environment's gateway (#68) routes both.
+image:
+  repository: ghcr.io/voryxalsoftworks/horizon-web
+  # Deployments pin the image by digest; the tag is only for humans.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+replicaCount: 1
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 64Mi }
+service:
+  port: 80
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 101  # nginx in the unprivileged image
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }
