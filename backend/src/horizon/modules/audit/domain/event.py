@@ -22,11 +22,12 @@ class ActorType(StrEnum):
     USER = "user"  # id: the identity provider's subject
     SYSTEM = "system"  # id: the workflow's id
     OPERATOR = "operator"  # id: the command an operator of the platform ran
+    AGENT = "agent"  # id: the Bridge Agent's id, from its verified client certificate (#103)
 
 
 @dataclass(frozen=True, slots=True)
 class Actor:
-    """Who acts. Made by `user`, `system` or `operator`, and passed to every service that changes state."""
+    """Who acts. Made by `user`, `system`, `operator` or `agent`, and passed to every service that changes state."""
 
     type: ActorType
     id: str
@@ -48,6 +49,10 @@ class Actor:
     @classmethod
     def operator(cls, command: str) -> Actor:
         return cls(ActorType.OPERATOR, command)
+
+    @classmethod
+    def agent(cls, agent_id: str, *, host: str | None = None) -> Actor:
+        return cls(ActorType.AGENT, agent_id, _ip(host))
 
 
 @dataclass(frozen=True, slots=True)

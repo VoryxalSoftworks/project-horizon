@@ -363,10 +363,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator";
+            actor_type: "user" | "system" | "operator" | "agent";
             /**
              * Actor Id
-             * @description The user's id in the identity provider, the workflow's id, or the command
+             * @description The user's id in the identity provider, the workflow's id, the command, or the agent's id
              */
             actor_id: string;
             /**
