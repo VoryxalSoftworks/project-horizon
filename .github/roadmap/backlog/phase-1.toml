@@ -509,6 +509,20 @@ acceptance = [
 ]
 prereqs = ["p1-forecast-run"]
 
+# #319
+[[issue]]
+key = "p1-metering-seats-storage"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: meter planner seats and storage"
+outcome = "Planner seats and storage are metered per tenant, daily and append-only, beside active series, and compared with the plan's limits by the same rule."
+acceptance = [
+  "Planner seats are counted daily as the users with an editing role (pricing §5), from identity tables in PostgreSQL",
+  "Storage is counted daily as the tenant's bytes in the lake and in ClickHouse",
+  "Both go in `billing.usage_daily` through the daily usage job, and plans gain their seat limits; seats warn like active series and never block",
+]
+prereqs = ["p1-metering"]
+
 [[issue]]
 key = "p1-admin-console"
 milestone = "m1-customer-platform"
