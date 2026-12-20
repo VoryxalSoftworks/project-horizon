@@ -8,6 +8,8 @@
 "forecasting.published_runs" = ["SELECT"]
 "forecasting.exports" = ["INSERT", "SELECT"]
 "forecasting.run_projections" = ["SELECT"]
+"forecasting.run_schedules" = ["DELETE", "INSERT", "SELECT", "UPDATE"]
+"core.due_work" = ["DELETE", "INSERT", "SELECT", "UPDATE"]
 "forecasting.events" = ["INSERT", "SELECT"]
 "forecasting.events(deleted_at)" = ["UPDATE"]
 "catalog.items" = ["SELECT"]

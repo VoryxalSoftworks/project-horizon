@@ -535,6 +535,110 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-schedules/{scope}:
+    put:
+      tags:
+      - forecasting
+      summary: Save Schedule
+      description: 'Run the scope''s forecast on a schedule. Each start repeats the scope''s published run (configuration,
+
+        horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
+
+        one. Missed starts (the scheduler was down) give one run, not one per missed period.'
+      operationId: save_schedule_v1_forecast_schedules__scope__put
+      parameters:
+      - name: scope
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
+          title: Scope
+        description: The forecast scope, such as `default`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - forecasting
+      summary: Delete Schedule
+      description: Stop the scope's schedule; runs it started go on.
+      operationId: delete_schedule_v1_forecast_schedules__scope__delete
+      parameters:
+      - name: scope
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
+          title: Scope
+        description: The forecast scope, such as `default`
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-schedules:
+    get:
+      tags:
+      - forecasting
+      summary: List Schedules
+      operationId: list_schedules_v1_forecast_schedules_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ScheduleOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/events:
     post:
       tags:
@@ -908,6 +1012,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[EventOut]
+    CursorPage_ScheduleOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ScheduleOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ScheduleOut]
     CursorPage_SeriesOut_:
       properties:
         items:
@@ -1101,6 +1222,11 @@ components:
       - location_codes
       - recorded_at
       title: EventOut
+    Every:
+      type: string
+      enum:
+      - daily
+      - weekly
     ExportFormat:
       type: string
       enum:
@@ -1522,6 +1648,80 @@ components:
       - weight
       - value
       title: ReadinessPartOut
+    ScheduleIn:
+      properties:
+        every:
+          $ref: '#/components/schemas/Every'
+          description: '`daily`, or `weekly` on `weekday`'
+        weekday:
+          anyOf:
+          - type: integer
+            maximum: 6.0
+            minimum: 0.0
+          - type: 'null'
+          title: Weekday
+          description: 0 is Monday; only for `weekly`
+        time:
+          type: string
+          format: time
+          title: Time
+          description: Local time of the start, in `time_zone`, such as `06:00`
+        time_zone:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Time Zone
+          description: IANA time zone, such as `America/Sao_Paulo`
+        paused:
+          type: boolean
+          title: Paused
+          description: A paused schedule starts nothing until it is saved unpaused
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - every
+      - time
+      - time_zone
+      title: ScheduleIn
+    ScheduleOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        every:
+          type: string
+          title: Every
+        weekday:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Weekday
+        time:
+          type: string
+          format: time
+          title: Time
+        time_zone:
+          type: string
+          title: Time Zone
+        paused:
+          type: boolean
+          title: Paused
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      - every
+      - weekday
+      - time
+      - time_zone
+      - paused
+      - updated_at
+      title: ScheduleOut
     SeriesOut:
       properties:
         keys:

@@ -61,6 +61,7 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 | `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
 | `uv run --project backend uvicorn horizon_gateway.app:app --port 8001 --app-dir backend/src` | — | The ingestion gateway, as `ingest_rt`; it accepts agents once `HORIZON_GATEWAY_AGENT_CA` holds an agent CA |
+| `uv run --project backend python -m horizon.entrypoints.scheduler` | `make scheduler` | Starts tenants' scheduled runs when they fall due ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)); needs the stack (`make up`) and a worker (`make worker`) to run them |
 | `uv run --project backend python -m horizon.entrypoints.openapi`, then `pnpm --filter @horizon/api-client-ts run generate` | `make openapi` | Regenerate `api/openapi.yaml` and the TypeScript client's types |
 | `pnpm --filter @horizon/web dev` | `make web` | Web app dev server on `127.0.0.1:5173`; proxies `/api/*` to the API ([apps/web](../../apps/web/README.md)) |
 
