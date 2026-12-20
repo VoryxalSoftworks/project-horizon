@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-20 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -214,7 +214,8 @@ s3://horizon-lake-{env}-{region}/
         output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
         selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
-        backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
+        calibration/part-*.parquet # one row per model, demand class, lag and quantile: its conformal shift (04 §9)
+        backtest_scores/part-*.parquet  # WAPE, bias, MASE per window, model, scope and lag range; holdout coverage and pinball
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         models/                    # serialised global models (LightGBM, NN)
