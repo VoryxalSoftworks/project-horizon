@@ -26,3 +26,4 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted | 2026-12-10 |
 | [0019](0019-merge-when-ready-workflow.md) | Squash-merge green pull requests by workflow | Accepted | 2026-12-12 |
 | [0020](0020-scheduled-tenant-starts.md) | Start scheduled tenant workflows from a scheduler under the API's identity | Accepted | 2026-12-13 |
+| [0021](0021-agent-enrolment-and-agent-ca.md) | Enrol Bridge Agents with one-time codes and sign their certificates at the gateway | Accepted | 2026-12-20 |
