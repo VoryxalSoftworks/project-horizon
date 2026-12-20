@@ -89,6 +89,8 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 
 | Code | Status | Title | Defined in |
 |---|---|---|---|
+| `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
+| `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
 | `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
@@ -99,12 +101,14 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
+| `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
 | `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
 | `internal_error` | 500 | Internal error | `core.errors` |
+| `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
 | `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
@@ -129,6 +133,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
+| `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
@@ -151,6 +156,10 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
+| `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
+| `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
+| `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
 

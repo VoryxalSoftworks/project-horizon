@@ -50,7 +50,8 @@ class RunTables:
 
     async def write(self, name: str, table: pa.Table) -> None:
         prefix = self.lake.layout.forecast_run_table(self.run_id, name)
-        await self.lake.write_table(prefix, table.replace_schema_metadata({_INPUTS: self.inputs}))
+        metadata = {**(table.schema.metadata or {}), _INPUTS: self.inputs}  # a table's own metadata stays
+        await self.lake.write_table(prefix, table.replace_schema_metadata(metadata))
 
 
 async def read_run_table(storage: ObjectStorage, context: TenantContext, run_id: UUID, name: str) -> pa.Table:

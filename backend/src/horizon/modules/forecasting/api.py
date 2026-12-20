@@ -41,6 +41,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_backtest_scores,
     read_selection,
 )
+from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
 from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
@@ -138,6 +139,7 @@ def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
+    "CALENDAR",
     "EXPORT_TASK_QUEUE",
     "EXPORT_WORKFLOWS",
     "export_activities",
@@ -174,6 +176,7 @@ __all__ = [
     "forecast_schema",
     "get_run",
     "published_run",
+    "read_calendar_features",
     "read_forecast",
     "start_forecast_run",
     "worker_activities",
