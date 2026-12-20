@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-19 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -50,6 +50,7 @@ flowchart LR
 - Alert on **SLO burn rates** (multi-window, multi-burn-rate), not on raw CPU.
 - Every alert has a **runbook link** and an owner. Alerts with no action are deleted.
 - Scheduled starts ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)): alert when `horizon.scheduler.lag`, the age of the oldest due start, stays above 10 minutes, or when `horizon.scheduler.failures` grows for 15 minutes. Either one means runs start late.
+- Projection retention (02 §4.4): alert when a tenant's `projection-retention` workflow fails two weeks in a row; replaced runs then pile up in ClickHouse. A failed projection load already fails its run's workflow, and is re-driven with `admin projection-redrive`.
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
 ## 4. Backups and disaster recovery

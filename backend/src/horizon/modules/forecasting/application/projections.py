@@ -33,6 +33,7 @@ from horizon.core.lake_files import LakeFile
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import projections_table, runs_table
@@ -57,6 +58,14 @@ _COLUMNS = ", ".join(KEYS)
 _TENANT = "toUUID(getSetting('SQL_tenant_id'))"  # the inserting user's own tenant: nothing else is accepted
 
 
+class ProjectionPruned(ForecastingError):
+    """The run's projections were deleted by retention: it is no longer served, and is not loaded again."""
+
+    code = "projection_pruned"
+    status = 409
+    title = "Forecast run projections were pruned"
+
+
 class ProjectionMismatch(ForecastingError):
     """ClickHouse holds another number of rows for the run than the lake: rows were lost or sent twice."""
 
@@ -69,11 +78,13 @@ Beat = Callable[[], None]
 
 
 def projection_ready(unit_of_work: UnitOfWork) -> Callable[[TenantContext, UUID], Awaitable[bool]]:
-    """The `runs.Projection` publication waits for: the run's projections are loaded and checked."""
+    """The `runs.Projection` publication waits for: the run's projections are loaded and checked, and retention has
+    not deleted them since."""
 
     async def ready(context: TenantContext, run_id: UUID) -> bool:
         async with unit_of_work.transaction(context) as connection:
-            return await projections_table.get_loaded(connection, run_id) is not None
+            loaded = await projections_table.get_loaded(connection, run_id) is not None
+            return loaded and not await projections_table.is_pruned(connection, run_id)
 
     return ready
 
@@ -88,14 +99,13 @@ async def project_run(
     beat: Beat = lambda: None,
 ) -> Loaded:
     """Load the completed run's forecast and its snapshot's history into ClickHouse, check them there, record it.
-    A run already recorded is not loaded again. Raises `RunNotFound`, `RunNotCompleted` or `ProjectionMismatch`."""
+    A run already recorded is not loaded again. Raises `RunNotFound`, `RunNotCompleted`, `ProjectionPruned` or
+    `ProjectionMismatch`."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         done = await projections_table.get_loaded(connection, run_id)
-    if run is None:
-        raise RunNotFound("no such forecast run")
-    if run.status is not RunStatus.COMPLETED:
-        raise RunNotCompleted("only a completed run is projected")
+        pruned = await projections_table.is_pruned(connection, run_id)
+    run = _loadable(run, pruned)
     if done is not None:
         return done
     reader, batch = await identities.reader(context.tenant_id), await identities.batch(context.tenant_id)
@@ -114,6 +124,76 @@ async def project_run(
     loaded = Loaded(sum(expected_parts.values()), len(files), sum(expected_files.values()))
     async with unit_of_work.transaction(context) as connection:
         await projections_table.record_loaded(connection, context.tenant_id, run_id, loaded)
+    return loaded
+
+
+def _loadable(run: RunRecord | None, pruned: bool) -> RunRecord:
+    if run is None:
+        raise RunNotFound("no such forecast run")
+    if run.status is not RunStatus.COMPLETED:
+        raise RunNotCompleted("only a completed run is projected")
+    if pruned:
+        raise ProjectionPruned("the run's projections were pruned")
+    return run
+
+
+async def request_redrive(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    start: Callable[[], Awaitable[str]],
+    *,
+    actor: audit.Actor,
+) -> str:
+    """Start a re-drive of the run's load (`start`, which returns the workflow's id) and audit the request. Refuses
+    a run that is unknown, not completed or pruned, before anything starts."""
+    async with unit_of_work.transaction(context) as connection:
+        run = await runs_table.get_run(connection, run_id)
+        pruned = await projections_table.is_pruned(connection, run_id)
+    _loadable(run, pruned)
+    workflow_id = await start()
+    async with unit_of_work.transaction(context) as connection:
+        await audit.record(
+            connection,
+            context.tenant_id,
+            actor,
+            "projection.redrive_requested",
+            target=("forecast_run", run_id),
+            details={"workflow_id": workflow_id},
+        )
+    return workflow_id
+
+
+async def redrive_run(
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    clickhouse: ClickHouse,
+    identities: TenantIdentities,
+    context: TenantContext,
+    run_id: UUID,
+    *,
+    actor: audit.Actor,
+    beat: Beat = lambda: None,
+) -> Loaded:
+    """The run's load once more (`project_run`: what is there is not sent again), audited. A run whose load was
+    already recorded is not loaded again; the event says so."""
+    async with unit_of_work.transaction(context) as connection:
+        before = await projections_table.get_loaded(connection, run_id)
+    loaded = await project_run(unit_of_work, storage, clickhouse, identities, context, run_id, beat)
+    async with unit_of_work.transaction(context) as connection:
+        details: dict[str, str | int | None] = {
+            "forecast_rows": loaded.forecast_rows,
+            "history_rows": loaded.history_rows,
+            "already_loaded": int(before is not None),
+        }
+        await audit.record(
+            connection,
+            context.tenant_id,
+            actor,
+            "projection.reloaded",
+            target=("forecast_run", run_id),
+            details=details,
+        )
     return loaded
 
 

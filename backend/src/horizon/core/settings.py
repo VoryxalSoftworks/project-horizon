@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     # credentials are for migrations and provisioning only.
     ch_url: str | None = None
     ch_database: str = Field(default="horizon", pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    # The cluster whose nodes replicate the tables (`remote_servers`); None: one node, single-node tables.
+    ch_cluster: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,62}$")
     ch_key: str | None = None
     ch_password_version: int = Field(default=1, ge=1)
     ch_admin_user: str | None = None
