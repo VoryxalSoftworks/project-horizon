@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.forecasting.domain.runs import RunRecord, RunStatus
+from horizon.modules.forecasting.infrastructure.projections_table import pruned_projections
 
 _metadata = MetaData(schema="forecasting")
 runs = Table(
@@ -92,6 +94,31 @@ async def published_runs_of_tenant(connection: AsyncConnection) -> list[RunRecor
         .order_by(published_runs.c.scope)
     )
     return [_record(row) for row in (await connection.execute(query)).mappings()]
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionView:
+    """What retention needs of a run: its snapshot and status, when it finished, whether planners see it."""
+
+    id: UUID
+    snapshot_id: UUID
+    status: RunStatus
+    finished_at: datetime | None
+    published: bool
+    pruned: bool
+
+
+async def runs_for_retention(connection: AsyncConnection) -> list[RetentionView]:
+    """Every run of the tenant (RLS), with whether it is published and whether its projections were pruned."""
+    published = select(published_runs.c.run_id).where(published_runs.c.run_id == runs.c.id).exists()
+    pruned = select(pruned_projections.c.run_id).where(pruned_projections.c.run_id == runs.c.id).exists()
+    query = select(
+        runs.c.id, runs.c.snapshot_id, runs.c.status, runs.c.finished_at, published.label("p"), pruned.label("x")
+    )
+    return [
+        RetentionView(row.id, row.snapshot_id, RunStatus(row.status), row.finished_at, bool(row.p), bool(row.x))
+        for row in await connection.execute(query.order_by(runs.c.id))
+    ]
 
 
 async def claim_pointer(connection: AsyncConnection, tenant_id: UUID, scope: str, run_id: UUID) -> bool:

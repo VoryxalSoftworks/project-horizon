@@ -17,7 +17,8 @@ Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_
 
 Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
 `PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
-`forecasting.run_projections` records it (`application.projections`).
+`forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
+operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
 
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
@@ -82,9 +83,11 @@ from horizon.modules.forecasting.workflows.forecast_run import (
     ForecastRunWorkflow,
 )
 from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
+from horizon.modules.forecasting.workflows.retention import ProjectionRedriveWorkflow, ProjectionRetentionWorkflow
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
+PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
 
 
 class WorkerResources(Protocol):
@@ -116,11 +119,11 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 
 
 def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The activity of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
+    """The activities of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
     made = ProjectionActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
-    return (made.project,)
+    return (made.project, made.redrive, made.prune)
 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
@@ -149,6 +152,7 @@ __all__ = [
     "FORECAST_TASK_QUEUE",
     "LOADS_AT_ONCE",
     "PROJECTION_TASK_QUEUE",
+    "PROJECTION_WORKFLOWS",
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
     "RUN_KIND",

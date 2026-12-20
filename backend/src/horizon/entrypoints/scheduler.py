@@ -40,8 +40,10 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
+from horizon.modules.forecasting.domain.retention import RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
+from horizon.modules.forecasting.workflows.retention_starter import start_due_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 
 logger = logging.getLogger("horizon.scheduler")
@@ -63,7 +65,11 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one daily usage row
         return await billing.start_due_usage(client, grants, context, due_at, now)
 
-    return {SCHEDULE_KIND: forecast_run, billing.DAILY_KIND: daily_usage}
+    async def retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one retention row
+        return await start_due_retention(client, grants, context, due_at, now)
+
+    return {SCHEDULE_KIND: forecast_run, billing.DAILY_KIND: daily_usage, RETENTION_KIND: retention}
 
 
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:
