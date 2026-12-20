@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [Data platform](02-data-platform.md) · [Planning engine](05-planning-engine.md) · [Glossary](../glossary.md) |
 
 ---
@@ -53,14 +53,14 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | Entity | Key fields | Notes |
 |---|---|---|
 | `Item` | `item_code`, description, UoM, attributes (JSON), lifecycle status, launch / end dates, unit cost, unit price | SKU. Attributes drive hierarchies and new-product similarity. |
-| `Location` | `location_code`, type (plant, DC, store, virtual), region, attributes | Where demand is fulfilled or stock is held |
+| `Location` | `location_code`, type (plant, DC, store, virtual), region, state (UF), IBGE municipality code, attributes | Where demand is fulfilled or stock is held. State and municipality give its holidays |
 | `Customer` | `customer_code`, name, segment, region, attributes | Optional; many tenants forecast without customer |
 | `Channel` | `channel_code`, name | Retail, wholesale, e-commerce, export… |
 | `Supplier` | `supplier_code`, name, default lead time | For replenishment |
 | `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters |
 | `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg, BRL |
 | `Calendar` | period definitions: ISO week, month, retail 4-4-5, fiscal | Per tenant |
-| `Event` | type (holiday, promotion, campaign, strike…), scope, start / end, uplift hint | Brazilian national and state holidays are provided by default |
+| `Event` | kind (holiday, promotion, campaign, closure, other), name, first and last day, locations (none: all) | A tenant's own events (`forecasting.events`). Brazilian national, state and municipal holidays are provided by the calendar ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) |
 
 ### 2.2 Facts (time series)
 

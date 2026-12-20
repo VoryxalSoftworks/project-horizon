@@ -150,6 +150,10 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
+| `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
+| `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
+| `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
 

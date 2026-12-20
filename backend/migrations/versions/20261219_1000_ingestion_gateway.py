@@ -9,7 +9,7 @@
 - `audit.events.actor_type` accepts `agent`: what an agent does is recorded under its id.
 
 Revision ID: 5e7a3c9d2b81
-Revises: c3a9d5e7f214
+Revises: 8f2d4b6a1c93
 Create Date: 2026-12-19 10:00:00
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5e7a3c9d2b81"
-down_revision: str | Sequence[str] | None = "c3a9d5e7f214"
+down_revision: str | Sequence[str] | None = "8f2d4b6a1c93"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
