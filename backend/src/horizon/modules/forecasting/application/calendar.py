@@ -35,9 +35,10 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml import calendar
+from horizon.ml.calendar.ahead import known_ahead
 from horizon.ml.calendar.explained import LOCATION, Explained, explained
 from horizon.ml.calendar.features import Event, calendar_features
-from horizon.ml.panel import Panel, complete_periods, periods_after
+from horizon.ml.panel import AheadFeatures, Panel, complete_periods, periods_after
 from horizon.modules.catalog import api as catalog
 from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
 from horizon.modules.forecasting.infrastructure import events_table
@@ -109,6 +110,15 @@ async def calendar_step(
 async def read_calendar_features(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
     """The run's calendar features: every location of its series and every period of its window and horizon."""
     return await read_run_table(storage, context, run_id, CALENDAR)
+
+
+async def ahead_features(
+    storage: ObjectStorage, context: TenantContext, run_id: UUID, panel: Panel, horizon: int
+) -> AheadFeatures:
+    """The calendar features of the panel's series, for its periods and the `horizon` after them, from the run's
+    calendar features: what a global model reads (#27)."""
+    table = await read_run_table(storage, context, run_id, CALENDAR)
+    return await asyncio.to_thread(known_ahead, table, panel, horizon)
 
 
 async def explained_periods(storage: ObjectStorage, context: TenantContext, run_id: UUID, panel: Panel) -> Explained:

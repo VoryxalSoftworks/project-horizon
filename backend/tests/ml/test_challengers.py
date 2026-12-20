@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from horizon.ml import challengers
+from horizon.ml.backtest import GlobalModel
 from horizon.ml.challengers import CHALLENGERS, MIN_ETS_PERIODS, ets, tsb
 
 QUANTILES = (0.1, 0.5, 0.9)
@@ -113,10 +114,12 @@ def test_a_series_with_one_known_period(model: object) -> None:
 
 
 def test_models_are_named_and_picklable() -> None:
-    # Parts of the series may run in other processes (ml.backtest.Model).
-    assert set(CHALLENGERS) == {"ets", "tsb"}
+    # Parts of the series may run in other processes (ml.backtest.Model); a global model runs in this one.
+    assert set(CHALLENGERS) == {"ets", "tsb", "lgbm"}
     for model in CHALLENGERS.values():
-        assert pickle.loads(pickle.dumps(model)) is model  # noqa: S301 - made here
+        if not isinstance(model, GlobalModel):
+            assert pickle.loads(pickle.dumps(model)) is model  # noqa: S301 - made here
+    assert isinstance(CHALLENGERS["lgbm"], GlobalModel)
 
 
 def test_needs_a_positive_horizon() -> None:

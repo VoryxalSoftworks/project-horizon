@@ -13,14 +13,19 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+import pyarrow as pa
 
 from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha256_file, split
 from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, ModelResult, Result, Split
 from horizon.ml import metrics
+from horizon.ml.backtest import GlobalInputs
 from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.challengers import ets, tsb
+from horizon.ml.classification import classify
+from horizon.ml.global_model import lgbm
 from horizon.ml.metrics import Matrix
+from horizon.ml.panel import MISSING, OBSERVED, Panel
 
 QUANTILES = (0.1, 0.5, 0.9)
 Model = Callable[[Matrix, int, int, Sequence[float]], Forecast]
@@ -38,8 +43,19 @@ def _tsb(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[
     return tsb(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
 
 
+def _lgbm(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """The global model with the demand classes and without a calendar: the datasets have no events."""
+    known = np.isfinite(history)
+    periods = np.arange(history.shape[1]).astype("datetime64[W]").astype("datetime64[D]")
+    series = pa.table({"series": np.arange(len(history))})
+    state = np.where(known, OBSERVED, MISSING).astype(np.int8)
+    classes = classify(Panel(series, "week", periods, history, state)).code
+    inputs = GlobalInputs(classes, None, history.shape[1])
+    return lgbm(history, horizon=horizon, season_length=season_length, quantiles=quantiles, inputs=inputs)
+
+
 # Every model the suite scores. A challenger is added here with its own name; seasonal naive stays.
-MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive, "ets": _ets, "tsb": _tsb}
+MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive, "ets": _ets, "tsb": _tsb, "lgbm": _lgbm}
 
 
 def _git(root: Path, *args: str) -> str | None:

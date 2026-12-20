@@ -191,6 +191,44 @@ def test_scores_worked_by_hand() -> None:
     assert found[bt.VALUE_A, (1, 4)].absolute_error == 14
 
 
+def test_the_quantiles_coverage_and_pinball_loss_worked_by_hand() -> None:
+    recorded = np.array([[10.0, 10], [4, 0]])
+    origin = bt.Origin(
+        10,
+        (bt.BENCHMARK,),
+        np.arange(2),
+        recorded[None],
+        np.array([[[[8.0, 10, 12], [11, 12, 13]], [[1, 2, 3], [0, 0, 1]]]]),
+        recorded,
+        np.ones((2, 2), dtype=bool),
+        np.ones(2),
+    )
+    scopes = bt.Scopes(np.zeros(2, dtype=np.int8), np.ones(2, dtype=bool))
+    settings = bt.BacktestSettings(horizon=2, step=1, decision_lag=(1, 2), origins=1)
+    found = {(s.scope, s.lags): s for s in bt.score_window("holdout", [origin], scopes, settings)}[bt.ALL, (1, 2)]
+    assert found.coverage == 2 / 4  # 10 in [8, 12] and 0 in [0, 1]; 10 below 11 and 4 above 3
+    # Pinball per period, summed over p10, p50, p90: 0.2 + 0 + 0.2; 0.9 + 1 + 0.3; 0.3 + 1 + 0.9; 0 + 0 + 0.1
+    assert found.pinball == pytest.approx((0.4 + 2.2 + 2.2 + 0.1) / 24 / 3)
+
+
+def test_a_window_without_quantiles_has_no_coverage() -> None:
+    found = scores(np.ones((2, 4)), np.ones((2, 4)))
+    assert found[bt.ALL, (1, 4)].coverage is not None  # its quantiles are zeros
+    origin = bt.Origin(
+        10,
+        (bt.BENCHMARK,),
+        np.arange(1),
+        np.ones((1, 1, 4)),
+        np.empty((1, 1, 4, 0)),
+        np.ones((1, 4)),
+        np.ones((1, 4), dtype=bool),
+        np.ones(1),
+    )
+    scopes = bt.Scopes(np.zeros(1, dtype=np.int8), np.ones(1, dtype=bool))
+    rolling = bt.score_window("rolling", [origin], scopes, SETTINGS)
+    assert all(s.coverage is None and s.pinball is None for s in rolling)
+
+
 def test_a_scope_without_demand_has_no_wape_but_says_what_was_forecast() -> None:
     score = scores(np.array([[0.0, 3, 0, 1]]), np.zeros((1, 4)), scale=(np.nan,))[bt.ALL, (1, 4)]
     assert score.wape is None and score.bias is None and score.mase is None

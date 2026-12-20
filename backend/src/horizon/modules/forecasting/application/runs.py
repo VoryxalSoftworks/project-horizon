@@ -30,8 +30,8 @@ from horizon.core.outbox import write_event
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, cleansing, forecast
-from horizon.ml.backtest import BacktestSettings, Model, Runner
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model
+from horizon.ml.backtest import AnyModel, BacktestSettings, Runner
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
 from horizon.modules.audit import api as audit
@@ -87,7 +87,7 @@ class RunSettings:
             raise ValueError(f"unknown challengers: {sorted(unknown)}")
 
     @property
-    def models(self) -> dict[str, Model]:
+    def models(self) -> dict[str, AnyModel]:
         return {name: CHALLENGERS[name] for name in self.challengers}
 
     def configuration(self) -> dict[str, Json]:
@@ -109,8 +109,10 @@ class RunSettings:
             "choose": rule_name(backtest.choose_lowest_error),
             "methods": {
                 "backtest": backtest.METHOD,
+                "calibration": calibration.METHOD,
                 "cleansing": cleansing.METHOD,
                 "forecast": forecast.METHOD,
+                "global_model": global_model.METHOD,
             },
         }
 
@@ -253,7 +255,7 @@ async def compute_run(
     calendar_inputs = CalendarInputs(
         run.snapshot_id, run.as_of, settings.window, run.horizon, known_by(run.as_of, run.created_at)
     )
-    names = await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)  # cleansing reads it
+    names = await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)  # cleansing and lgbm read it
     names += await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
     names += await backtest_series(
         unit_of_work,

@@ -1,4 +1,4 @@
-"""The first challengers to seasonal naive, on `statsforecast` (04-forecasting-engine §5, ADR-0008).
+"""The challengers to seasonal naive, on `statsforecast` and LightGBM (04-forecasting-engine §5, ADR-0008).
 
 - **ETS** (`ets`): AutoETS over the non-seasonal models, with or without a damped trend (`ZZN`). Seasonal
   naive already carries the yearly season into the per-series choice; the seasonal ETS space costs about
@@ -6,7 +6,9 @@
 - **TSB** (`tsb`): Teunter-Syntetos-Babai for intermittent demand. It smooths the demand size and the
   probability of a demand separately, so a series that stops selling decays towards zero.
 
-Both follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
+- **LightGBM** (`lgbm`): one model trained on every series, a `GlobalModel` (`horizon.ml.global_model`, #27).
+
+ETS and TSB follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
 (missing) takes the last known value, since the models need a gapless series. A series too short for a model,
 or one it cannot fit, gets the mean of its known periods, with the quantiles of those periods, so every series
 has a forecast.
@@ -20,7 +22,9 @@ from collections.abc import Callable, Sequence
 import numpy as np
 from statsforecast.models import TSB, AutoETS
 
+from horizon.ml.backtest import AnyModel, GlobalModel
 from horizon.ml.baselines import Forecast
+from horizon.ml.global_model import NAME, lgbm
 from horizon.ml.metrics import Matrix
 
 MIN_ETS_PERIODS = 8  # AutoETS refuses shorter series, and its variance divides by zero at 7
@@ -45,7 +49,7 @@ def tsb(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequenc
     return _per_series(history, horizon, quantiles, _tsb)
 
 
-CHALLENGERS = {"ets": ets, "tsb": tsb}
+CHALLENGERS: dict[str, AnyModel] = {"ets": ets, "tsb": tsb, NAME: GlobalModel(lgbm)}
 
 
 def _per_series(history: Matrix, horizon: int, quantiles: Sequence[float], fit: _Fit) -> Forecast:

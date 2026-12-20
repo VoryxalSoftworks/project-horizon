@@ -7,7 +7,7 @@ takes the files one at a time, so memory is the panel itself, not the rows.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import numpy as np
@@ -28,6 +28,26 @@ BLOCK_CELLS = 260_000  # computed at a time, which bounds memory whatever the bu
 
 
 @dataclass(frozen=True, slots=True)
+class AheadFeatures:
+    """Features known ahead of time (the calendar's), per series and period, on their own axis of periods: from the
+    panel's first period to the last of the forecast's horizon. Series that share a location share a group."""
+
+    names: tuple[str, ...]
+    group: npt.NDArray[np.int64]  # (series,): a row of `values`
+    values: npt.NDArray[np.float32]  # (groups, periods, features); NaN where unknown
+
+    def rows(self, rows: npt.NDArray[np.int64] | slice) -> AheadFeatures:
+        return AheadFeatures(self.names, self.group[rows], self.values)
+
+    def at(self, series: npt.NDArray[np.int64], periods: npt.NDArray[np.int64]) -> npt.NDArray[np.float32]:
+        """(cells, features) for each series and period; NaN outside the axis."""
+        inside = (periods >= 0) & (periods < self.values.shape[1])
+        found = np.full((len(series), len(self.names)), np.nan, dtype=np.float32)
+        found[inside] = self.values[self.group[series[inside]], periods[inside]]
+        return found
+
+
+@dataclass(frozen=True, slots=True)
 class Panel:
     """What was known at the as-of date. `quantity` is NaN where the state is missing."""
 
@@ -39,23 +59,36 @@ class Panel:
     # (series, periods): a known event explains the period's demand (holiday, commercial date, campaign); None when
     # no calendar was given. Cleansing keeps a peak there (`horizon.ml.cleansing`).
     explained: npt.NDArray[np.bool_] | None = None
+    ahead: AheadFeatures | None = None  # the calendar's, from the first period on; None without one
 
     def with_explained(self, explained: npt.NDArray[np.bool_] | None) -> Panel:
         if explained is not None and explained.shape != self.quantity.shape:
             raise ValueError("the explained periods must have the panel's shape")
-        return Panel(self.series, self.bucket, self.periods, self.quantity, self.state, explained)
+        return replace(self, explained=explained)
+
+    def with_ahead(self, ahead: AheadFeatures | None) -> Panel:
+        if ahead is not None and len(ahead.group) != self.series.num_rows:
+            raise ValueError("the features known ahead must have one group per series")
+        return replace(self, ahead=ahead)
 
     def rows(self, rows: slice) -> Panel:
         """The series of `rows`, with everything that goes with them."""
         series = self.series.slice(rows.start, rows.stop - rows.start)
         explained = None if self.explained is None else self.explained[rows]
-        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained)
+        ahead = None if self.ahead is None else self.ahead.rows(rows)
+        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained, ahead)
 
     def until(self, cut: int) -> Panel:
-        """The first `cut` periods."""
+        """The first `cut` periods. The features known ahead stay whole: they are known beyond the cut."""
         explained = None if self.explained is None else self.explained[:, :cut]
         return Panel(
-            self.series, self.bucket, self.periods[:cut], self.quantity[:, :cut], self.state[:, :cut], explained
+            self.series,
+            self.bucket,
+            self.periods[:cut],
+            self.quantity[:, :cut],
+            self.state[:, :cut],
+            explained,
+            self.ahead,
         )
 
 
