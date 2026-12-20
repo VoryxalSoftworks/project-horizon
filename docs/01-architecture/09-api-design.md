@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -149,6 +149,10 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
+| `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
+| `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
+| `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
 
