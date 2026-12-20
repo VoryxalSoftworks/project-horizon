@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-15 |
 | **Related** | [Data platform](02-data-platform.md) · [ADR-0012](../02-adr/0012-bridge-agent-in-go.md) · [API design](09-api-design.md) |
 
 Integration is where planning projects die. Our target is **14 days from contract to first backtested forecast**. That is only possible if connecting the ERP is a product, not a project.
@@ -159,7 +159,7 @@ Write-back never writes to ERP transactional tables directly. Horizon writes **p
 
 | Data | Source (candidate) | Use |
 |---|---|---|
-| Brazilian national, state and municipal holidays; commercial dates (Carnaval, Dia das Mães, Black Friday, Natal) | Maintained internally as a versioned dataset | Calendar features (P1) |
+| Brazilian national, state and municipal holidays; commercial dates (Carnaval, Dia das Mães, Black Friday, Natal) | National and state: the `holidays` package. Municipal: a versioned file in the code, by IBGE code, starting with the state capitals. Commercial dates: rules in the code ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) | Calendar features (P1) |
 | Weather (historical + forecast) | A commercial weather API with Brazilian coverage, aggregated to municipality / state | Driver for weather-sensitive categories (P2) |
 | Macro indicators (IPCA, IBC-Br, retail sales, FX) | Public sources (IBGE, Banco Central SGS API) | Optional drivers for monthly horizons (P2) |
 

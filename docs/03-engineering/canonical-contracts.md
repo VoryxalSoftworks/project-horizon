@@ -8,6 +8,7 @@ Every connector maps its source into these datasets, and everything after ingest
 - **Columns** have exactly the listed names and types. A required column may not be null. An optional column may be left out, and is then all null. An unknown column is rejected, never dropped, so nothing is lost on the way in.
 - **Numbers** are finite: NaN and infinity are rejected, never read as a value. **Text** that is present is not empty or only whitespace; a missing value is null.
 - **Codes** (marked *code*) are 1 to 64 characters with no surrounding whitespace and no NUL character. Codes are the business keys. They never contain names or values.
+- **Formats:** a column with a format (for example the IBGE municipality code) is rejected when a value does not match it (`bad_format`).
 - **Validation reports** give the rule, the column, how many rows break it and the first 10 row numbers. They never give values, which are the tenant's data.
 
 ## Versions
@@ -87,6 +88,8 @@ Business key: `location_code`, unique in an upload.
 | `location_type` | string | yes | Kind of location: `plant`, `dc`, `store`, `virtual` |
 | `region` | string | no | Region |
 | `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+| `state` | string | no | Brazilian state (UF, for example `SP`), for its state holidays |
+| `municipality_code` | string | no | IBGE code of the municipality, 7 digits, for its municipal holidays. Its first two digits are the state's: a code outside the row's `state` is rejected (`state_mismatch`) |
 
 ### `customers` v1
 

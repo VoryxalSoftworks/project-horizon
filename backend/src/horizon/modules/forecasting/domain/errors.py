@@ -17,3 +17,35 @@ class RunInputsChanged(ForecastingError):
     code = "run_inputs_changed"
     status = 409
     title = "Forecast run inputs changed"
+
+
+class InvalidEvent(ForecastingError):
+    """A tenant event breaks a rule: its kind, name, dates or locations."""
+
+    code = "invalid_event"
+    status = 422
+    title = "Invalid event"
+
+
+class UnknownLocations(ForecastingError):
+    """An event names locations that master data does not have."""
+
+    code = "unknown_locations"
+    status = 422
+    title = "Unknown locations"
+
+
+class TooManyEvents(ForecastingError):
+    """The tenant has as many active events as it may."""
+
+    code = "too_many_events"
+    status = 409
+    title = "Too many events"
+
+
+class EventNotFound(ForecastingError):
+    """No such event for the tenant: never another tenant's."""
+
+    code = "event_not_found"
+    status = 404
+    title = "Event not found"

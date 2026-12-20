@@ -535,6 +535,145 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/events:
+    post:
+      tags:
+      - forecasting
+      summary: Record Event
+      description: 'Record an event the tenant''s forecast runs use as calendar features from now on. An event never changes:
+
+        delete it and record another.'
+      operationId: record_event_v1_events_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - forecasting
+      summary: List Events
+      description: The tenant's events that are not deleted, by first day.
+      operationId: list_events_v1_events_get
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Events that end on or after this day
+          title: From
+        description: Events that end on or after this day
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Events that start on or before this day
+          title: To
+        description: Events that start on or before this day
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_EventOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/events/{event_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Event
+      operationId: read_event_v1_events__event_id__get
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Event Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - forecasting
+      summary: Delete Event
+      description: Delete an event; deleting it again changes nothing. Runs whose as-of date came before still use it.
+      operationId: delete_event_v1_events__event_id__delete
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Event Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -751,6 +890,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[AuditEventOut]
+    CursorPage_EventOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EventOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[EventOut]
     CursorPage_SeriesOut_:
       properties:
         items:
@@ -859,6 +1015,91 @@ components:
       required:
       - referential_integrity
       title: DqSettings
+    EventIn:
+      properties:
+        kind:
+          $ref: '#/components/schemas/EventKind'
+          description: '`holiday`, `promotion`, `campaign`, `closure` or `other`'
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+          description: What the event is, for the planners
+        starts_on:
+          type: string
+          format: date
+          title: Starts On
+          description: First day
+        ends_on:
+          type: string
+          format: date
+          title: Ends On
+          description: Last day, at most a year after the first
+        location_codes:
+          items:
+            type: string
+          type: array
+          maxItems: 1000
+          title: Location Codes
+          description: Locations it applies to; empty for all
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - name
+      - starts_on
+      - ends_on
+      title: EventIn
+    EventKind:
+      type: string
+      enum:
+      - holiday
+      - promotion
+      - campaign
+      - closure
+      - other
+      title: EventKind
+    EventOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        kind:
+          type: string
+          title: Kind
+        name:
+          type: string
+          title: Name
+        starts_on:
+          type: string
+          format: date
+          title: Starts On
+        ends_on:
+          type: string
+          format: date
+          title: Ends On
+        location_codes:
+          items:
+            type: string
+          type: array
+          title: Location Codes
+        recorded_at:
+          type: string
+          format: date-time
+          title: Recorded At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - kind
+      - name
+      - starts_on
+      - ends_on
+      - location_codes
+      - recorded_at
+      title: EventOut
     ExportFormat:
       type: string
       enum:
