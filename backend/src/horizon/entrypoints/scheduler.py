@@ -20,7 +20,7 @@ import logging
 import signal
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID
 
 from opentelemetry import metrics
@@ -32,7 +32,7 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
-from horizon.core.schedules import Starter, oldest_due, run_due
+from horizon.core.schedules import Starter, due_lag, run_due
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
@@ -99,15 +99,13 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
     logger.info("scheduler started")
     try:
         while not stop.is_set():
-            now = datetime.now(UTC)
             full = False
             try:
-                tick = await run_due(engine, kinds, now=now, stop=stop)
+                tick = await run_due(engine, kinds, stop=stop)  # on the database's clock
                 full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)
-                oldest = await oldest_due(engine, datetime.now(UTC))
-                lag["seconds"] = 0.0 if oldest is None else (datetime.now(UTC) - oldest).total_seconds()
+                lag["seconds"] = (await due_lag(engine)).total_seconds()
             except Exception:  # the database or Temporal is down: the next tick tries again
                 logger.exception("scheduler tick failed")
             if full:  # more is due: no pause until the backlog is gone
