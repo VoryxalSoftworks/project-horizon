@@ -450,6 +450,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/usage:
+    get:
+      tags:
+      - billing
+      summary: Read Usage
+      description: 'The month''s usage per meter: each day''s record, the peak, the plan''s limit and where the peak stands.
+
+        Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.'
+      operationId: read_usage_v1_usage_get
+      parameters:
+      - name: month
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^\d{4}-(0[1-9]|1[0-2])$
+          - type: 'null'
+          description: YYYY-MM, in UTC; the current month by default
+          title: Month
+        description: YYYY-MM, in UTC; the current month by default
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/forecast-runs/{run_id}/exports:
     post:
       tags:
@@ -1072,6 +1106,21 @@ components:
       - as_of
       - grains
       title: DataReadinessOut
+    DayOut:
+      properties:
+        day:
+          type: string
+          format: date
+          title: Day
+        quantity:
+          type: integer
+          title: Quantity
+      additionalProperties: false
+      type: object
+      required:
+      - day
+      - quantity
+      title: DayOut
     DqReportOut:
       properties:
         batch_id:
@@ -1503,6 +1552,14 @@ components:
       required:
       - dataset
       title: IngestRequest
+    LimitState:
+      type: string
+      enum:
+      - ok
+      - warning
+      - limit_reached
+      - blocked
+      title: LimitState
     MappingIn:
       properties:
         columns:
@@ -1580,6 +1637,49 @@ components:
       - options
       - grain
       title: MappingOut
+    Meter:
+      type: string
+      enum:
+      - active_series
+      title: Meter
+    MeterOut:
+      properties:
+        meter:
+          $ref: '#/components/schemas/Meter'
+        peak:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Peak
+          description: 'The month''s largest daily record: what the plan''s limit is compared with'
+        limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Limit
+          description: The plan's limit, or the negotiated one; null without a plan
+        state:
+          $ref: '#/components/schemas/LimitState'
+        days:
+          items:
+            $ref: '#/components/schemas/DayOut'
+          type: array
+          title: Days
+        warnings:
+          items:
+            $ref: '#/components/schemas/WarningOut'
+          type: array
+          title: Warnings
+      additionalProperties: false
+      type: object
+      required:
+      - meter
+      - peak
+      - limit
+      - state
+      - days
+      - warnings
+      title: MeterOut
     OptionsIn:
       properties:
         date_format:
@@ -1909,6 +2009,28 @@ components:
       - headers
       - expires_at
       title: UploadTicketOut
+    UsageOut:
+      properties:
+        month:
+          type: string
+          title: Month
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+        meters:
+          items:
+            $ref: '#/components/schemas/MeterOut'
+          type: array
+          title: Meters
+      additionalProperties: false
+      type: object
+      required:
+      - month
+      - plan
+      - meters
+      title: UsageOut
     ValidationError:
       properties:
         loc:
@@ -1935,3 +2057,27 @@ components:
       - msg
       - type
       title: ValidationError
+    WarningOut:
+      properties:
+        threshold:
+          type: integer
+          title: Threshold
+          description: Percent of the limit
+        quantity:
+          type: integer
+          title: Quantity
+        limit:
+          type: integer
+          title: Limit
+        raised_at:
+          type: string
+          format: date-time
+          title: Raised At
+      additionalProperties: false
+      type: object
+      required:
+      - threshold
+      - quantity
+      - limit
+      - raised_at
+      title: WarningOut

@@ -84,6 +84,16 @@ async def published_run_id(connection: AsyncConnection, scope: str, *, lock: boo
     return found
 
 
+async def published_runs_of_tenant(connection: AsyncConnection) -> list[RunRecord]:
+    """Every scope's published run, the tenant's under RLS, in scope order."""
+    query = (
+        select(runs)
+        .join(published_runs, (published_runs.c.tenant_id == runs.c.tenant_id) & (published_runs.c.run_id == runs.c.id))
+        .order_by(published_runs.c.scope)
+    )
+    return [_record(row) for row in (await connection.execute(query)).mappings()]
+
+
 async def claim_pointer(connection: AsyncConnection, tenant_id: UUID, scope: str, run_id: UUID) -> bool:
     """Create the scope's pointer at `run_id` if it has none; whether this did."""
     statement = insert(published_runs).values(tenant_id=tenant_id, scope=scope, run_id=run_id)

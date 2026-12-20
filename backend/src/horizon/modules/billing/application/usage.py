@@ -1,0 +1,157 @@
+"""Plans, daily usage records and limit warnings (issue #113, 08-multi-tenancy-and-security §9).
+
+The daily job (`billing.workflows.daily_usage`) counts each meter for the day that ended and records it with
+`record_daily_usage`, which also raises the month's warnings. Warnings are recorded and audited
+(`usage.limit_warning`), and `usage_report` returns them; delivering them to admins comes with notifications.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from horizon.core.schedules import put_due
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit import api as audit
+from horizon.modules.billing.domain.usage import (
+    DAILY_ITEM,
+    DAILY_KIND,
+    LimitState,
+    Meter,
+    Subscription,
+    UsageWarning,
+    check_limit,
+    check_plan,
+    month_start,
+    monthly_peak,
+    next_daily_start,
+    next_month,
+    thresholds_reached,
+)
+from horizon.modules.billing.infrastructure import usage_tables
+
+SUBSCRIPTION = "subscription"  # audit target types
+USAGE = "usage_meter"
+
+
+@dataclass(frozen=True, slots=True)
+class DailyUsage:
+    day: date
+    quantity: int  # the day's record: the first write of the day
+    raised: tuple[int, ...]  # warning thresholds this record raised
+
+
+@dataclass(frozen=True, slots=True)
+class MeterUsage:
+    meter: Meter
+    days: Sequence[tuple[date, int]]
+    peak: int | None
+    limit: int | None
+    state: LimitState
+    warnings: Sequence[UsageWarning]
+
+
+@dataclass(frozen=True, slots=True)
+class UsageReport:
+    month: date
+    subscription: Subscription | None
+    meters: Sequence[MeterUsage]
+
+
+async def enroll(unit_of_work: UnitOfWork, context: TenantContext, *, now: datetime) -> datetime:
+    """Make the tenant's daily usage job due at its next start, and return when. Safe to repeat."""
+    due = next_daily_start(now)
+    async with unit_of_work.transaction(context) as connection:
+        await put_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, due)
+    return due
+
+
+async def set_plan(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    plan: str,
+    *,
+    active_series_limit: int | None,
+    actor: audit.Actor,
+    now: datetime,
+) -> Subscription:
+    """Put the tenant on `plan`, with a negotiated active series limit or the plan's, and enrol it in the daily
+    usage job."""
+    check_plan(plan, active_series_limit)
+    async with unit_of_work.transaction(context) as connection:
+        subscription = await usage_tables.put_subscription(connection, context.tenant_id, plan, active_series_limit)
+        await put_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, next_daily_start(now))
+        details: dict[str, str | int | None] = {"plan": plan, "active_series_limit": active_series_limit}
+        await audit.record(
+            connection, context.tenant_id, actor, "subscription.changed", target=(SUBSCRIPTION, plan), details=details
+        )
+    return subscription
+
+
+async def record_daily_usage(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    meter: Meter,
+    day: date,
+    quantity: int,
+    *,
+    actor: audit.Actor,
+) -> DailyUsage:
+    """Record the meter's count for `day`, then raise the month's warnings it reaches. A day already recorded
+    keeps its first count, and a warning already raised this month is not raised again, so a repeat changes
+    nothing."""
+    if quantity < 0:
+        raise ValueError("a usage count is not negative")
+    async with unit_of_work.transaction(context) as connection:
+        kept = await usage_tables.record_day(connection, context.tenant_id, meter, day, quantity)
+        subscription = await usage_tables.get_subscription(connection)
+        raised: list[int] = []
+        if subscription is not None:
+            limit = subscription.limit(meter)
+            month = month_start(day)
+            for threshold in thresholds_reached(kept, limit):
+                if await usage_tables.raise_warning(
+                    connection, context.tenant_id, meter, month, threshold, kept, limit
+                ):
+                    raised.append(threshold)
+                    details: dict[str, str | int | None] = {
+                        "meter": meter.value,
+                        "month": month.isoformat(),
+                        "threshold": threshold,
+                        "quantity": kept,
+                        "limit": limit,
+                    }
+                    await audit.record(
+                        connection,
+                        context.tenant_id,
+                        actor,
+                        "usage.limit_warning",
+                        target=(USAGE, meter.value),
+                        details=details,
+                    )
+    return DailyUsage(day, kept, tuple(raised))
+
+
+async def usage_report(unit_of_work: UnitOfWork, context: TenantContext, month: date) -> UsageReport:
+    """The month's daily records, peak, limit, state and warnings, per meter."""
+    month = month_start(month)
+    async with unit_of_work.transaction(context) as connection:
+        subscription = await usage_tables.get_subscription(connection)
+        meters = []
+        for meter in Meter:
+            days = await usage_tables.days_of(connection, meter, month, next_month(month))
+            peak = monthly_peak(quantity for _, quantity in days)
+            limit = None if subscription is None else subscription.limit(meter)
+            meters.append(
+                MeterUsage(
+                    meter=meter,
+                    days=days,
+                    peak=peak,
+                    limit=limit,
+                    state=check_limit(meter, peak or 0, limit),
+                    warnings=await usage_tables.warnings_of(connection, meter, month),
+                )
+            )
+    return UsageReport(month, subscription, meters)

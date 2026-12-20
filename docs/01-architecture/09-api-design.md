@@ -94,6 +94,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
 | `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
+| `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
@@ -117,6 +118,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
+| `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |

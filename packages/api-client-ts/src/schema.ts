@@ -226,6 +226,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Usage
+         * @description The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
+         *     Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.
+         */
+        get: operations["read_usage_v1_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/forecast-runs/{run_id}/exports": {
         parameters: {
             query?: never;
@@ -532,6 +553,16 @@ export interface components {
              */
             grains: components["schemas"]["GrainReadinessOut"][];
         };
+        /** DayOut */
+        DayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Quantity */
+            quantity: number;
+        };
         /** DqReportOut */
         DqReportOut: {
             /**
@@ -745,6 +776,11 @@ export interface components {
              */
             mapping_id?: string | null;
         };
+        /**
+         * LimitState
+         * @enum {string}
+         */
+        LimitState: "ok" | "warning" | "limit_reached" | "blocked";
         /** MappingIn */
         MappingIn: {
             /**
@@ -786,6 +822,30 @@ export interface components {
             };
             options: components["schemas"]["OptionsIn"];
             grain: components["schemas"]["GrainIn"] | null;
+        };
+        /**
+         * Meter
+         * @enum {string}
+         */
+        Meter: "active_series";
+        /** MeterOut */
+        MeterOut: {
+            meter: components["schemas"]["Meter"];
+            /**
+             * Peak
+             * @description The month's largest daily record: what the plan's limit is compared with
+             */
+            peak: number | null;
+            /**
+             * Limit
+             * @description The plan's limit, or the negotiated one; null without a plan
+             */
+            limit: number | null;
+            state: components["schemas"]["LimitState"];
+            /** Days */
+            days: components["schemas"]["DayOut"][];
+            /** Warnings */
+            warnings: components["schemas"]["WarningOut"][];
         };
         /** OptionsIn */
         OptionsIn: {
@@ -1025,6 +1085,15 @@ export interface components {
              */
             expires_at: string;
         };
+        /** UsageOut */
+        UsageOut: {
+            /** Month */
+            month: string;
+            /** Plan */
+            plan: string | null;
+            /** Meters */
+            meters: components["schemas"]["MeterOut"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1037,6 +1106,23 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WarningOut */
+        WarningOut: {
+            /**
+             * Threshold
+             * @description Percent of the limit
+             */
+            threshold: number;
+            /** Quantity */
+            quantity: number;
+            /** Limit */
+            limit: number;
+            /**
+             * Raised At
+             * Format: date-time
+             */
+            raised_at: string;
         };
     };
     responses: never;
@@ -1381,6 +1467,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DqSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_usage_v1_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM, in UTC; the current month by default */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
                 };
             };
             /** @description Validation Error */

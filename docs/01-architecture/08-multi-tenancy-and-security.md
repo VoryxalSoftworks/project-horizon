@@ -174,7 +174,25 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 
 ## 9. Usage metering and limits
 
-- The `billing` module records meters ([pricing §5](../00-product/pricing-and-packaging.md#5-what-the-platform-must-meter)) in PostgreSQL from events (copilot questions) and daily snapshot jobs (active series, storage).
+- The `billing` module records meters ([pricing §5](../00-product/pricing-and-packaging.md#5-what-the-platform-must-meter)) in PostgreSQL from events (copilot questions) and daily jobs (active series, storage).
+  - **Implemented** (#113): active series.
+  - Planner seats and storage come with a later issue (#319). Seats need identity tables in PostgreSQL, and storage needs per-tenant sizes.
+- **Daily records** go in `billing.usage_daily`, one per tenant, meter and UTC day.
+  - They are append-only. The worker may only insert and read them, and the API may only read them.
+  - A trigger refuses UPDATE, DELETE and TRUNCATE from any role, the owner included.
+  - The first write of a day wins, so a repeated job changes nothing.
+- **The daily job** is a `daily-usage` row of `core.due_work` per tenant ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)).
+  - At 03:00 UTC it counts the day that ended, on the `horizon-billing` queue.
+  - The count is one ClickHouse query as the tenant's reader (forecasting's `active_series`).
+  - `admin create-tenant` enrols each new tenant, and `admin billing-enroll` enrols tenants made before.
+  - A day the scheduler missed is not counted later: usage is what holds on the day it is counted.
+- **Plans** are in `billing.subscriptions` (`admin set-plan`), with a negotiated active series limit for Enterprise.
+  - The limits are pricing §3's hypothesis.
+  - `billing.check_limit` is the one rule for every meter: a warning at 80 % and at 100 %, and a block only for a hard meter past 100 %.
+- **Warnings** go in `billing.usage_warnings`, also append-only, once per meter, month and threshold.
+  - Each warning is audited as `usage.limit_warning`.
+  - `GET /v1/usage?month=` returns them to tenant admins, with the daily records, the month's peak, the limit and its state.
+  - Delivery by email or in the app comes with notifications.
 - **Entitlements** (features, limits) are resolved by `tenancy.entitlements(tenant)` and cached for 60 s. Features are gated in the API (authoritative) and in the UI (presentation only).
 - **Fair-use protection**: per-tenant concurrency limits on forecast runs and exports, per-user API rate limits (token bucket in Redis), a cap on concurrent Ray clusters and vCPUs per tenant, and ClickHouse workload limits per tenant ([data platform §4.5](02-data-platform.md#45-workload-isolation)).
 
