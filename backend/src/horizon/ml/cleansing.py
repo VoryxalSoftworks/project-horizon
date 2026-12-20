@@ -9,6 +9,11 @@ root of demand: the spread of demand grows with its size, and on the plain scale
 erratic series would be cut, about a tenth of its volume.
 
 A panel ends at its as-of date, so corrections computed from it cannot have seen a later period.
+
+A peak that a known event explains (`Panel.explained`: a holiday, a commercial date, a promotion or campaign) is
+kept, not capped: it is recorded with the reason `event` and its recorded quantity, so the results name it and
+the target does not change (#231). Low outliers are capped whatever the calendar says, and `respect_events`
+turns it off.
 """
 
 from __future__ import annotations
@@ -23,9 +28,9 @@ from horizon.ml.classification import ERRATIC, INTERMITTENT, LUMPY, SMOOTH, Clas
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, OBSERVED, SEASON_LENGTH, Panel, blocks
 
-METHOD = "median-sqrt-1"  # changes with any change to the numbers this module gives
-OUTLIER, STOCKOUT = 0, 1
-REASONS = ("outlier", "stockout")  # by code
+METHOD = "median-sqrt-2"  # changes with any change to the numbers this module gives
+OUTLIER, STOCKOUT, EVENT = 0, 1, 2
+REASONS = ("outlier", "stockout", "event")  # by code
 MIN_DEMAND_PERIODS = 8  # fewer periods with demand have no reliable spread: no outliers are looked for
 # The least spread of a period, as a share of its expected root. Without it a series that never varies would have
 # every other value cut. With k = 4 nothing between 25 % and 225 % of the expected demand is an outlier.
@@ -57,6 +62,7 @@ class CleansingSettings:
     outliers: bool = True
     outlier_k: float = 4.0  # robust standard deviations
     stockouts: bool = True
+    respect_events: bool = True  # keep the peaks a known event explains
 
     def __post_init__(self) -> None:
         if not 0 < self.outlier_k < float("inf"):
@@ -65,7 +71,8 @@ class CleansingSettings:
 
 @dataclass(frozen=True, slots=True)
 class Corrections:
-    """One entry per corrected period, by series and then period. `limit` is NaN for a stockout."""
+    """One entry per corrected period, by series and then period. `limit` is NaN for a stockout. An `EVENT` entry is
+    a kept peak: its corrected quantity is the recorded one."""
 
     series: npt.NDArray[np.int64]
     period: npt.NDArray[np.int64]
@@ -113,10 +120,14 @@ def _cleanse(panel: Panel, classes: Classification, settings: CleansingSettings,
     low = np.maximum(expected - settings.outlier_k * spread, 0.0)
     high = expected + settings.outlier_k * spread
     outlier = np.zeros_like(demand)
+    kept = np.zeros_like(demand)
     if settings.outliers:
         checked = (regular | sparse) & (demand.sum(axis=1) >= MIN_DEMAND_PERIODS)
-        unusual = _isolated(root, high, demand) | _isolated(-root, -low, demand)
-        outlier = checked[:, None] & unusual
+        peak = checked[:, None] & _isolated(root, high, demand)
+        dip = checked[:, None] & _isolated(-root, -low, demand)
+        if settings.respect_events and panel.explained is not None:
+            kept = peak & panel.explained[block]
+        outlier = (peak & ~kept) | dip
     limit = np.where(root > expected, high, low) ** 2
     target = np.where(outlier, limit, np.where(observed, quantity, np.nan))
 
@@ -132,14 +143,17 @@ def _cleanse(panel: Panel, classes: Classification, settings: CleansingSettings,
         sold = np.where(np.isfinite(quantity), quantity, 0.0)
         stockout = (state == CENSORED) & np.isfinite(estimate) & (estimate > sold)
 
-    series, period = np.nonzero(outlier | stockout)
+    series, period = np.nonzero(outlier | stockout | kept)
     filled = stockout[series, period]
+    explained = kept[series, period]
     return Corrections(
         series=series + block.start,
         period=period,
-        reason=np.where(filled, STOCKOUT, OUTLIER).astype(np.int8),
+        reason=np.where(filled, STOCKOUT, np.where(explained, EVENT, OUTLIER)).astype(np.int8),
         recorded=quantity[series, period],
-        corrected=np.where(filled, estimate[series, period], limit[series, period]),
+        corrected=np.where(
+            filled, estimate[series, period], np.where(explained, quantity[series, period], limit[series, period])
+        ),
         expected=np.where(filled, estimate[series, period], typical[series, period]),
         limit=np.where(filled, np.nan, limit[series, period]),
     )

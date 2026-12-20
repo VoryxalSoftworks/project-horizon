@@ -2,6 +2,8 @@
 
 The results are two tables under the run's prefix in the lake: `profiles`, a row per series, and `corrections`,
 a row per corrected period. The snapshot itself never changes, so a correction is undone by leaving its row out.
+A peak a known event explains is kept: its row has the reason `event`, its recorded quantity as the corrected one,
+and names the event (#231). The run's calendar features must be made first, unless `respect_events` is off.
 """
 
 from __future__ import annotations
@@ -20,9 +22,11 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml.calendar.explained import Explained
 from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification, classify
-from horizon.ml.cleansing import METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
+from horizon.ml.cleansing import EVENT, METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
+from horizon.modules.forecasting.application.calendar import explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -50,6 +54,7 @@ PROFILES_SCHEMA = pa.schema(
         pa.field("missing_periods", pa.int64(), nullable=False),  # between the first and the last
         pa.field("outliers", pa.int64(), nullable=False),  # corrected periods, by reason
         pa.field("stockouts", pa.int64(), nullable=False),
+        pa.field("event_peaks", pa.int64(), nullable=False),  # peaks kept, explained by an event
     ]
 )
 CORRECTIONS_SCHEMA = pa.schema(
@@ -62,6 +67,7 @@ CORRECTIONS_SCHEMA = pa.schema(
         pa.field("expected_quantity", pa.float64(), nullable=False),
         pa.field("limit_quantity", pa.float64()),  # an outlier's; null for a stockout
         pa.field("method", pa.string(), nullable=False),
+        pa.field("event", pa.string()),  # what explains a kept peak (`promotion, black_friday`); null otherwise
     ]
 )
 
@@ -92,7 +98,12 @@ async def profile_series(
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
-    results = await asyncio.to_thread(_results, builder, inputs)
+    panel = await asyncio.to_thread(builder.build)
+    events = None
+    if inputs.cleansing.respect_events:
+        events = await explained_periods(storage, context, run_id, panel)
+        panel = panel.with_explained(events.mask)
+    results = await asyncio.to_thread(_results, panel, inputs, events)
     for name in missing:
         await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
@@ -108,11 +119,10 @@ async def read_corrections(storage: ObjectStorage, context: TenantContext, run_i
     return await read_run_table(storage, context, run_id, CORRECTIONS)
 
 
-def _results(builder: PanelBuilder, inputs: ProfilingInputs) -> dict[str, pa.Table]:
-    panel = builder.build()
+def _results(panel: Panel, inputs: ProfilingInputs, events: Explained | None) -> dict[str, pa.Table]:
     classes = classify(panel)
     corrections = cleanse(panel, classes, inputs.cleansing)
-    return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections)}
+    return {PROFILES: _profiles(panel, classes, corrections), CORRECTIONS: _corrections(panel, corrections, events)}
 
 
 def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -> pa.Table:
@@ -141,11 +151,17 @@ def _profiles(panel: Panel, classes: Classification, corrections: Corrections) -
         "missing_periods": np.where(any_row, last - first + 1 - present.sum(axis=1), 0),
         "outliers": corrected(OUTLIER),
         "stockouts": corrected(STOCKOUT),
+        "event_peaks": corrected(EVENT),
     }
     return keyed_table(panel.series, columns, PROFILES_SCHEMA)
 
 
-def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
+def _corrections(panel: Panel, corrections: Corrections, events: Explained | None) -> pa.Table:
+    kept = np.flatnonzero(corrections.reason == EVENT)
+    named = np.full(len(corrections), None, dtype=object)
+    if events is not None:
+        for row in kept:
+            named[row] = events.names(int(corrections.series[row]), int(corrections.period[row]))
     columns: dict[str, object] = {
         "period_start": panel.periods[corrections.period],
         "reason": np.array(REASONS, dtype=object)[corrections.reason],
@@ -154,5 +170,6 @@ def _corrections(panel: Panel, corrections: Corrections) -> pa.Table:
         "expected_quantity": corrections.expected,
         "limit_quantity": pa.array(corrections.limit, from_pandas=True),
         "method": pa.repeat(METHOD, len(corrections)),
+        "event": pa.array(named, pa.string()),
     }
     return keyed_table(panel.series.take(corrections.series), columns, CORRECTIONS_SCHEMA)

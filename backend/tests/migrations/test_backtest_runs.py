@@ -54,7 +54,10 @@ RESUMED = {(14, 1), (18, 3), (22, 5), (26, 8)}  # cuts with one model of two wri
 
 
 def inputs(snapshot_id: uuid.UUID) -> forecasting.BacktestInputs:
-    return forecasting.BacktestInputs(snapshot_id, as_of=week(WEEKS), window=WEEKS, settings=SETTINGS)
+    no_events = forecasting.CleansingSettings(respect_events=False)  # without the run's calendar step (#231)
+    return forecasting.BacktestInputs(
+        snapshot_id, as_of=week(WEEKS), window=WEEKS, settings=SETTINGS, cleansing=no_events
+    )
 
 
 def mean(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
