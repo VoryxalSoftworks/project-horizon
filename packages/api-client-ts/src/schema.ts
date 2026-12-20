@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent
+         * @description A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
+         *     sends data for the whole tenant.
+         */
+        post: operations["create_agent_v1_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/uploads": {
         parameters: {
             query?: never;
@@ -347,6 +368,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description The tenant's events that are not deleted, by first day.
+         */
+        get: operations["list_events_v1_events_get"];
+        put?: never;
+        /**
+         * Record Event
+         * @description Record an event the tenant's forecast runs use as calendar features from now on. An event never changes:
+         *     delete it and record another.
+         */
+        post: operations["record_event_v1_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Event */
+        get: operations["read_event_v1_events__event_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Event
+         * @description Delete an event; deleting it again changes nothing. Runs whose as-of date came before still use it.
+         */
+        delete: operations["delete_event_v1_events__event_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -411,6 +478,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentIn */
+        AgentIn: {
+            /**
+             * Name
+             * @description The tenant's own name for the agent, such as the plant or server it runs on
+             */
+            name: string;
+        };
         /** AuditEventOut */
         AuditEventOut: {
             /**
@@ -520,6 +595,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[EventOut] */
+        CursorPage_EventOut_: {
+            /** Items */
+            items: components["schemas"]["EventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[ScheduleOut] */
         CursorPage_ScheduleOut_: {
             /** Items */
@@ -603,6 +685,67 @@ export interface components {
              * @enum {string}
              */
             referential_integrity: "warning" | "blocking";
+        };
+        /** EventIn */
+        EventIn: {
+            /** @description `holiday`, `promotion`, `campaign`, `closure` or `other` */
+            kind: components["schemas"]["EventKind"];
+            /**
+             * Name
+             * @description What the event is, for the planners
+             */
+            name: string;
+            /**
+             * Starts On
+             * Format: date
+             * @description First day
+             */
+            starts_on: string;
+            /**
+             * Ends On
+             * Format: date
+             * @description Last day, at most a year after the first
+             */
+            ends_on: string;
+            /**
+             * Location Codes
+             * @description Locations it applies to; empty for all
+             */
+            location_codes?: string[];
+        };
+        /**
+         * EventKind
+         * @enum {string}
+         */
+        EventKind: "holiday" | "promotion" | "campaign" | "closure" | "other";
+        /** EventOut */
+        EventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /**
+             * Starts On
+             * Format: date
+             */
+            starts_on: string;
+            /**
+             * Ends On
+             * Format: date
+             */
+            ends_on: string;
+            /** Location Codes */
+            location_codes: string[];
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
         };
         /** @enum {string} */
         Every: "daily" | "weekly";
@@ -846,6 +989,29 @@ export interface components {
             days: components["schemas"]["DayOut"][];
             /** Warnings */
             warnings: components["schemas"]["WarningOut"][];
+        };
+        /** NewAgentOut */
+        NewAgentOut: {
+            /**
+             * Agent Id
+             * Format: uuid
+             */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /**
+             * Enrolment Code
+             * @description Give it to `horizon-agent enrol`. Shown once; it works once
+             */
+            enrolment_code: string;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description The code stops working after this
+             */
+            expires_at: string;
         };
         /** OptionsIn */
         OptionsIn: {
@@ -1133,6 +1299,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_agent_v1_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAgentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_upload_v1_uploads_post: {
         parameters: {
             query?: never;
@@ -1480,38 +1679,6 @@ export interface operations {
             };
         };
     };
-    read_usage_v1_usage_get: {
-        parameters: {
-            query?: {
-                /** @description YYYY-MM, in UTC; the current month by default */
-                month?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UsageOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     read_data_readiness_v1_data_readiness_get: {
         parameters: {
             query?: never;
@@ -1558,6 +1725,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_AuditEventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_usage_v1_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM, in UTC; the current month by default */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
                 };
             };
             /** @description Validation Error */
@@ -1752,6 +1951,135 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CursorPage_ScheduleOut_"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_v1_events_get: {
+        parameters: {
+            query?: {
+                /** @description Events that end on or after this day */
+                from?: string | null;
+                /** @description Events that start on or before this day */
+                to?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_EventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_event_v1_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_event_v1_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_event_v1_events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

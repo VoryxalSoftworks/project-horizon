@@ -1,8 +1,14 @@
 """Bridge Agents and the quotas of what they send (issue #103, 03-integrations §3, ADR-0014).
 
 Pure: no I/O. An agent is a program a tenant runs inside its own network. It is known by the SHA-256 of its
-current client certificate, which enrolment (#34) records and rotation replaces: a request is the agent's only
-while its certificate is that one and the agent is active. The record is therefore the revocation list.
+current client certificate, which enrolment records and rotation replaces: a request is the agent's only while its
+certificate is that one (or the one a rotation signed next) and the agent is active. The record is therefore the
+revocation list.
+
+Enrolment (#34, ADR-0021): a tenant admin creates a pending agent and gets a one-time code, `<tenant id>.<secret>`,
+valid for `ENROLMENT_TTL`. Only the secret's SHA-256 is stored. The agent sends the code with a certificate signing
+request; the gateway signs a certificate for the agent's id and the agent becomes active, once. Rotation signs the
+next certificate (`CERTIFICATE_LIFETIME`); the agent's first request with it makes it current.
 
 Quotas bound what one tenant's agents may ask of the gateway at once, so one tenant cannot fill the ingestion
 queue for the others. They count the tenant's uploads and batches, whoever made them.
@@ -10,6 +16,7 @@ queue for the others. They count the tenant's uploads and batches, whoever made 
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,9 +31,16 @@ MAX_NAME = 128
 MAX_VERSION = 64
 SEEN_EVERY = timedelta(minutes=1)  # `last_seen_at` is written at most this often: a heartbeat is not a write
 BUSY_RETRY = timedelta(minutes=1)  # when to ask again after the open-uploads quota
+ENROLMENT_TTL = timedelta(hours=24)  # how long a one-time enrolment code works
+CERTIFICATE_LIFETIME = timedelta(days=30)  # an agent rotates its certificate well before it ends
+SECRET = re.compile(r"[a-z2-7]{32}")  # 160 random bits, base32
+_CODE = re.compile(
+    r"(?P<tenant>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(?P<secret>[a-z2-7]{32})"
+)
 
 
 class AgentStatus(StrEnum):
+    PENDING = "pending"  # created by a tenant admin; its enrolment code is not used yet
     ACTIVE = "active"
     REVOKED = "revoked"  # its certificate no longer acts for the tenant, whatever its dates say
 
@@ -35,18 +49,77 @@ class AgentStatus(StrEnum):
 class Agent:
     id: UUID
     name: str
-    certificate_sha256: str
+    certificate_sha256: str | None  # None while pending
     status: AgentStatus
     version: str | None
     created_at: datetime
     last_seen_at: datetime | None
+    certificate_expires_at: datetime | None = None
+    next_certificate_sha256: str | None = None  # signed by a rotation, not used yet
 
     def accepts(self, certificate_sha256: str) -> bool:
-        """The certificate acts for this agent: the agent is active and the certificate is its current one."""
-        return self.status is AgentStatus.ACTIVE and self.certificate_sha256 == certificate_sha256
+        """The certificate acts for this agent: the agent is active and the certificate is its current one, or
+        the one its last rotation signed."""
+        return self.status is AgentStatus.ACTIVE and certificate_sha256 in (
+            self.certificate_sha256,
+            self.next_certificate_sha256,
+        )
+
+    def switches_to(self, certificate_sha256: str) -> bool:
+        """The request uses the rotated certificate for the first time: it becomes the current one."""
+        return self.next_certificate_sha256 is not None and certificate_sha256 == self.next_certificate_sha256
 
     def seen_due(self, now: datetime) -> bool:
         return self.last_seen_at is None or now - self.last_seen_at >= SEEN_EVERY
+
+
+@dataclass(frozen=True, slots=True)
+class EnrolmentCode:
+    """A one-time enrolment code: the tenant it enrols into and a random secret. The text form is what a tenant
+    admin copies to the agent; only `secret_sha256` is stored."""
+
+    tenant_id: UUID
+    secret: str
+
+    def __post_init__(self) -> None:
+        if not SECRET.fullmatch(self.secret):
+            raise ValueError("an enrolment secret is 32 base32 characters")
+
+    def __str__(self) -> str:
+        return f"{self.tenant_id}.{self.secret}"
+
+    def __repr__(self) -> str:
+        return f"EnrolmentCode(tenant_id={self.tenant_id!r}, secret=...)"  # never print the secret
+
+    @property
+    def secret_sha256(self) -> str:
+        return hashlib.sha256(self.secret.encode()).hexdigest()
+
+    @classmethod
+    def parse(cls, text: str) -> EnrolmentCode:
+        """Raises `AgentRefused` for anything that is not a code: a malformed code is refused like a wrong one."""
+        match = _CODE.fullmatch(text.strip())
+        if match is None:
+            raise AgentRefused("not an enrolment code")
+        return cls(UUID(match["tenant"]), match["secret"])
+
+
+@dataclass(frozen=True, slots=True)
+class NewAgent:
+    """What creating an agent returns, once: the code is not stored and cannot be read again."""
+
+    agent: Agent
+    code: EnrolmentCode
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedCertificate:
+    """A certificate the gateway signed for an agent: the PEM chain (leaf first), the leaf's SHA-256 and its end."""
+
+    chain_pem: str
+    sha256: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

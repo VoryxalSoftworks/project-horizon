@@ -1,3 +1,64 @@
 # apps/bridge-agent
 
-The on-premise data agent, written in Go ([03 Integrations](../../docs/01-architecture/03-integrations.md)). It arrives with [#34](https://github.com/VoryxalSoftworks/project-horizon/issues/34), which also adds its checks to `tools/check.py`.
+Horizon's Bridge Agent: a single static Go binary that a customer runs inside their network to send data to Horizon. It connects **outbound only**, over HTTPS, to the ingestion gateway ([03 Integrations §3](../../docs/01-architecture/03-integrations.md#3-bridge-agent), [ADR-0012](../../docs/02-adr/0012-bridge-agent-in-go.md), [ADR-0021](../../docs/02-adr/0021-agent-enrolment-and-agent-ca.md)).
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `horizon-agent enrol --gateway https://agents.… --code <code>` | Makes the agent's key, spends the one-time code a tenant admin created (`POST /v1/agents`, valid 24 h) for its first certificate, and saves the identity and settings. `HORIZON_AGENT_CODE` may hold the code instead, which keeps it out of the process list. Options: `--ca-bundle` (a PEM of the CAs that sign the gateway's certificate, for networks that inspect TLS) and `--update-window HH:MM-HH:MM` |
+| `horizon-agent run` | Heartbeat every minute, a new certificate once fewer than 10 of its 30 days are left, and updates within the window. A revoked agent stops |
+| `horizon-agent upload --dataset demand_history <file>` | Sends one CSV or XLSX file: a write-once URL from the gateway, the bytes straight to it, then inspection and ingestion. A tenant admin maps the file's columns once, in the app |
+| `horizon-agent version` | The version |
+
+Every command takes `--data <folder>`. The default is `%ProgramData%\Horizon Agent` on Windows and `/var/lib/horizon-agent` on Linux.
+
+## What it keeps
+
+- **`agent.json`:** the settings, with no secret. The `update` block holds `window`, `pin` (stay on one version), `disabled`, and `manifest_url` (the release channel; by default this repository's latest release).
+- **`identity.pem`:** the private key (ECDSA P-256, made on this machine, never sent) and the certificate chain. Only the agent's account, SYSTEM and administrators can read it: the folder's access list on Windows drops what `ProgramData` grants every user, and the file is mode 0600 on Linux.
+
+## Updates
+
+The `agent-release` workflow runs on a tag `agent-vMAJOR.MINOR.PATCH`, which a person pushes. It publishes three things:
+
+- static binaries for `linux/amd64`, `linux/arm64` and `windows/amd64`;
+- `agent-manifest.json`, which holds each binary's URL and SHA-256;
+- a cosign `sign-blob` signature for each file, made with the release key (the secrets `AGENT_RELEASE_KEY` and `AGENT_RELEASE_KEY_PASSWORD`).
+
+The public key is built into each release binary. The agent applies a release only if all of these hold:
+
+- the manifest's signature verifies against the built-in key;
+- the downloaded binary's SHA-256 matches the manifest;
+- the version is newer, or is the pinned one;
+- the local time is inside the window.
+
+A development build has no key and never updates itself.
+
+## Development
+
+Go is the current stable version (`go.mod`). From this folder:
+
+```sh
+go vet ./... && go test ./...     # or, from the repository root: uv run --project backend tools/check.py agent
+go build -o bin/horizon-agent ./cmd/horizon-agent
+```
+
+**Against the local gateway.** `tools/devedge` stands in for the gateway's edge: it ends TLS, verifies the agent's certificate and forwards it as the edge does. It makes a throwaway agent CA each run and never ships.
+
+1. `go run ./tools/devedge -dir <folder>` writes `agent-ca.crt`, `agent-ca.key` and `edge.crt` into the folder, then serves `https://127.0.0.1:8443` in front of `http://127.0.0.1:8001`.
+2. Run the gateway (development-workflow §5) with `HORIZON_GATEWAY_AGENT_CA` set to the contents of `agent-ca.crt` and `HORIZON_GATEWAY_AGENT_CA_KEY` set to the contents of `agent-ca.key`.
+3. `horizon-agent enrol --gateway https://127.0.0.1:8443 --ca-bundle <folder>/edge.crt --data <data>`
+
+`backend/tests/migrations/test_bridge_agent_binary.py` runs this whole path against a throwaway database (it needs Go).
+
+**Layout:**
+- `cmd/horizon-agent`: the command line.
+- `internal/agent`: enrolment and the run loop.
+- `internal/gateway`: the HTTPS client.
+- `internal/identity`: the key, the CSR and the protected file.
+- `internal/update`: the signed manifest and the binary swap.
+- `internal/config`: the settings.
+- `internal/fakegateway`: a test stand-in, imported by tests only.
+
+`outbound_test.go` fails if shipped code opens a listening socket.

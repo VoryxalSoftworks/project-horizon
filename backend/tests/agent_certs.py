@@ -65,6 +65,13 @@ class TestCA:
     def pem(self) -> str:
         return self.certificate.public_bytes(serialization.Encoding.PEM).decode()
 
+    @property
+    def key_pem(self) -> str:
+        """The CA's private key, for a test gateway that signs agents' certificates (ADR-0021)."""
+        return self.key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ).decode()
+
     def issue(
         self,
         tenant_id: UUID,
@@ -105,6 +112,22 @@ class TestCA:
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.key.public_key()), critical=False)
             .sign(self.key, hashes.SHA256())
         )
+
+
+def signing_request(
+    key: ec.EllipticCurvePrivateKey | None = None, *, uri: str | None = None
+) -> tuple[ec.EllipticCurvePrivateKey, str]:
+    """A key and a PEM certificate signing request for it, as the Bridge Agent makes. `uri` asks for a SAN, which
+    the gateway must ignore."""
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    builder = x509.CertificateSigningRequestBuilder().subject_name(_name("anything the agent asks for"))
+    if uri is not None:
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), False)
+    return key, builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode()
+
+
+def leaf(chain_pem: str) -> x509.Certificate:
+    return x509.load_pem_x509_certificates(chain_pem.encode())[0]
 
 
 def forwarded(certificate: x509.Certificate) -> str:

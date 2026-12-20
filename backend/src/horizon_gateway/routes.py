@@ -4,7 +4,11 @@ An agent sends files the way a tenant's user does (`/v1/uploads`), with its cert
 ask for a write-once URL, send the file straight to the lake, say it is sent, poll the upload, ingest it as a
 dataset, poll the batch. Every route acts for the tenant and the agent of the verified certificate, and an id of
 another tenant's upload or batch is not found (404). Responses carry statuses, codes and counts, never a value
-from a file. Enrolment, rotation and job plans join this surface with #34 and the SQL connector.
+from a file.
+
+Enrolment and rotation (#34, ADR-0021): `POST /enrol` is the one route without a client certificate. It takes a
+one-time code and a certificate signing request, and answers the agent's first certificate. `POST /certificate`,
+with the current certificate, answers the next one. Job plans join this surface with the SQL connector.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.http.resources import Database, Lake, Workflows
 from horizon.core.tenancy import TenantContext
 from horizon.modules.ingestion import api as ingestion
+from horizon_gateway.authority import AgentAuthority, check_request
+from horizon_gateway.identity import enrolment_context
 
 MB = 1024 * 1024
 
@@ -128,6 +134,68 @@ class BatchOut(_Model):
 
 class HeartbeatIn(_Model):
     version: Version | None = None
+
+
+Csr = Annotated[str, StringConstraints(min_length=1, max_length=4_096)]
+
+
+class EnrolIn(_Model):
+    code: Annotated[str, StringConstraints(min_length=1, max_length=128)] = Field(
+        description="The one-time code a tenant admin created for this agent"
+    )
+    csr: Csr = Field(description="PEM certificate signing request for the agent's ECDSA P-256 key")
+
+
+class CertificateIn(_Model):
+    csr: Csr = Field(description="PEM certificate signing request for the agent's new ECDSA P-256 key")
+
+
+class CertificateOut(_Model):
+    certificate: str = Field(description="PEM chain: the agent's certificate, then the agent CA")
+    expires_at: datetime
+
+
+def _authority(request: Request) -> AgentAuthority:
+    authority: AgentAuthority | None = request.app.state.authority
+    if authority is None:
+        raise ingestion.AgentRefused("this gateway enrols no agent")
+    return authority
+
+
+Authority = Annotated[AgentAuthority, Depends(_authority)]
+
+
+@router.post("/enrol", status_code=201)
+async def enrol(body: EnrolIn, request: Request, authority: Authority, database: Database) -> CertificateOut:
+    """Spend a one-time enrolment code for the agent's first certificate. No client certificate: the code is the
+    credential. A wrong, spent, expired or revoked code is the same `401 agent_refused`."""
+    host = request.client.host if request.client else None
+    request.app.state.enrolments.spend(host or "unknown")
+    csr = check_request(body.csr)
+    code = ingestion.EnrolmentCode.parse(body.code)
+    issued = await ingestion.enrol_agent(
+        database,
+        enrolment_context(code),
+        code,
+        lambda agent_id: authority.issue(csr, code.tenant_id, agent_id),
+        host=host,
+    )
+    return CertificateOut(certificate=issued.chain_pem, expires_at=issued.expires_at)
+
+
+@router.post("/certificate", status_code=201)
+async def rotate(body: CertificateIn, session: Session, authority: Authority, database: Database) -> CertificateOut:
+    """The agent's next certificate. Its current one works until the agent first uses the new one."""
+    csr = check_request(body.csr)
+    tenant_id = session.context.tenant_id
+    issued = await ingestion.rotate_certificate(
+        database,
+        session.context,
+        session.agent,
+        lambda agent_id: authority.issue(csr, tenant_id, agent_id),
+        host=session.host,
+    )
+    return CertificateOut(certificate=issued.chain_pem, expires_at=issued.expires_at)
 
 
 @router.post("/uploads", status_code=201)

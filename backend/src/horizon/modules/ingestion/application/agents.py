@@ -3,10 +3,14 @@
 The gateway verifies an agent's client certificate and makes the tenant context from it; everything else is here,
 inside that context:
 
-- `register_agent` records an agent with its certificate's SHA-256 (enrolment, #34, calls it; tests do now), and
+- `create_agent` (the API, for a tenant admin) records a pending agent and returns its one-time enrolment code.
+  `enrol_agent` (the gateway) spends the code: the issuer signs the agent's first certificate and the agent becomes
+  active, in one transaction. `rotate_certificate` signs the next one (ADR-0021).
+- `register_agent` records an agent with a certificate's SHA-256 directly (tests and operators), and
   `revoke_agent` ends it.
 - `authenticate_agent` is the record check behind every request: the agent exists, is active, and the certificate
-  is its current one. Anything else is the same `AgentRefused` (401), so a refusal tells nothing.
+  is its current one or the one its last rotation signed. The first request with the latter makes it current.
+  Anything else is the same `AgentRefused` (401), so a refusal tells nothing.
 - `request_agent_upload` spends the tenant's quotas and records the upload in one transaction, under a per-tenant
   lock: over a quota nothing is recorded. The rest of the flow (complete, ingest, read) is the user flow's,
   with the agent as the actor.
@@ -15,6 +19,9 @@ inside that context:
 
 from __future__ import annotations
 
+import base64
+import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -25,12 +32,17 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.ingestion.application.uploads import UploadTicket, request_upload_in
 from horizon.modules.ingestion.domain.agents import (
+    ENROLMENT_TTL,
     MAX_VERSION,
     Agent,
     AgentNotFound,
     AgentQuotas,
     AgentRefused,
+    AgentStatus,
+    EnrolmentCode,
     InvalidAgent,
+    IssuedCertificate,
+    NewAgent,
     check_fingerprint,
     check_name,
     check_quotas,
@@ -65,6 +77,64 @@ async def register_agent(
     return agent
 
 
+# Signs a certificate for the agent with this id (the gateway's agent CA, ADR-0021).
+type Issuer = Callable[[UUID], IssuedCertificate]
+
+
+def new_code(tenant_id: UUID) -> EnrolmentCode:
+    secret = base64.b32encode(secrets.token_bytes(20)).decode().lower()
+    return EnrolmentCode(tenant_id, secret)
+
+
+async def create_agent(unit_of_work: UnitOfWork, context: TenantContext, *, name: str, actor: Actor) -> NewAgent:
+    """A pending agent and its one-time enrolment code, valid for `ENROLMENT_TTL`. The code is returned here only:
+    its SHA-256 is stored, never the code."""
+    name = check_name(name)
+    agent_id, code = uuid7(), new_code(context.tenant_id)
+    now = datetime.now(UTC)
+    expires_at = now + ENROLMENT_TTL
+    async with unit_of_work.transaction(context) as conn:
+        await agents_table.insert_pending(
+            conn, context.tenant_id, agent_id, name=name, code_sha256=code.secret_sha256, expires_at=expires_at
+        )
+        await record(conn, context.tenant_id, actor, "agent.created", target=(AGENT, agent_id))
+    agent = Agent(agent_id, name, None, AgentStatus.PENDING, None, now, None)
+    return NewAgent(agent, code, expires_at)
+
+
+async def enrol_agent(
+    unit_of_work: UnitOfWork, context: TenantContext, code: EnrolmentCode, issue: Issuer, *, host: str | None = None
+) -> IssuedCertificate:
+    """Spend the code: sign the agent's first certificate and make it active. The context is the code's tenant
+    (the gateway makes it, `horizon_gateway.identity`); the code must match a pending agent of that tenant, under
+    RLS, before anything is signed. A wrong, spent, expired or revoked code is the same `AgentRefused`."""
+    if context.tenant_id != code.tenant_id:
+        raise AgentRefused("the enrolment code is for another tenant")
+    async with unit_of_work.transaction(context) as conn:
+        agent = await agents_table.take_enrolment(conn, code.secret_sha256)
+        if agent is None:
+            raise AgentRefused("the enrolment code enrols nothing")
+        issued = issue(agent.id)
+        await agents_table.activate(conn, agent.id, sha256=issued.sha256, expires_at=issued.expires_at)
+        actor = Actor.agent(str(agent.id), host=host)
+        await record(conn, context.tenant_id, actor, "agent.enrolled", target=(AGENT, agent.id))
+    return issued
+
+
+async def rotate_certificate(
+    unit_of_work: UnitOfWork, context: TenantContext, agent: Agent, issue: Issuer, *, host: str | None = None
+) -> IssuedCertificate:
+    """Sign the agent's next certificate. The current one keeps working until the agent first uses the new one,
+    so an answer lost on the way leaves the agent as it was; it asks again and the newer one replaces it."""
+    issued = issue(agent.id)
+    async with unit_of_work.transaction(context) as conn:
+        if not await agents_table.set_next(conn, agent.id, sha256=issued.sha256, expires_at=issued.expires_at):
+            raise AgentRefused("the agent is not active")
+        actor = agent_actor(agent, host=host)
+        await record(conn, context.tenant_id, actor, "agent.certificate_signed", target=(AGENT, agent.id))
+    return issued
+
+
 async def revoke_agent(unit_of_work: UnitOfWork, context: TenantContext, agent_id: UUID, *, actor: Actor) -> None:
     """From now on the agent's certificate acts for nobody. Idempotent; raises `AgentNotFound`."""
     async with unit_of_work.transaction(context) as conn:
@@ -80,8 +150,15 @@ async def authenticate_agent(
     """The agent this certificate acts for. Raises `AgentRefused` when there is none."""
     async with unit_of_work.transaction(context) as conn:
         agent = await agents_table.read_agent(conn, agent_id)
-    if agent is None or not agent.accepts(certificate_sha256):
-        raise AgentRefused("the certificate acts for no active agent")
+        if agent is None or not agent.accepts(certificate_sha256):
+            raise AgentRefused("the certificate acts for no active agent")
+        if agent.switches_to(certificate_sha256) and await agents_table.switch_certificate(
+            conn, agent.id, certificate_sha256
+        ):
+            await record(
+                conn, context.tenant_id, agent_actor(agent), "agent.certificate_rotated", target=(AGENT, agent.id)
+            )
+            agent = await agents_table.read_agent(conn, agent_id) or agent
     return agent
 
 

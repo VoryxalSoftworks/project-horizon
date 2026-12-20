@@ -4,6 +4,12 @@
 
 [api_rt]
 "audit.events" = ["INSERT", "SELECT"]
+"ingestion.agents(tenant_id)" = ["INSERT"]
+"ingestion.agents(id)" = ["INSERT"]
+"ingestion.agents(name)" = ["INSERT"]
+"ingestion.agents(status)" = ["INSERT"]
+"ingestion.agents(enrolment_code_sha256)" = ["INSERT"]
+"ingestion.agents(enrolment_expires_at)" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
 "billing.usage_daily" = ["SELECT"]
 "billing.usage_warnings" = ["SELECT"]

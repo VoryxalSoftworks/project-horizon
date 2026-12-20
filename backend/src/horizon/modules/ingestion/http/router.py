@@ -8,6 +8,8 @@
 - Responses carry statuses, codes, counts, row numbers and the tenant's own column names, never a value from
   the file. One exception: the data quality counts per series name each series by its codes, or the tenant
   could not act on them. The routes log nothing of their own.
+- A Bridge Agent is created by a tenant admin (`POST /v1/agents`), which answers its one-time enrolment code once
+  (#34, ADR-0021). The agent spends the code at the ingestion gateway, never here.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, Workflows
 from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
 from horizon.modules.audit.api import Caller
-from horizon.modules.ingestion.application import quality, readiness
+from horizon.modules.ingestion.application import agents, quality, readiness
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.errors import MappingNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
@@ -66,6 +68,20 @@ class UploadRequest(_Model):
     filename: Name = Field(description="The file's name, for the tenant's own reference; never a storage key")
     content_type: Name = Field(description="text/csv or the XLSX media type")
     size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
+
+
+class AgentIn(_Model):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=128)] = Field(
+        description="The tenant's own name for the agent, such as the plant or server it runs on"
+    )
+
+
+class NewAgentOut(_Model):
+    agent_id: UUID
+    name: str
+    status: str
+    enrolment_code: str = Field(description="Give it to `horizon-agent enrol`. Shown once; it works once")
+    expires_at: datetime = Field(description="The code stops working after this")
 
 
 class UploadTicketOut(_Model):
@@ -325,6 +341,31 @@ class DataReadinessOut(_Model):
     score: int | None = Field(description="The score of the grain committed last; null until there is one")
     as_of: date = Field(description="The day freshness was measured at (UTC)")
     grains: list[GrainReadinessOut] = Field(description="Each grain of demand history, the one committed last first")
+
+
+@router.post(
+    "/agents",
+    status_code=201,
+    response_model=NewAgentOut,
+    dependencies=[
+        Depends(require_roles(TENANT_ADMIN, action="create agents")),
+        Depends(not_idempotent("the answer carries a one-time code, which is never stored; a retry makes another")),
+    ],
+)
+@audited("agent.created")
+async def create_agent(body: AgentIn, identity: Identity, actor: Caller, database: Database) -> Response:
+    """A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
+    sends data for the whole tenant."""
+    new = await agents.create_agent(database, identity.tenant, name=body.name, actor=actor)
+    out = NewAgentOut(
+        agent_id=new.agent.id,
+        name=new.agent.name,
+        status=new.agent.status.value,
+        enrolment_code=str(new.code),
+        expires_at=new.expires_at,
+    )
+    headers = {"Cache-Control": "no-store"}
+    return JSONResponse(out.model_dump(mode="json"), status_code=201, headers=headers)
 
 
 @router.post(
