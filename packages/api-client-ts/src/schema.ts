@@ -226,6 +226,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Usage
+         * @description The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
+         *     Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.
+         */
+        get: operations["read_usage_v1_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/forecast-runs/{run_id}/exports": {
         parameters: {
             query?: never;
@@ -275,6 +296,49 @@ export interface paths {
          * @description A redirect to the file, by a link that lasts 60 seconds. Each download is audited.
          */
         get: operations["download_export_v1_exports__export_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-schedules/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Schedule
+         * @description Run the scope's forecast on a schedule. Each start repeats the scope's published run (configuration,
+         *     horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
+         *     one. Missed starts (the scheduler was down) give one run, not one per missed period.
+         */
+        put: operations["save_schedule_v1_forecast_schedules__scope__put"];
+        post?: never;
+        /**
+         * Delete Schedule
+         * @description Stop the scope's schedule; runs it started go on.
+         */
+        delete: operations["delete_schedule_v1_forecast_schedules__scope__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Schedules */
+        get: operations["list_schedules_v1_forecast_schedules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -363,10 +427,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator";
+            actor_type: "user" | "system" | "operator" | "agent";
             /**
              * Actor Id
-             * @description The user's id in the identity provider, the workflow's id, or the command
+             * @description The user's id in the identity provider, the workflow's id, the command, or the agent's id
              */
             actor_id: string;
             /**
@@ -456,6 +520,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[ScheduleOut] */
+        CursorPage_ScheduleOut_: {
+            /** Items */
+            items: components["schemas"]["ScheduleOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[SeriesOut] */
         CursorPage_SeriesOut_: {
             /** Items */
@@ -481,6 +552,16 @@ export interface components {
              * @description Each grain of demand history, the one committed last first
              */
             grains: components["schemas"]["GrainReadinessOut"][];
+        };
+        /** DayOut */
+        DayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Quantity */
+            quantity: number;
         };
         /** DqReportOut */
         DqReportOut: {
@@ -523,6 +604,8 @@ export interface components {
              */
             referential_integrity: "warning" | "blocking";
         };
+        /** @enum {string} */
+        Every: "daily" | "weekly";
         /**
          * ExportFormat
          * @enum {string}
@@ -693,6 +776,11 @@ export interface components {
              */
             mapping_id?: string | null;
         };
+        /**
+         * LimitState
+         * @enum {string}
+         */
+        LimitState: "ok" | "warning" | "limit_reached" | "blocked";
         /** MappingIn */
         MappingIn: {
             /**
@@ -734,6 +822,30 @@ export interface components {
             };
             options: components["schemas"]["OptionsIn"];
             grain: components["schemas"]["GrainIn"] | null;
+        };
+        /**
+         * Meter
+         * @enum {string}
+         */
+        Meter: "active_series";
+        /** MeterOut */
+        MeterOut: {
+            meter: components["schemas"]["Meter"];
+            /**
+             * Peak
+             * @description The month's largest daily record: what the plan's limit is compared with
+             */
+            peak: number | null;
+            /**
+             * Limit
+             * @description The plan's limit, or the negotiated one; null without a plan
+             */
+            limit: number | null;
+            state: components["schemas"]["LimitState"];
+            /** Days */
+            days: components["schemas"]["DayOut"][];
+            /** Warnings */
+            warnings: components["schemas"]["WarningOut"][];
         };
         /** OptionsIn */
         OptionsIn: {
@@ -781,6 +893,56 @@ export interface components {
              * @description From 0 to 1; null when it cannot be measured, and the others share it
              */
             value: number | null;
+        };
+        /** ScheduleIn */
+        ScheduleIn: {
+            /** @description `daily`, or `weekly` on `weekday` */
+            every: components["schemas"]["Every"];
+            /**
+             * Weekday
+             * @description 0 is Monday; only for `weekly`
+             */
+            weekday?: number | null;
+            /**
+             * Time
+             * Format: time
+             * @description Local time of the start, in `time_zone`, such as `06:00`
+             */
+            time: string;
+            /**
+             * Time Zone
+             * @description IANA time zone, such as `America/Sao_Paulo`
+             */
+            time_zone: string;
+            /**
+             * Paused
+             * @description A paused schedule starts nothing until it is saved unpaused
+             * @default false
+             */
+            paused: boolean;
+        };
+        /** ScheduleOut */
+        ScheduleOut: {
+            /** Scope */
+            scope: string;
+            /** Every */
+            every: string;
+            /** Weekday */
+            weekday: number | null;
+            /**
+             * Time
+             * Format: time
+             */
+            time: string;
+            /** Time Zone */
+            time_zone: string;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** SeriesOut */
         SeriesOut: {
@@ -923,6 +1085,15 @@ export interface components {
              */
             expires_at: string;
         };
+        /** UsageOut */
+        UsageOut: {
+            /** Month */
+            month: string;
+            /** Plan */
+            plan: string | null;
+            /** Meters */
+            meters: components["schemas"]["MeterOut"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -935,6 +1106,23 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WarningOut */
+        WarningOut: {
+            /**
+             * Threshold
+             * @description Percent of the limit
+             */
+            threshold: number;
+            /** Quantity */
+            quantity: number;
+            /** Limit */
+            limit: number;
+            /**
+             * Raised At
+             * Format: date-time
+             */
+            raised_at: string;
         };
     };
     responses: never;
@@ -1292,6 +1480,38 @@ export interface operations {
             };
         };
     };
+    read_usage_v1_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM, in UTC; the current month by default */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_data_readiness_v1_data_readiness_get: {
         parameters: {
             query?: never;
@@ -1434,6 +1654,104 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_schedule_v1_forecast_schedules__scope__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The forecast scope, such as `default` */
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_schedule_v1_forecast_schedules__scope__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The forecast scope, such as `default` */
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_schedules_v1_forecast_schedules_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_ScheduleOut_"];
+                };
             };
             /** @description Validation Error */
             422: {

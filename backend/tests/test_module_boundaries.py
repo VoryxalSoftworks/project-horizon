@@ -62,7 +62,14 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "6 kept, 0 broken" in result.stdout
+    assert "7 kept, 0 broken" in result.stdout
+
+
+def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) -> None:
+    (src / "horizon_gateway/rogue.py").write_text(
+        "from horizon.modules.ingestion.infrastructure import agents_table\n", encoding="utf-8"
+    )
+    assert_broken(lint_imports(src), "The gateway imports only core and ingestion's api.py (ADR-0014)")
 
 
 def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:

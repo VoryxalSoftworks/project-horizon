@@ -94,6 +94,8 @@ MASTER_SCHEMAS = {
             _required("location_type", pa.string()),
             _optional("region", pa.string()),
             _optional("attributes", pa.string()),
+            _optional("state", pa.string()),
+            _optional("municipality_code", pa.string()),
         ],
     ),
     "customers": contract_schema(

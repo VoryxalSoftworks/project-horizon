@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -79,7 +79,8 @@ _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", 
 # Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
 # its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
 LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
-LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker"}  # PostgreSQL role → lake user
+# PostgreSQL role → lake user
+LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker", INGEST: "horizon-gateway"}
 
 
 def local_lake_credentials(role: str) -> tuple[str, str] | None:
@@ -166,6 +167,8 @@ class Settings(BaseSettings):
     # credentials are for migrations and provisioning only.
     ch_url: str | None = None
     ch_database: str = Field(default="horizon", pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    # The cluster whose nodes replicate the tables (`remote_servers`); None: one node, single-node tables.
+    ch_cluster: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,62}$")
     ch_key: str | None = None
     ch_password_version: int = Field(default=1, ge=1)
     ch_admin_user: str | None = None
@@ -196,6 +199,16 @@ class Settings(BaseSettings):
     # Work one worker process runs at once; sized to the pod's CPU and memory, and scaled out with more pods.
     worker_max_concurrent_activities: int = Field(default=100, gt=0, le=10_000)
     worker_max_concurrent_workflow_tasks: int = Field(default=100, gt=0, le=10_000)
+
+    # The ingestion gateway (horizon_gateway, ADR-0014). The agent CA's certificates (PEM): None accepts no agent.
+    # The edge verifies each agent's client certificate and forwards it, URL-encoded, in the named header.
+    gateway_agent_ca: str | None = None
+    gateway_client_cert_header: str = Field(default="ssl-client-cert", pattern=r"^[a-z0-9-]{1,64}$")
+    # Per tenant: uploads waiting for their file or still staging, and declared upload bytes a UTC day.
+    gateway_open_uploads: int = Field(default=4, gt=0, le=1_000)
+    gateway_daily_upload_bytes: int = Field(default=20 * 1024**3, gt=0)
+    gateway_agent_requests_per_minute: int = Field(default=120, gt=0, le=60_000)  # per agent, per gateway process
+    gateway_max_in_flight: int = Field(default=32, gt=0, le=10_000)  # requests one process serves at once
 
     @model_validator(mode="before")
     @classmethod

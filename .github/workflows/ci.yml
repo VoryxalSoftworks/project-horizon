@@ -288,6 +288,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f infra/docker/api.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-api:ci .
+      - name: The ingestion gateway's image starts, answers its probes and refuses a request without a certificate
+        run: |
+          docker build -f infra/docker/gateway.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-gateway:ci .
+          docker run -d --name gateway --read-only --tmpfs /tmp -p 127.0.0.1:8001:8000 horizon-gateway:ci
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:8001/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8001/healthz
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
+            http://127.0.0.1:8001/agent/v1/heartbeat)
+          test "$code" = 401 || { docker logs gateway; exit 1; }
+          docker rm -f gateway
       - uses: helm/kind-action@v1
         with:
           cluster_name: preview

@@ -19,7 +19,7 @@ Operator commands are a fourth, narrow place that makes a tenant context. `horiz
 
 What vouches for the tenant id is the operator's own access, not a credential of the tenant. The command runs as a one-off operator job with the platform's database and Keycloak admin credentials. Every change it makes is recorded with an operator actor.
 
-The first commands are `deactivate-user` and `remove-member` (#195). `remove-member` acts only on a tenant that an organization in Keycloak names; `deactivate-user` takes its tenants from the user's organizations.
+It serves `deactivate-user` and `remove-member` (#195), and every other command of `horizon.entrypoints.admin` that acts for an existing tenant (`set-plan`, the billing and retention enrolments, `projection-redrive`). `remove-member` acts only on a tenant that an organization in Keycloak names; `deactivate-user` takes its tenants from the user's organizations.
 
 Like the other three places, the guard is the import contract plus review: application services take a context, or a function that makes one, and cannot tell where it came from.
 

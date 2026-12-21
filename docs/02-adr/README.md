@@ -25,4 +25,5 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md) | Make a zero-cost `sandbox` the first environment, built on a portable platform contract | Accepted | 2026-12-10 |
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted | 2026-12-10 |
 | [0019](0019-merge-when-ready-workflow.md) | Squash-merge green pull requests by workflow | Accepted | 2026-12-12 |
+| [0020](0020-scheduled-tenant-starts.md) | Start scheduled tenant workflows from a scheduler under the API's identity | Accepted | 2026-12-13 |
 | [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted | 2026-12-17 |

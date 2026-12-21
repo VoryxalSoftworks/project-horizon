@@ -1,0 +1,263 @@
+# Municipal holidays on fixed dates, by IBGE municipality code (04-forecasting-engine §5.1).
+#
+# It starts with the state capitals. Brasília is the Federal District, whose holidays are state holidays.
+# Each holiday names its sources. Where two published 2027 calendars disagree, a date is kept when one lists
+# it and the other does not cover that capital; moveable feasts (Good Friday, Corpus Christi) are left out,
+# since the calendars disagree on them and they are already national or optional days.
+# A holiday applies to every year unless it has `since` or `until` (years, inclusive).
+# A date that is already a state holiday of the `holidays` package is left out: the state's holiday counts.
+# Other municipalities are added here by a pull request, with sources, or by a tenant as events.
+
+[[holiday]]
+municipality = "3550308"  # São Paulo
+day = "01-25"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "3304557"  # Rio de Janeiro
+day = "01-20"
+name = "São Sebastião"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "3106200"  # Belo Horizonte
+day = "08-15"
+name = "Assunção de Nossa Senhora"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "3106200"  # Belo Horizonte
+day = "12-08"
+name = "Imaculada Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "3205309"  # Vitória
+day = "09-08"
+name = "Nossa Senhora da Vitória"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "4205407"  # Florianópolis
+day = "03-23"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "4106902"  # Curitiba
+day = "09-08"
+name = "Nossa Senhora da Luz dos Pinhais"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "4314902"  # Porto Alegre
+day = "02-02"
+name = "Nossa Senhora dos Navegantes"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "5208707"  # Goiânia
+day = "05-24"
+name = "Nossa Senhora Auxiliadora"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "2927408"  # Salvador
+day = "06-24"
+name = "São João"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "2927408"  # Salvador
+day = "12-08"
+name = "Nossa Senhora da Conceição da Praia"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "2611606"  # Recife
+day = "06-24"
+name = "São João"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "2611606"  # Recife
+day = "07-16"
+name = "Nossa Senhora do Carmo"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "2611606"  # Recife
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://izistays.com.br/posts/feriados-2027"]
+
+[[holiday]]
+municipality = "5103403"  # Cuiabá
+day = "04-08"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "5103403"  # Cuiabá
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1501402"  # Belém
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1200401"  # Rio Branco
+day = "12-28"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1400100"  # Boa Vista
+day = "01-20"
+name = "São Sebastião"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1400100"  # Boa Vista
+day = "06-29"
+name = "São Pedro"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1400100"  # Boa Vista
+day = "07-09"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1100205"  # Porto Velho
+day = "01-24"
+name = "São Francisco de Sales"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1100205"  # Porto Velho
+day = "05-24"
+name = "Nossa Senhora Auxiliadora"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1100205"  # Porto Velho
+day = "10-02"
+name = "Criação do município"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1600303"  # Macapá
+day = "02-04"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1721000"  # Palmas
+day = "03-19"
+name = "São José"
+since = 1990  # Palmas was founded on 20 May 1989
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1721000"  # Palmas
+day = "05-20"
+name = "Aniversário da cidade"
+since = 1990  # Palmas was founded on 20 May 1989
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "1302603"  # Manaus
+day = "10-24"
+name = "Elevação de Manaus à categoria de cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/", "https://www.sijur.com.br/feriados-forenses-2026/"]
+
+[[holiday]]
+municipality = "1302603"  # Manaus
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2211001"  # Teresina
+day = "08-16"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2211001"  # Teresina
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2800308"  # Aracaju
+day = "03-17"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2800308"  # Aracaju
+day = "06-24"
+name = "São João"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2111300"  # São Luís
+day = "06-29"
+name = "São Pedro"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2111300"  # São Luís
+day = "09-08"
+name = "Aniversário da cidade"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2111300"  # São Luís
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2408102"  # Natal
+day = "01-06"
+name = "Santos Reis"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2408102"  # Natal
+day = "11-21"
+name = "Nossa Senhora da Apresentação"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2507507"  # João Pessoa
+day = "06-24"
+name = "São João"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2704302"  # Maceió
+day = "08-27"
+name = "Nossa Senhora dos Prazeres"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "2704302"  # Maceió
+day = "12-08"
+name = "Nossa Senhora da Conceição"
+sources = ["https://www.encontra25demarco.com.br/feriados-2027-datas-nacionais-estaduais-e-nas-capitais/"]
+
+[[holiday]]
+municipality = "5002704"  # Campo Grande
+day = "08-26"
+name = "Aniversário da cidade"
+sources = ["https://www.sijur.com.br/feriados-forenses-2026/"]
