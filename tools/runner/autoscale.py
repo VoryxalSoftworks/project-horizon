@@ -299,7 +299,8 @@ def dind_command(pool: Pool, index: int) -> list[str]:
         "-v", f"{name(pool, index, 'docker')}:/var/lib/docker",
         "-v", f"{name(pool, index, 'work')}:{WORK}",
         "-v", f"{name(pool, index, 'sock')}:{SOCKET_DIR}",
-        "--entrypoint", "dockerd", DIND_IMAGE,
+        # `dind` prepares cgroup v2 for containers that run systemd (the preview job's kind node), then runs dockerd.
+        "--entrypoint", "dind", DIND_IMAGE, "dockerd",
         f"--host=unix://{SOCKET_DIR}/docker.sock", f"--group={DOCKER_GID}",
     ]  # fmt: skip
 

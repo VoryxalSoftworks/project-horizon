@@ -324,6 +324,12 @@ def test_ci_integration_runs_the_local_command() -> None:
 def test_ci_integration_reports_coverage() -> None:
     job = ci_job()
     assert re.search(r"pytest -m .* --cov\b", job), "the test run collects coverage"
+    parts = re.search(r"^ {8}part: \[([\d, ]+)\]", job, re.M)
+    total = re.search(r"--part \$\{\{ matrix\.part \}\}/(\d+)", job)
+    assert parts and total, "the suite runs in parts"
+    assert parts.group(1) == ", ".join(str(n) for n in range(1, int(total.group(1)) + 1)), "every part runs"
+    job = ci_job("coverage")
+    assert "coverage combine" in job
     assert "coverage report --format=markdown" in job
     assert "$GITHUB_STEP_SUMMARY" in job and COVERAGE_MARKER in job
     assert scalar(block(job, "permissions", 4), "pull-requests", 6) == "write"
