@@ -204,6 +204,26 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #333
+[[issue]]
+key = "p0-runner-auto-enrol"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a contributor's AI agent sets up their CI runner on claim or pull request"
+outcome = "A contributor does nothing to get their own CI runner: when their AI agent claims an issue or opens a pull request, it sets up the runner on their PC, repairs it if it stopped, and tells them what it did. Pull requests go to their author's runner without an operator switching anything on."
+acceptance = [
+  "After a `/claim` comment or `gh pr create` in Claude Code, on Bash or PowerShell, a hook tells the agent to set up the runner when this PC has none or it stopped; `AGENTS.md` and the `/work` skill give the same rule to every other agent",
+  "`enrol.py --auto` asks nothing, installs what is missing inside WSL2 or Linux where it has the rights (systemd, `gh`, Docker), reuses the person's own GitHub login without printing it, and installs the service; a second run changes nothing",
+  "It ends with a short notice for the person: what was installed, the risk, and the command that removes it; `enrol.py --remove` removes the service and is remembered, and `--auto` never installs again after it or after an earlier \"no\"",
+  "What only a person can do (turning WSL2 on, a GitHub sign-in when there is none) is returned to the agent as one exact step, and never blocks the claim or the pull request",
+  "Pull requests go to their author's runner by default; the variable `HORIZON_PR_RUNNERS` set to `shared` turns that off",
+  "The runner survives a restart of the PC without anyone opening a terminal",
+  "The logic is unit-tested, and the runbook, CONTRIBUTING and AGENTS.md describe the automatic set-up",
+  "On a PC without the runner, one `/claim` by an agent ends with the runner online, shown by a linked run on it",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
 # #335
 [[issue]]
 key = "p0-self-hosted-ci-green"
