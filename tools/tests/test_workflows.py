@@ -1,19 +1,37 @@
-"""Runner selection in the GitHub Actions workflows (issue #199).
+"""Runner selection in the GitHub Actions workflows (issues #199 and #331), and which `ci` jobs run (issue #338).
 
-While the repository is private, jobs run on a self-hosted runner named by the `HORIZON_RUNNER`
-repository variable; unset, they fall back to GitHub-hosted runners. Standard library and pytest only,
+A pull request's checks run on its author's own PC while `HORIZON_PR_RUNNERS` is `own`. Every other job runs on a
+self-hosted runner named by the `HORIZON_RUNNER` repository variable; unset, on GitHub-hosted runners. Standard library and pytest only,
 so the CI `workbot` job runs these without installing the backend.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ci_scope  # noqa: E402
+
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+# A pull request from a branch of this repository, opened by a person, who also made this push: never a fork, a bot,
+# someone else's commits, a push to main or a schedule.
+AUTHOR = "github.event.pull_request.user.login"
+OWN = (
+    "vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.event.pull_request.user.type != 'Bot' && "
+    f"github.event.sender.login == {AUTHOR}"
+)
+PR_RUNNER = f"${{{{ {OWN} && format('horizon-ci-{{0}}', {AUTHOR}) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}}}"
+CONTRIBUTOR_WORKFLOWS = {"ci.yml", "quickstart.yml"}
 # Short jobs that start no containers (issue #207): a second runner takes them, so they never wait behind CI.
 LIGHT_RUNNER = "${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
 LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml"}
@@ -40,9 +58,24 @@ def test_linux_jobs_use_runner_variable() -> None:
     wrong = [
         f"{name}:{number}: runs-on: {value}"
         for name, number, value in runs_on_lines()
-        if name not in LIGHT_WORKFLOWS and value not in (RUNNER, MATRIX_RUNNER)
+        if name not in LIGHT_WORKFLOWS | CONTRIBUTOR_WORKFLOWS and value != RUNNER
     ]
     assert not wrong, f"runs-on must be {RUNNER}:\n" + "\n".join(wrong)
+
+
+def test_pr_jobs_ask_for_the_authors_runner() -> None:
+    values = [value for name, _, value in runs_on_lines() if name == "ci.yml"]
+    assert values and set(values) == {PR_RUNNER}
+
+
+def test_only_ci_and_quickstart_use_contributor_labels() -> None:
+    """Workbot, merge, deploy and infra hold secrets or write access: they stay on the shared pools."""
+    users = {
+        path.name
+        for path in WORKFLOWS
+        if re.search(r"horizon-ci-|HORIZON_PR_RUNNERS", path.read_text(encoding="utf-8"))
+    }
+    assert users == CONTRIBUTOR_WORKFLOWS
 
 
 def test_short_jobs_use_the_light_runner() -> None:
@@ -67,11 +100,70 @@ def test_only_quickstart_uses_a_matrix_runner() -> None:
 
 
 def test_quickstart_matrix_skips_hosted_only_os() -> None:
-    """With HORIZON_RUNNER set, the matrix is that runner alone: no Windows or macOS legs."""
+    """On the author's PC or with HORIZON_RUNNER set, the matrix is that runner alone: no Windows or macOS legs."""
     text = (ROOT / ".github" / "workflows" / "quickstart.yml").read_text(encoding="utf-8")
     match = re.search(r"^\s*os:\s*\$\{\{(.+)\}\}\s*$", text, re.MULTILINE)
     assert match, "quickstart.yml has no matrix os expression"
     expression = match.group(1).strip()
-    first, _, fallback = expression.partition("||")
+    own, _, rest = expression.partition("||")
+    assert own.strip() == f"{OWN} && fromJSON(format('[\"horizon-ci-{{0}}\"]', {AUTHOR}))"
+    first, _, fallback = rest.partition("||")
     assert first.strip() == "vars.HORIZON_RUNNER && fromJSON(format('[\"{0}\"]', vars.HORIZON_RUNNER))"
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
+
+
+# --------------------------------------------------------------------------- which ci jobs run (issue #338)
+
+ALWAYS = {"changes", "docs", "secrets", "workbot"}
+
+
+def ci_jobs() -> dict[str, str]:
+    """Every job of ci.yml and its text."""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", text, flags=re.MULTILINE)[1:]
+    return dict(zip(parts[::2], parts[1::2], strict=True))
+
+
+def condition(job: str) -> str:
+    """The job's own `if`, on one line."""
+    match = re.search(r"^    if: (?:>-\n)?(.+(?:\n      .+)*)", job, re.MULTILINE)
+    return " ".join(match.group(1).split()) if match else ""
+
+
+def needs(job: str) -> set[str]:
+    match = re.search(r"^    needs: (.+)$", job, re.MULTILINE)
+    return set(re.findall(r"[\w-]+", match.group(1))) if match else set()
+
+
+def test_light_checks_always_run() -> None:
+    jobs = ci_jobs()
+    assert set(jobs) == ALWAYS | set(ci_scope.SKIPS), "a new job goes in tools/ci_scope.py, or always runs"
+    for name in ALWAYS:
+        assert not condition(jobs[name]) and not needs(jobs[name]), name
+
+
+@pytest.mark.parametrize("name", ci_scope.SKIPS)
+def test_heavy_jobs_run_unless_told_not_to(name: str) -> None:
+    """Only the output `false` skips a job: if `changes` fails, its outputs are empty and everything runs."""
+    job = ci_jobs()[name]
+    assert "changes" in needs(job)
+    start = f"${{{{ !cancelled() && needs.changes.outputs.{name} != 'false'"
+    assert condition(job).startswith(start)
+    if name != "preview":
+        assert condition(job) == start + " }}"
+
+
+def test_changes_passes_on_every_answer() -> None:
+    job = ci_jobs()["changes"]
+    outputs = dict(re.findall(r"^      ([\w-]+): \$\{\{ steps\.scope\.outputs\.([\w-]+) \}\}$", job, re.MULTILINE))
+    assert outputs == {name: name for name in ci_scope.SKIPS}
+    assert "fetch-depth: 2" in job, "the script compares the merge commit with its first parent"
+    assert 'run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"' in job
+
+
+def test_preview_accepts_skipped_needs_only() -> None:
+    """A skipped `backend` or `infra` can't be affected by the changes; a failed or cancelled one stops the preview."""
+    job = ci_jobs()["preview"]
+    assert needs(job) == {"changes", "backend", "infra"}
+    for name in ("backend", "infra"):
+        assert f"""contains(fromJSON('["success", "skipped"]'), needs.{name}.result)""" in condition(job)

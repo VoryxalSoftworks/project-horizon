@@ -13,6 +13,10 @@ Row policies show a tenant user only the rows of its tenant, and a check constra
 another tenant on insert, so neither a missing filter nor a forged row crosses tenants. The profiles cap each
 user, and so each tenant (`clickhouse_sql/0002_identities.sql`).
 
+One more user is not a tenant's: `<database>_retention`, role and profile of the same name, which may only delete
+projection rows (`clickhouse_sql/0003_retention.sql`). Row policies do not limit deletes, so only the worker's
+retention code holds it, and every delete it sends names its tenant (issue #281).
+
 Passwords are derived, never stored: `base64url(HMAC(key, user, version))`, made by the key service (KMS
 deployed) under `HORIZON_CH_KEY`. ClickHouse keeps only their SHA-256. A new `HORIZON_CH_PASSWORD_VERSION`, then
 `admin clickhouse-identities`, rotates every tenant's passwords.
@@ -232,6 +236,10 @@ def batch_name(tenant_id: UUID) -> str:
     return f"t_{tenant_id.hex}_batch"
 
 
+def retention_name(database: str) -> str:
+    return f"{identifier(database)}_retention"
+
+
 class TenantIdentities:
     """The credentials of each tenant's ClickHouse users, derived by the key service and cached in memory."""
 
@@ -258,6 +266,9 @@ class TenantIdentities:
 
     async def batch(self, tenant_id: UUID) -> Credentials:
         return await self._credentials(batch_name(tenant_id))
+
+    async def retention(self, database: str) -> Credentials:
+        return await self._credentials(retention_name(database))
 
     async def _credentials(self, user: str) -> Credentials:
         password = self._cache.get(user)
@@ -319,6 +330,26 @@ async def provision_tenant(
         )
         await clickhouse.execute(admin, f"GRANT {role_} TO {name}")
         await clickhouse.execute(admin, f"SET DEFAULT ROLE {role_} TO {name}")
+
+
+async def provision_retention(
+    clickhouse: ClickHouse, admin: Credentials, identities: TenantIdentities, *, keep_previous: bool = True
+) -> None:
+    """Create the retention user, or bring it to its current password, role and profile; rotated like the tenants'
+    users (`provision_tenant`). Safe to repeat."""
+    database = clickhouse.database
+    credentials = await identities.retention(database)
+    previous = identities.previous() if keep_previous else None
+    digest = hashlib.sha256(credentials.password.encode()).hexdigest()
+    accepted = f"sha256_hash BY '{digest}'"
+    if previous is not None:
+        older = await previous.retention(database)
+        accepted += f", sha256_hash BY '{hashlib.sha256(older.password.encode()).hexdigest()}'"
+    name = identifier(credentials.user)
+    await clickhouse.execute(admin, f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'")
+    await clickhouse.execute(admin, f"ALTER USER {name} IDENTIFIED WITH {accepted} SETTINGS PROFILE '{name}'")
+    await clickhouse.execute(admin, f"GRANT {name} TO {name}")
+    await clickhouse.execute(admin, f"SET DEFAULT ROLE {name} TO {name}")
 
 
 def admin_credentials(settings: Settings) -> Credentials | None:

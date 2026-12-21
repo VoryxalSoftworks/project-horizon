@@ -4,7 +4,8 @@
 The steps, each safe to repeat with the same run id:
 
 1. `register_run` records the run and its manifest. The same id with another manifest is refused.
-2. `compute_run` profiles, backtests and forecasts into the run's prefix in the lake; finished tables are kept.
+2. `compute_run` profiles, makes the calendar features, backtests and forecasts into the run's prefix in the
+   lake; finished tables are kept.
 3. `verify_run` re-reads every table the run made against its checksums and writes the output manifest.
 4. `complete_run` marks the run completed and writes its `forecasting.run_completed` event in one transaction.
 5. `publish_run` moves the scope's published pointer to the run once its projections are ready; never back to
@@ -35,6 +36,7 @@ from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.backtesting import BacktestInputs, backtest_series, rule_name
+from horizon.modules.forecasting.application.calendar import CalendarInputs, calendar_step, known_by
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
@@ -248,6 +250,10 @@ async def compute_run(
     manifest = RunManifest(run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration)
     settings = RunSettings.from_configuration(run.configuration)
     names = await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
+    calendar_inputs = CalendarInputs(
+        run.snapshot_id, run.as_of, settings.window, run.horizon, known_by(run.as_of, run.created_at)
+    )
+    names += await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)
     names += await backtest_series(
         unit_of_work,
         storage,

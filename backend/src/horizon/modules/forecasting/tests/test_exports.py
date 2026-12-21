@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
 import pytest
 from python_calamine import CalamineWorkbook
 from temporalio.exceptions import ActivityError, ApplicationError, RetryState
@@ -18,6 +20,7 @@ from horizon.modules.forecasting.application.export_files import (
     ForecastShape,
     _used_quantity,
     _write_csv,
+    _write_parquet,
     _write_xlsx,
 )
 from horizon.modules.forecasting.domain import exports as domain
@@ -208,12 +211,51 @@ def test_an_infinite_forecast_is_an_empty_cell() -> None:
 
 def test_with_no_series_each_format_is_its_header() -> None:
     header = ["item_code", "forecast"]
-    for writer in (_write_csv, _write_xlsx):
+    for writer in (_write_csv, _write_xlsx, _write_parquet):
         file = io.BytesIO()
         writer(file, header, iter([]), "forecast", NOW)
         if writer is _write_csv:
             assert file.getvalue() == b'"item_code","forecast"\n'
-        else:
+        elif writer is _write_xlsx:
             assert CalamineWorkbook.from_filelike(io.BytesIO(file.getvalue())).get_sheet_by_index(0).to_python() == [
                 header
             ]
+        else:
+            empty = pq.read_table(io.BytesIO(file.getvalue()))
+            assert (empty.column_names, empty.num_rows) == (header, 0)
+
+
+def test_a_parquet_export_keeps_the_columns_typed() -> None:
+    table = pa.table(
+        {
+            "item_code": ["=1+1", "007", None],
+            "period_start": pa.array([FUTURE[0]] * 3, pa.date32()),
+            "forecast": [1.5, None, 3.0],
+            "series": pa.array([1, 2, 3], pa.int64()),
+            "decision_lag": [True, False, None],
+        }
+    )
+
+    back = pq.read_table(io.BytesIO(written(_write_parquet, table)))
+
+    assert back.schema.remove_metadata() == table.schema
+    # Data for tools that read types: text as written (no spreadsheet runs it), numbers and dates as such.
+    assert back.to_pylist() == table.to_pylist()
+
+
+def test_parquet_writes_one_row_group_per_block() -> None:
+    table = pa.table({"item_code": ["A", "B", "C"], "forecast": [1.0, 2.0, 3.0]})
+    file = io.BytesIO()
+
+    _write_parquet(file, table.column_names, iter([table.slice(0, 2), table.slice(2, 1)]), "forecast", NOW)
+
+    metadata = pq.read_metadata(io.BytesIO(file.getvalue()))
+    assert (metadata.num_row_groups, metadata.num_rows) == (2, 3)
+    assert metadata.row_group(0).column(0).compression == "ZSTD"
+
+
+def test_a_parquet_export_is_named_and_served_as_parquet() -> None:
+    record = replace(export(domain.ExportStatus.READY), format=domain.ExportFormat.PARQUET)
+
+    assert record.filename == f"forecast-{record.run_id}.parquet"
+    assert domain.CONTENT_TYPES[domain.ExportFormat.PARQUET] == "application/vnd.apache.parquet"

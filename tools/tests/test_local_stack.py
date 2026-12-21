@@ -312,19 +312,34 @@ def test_ci_integration_services_match_compose() -> None:
 def test_ci_integration_runs_the_local_command() -> None:
     job = ci_job()
     assert scalar(job, "working-directory", 8) == "backend"
-    run = re.search(r"uv run --no-sync pytest -m \"([^\"]+)\"", job)
-    assert run, "the job runs pytest with a -m expression"
-    assert run.group(1) in {"integration", "integration or not integration"}, run.group(1)
+    assert "uv run --no-sync pytest -m integration " in job, "the integration tests, and not the unit tests again (#338)"
     # An assignment (`HORIZON_X: …` in env, `HORIZON_X=…` in a run line) is an override; reading the
-    # `vars.HORIZON_RUNNER` repository variable in runs-on (issue #199) is not.
-    assert not re.search(r"HORIZON_\w+\s*[:=]", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
+    # `vars.HORIZON_*` repository variables in runs-on, or comparing one with `==` (issues #199 and #331), is not.
+    assert not re.search(r"HORIZON_\w+\s*(?::|=(?!=))", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
     assert int(scalar(job, "timeout-minutes", 4) or 0) <= 10, "testing-strategy §2: integration < 10 min"
 
 
 def test_ci_integration_reports_coverage() -> None:
     job = ci_job()
     assert re.search(r"pytest -m .* --cov\b", job), "the test run collects coverage"
-    assert "coverage report --format=markdown" in job
+    parts = re.search(r"^ {8}part: \[([\d, ]+)\]", job, re.M)
+    total = re.search(r"--part \$\{\{ matrix\.part \}\}/(\d+)", job)
+    assert parts and total, "the suite runs in parts"
+    assert parts.group(1) == ", ".join(str(n) for n in range(1, int(total.group(1)) + 1)), "every part runs"
+
+    # The unit tests run once, in `backend`, and their data joins the report (#338).
+    assert re.search(r"uv run pytest --cov --cov-report=(?:\s|$)", ci_job("backend"))
+    assert "COVERAGE_FILE: .coverage.unit" in ci_job("backend")
+    assert len(re.findall(r"uv run (?:--no-sync )?pytest\b", read(CI))) == 2, "no other job runs the backend tests"
+    assert tomllib.loads(read("backend/pyproject.toml"))["tool"]["coverage"]["run"]["relative_files"] is True
+
+    job = ci_job("coverage")
+    assert "needs: [changes, backend, integration]" in job
+    assert f"for part in unit {parts.group(1).replace(',', '')}; do" in job, "a missing part is named in the report"
+    locked = next(p for p in tomllib.loads(read("backend/uv.lock"))["package"] if p["name"] == "coverage")["version"]
+    assert set(re.findall(r"uvx coverage@([\d.]+)", job)) == {locked}, "the version that wrote the data reads it"
+    assert re.search(r"coverage@[\d.]+ combine", job)
+    assert re.search(r"coverage@[\d.]+ report --format=markdown", job)
     assert "$GITHUB_STEP_SUMMARY" in job and COVERAGE_MARKER in job
     assert scalar(block(job, "permissions", 4), "pull-requests", 6) == "write"
     groups = tomllib.loads(read("backend/pyproject.toml"))["dependency-groups"]["dev"]

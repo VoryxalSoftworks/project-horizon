@@ -20,6 +20,7 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.ml.panel import PanelBuilder
+from horizon.ml.stockouts import StockBuilder
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.ingestion import api as ingestion
 
@@ -50,7 +51,8 @@ class RunTables:
 
     async def write(self, name: str, table: pa.Table) -> None:
         prefix = self.lake.layout.forecast_run_table(self.run_id, name)
-        await self.lake.write_table(prefix, table.replace_schema_metadata({_INPUTS: self.inputs}))
+        metadata = {**(table.schema.metadata or {}), _INPUTS: self.inputs}  # a table's own metadata stays
+        await self.lake.write_table(prefix, table.replace_schema_metadata(metadata))
 
 
 async def read_run_table(storage: ObjectStorage, context: TenantContext, run_id: UUID, name: str) -> pa.Table:
@@ -74,6 +76,17 @@ async def read_history(
             await asyncio.to_thread(builder.add, rows)
             if also is not None:
                 await asyncio.to_thread(also, rows)
+
+
+async def read_inventory(
+    storage: ObjectStorage, context: TenantContext, snapshot: ingestion.InventorySnapshot, builder: StockBuilder
+) -> None:
+    """Add the balances of the snapshot to `builder`, reading only files that have days of its periods."""
+    first, end = builder.first_day, builder.end_day
+    wanted = tuple(f for f in snapshot.files if f.periods.last >= first and f.periods.first < end)
+    async with aclosing(ingestion.read_snapshot(storage, context, replace(snapshot, files=wanted))) as files:
+        async for rows in files:
+            await asyncio.to_thread(builder.add, rows)
 
 
 def keyed_table(series: pa.Table, columns: dict[str, object], schema: pa.Schema) -> pa.Table:

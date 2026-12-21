@@ -1,5 +1,6 @@
 """Running the suite on the CI sample (synthetic-tiny) and storing the result."""
 
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -14,7 +15,7 @@ from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
 from horizon.benchmarks.runner import run
-from horizon.core.platform.object_storage import ObjectNotFound
+from horizon.core.platform.object_storage import ObjectAccessDenied, ObjectNotFound
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "benchmarks" / "datasets.toml"
@@ -118,19 +119,25 @@ def test_split_beyond_the_data_is_refused(manifest: Manifest, data_dir: Path) ->
 
 
 class FakeStorage:
-    """The two calls the loader makes on `ObjectStorage`, over a dict of objects."""
+    """The calls the loader makes on `ObjectStorage`, over a dict of objects. A key in `denied` may not be read."""
 
-    def __init__(self, objects: dict[str, bytes], bucket: str = "horizon-lake-local") -> None:
+    def __init__(
+        self, objects: dict[str, bytes], bucket: str = "horizon-lake-local", denied: frozenset[str] = frozenset()
+    ) -> None:
         self.objects = objects
+        self.denied = denied
         self.bucket = bucket
         self.reads: list[str] = []
         self.closed = False
 
-    async def get(self, key: str) -> memoryview:
+    async def download(self, key: str, path: Path) -> str:
         self.reads.append(key)
+        if key in self.denied:
+            raise ObjectAccessDenied(f"access denied to an object in bucket {self.bucket}")
         if key not in self.objects:
             raise ObjectNotFound(f"no such object in bucket {self.bucket}")
-        return memoryview(self.objects[key])
+        path.write_bytes(self.objects[key])
+        return hashlib.sha256(self.objects[key]).hexdigest()
 
     def close(self) -> None:
         self.closed = True
@@ -278,6 +285,19 @@ def test_a_date_off_the_calendar_is_refused(manifest: Manifest, tmp_path: Path) 
     pinned = replace(manifest.get("synthetic-tiny"), sha256=dataset_sha256(directory) or "")
     with pytest.raises(ValueError, match="not week starts"):
         load_panel(pinned, tmp_path)
+
+
+def test_a_file_the_identity_may_not_read_is_one_line(
+    public: tuple[Manifest, dict[str, bytes]], tmp_path: Path
+) -> None:
+    changed, objects = public
+    denied = FakeStorage(objects, denied=frozenset({PREFIX + DEMAND_FILE}))
+    with pytest.raises(
+        ValueError, match=f"public: cannot read {DEMAND_FILE} under {PREFIX} in bucket .*: access denied"
+    ):
+        run(changed, "public", tmp_path, open_storage=lambda: denied)
+    assert denied.closed
+    assert not [path for path in (tmp_path / "datasets").rglob("*") if path.is_file()]
 
 
 def test_the_intermittent_series_are_scored_apart(first: tuple[Result, Path]) -> None:

@@ -6,6 +6,8 @@ ADR-0019 (issue #238). A pull request is merged when all of these hold, and left
     every check run on the head commit completed as success, neutral or skipped; a re-run replaces
       the earlier run of the same name in the same check suite, but a passing run elsewhere never hides
       a failing one
+    the newest `ci` run of the head commit succeeded: a job with `needs` gets its check run only once
+      those jobs are done, so "every check run so far" is not every check, and a cancelled run marks the rest as skipped
     the newest status of each context on the head commit is success
     every context the `main` ruleset requires (.github/governance/rulesets/main.json) is among them:
       `horizon/*` as a commit status (workbot posts those), every other one as a check run
@@ -37,6 +39,7 @@ GitHubError = workbot.GitHubError
 RULESET = ROOT / ".github" / "governance" / "rulesets" / "main.json"
 OWN_WORKFLOW = ".github/workflows/merge-when-ready.yml"
 OWN_JOB = "merge"
+CI_WORKFLOW = "ci.yml"
 HOLD_LABEL = "merge:hold"
 STATUS_PREFIX = "horizon/"  # required contexts workbot posts as commit statuses, never as check runs
 PASSED = ("success", "neutral", "skipped")
@@ -106,7 +109,14 @@ def evaluate(gh: Any, pr: dict, required: Sequence[str]) -> list[str]:
     runs = [c for c in gh.paginate(f"{gh.r}/commits/{sha}/check-runs") if not is_own_check_run(gh, c, workflow_of)]
     statuses = gh.get(f"{gh.r}/commits/{sha}/status").get("statuses", [])
     behind_by = gh.get(f"{gh.r}/compare/main...{sha}")["behind_by"]
-    return decide(pr, runs, statuses, required, behind_by)
+    reasons = decide(pr, runs, statuses, required, behind_by)
+    return reasons if ci_passed(gh, sha) else [*reasons, "ci has not passed"]
+
+
+def ci_passed(gh: Any, sha: str) -> bool:
+    """Whether the newest `ci` run of the pull request's head commit succeeded. No run yet means no."""
+    runs = gh.get(f"{gh.r}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&event=pull_request")["workflow_runs"]
+    return bool(runs) and max(runs, key=lambda r: r["id"])["conclusion"] == "success"
 
 
 def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bool = False) -> int:

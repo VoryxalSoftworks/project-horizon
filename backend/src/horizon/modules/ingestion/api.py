@@ -20,6 +20,11 @@ The flow:
 8. `set_severity` says whether codes missing from master data warn or block, and `get_readiness` scores the
    tenant's demand history, per grain.
 
+Bridge Agents (issue #103) use the same flow through the ingestion gateway (`horizon_gateway`), which makes the
+tenant context from the agent's certificate: `authenticate_agent` checks the agent's record, `request_agent_upload`
+asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `register_agent` and
+`revoke_agent` manage the records.
+
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
 for the caller's verified tenant.
 """
@@ -29,9 +34,22 @@ from typing import Any, Protocol
 
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.ingestion.application.agents import (
+    agent_actor,
+    authenticate_agent,
+    heartbeat,
+    register_agent,
+    request_agent_upload,
+    revoke_agent,
+)
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
-from horizon.modules.ingestion.application.snapshots import get_inventory_snapshot, get_snapshot, read_snapshot
+from horizon.modules.ingestion.application.snapshots import (
+    get_inventory_snapshot,
+    get_snapshot,
+    latest_demand_snapshot,
+    read_snapshot,
+)
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -44,6 +62,15 @@ from horizon.modules.ingestion.application.uploads import (
     request_upload_in,
     save_mapping,
     start_ingestion,
+)
+from horizon.modules.ingestion.domain.agents import (
+    Agent,
+    AgentNotFound,
+    AgentQuotas,
+    AgentRefused,
+    AgentStatus,
+    InvalidAgent,
+    QuotaExceeded,
 )
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
@@ -110,6 +137,19 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 
 
 __all__ = [
+    "Agent",
+    "AgentNotFound",
+    "AgentQuotas",
+    "AgentRefused",
+    "AgentStatus",
+    "InvalidAgent",
+    "QuotaExceeded",
+    "agent_actor",
+    "authenticate_agent",
+    "heartbeat",
+    "register_agent",
+    "request_agent_upload",
+    "revoke_agent",
     "INGEST_TASK_QUEUE",
     "MAX_CONCURRENT_FILES",
     "UPLOAD_URL_TTL",
@@ -162,6 +202,7 @@ __all__ = [
     "get_inventory_snapshot",
     "get_report",
     "get_snapshot",
+    "latest_demand_snapshot",
     "get_upload",
     "list_series",
     "read_snapshot",

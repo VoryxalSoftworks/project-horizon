@@ -1,12 +1,27 @@
 import asyncio
+import hashlib
 import io
+import threading
+import time
+from collections.abc import Sequence
 from datetime import timedelta
+from pathlib import Path
+from typing import IO
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from boto3.exceptions import S3TransferFailedError
+from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
+from s3transfer.exceptions import RetriesExceededError, S3DownloadFailedError
 
 from horizon.core.db_roles import API
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform import object_storage
+from horizon.core.platform.object_storage import (
+    ObjectAccessDenied,
+    ObjectNotFound,
+    ObjectStorage,
+    ObjectStorageError,
+)
 from horizon.core.settings import load_settings
 
 
@@ -159,3 +174,198 @@ def test_presign_get_refuses_an_expiry_outside_what_s3_allows(monkeypatch: pytes
 def test_presign_get_names_only_a_plain_file(monkeypatch: pytest.MonkeyPatch, filename: str) -> None:
     with pytest.raises(ValueError, match="filename"):
         signing_storage(monkeypatch).presign_get("k", filename=filename, expires=timedelta(seconds=60))
+
+
+class Body:
+    """A response body that breaks off after `cut` bytes when `cut` is set."""
+
+    def __init__(self, data: bytes, cut: int | None = None) -> None:
+        self._data, self._cut, self._at = data, cut, 0
+
+    def read(self, size: int) -> bytes:
+        if self._cut is not None and self._at >= self._cut:
+            raise ReadTimeoutError(endpoint_url="http://127.0.0.1:1")
+        piece = self._data[self._at : self._at + size]
+        self._at += len(piece)
+        return piece
+
+    def close(self) -> None:
+        pass
+
+
+class StubClient:
+    """One object of `data`. `error` is raised by every request; `broken` lists the parts (by first byte) whose
+    body breaks off, once per entry, and `short` those whose body ends early, once per entry; GETs of parts from
+    `replaced_from` on fail as for a newer version; `whole` answers every range with the whole object; `delay`
+    gives each part a pause that shrinks with its position, so later parts arrive first."""
+
+    def __init__(
+        self,
+        data: bytes = b"",
+        error: Exception | None = None,
+        broken: Sequence[int] = (),
+        short: Sequence[int] = (),
+        replaced_from: int | None = None,
+        whole: bool = False,
+        delay: float = 0.0,
+    ) -> None:
+        self.data, self.error, self.broken, self.short = data, error, list(broken), list(short)
+        self.replaced_from, self.whole, self.delay = replaced_from, whole, delay
+        self.ranges: list[str] = []
+        self.lock = threading.Lock()
+        self.running = self.most_running = 0
+
+    def download_fileobj(self, bucket: str, key: str, fileobj: IO[bytes], Config: object) -> None:  # noqa: N803 - boto3's names
+        if self.error is not None:
+            raise self.error
+        fileobj.write(self.data)
+
+    def head_object(self, Bucket: str, Key: str) -> dict[str, object]:  # noqa: N803
+        if self.error is not None:
+            raise self.error
+        return {"ContentLength": len(self.data), "ETag": '"v1"'}
+
+    def get_object(self, Bucket: str, Key: str, Range: str, IfMatch: str) -> dict[str, object]:  # noqa: N803
+        assert IfMatch == '"v1"'
+        start, end = (int(bound) for bound in Range.removeprefix("bytes=").split("-"))
+        if self.replaced_from is not None and start >= self.replaced_from:
+            raise client_error("PreconditionFailed")
+        with self.lock:
+            self.ranges.append(Range)
+            self.running += 1
+            self.most_running = max(self.most_running, self.running)
+        time.sleep(self.delay * (1 - start / max(len(self.data), 1)))
+        with self.lock:
+            self.running -= 1
+        if self.whole:
+            return {"Body": Body(self.data), "ContentLength": len(self.data)}
+        data = self.data[start : end + 1]
+        cut = 1000 if start in self.broken else None
+        if cut is not None:
+            self.broken.remove(start)
+        elif start in self.short:  # one fault per request
+            self.short.remove(start)
+            data = data[:1000]
+        return {"Body": Body(data, cut), "ContentLength": end + 1 - start}
+
+
+def client_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "x"}}, "GetObject")
+
+
+def storage_of(client: StubClient) -> ObjectStorage:
+    return ObjectStorage(client, "lake")  # type: ignore[arg-type]
+
+
+MIB = 1024 * 1024
+DATA = bytes(range(256)) * (4096 * 70)  # 70 MiB: five parts, more than run at once
+
+
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [
+        (client_error("NoSuchKey"), ObjectNotFound),
+        (client_error("404"), ObjectNotFound),
+        (client_error("AccessDenied"), ObjectAccessDenied),
+        (client_error("403"), ObjectAccessDenied),
+        (client_error("SlowDown"), ObjectStorageError),
+        (EndpointConnectionError(endpoint_url="http://127.0.0.1:1"), ObjectStorageError),
+        (ReadTimeoutError(endpoint_url="http://127.0.0.1:1"), ObjectStorageError),
+        (RetriesExceededError(ReadTimeoutError(endpoint_url="http://127.0.0.1:1")), ObjectStorageError),
+        (S3DownloadFailedError("x"), ObjectStorageError),
+        (S3TransferFailedError("x"), ObjectStorageError),
+    ],
+)
+def test_only_contract_errors_leave_a_read(error: Exception, raised: type[ObjectStorageError], tmp_path: Path) -> None:
+    storage = storage_of(StubClient(error=error))
+    for read in (lambda: storage.get("tenant=1/raw/x"), lambda: storage.download("tenant=1/raw/x", tmp_path / "x")):
+        with pytest.raises(ObjectStorageError) as caught:
+            asyncio.run(read())
+        assert type(caught.value) is raised
+        assert "lake" in str(caught.value) and "tenant=" not in str(caught.value)  # keys hold tenant ids
+        assert caught.value.__cause__ is error  # kept for the logs
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_download_comes_in_parts_in_order_with_the_sha256_of_what_it_wrote(tmp_path: Path) -> None:
+    target = tmp_path / "data.bin"
+    target.write_bytes(b"old")
+    client = StubClient(DATA)
+    digest = asyncio.run(storage_of(client).download("k", target))
+    assert target.read_bytes() == DATA and digest == hashlib.sha256(DATA).hexdigest()
+    assert sorted(client.ranges) == sorted(
+        f"bytes={s}-{min(s + 16 * MIB, len(DATA)) - 1}" for s in range(0, len(DATA), 16 * MIB)
+    )
+    assert [path.name for path in tmp_path.iterdir()] == ["data.bin"]
+
+
+def test_an_empty_object_is_an_empty_file(tmp_path: Path) -> None:
+    digest = asyncio.run(storage_of(StubClient(b"")).download("k", tmp_path / "empty"))
+    assert (tmp_path / "empty").read_bytes() == b"" and digest == hashlib.sha256(b"").hexdigest()
+
+
+def test_a_part_that_breaks_off_is_fetched_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(object_storage, "_PAUSE", 0.0)
+    client = StubClient(DATA, broken=[16 * MIB], short=[16 * MIB])  # broken off, then short, then whole
+    digest = asyncio.run(storage_of(client).download("k", tmp_path / "data.bin"))
+    assert digest == hashlib.sha256(DATA).hexdigest()
+    assert client.ranges.count(f"bytes={16 * MIB}-{32 * MIB - 1}") == 3
+
+
+@pytest.mark.parametrize(
+    ("client", "message"),
+    [
+        (StubClient(DATA, broken=[32 * MIB] * 3), "could not be read"),  # the third part never arrives
+        (StubClient(DATA, replaced_from=16 * MIB), "replaced while it was read"),  # after the first part
+        (StubClient(DATA, whole=True), "did not send the part asked for"),  # a store that ignores the range
+    ],
+)
+def test_a_failed_download_leaves_no_partial_file_and_the_old_one_unchanged(
+    client: StubClient, message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(object_storage, "_PAUSE", 0.0)
+    target = tmp_path / "data.bin"
+    target.write_bytes(b"verified copy")
+    with pytest.raises(ObjectStorageError, match=message) as caught:
+        asyncio.run(storage_of(client).download("k", target))
+    assert type(caught.value) is ObjectStorageError
+    assert [path.name for path in tmp_path.iterdir()] == ["data.bin"]
+    assert target.read_bytes() == b"verified copy"
+
+
+def test_an_interrupted_download_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = StubClient(DATA)
+    real = client.get_object
+
+    def interrupted(**request: str) -> dict[str, object]:
+        if request["Range"].startswith(f"bytes={32 * MIB}-"):
+            raise KeyboardInterrupt
+        return real(**request)
+
+    monkeypatch.setattr(client, "get_object", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(storage_of(client).download("k", tmp_path / "data.bin"))
+    assert not list(tmp_path.iterdir())
+
+
+def test_parts_arriving_out_of_order_are_written_in_order_four_at_most(tmp_path: Path) -> None:
+    client = StubClient(DATA, delay=0.2)
+    digest = asyncio.run(storage_of(client).download("k", tmp_path / "data.bin"))
+    assert digest == hashlib.sha256(DATA).hexdigest()
+    assert 1 < client.most_running <= 4
+
+
+def test_a_cancelled_download_stops_and_leaves_no_file(tmp_path: Path) -> None:
+    client = StubClient(DATA, delay=0.5)
+    target = tmp_path / "data.bin"
+
+    async def cancel_soon() -> None:
+        task = asyncio.ensure_future(storage_of(client).download("k", target))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_soon())  # returns once the thread has stopped
+    assert not list(tmp_path.iterdir())
+    assert len(client.ranges) <= 4  # no part asked for after the cancellation
