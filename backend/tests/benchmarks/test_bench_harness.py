@@ -7,9 +7,10 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from horizon.benchmarks import datasets
+from horizon.benchmarks import datasets, runner
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, dataset_sha256, load_panel
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.benchmarks.results import Result
@@ -48,7 +49,7 @@ def test_split_is_the_frozen_one(first: tuple[Result, Path]) -> None:
     assert split.series == 200
 
 
-@pytest.mark.parametrize("model", ["seasonal_naive", "ets", "tsb"])
+@pytest.mark.parametrize("model", ["seasonal_naive", "ets", "tsb", "croston", "sba", "adida"])
 def test_every_model_scores_every_metric(first: tuple[Result, Path], model: str) -> None:
     scores = first[0].models[model]
     assert scores.seconds >= 0
@@ -297,3 +298,28 @@ def test_a_file_the_identity_may_not_read_is_one_line(
         run(changed, "public", tmp_path, open_storage=lambda: denied)
     assert denied.closed
     assert not [path for path in (tmp_path / "datasets").rglob("*") if path.is_file()]
+
+
+def test_the_intermittent_series_are_scored_apart(first: tuple[Result, Path]) -> None:
+    result, _ = first
+    assert result.split.intermittent_series is not None
+    assert 0 < result.split.intermittent_series < result.split.series
+    for model in result.models.values():
+        assert {f"intermittent_{metric}" for metric in ("wape", "bias", "mase", "pinball")} <= set(model.metrics)
+        assert model.metrics["intermittent_wape"] != model.metrics["wape"]
+
+
+def test_a_launch_is_not_counted_as_periods_without_demand() -> None:
+    # Smooth once it sells: the weeks before its first sale do not make it intermittent.
+    late = np.concatenate([np.zeros(60), np.full(40, 5.0) + np.tile([0.0, 1.0], 20)])
+    sparse = np.tile([0.0, 0.0, 6.0, 0.0], 25)
+    assert runner._intermittent(np.vstack([late, sparse])).tolist() == [False, True]
+
+
+def test_a_dataset_without_intermittent_series_has_no_breakout(
+    manifest: Manifest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "_intermittent", lambda history: np.zeros(len(history), dtype=bool))
+    result, _ = run(manifest, "synthetic-tiny", tmp_path)
+    assert result.split.intermittent_series == 0
+    assert not [metric for model in result.models.values() for metric in model.metrics if "intermittent" in metric]

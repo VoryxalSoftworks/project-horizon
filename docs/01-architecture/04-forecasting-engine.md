@@ -119,6 +119,19 @@ The stored history never changes: only the run's copy of the panel is marked. Ea
 
 **Implemented** (`horizon.ml.challengers`, `forecasting.api.CHALLENGERS`): seasonal naive in numpy, and the first challengers on `statsforecast`: **ETS** (AutoETS over the non-seasonal models with or without a damped trend, `ZZN`; its own prediction intervals give the quantiles) and **TSB** (`alpha_d = alpha_p = 0.1`; quantiles from its in-sample one-step residuals). A series starts at its first known period, a missing period takes the last known value, and a series too short for a model (fewer than 8 known periods for ETS), or one it cannot fit, gets the mean of what is known. TSB's quantiles have the same width at every lead time, and its p50 is the point plus the median residual, below the point on intermittent series; calibration (§9) corrects both. The seasonal ETS space (`ZZZ`) costs about 17 times more per series (52 ms against 3 ms on 200 weeks) and waits for the cluster runner (§12); seasonal naive carries the yearly season into the choice until then.
 
+For intermittent and lumpy demand, **Croston**, **SBA** (Croston with the Syntetos-Boylan correction of its upward bias) and **ADIDA** join TSB. Their quantiles also come from their in-sample one-step residuals. Like every challenger, they compete on every series, and the backtest keeps the one with the lowest error. IMAPA and the optimised Croston are not included: they cost about 18 s and 2.4 s per 10,000 series. On the M5 subset (`m5-ca1-weekly`, 3,049 series, 1,109 of them intermittent or lumpy in the training window), the benchmark scores those series apart (`intermittent_*` metrics):
+
+| Model | WAPE, all series | WAPE, intermittent and lumpy | One thread, per 10,000 series (264 weeks) |
+|---|---|---|---|
+| seasonal naive | 0.654 | 0.879 | 0.1 s |
+| ETS | 0.442 | 0.557 | 38 s |
+| TSB | 0.436 | 0.577 | 0.6 s |
+| Croston | 0.456 | 0.631 | 0.7 s |
+| SBA | 0.457 | 0.635 | 0.8 s |
+| ADIDA | 0.435 | 0.561 | 16 s |
+
+The benchmark puts a period before a series' first sale outside the classification, as not yet launched. These costs are for weekly series. ADIDA's cost grows faster than the history: about with its square, and more on sparse series. It takes 3.7 s per 10,000 series on 143 weeks of synthetic demand, and 16 s on the 264 weeks of M5, which is sparse. Daily buckets (1,500 days) would take about 15 min per 100,000 series per forecast; they wait for the cluster runner (§12). For a run of 100,000 series with 264 weeks of history, the three add about 3 min per forecast on one core. A run forecasts six times (four rolling origins, the holdout and the future), so they add about 18 min. ETS stays the largest cost.
+
 **Why this mix:** published forecasting competitions (M4, M5) and our own design-partner backtests guide the default. For typical B2B weekly demand, well-tuned statistical models and gradient-boosted global models with good features are hard to beat. Foundation models are now competitive zero-shot and particularly useful where history is short. Ensembles of diverse models usually beat any single model. We keep the zoo open so the **backtest decides**, not opinion. See [ADR-0008](../02-adr/0008-forecasting-model-strategy.md).
 
 ### 5.1 Features for global models
