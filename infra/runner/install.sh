@@ -24,6 +24,9 @@ install -m 0644 "$here/horizon-runners.service" ~/.config/systemd/user/horizon-r
 # Linger: the user's services run from boot, not only while someone has a shell open.
 loginctl show-user "$USER" -p Linger | grep -q yes || sudo loginctl enable-linger "$USER"
 systemctl --user daemon-reload
+# A service from before #331 would go on creating containers meanwhile. During a self-update this script runs inside the
+# service, so it must not stop it.
+[ -n "${HORIZON_RUNNER_VERSION:-}" ] || systemctl --user stop horizon-runners.service 2>/dev/null || true
 # Containers from before runner names carried their owner's login (#331): nothing manages them any more.
 docker ps -aq --filter 'name=^hz-horizon-wsl' | xargs -r docker rm -f >/dev/null
 systemctl --user enable horizon-runners.service >/dev/null 2>&1

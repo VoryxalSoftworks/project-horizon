@@ -40,6 +40,7 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -74,7 +75,7 @@ ABSENT_S = 120  # …when none of the author's own runners has been online for t
 CHECK_ACCESS_EVERY_S = 600
 LOST_ACCESS_CHECKS = 3  # checks in a row that find no write access before the service removes itself
 MAINTAIN_EVERY_S = 3600  # self-update, and registrations left by people who are gone
-GH_CALL_S = 1.2  # seconds of pause per API call of a pass: GitHub allows a login 5,000 calls an hour
+GH_CALL_S = 0.9  # seconds a pass lasts per API call it makes: GitHub allows a login 5,000 calls an hour
 HOME = Path.home() / "horizon-runner"  # where infra/runner/install.sh puts this file
 SOURCES = ("infra/runner", "tools/runner")  # a commit on `main` that touches these is an update
 
@@ -378,8 +379,9 @@ class ApiCalls:
     count = 0
 
 
-def pause(calls: int, interval: float) -> float:
-    return max(interval, calls * GH_CALL_S)
+def pause(calls: int, interval: float, elapsed: float = 0.0) -> float:
+    """Seconds to wait after a pass that made `calls` API calls and took `elapsed` seconds."""
+    return max(max(interval, calls * GH_CALL_S) - elapsed, 1.0)
 
 
 def gh_json(*args: str) -> object:
@@ -409,19 +411,23 @@ def sources_version(repo: str) -> str:
 def queued_jobs(repo: str) -> dict[str, list[float]]:
     """When each queued job was queued, per runner label (lower case), across every queued or in-progress run."""
     waiting: dict[str, list[float]] = {}
+    run_ids = []
     for status in ("queued", "in_progress"):
         runs = gh_json(f"repos/{repo}/actions/runs?status={status}&per_page=50")
-        for workflow_run in (
-            runs.get("workflow_runs", []) if isinstance(runs, dict) else []
-        ):
-            jobs = gh_json(
-                f"repos/{repo}/actions/runs/{workflow_run['id']}/jobs?filter=latest&per_page=100"
-            )
-            for job in jobs.get("jobs", []) if isinstance(jobs, dict) else []:
-                if job.get("status") == "queued":
-                    queued_at = epoch(job["created_at"])
-                    for label in job.get("labels", []):
-                        waiting.setdefault(label.lower(), []).append(queued_at)
+        run_ids += [found["id"] for found in runs.get("workflow_runs", [])] if isinstance(runs, dict) else []
+
+    def jobs_of(run_id: int) -> object:
+        return gh_json(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+
+    # Side by side: one after the other, a queue of 25 runs took half a minute to read.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        answers = list(pool.map(jobs_of, run_ids))
+    for jobs in answers:
+        for job in jobs.get("jobs", []) if isinstance(jobs, dict) else []:
+            if job.get("status") == "queued":
+                queued_at = epoch(job["created_at"])
+                for label in job.get("labels", []):
+                    waiting.setdefault(label.lower(), []).append(queued_at)
     return waiting
 
 
@@ -841,13 +847,14 @@ def main() -> None:
     scaler = Autoscaler(args.repo, dry_run=args.dry_run)
     while True:
         ApiCalls.count = 0
+        started = time.monotonic()
         try:
             scaler.step()
         except Exception:
             log.exception("pass failed; retrying")
         if args.once:
             return
-        time.sleep(pause(ApiCalls.count, args.interval))
+        time.sleep(pause(ApiCalls.count, args.interval, time.monotonic() - started))
 
 
 if __name__ == "__main__":

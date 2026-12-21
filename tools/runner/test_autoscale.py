@@ -284,6 +284,21 @@ def test_departed_owners_lose_their_offline_runners() -> None:
 def test_a_long_queue_slows_the_polling() -> None:
     assert a.pause(5, 15.0) == 15.0
     assert a.pause(100, 15.0) * 5000 / 100 >= 3600  # at most 5,000 calls an hour
+    assert a.pause(100, 15.0, elapsed=60) == 30.0  # the pass itself counts
+    assert a.pause(5, 15.0, elapsed=60) == 1.0
+
+
+def test_reads_every_queued_job_by_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    job = {"status": "queued", "created_at": "1970-01-01T00:01:00Z", "labels": ["horizon-ci-Ana"]}
+    answers = {
+        "status=queued": {"workflow_runs": [{"id": 1}, {"id": 2}]},
+        "status=in_progress": {"workflow_runs": [{"id": 3}]},
+        "runs/1/": {"jobs": [job, {**job, "status": "completed"}]},
+        "runs/2/": {"jobs": [{**job, "labels": ["horizon-wsl"]}]},
+        "runs/3/": {"jobs": [{**job, "created_at": "1970-01-01T00:02:00Z"}]},
+    }
+    monkeypatch.setattr(a, "gh_json", lambda path: next(v for k, v in answers.items() if k in path))
+    assert a.queued_jobs("o/r") == {"horizon-ci-ana": [60, 120], "horizon-wsl": [60]}
 
 
 def test_errors_never_show_the_jit_config(monkeypatch: pytest.MonkeyPatch) -> None:
