@@ -7,7 +7,13 @@ from typing import Any
 import pytest
 import yaml
 
-from horizon.core.settings import LOCAL_ENVIRONMENTS, Settings, SettingsError, load_settings
+from horizon.core.settings import (
+    LOCAL_ENVIRONMENTS,
+    Settings,
+    SettingsError,
+    load_settings,
+    refuse_job_credentials,
+)
 
 
 def test_settings_read_horizon_variables(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,3 +260,18 @@ def test_sandbox_limits_match_its_capacity_budget() -> None:
     limits = _environment_values()["sandbox"]["limits"]
 
     assert limits == {"series_per_run": 5000, "run_concurrency": 1, "tenants": 10, "upload_mb": 50}
+
+
+def test_a_deployed_runtime_never_holds_the_provisioners_secret(
+    deployed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse_job_credentials(load_settings())
+    monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")
+    with pytest.raises(SettingsError, match="never a runtime"):
+        refuse_job_credentials(load_settings())
+
+
+def test_the_local_stack_keeps_the_provisioners_secret_for_its_jobs() -> None:
+    settings = load_settings()
+    assert settings.is_local and settings.keycloak_provisioner_secret is not None
+    refuse_job_credentials(settings)

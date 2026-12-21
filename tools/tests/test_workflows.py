@@ -8,9 +8,16 @@ so the CI `workbot` job runs these without installing the backend.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import ci_scope  # noqa: E402
+
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
@@ -103,3 +110,60 @@ def test_quickstart_matrix_skips_hosted_only_os() -> None:
     first, _, fallback = rest.partition("||")
     assert first.strip() == "vars.HORIZON_RUNNER && fromJSON(format('[\"{0}\"]', vars.HORIZON_RUNNER))"
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
+
+
+# --------------------------------------------------------------------------- which ci jobs run (issue #338)
+
+ALWAYS = {"changes", "docs", "secrets", "workbot"}
+
+
+def ci_jobs() -> dict[str, str]:
+    """Every job of ci.yml and its text."""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", text, flags=re.MULTILINE)[1:]
+    return dict(zip(parts[::2], parts[1::2], strict=True))
+
+
+def condition(job: str) -> str:
+    """The job's own `if`, on one line."""
+    match = re.search(r"^    if: (?:>-\n)?(.+(?:\n      .+)*)", job, re.MULTILINE)
+    return " ".join(match.group(1).split()) if match else ""
+
+
+def needs(job: str) -> set[str]:
+    match = re.search(r"^    needs: (.+)$", job, re.MULTILINE)
+    return set(re.findall(r"[\w-]+", match.group(1))) if match else set()
+
+
+def test_light_checks_always_run() -> None:
+    jobs = ci_jobs()
+    assert set(jobs) == ALWAYS | set(ci_scope.SKIPS), "a new job goes in tools/ci_scope.py, or always runs"
+    for name in ALWAYS:
+        assert not condition(jobs[name]) and not needs(jobs[name]), name
+
+
+@pytest.mark.parametrize("name", ci_scope.SKIPS)
+def test_heavy_jobs_run_unless_told_not_to(name: str) -> None:
+    """Only the output `false` skips a job: if `changes` fails, its outputs are empty and everything runs."""
+    job = ci_jobs()[name]
+    assert "changes" in needs(job)
+    start = f"${{{{ !cancelled() && needs.changes.outputs.{name} != 'false'"
+    assert condition(job).startswith(start)
+    if name != "preview":
+        assert condition(job) == start + " }}"
+
+
+def test_changes_passes_on_every_answer() -> None:
+    job = ci_jobs()["changes"]
+    outputs = dict(re.findall(r"^      ([\w-]+): \$\{\{ steps\.scope\.outputs\.([\w-]+) \}\}$", job, re.MULTILINE))
+    assert outputs == {name: name for name in ci_scope.SKIPS}
+    assert "fetch-depth: 2" in job, "the script compares the merge commit with its first parent"
+    assert 'run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"' in job
+
+
+def test_preview_accepts_skipped_needs_only() -> None:
+    """A skipped `backend` or `infra` can't be affected by the changes; a failed or cancelled one stops the preview."""
+    job = ci_jobs()["preview"]
+    assert needs(job) == {"changes", "backend", "infra"}
+    for name in ("backend", "infra"):
+        assert f"""contains(fromJSON('["success", "skipped"]'), needs.{name}.result)""" in condition(job)

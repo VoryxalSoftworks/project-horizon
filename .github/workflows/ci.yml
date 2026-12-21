@@ -16,6 +16,24 @@ concurrency:
 # Every job of a pull request runs on its author's own PC (label horizon-ci-<login>) unless HORIZON_PR_RUNNERS is
 # `shared`. A push by someone else to the author's branch runs on the shared runners instead: docs/04-operations/self-hosted-runner.md. The expression is the same in every job (tools/tests/test_workflows.py).
 jobs:
+  changes:
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      migrations: ${{ steps.scope.outputs.migrations }}
+      integration: ${{ steps.scope.outputs.integration }}
+      coverage: ${{ steps.scope.outputs.coverage }}
+      web: ${{ steps.scope.outputs.web }}
+      infra: ${{ steps.scope.outputs.infra }}
+      preview: ${{ steps.scope.outputs.preview }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its parents: the script compares it with the first one, the base
+      - id: scope
+        run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"
+
   backend:
     runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
@@ -35,8 +53,18 @@ jobs:
         working-directory: backend
       - run: uv run lint-imports  # module boundaries, repository-structure §2
         working-directory: backend
-      - run: uv run pytest
+      - run: uv run pytest --cov --cov-report=  # the only run of the unit tests: `coverage` reports it
         working-directory: backend
+        env:
+          COVERAGE_FILE: .coverage.unit
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-unit
+          path: backend/.coverage.unit
+          include-hidden-files: true
+          overwrite: true  # a re-run replaces the earlier attempt's file
+          retention-days: 1
       # 09-api-design §1: a breaking change to api/openapi.yaml fails unless info.version moves with it
       # (major, or minor before 1.0). In this job because the `main` ruleset requires it.
       - name: Breaking changes in the API contract
@@ -98,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]  # the suite in three jobs, each under 10 minutes (testing-strategy §2)
+        part: [1, 2]  # the suite in two jobs, each under 10 minutes (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -173,7 +201,7 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --locked
-      - run: uv run --no-sync pytest -m "integration or not integration" --cov --part ${{ matrix.part }}/3
+      - run: uv run --no-sync pytest -m integration --cov --cov-report= --part ${{ matrix.part }}/2
         env:
           COVERAGE_FILE: .coverage.${{ matrix.part }}
       - uses: actions/upload-artifact@v4
@@ -182,6 +210,7 @@ jobs:
           name: coverage-${{ matrix.part }}
           path: backend/.coverage.${{ matrix.part }}
           include-hidden-files: true
+          overwrite: true
           retention-days: 1
 
   coverage:
@@ -202,7 +231,6 @@ jobs:
         with:
           version: "0.13.13"
           python-version: "3.12"
-      - run: uv sync --locked
       - uses: actions/download-artifact@v4
         with:
           pattern: coverage-*
@@ -210,8 +238,12 @@ jobs:
           merge-multiple: true
       - name: Coverage report
         run: |
-          uv run --no-sync coverage combine
-          uv run --no-sync coverage report --format=markdown --skip-covered --sort=cover > coverage.md
+          for part in unit 1 2; do
+            [ -f ".coverage.$part" ] || printf '**Partial:** the job of the tests `%s` left no coverage data.\n\n' "$part"
+          done > coverage.md
+          # The version of backend/uv.lock, without installing the backend.
+          uvx coverage@7.18.0 combine
+          uvx coverage@7.18.0 report --format=markdown --skip-covered --sort=cover >> coverage.md
           cat coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage comment on the PR
         # One comment per PR, updated in place. Fork PRs get a read-only token, so they keep the job summary only.
