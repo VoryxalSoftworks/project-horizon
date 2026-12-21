@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -29,6 +29,8 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     read_codes,
     read_entities,
     read_hierarchy,
+    read_places,
+    unknown_location_codes,
     upsert_entities,
 )
 
@@ -232,6 +234,20 @@ async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> 
     for name, tables in parts.items():
         result[name] = pa.concat_tables(tables) if tables else arrow_schema(CONTRACTS[name]).empty_table()
     return result
+
+
+async def unknown_location_codes_in(connection: AsyncConnection, codes: Sequence[str]) -> list[str]:
+    """The codes, in code order, that no location of the tenant bound to `connection` has (placeholders count as
+    known). In the caller's transaction, so a check and what it guards commit together."""
+    return await unknown_location_codes(connection, list(codes))
+
+
+async def read_location_places(
+    unit_of_work: UnitOfWork, context: TenantContext
+) -> dict[str, tuple[str | None, str | None]]:
+    """The state (UF) and IBGE municipality code of each location that has either, by location code."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_places(connection)
 
 
 async def read_known_codes(

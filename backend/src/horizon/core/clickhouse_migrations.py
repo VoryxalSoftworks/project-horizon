@@ -7,6 +7,13 @@ with its SHA-256, and a file that changed after it was applied stops the runner:
 `${database}` in a file is the database (`HORIZON_CH_DATABASE`); roles and profiles are named after it, since
 ClickHouse keeps them per server, so two databases on one server (tests, say) never share them. Statements end
 with `;` at the end of a line; `--` comments are dropped.
+
+Replication (`HORIZON_CH_CLUSTER`): `${Replicated}` before a table engine and `${on_cluster}` after a table's name
+are empty on one node (the local stack, CI), and make `ReplicatedMergeTree` (the server's default replica path and
+name) tables created `ON CLUSTER <cluster>` on a cluster. Users, roles, profiles and row policies are not created
+on each node: a cluster keeps them in replicated access storage. A migration's SHA-256 is that of its one-node
+text, so adding the placeholders to a file already applied does not change it, and one file has one checksum on
+every environment.
 """
 
 from __future__ import annotations
@@ -33,9 +40,9 @@ class Migration:
     statements: tuple[str, ...]
 
 
-def load_migrations(directory: Path = MIGRATIONS, *, database: str) -> list[Migration]:
-    """Every migration of `directory`, in order, with `${database}` filled in. Refuses a file not named
-    `NNNN_<name>.sql` and two files with one number."""
+def load_migrations(directory: Path = MIGRATIONS, *, database: str, cluster: str | None = None) -> list[Migration]:
+    """Every migration of `directory`, in order, with `${database}` and the replication placeholders filled in.
+    Refuses a file not named `NNNN_<name>.sql` and two files with one number."""
     found: list[Migration] = []
     numbers: set[str] = set()
     for path in sorted(directory.glob("*.sql")):
@@ -46,8 +53,21 @@ def load_migrations(directory: Path = MIGRATIONS, *, database: str) -> list[Migr
             raise MigrationError(f"{path.name}: two migrations have the number {match.group(1)}")
         numbers.add(match.group(1))
         text = path.read_text(encoding="utf-8")
-        found.append(Migration(path.name, hashlib.sha256(text.encode()).hexdigest(), _statements(text, database)))
+        one_node = _replication(text, None)
+        found.append(
+            Migration(
+                path.name,
+                hashlib.sha256(one_node.encode()).hexdigest(),
+                _statements(_replication(text, cluster), database),
+            )
+        )
     return found
+
+
+def _replication(text: str, cluster: str | None) -> str:
+    if cluster is None:
+        return text.replace("${Replicated}", "").replace("${on_cluster}", "")
+    return text.replace("${Replicated}", "Replicated").replace("${on_cluster}", f" ON CLUSTER {identifier(cluster)}")
 
 
 def _statements(text: str, database: str) -> tuple[str, ...]:
@@ -56,22 +76,25 @@ def _statements(text: str, database: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in re.split(r";\s*$", body, flags=re.M) if part.strip())
 
 
-async def migrate(clickhouse: ClickHouse, admin: Credentials, directory: Path = MIGRATIONS) -> list[str]:
+async def migrate(
+    clickhouse: ClickHouse, admin: Credentials, directory: Path = MIGRATIONS, *, cluster: str | None = None
+) -> list[str]:
     """Apply the migrations not applied yet; returns their names. Raises `MigrationError` for one that changed
-    after it was applied."""
+    after it was applied. `cluster` (HORIZON_CH_CLUSTER) makes replicated tables, created on every node."""
     database = clickhouse.database
-    await clickhouse.execute(admin, f"CREATE DATABASE IF NOT EXISTS {database}", in_database=False)
+    on_cluster = _replication("${on_cluster}", cluster)
+    await clickhouse.execute(admin, f"CREATE DATABASE IF NOT EXISTS {database}{on_cluster}", in_database=False)
     await clickhouse.execute(
         admin,
-        "CREATE TABLE IF NOT EXISTS schema_migrations (name String, sha256 String, applied_at DateTime64(3) "
-        "DEFAULT now64(3)) ENGINE = MergeTree ORDER BY name",
+        f"CREATE TABLE IF NOT EXISTS schema_migrations{on_cluster} (name String, sha256 String, applied_at "
+        f"DateTime64(3) DEFAULT now64(3)) ENGINE = {_replication('${Replicated}', cluster)}MergeTree ORDER BY name",
     )
     applied = {
         str(row["name"]): str(row["sha256"])
         for row in await clickhouse.query(admin, "SELECT name, sha256 FROM schema_migrations")
     }
     done: list[str] = []
-    for migration in load_migrations(directory, database=database):
+    for migration in load_migrations(directory, database=database, cluster=cluster):
         if migration.name in applied:
             if applied[migration.name] != migration.sha256:
                 raise MigrationError(f"{migration.name} changed after it was applied; add a new migration instead")

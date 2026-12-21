@@ -1,7 +1,8 @@
 """Public interface of the forecasting module, the only file other modules may import.
 
 `profile_series` classifies the series of a demand snapshot and corrects their outliers and stockouts for one
-forecast run (issue #24). `backtest_series` measures the models on the same history: rolling origins choose one
+forecast run (issue #24); given an inventory snapshot it also finds the stockouts that the demand does not mark
+(issue #230). `backtest_series` measures the models on the same history: rolling origins choose one
 per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB) compete
 with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
 and the defaults stay seasonal naive alone.
@@ -17,7 +18,8 @@ Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_
 
 Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
 `PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
-`forecasting.run_projections` records it (`application.projections`).
+`forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
+operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
 
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
@@ -41,6 +43,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_backtest_scores,
     read_selection,
 )
+from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
 from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
@@ -82,9 +85,11 @@ from horizon.modules.forecasting.workflows.forecast_run import (
     ForecastRunWorkflow,
 )
 from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
+from horizon.modules.forecasting.workflows.retention import ProjectionRedriveWorkflow, ProjectionRetentionWorkflow
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
+PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
 
 
 class WorkerResources(Protocol):
@@ -116,11 +121,11 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 
 
 def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The activity of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
+    """The activities of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
     made = ProjectionActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
-    return (made.project,)
+    return (made.project, made.redrive, made.prune)
 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
@@ -138,6 +143,7 @@ def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
+    "CALENDAR",
     "EXPORT_TASK_QUEUE",
     "EXPORT_WORKFLOWS",
     "export_activities",
@@ -149,6 +155,7 @@ __all__ = [
     "FORECAST_TASK_QUEUE",
     "LOADS_AT_ONCE",
     "PROJECTION_TASK_QUEUE",
+    "PROJECTION_WORKFLOWS",
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
     "RUN_KIND",
@@ -174,6 +181,7 @@ __all__ = [
     "forecast_schema",
     "get_run",
     "published_run",
+    "read_calendar_features",
     "read_forecast",
     "start_forecast_run",
     "worker_activities",
