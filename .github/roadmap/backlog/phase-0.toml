@@ -909,6 +909,22 @@ acceptance = [
 prereqs = ["p0-cache", "p0-api-conventions"]
 
 
+# #340
+[[issue]]
+key = "p0-valkey-timing-tests"
+milestone = "m0-core"
+area = "platform"
+title = "platform: Valkey timing tests that do not depend on the machine's speed"
+outcome = "The timing tests of the Valkey command batcher give the same result on any machine, however slow or busy, and still fail when a slow or silent Valkey can delay a request beyond the promised bound."
+acceptance = [
+  "`test_a_slow_valkey_delays_a_request_less_than_a_second` measures Valkey's time and not this process's: its result does not depend on the machine's speed, and its limit is not raised",
+  "The other tests in `backend/tests/core/test_valkey.py` whose result depends on how fast the machine is are fixed the same way",
+  "Each fixed test still fails when the behaviour it covers is broken (no limit on the wait in the queue, no breaker, no limit on the warm-up)",
+  "The file passes repeatedly with every core busy and with random stalls of the event loop; the runs are shown in the PR",
+]
+prereqs = ["p0-valkey-budgets"]
+
+
 # #184
 [[issue]]
 key = "p0-grant-single-run"
