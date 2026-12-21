@@ -59,7 +59,7 @@ flowchart LR
 | Workbot, roadmap, AI review, merge | `horizon-wsl-light` | Every admin's PC | 2 | 1 while the variables are set | no |
 | Rescue | The absent author's label | Every admin's PC | 1 | 0 | yes |
 
-The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise them only with the processors and memory to match (§3): on a 4-core PC, three CI jobs at once saturated the CPU until WSL stopped answering. When two admins' PCs start a runner for the same shared job, the spare one is retired by the idle timeout.
+The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise them only with the processors and memory to match (§3): on a 4-core PC, three CI jobs at once saturated the CPU until WSL stopped answering. If jobs on a slower PC hit their time limits, let it run one Docker job at a time: in WSL, put `HORIZON_RUNNER_DOCKER_JOBS=1` in `~/.config/horizon/ci-runner.conf` and run `systemctl --user restart horizon-runners`. Updates keep the file. When two admins' PCs start a runner for the same shared job, the spare one is retired by the idle timeout.
 
 - **Rescue.** When a contributor's job has waited 10 minutes and none of that person's runners has been online for the last 2, an admin's PC runs it, one job at a time. This also covers people who never installed the service. With no admin's PC on either, the job waits until one is, and GitHub cancels it after 24 hours.
 - **Updates.** Every hour the service compares `infra/runner/` and `tools/runner/` on `main` with what it installed, and reinstalls itself when no job is running. Whatever merges there therefore runs on every enrolled PC.
