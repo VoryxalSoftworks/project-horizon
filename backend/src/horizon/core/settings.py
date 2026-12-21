@@ -63,6 +63,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
+    # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
+    "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
 }
@@ -139,6 +141,10 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "horizon-api"
     oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
+    # Tenant provisioning's client of the realm (08 §2): its service account creates organizations only. Read by
+    # the operator job (horizon.entrypoints.admin), never by api or worker pods. None: no tenant can be created.
+    keycloak_provisioner_client_id: str = "horizon-provisioner"
+    keycloak_provisioner_secret: SecretStr | None = None
 
     s3_bucket: str | None = None
     s3_endpoint: str | None = None  # None: the provider's default endpoint
@@ -381,3 +387,13 @@ def _load() -> Settings:
             for error in exc.errors(include_input=False, include_url=False)
         )
         raise SettingsError(f"invalid configuration: {problems}") from None
+
+
+def refuse_job_credentials(settings: Settings) -> None:
+    """Refuse a runtime (api, worker) that holds tenant provisioning's Keycloak secret, outside the local
+    environments. Its service account manages every organization, and an organization's `tenant_id` is what the
+    API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it (08 §2)."""
+    if not settings.is_local and settings.keycloak_provisioner_secret is not None:
+        raise SettingsError(
+            "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"
+        )

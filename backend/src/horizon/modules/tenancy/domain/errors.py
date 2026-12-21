@@ -41,3 +41,20 @@ class TenantNotFound(TenancyError):
     code = "tenant_not_found"
     status = 404
     title = "Tenant not found"
+
+
+class OrganizationConflict(TenancyError):
+    """The identity provider's organization for this slug is not this tenant's: it names no tenant id, or one
+    whose tenant has another slug. It is never adopted or changed; an operator resolves it."""
+
+    code = "organization_conflict"
+    status = 409
+    title = "Organization conflict"
+
+
+class IdentityProviderUnavailable(TenancyError):
+    """The identity provider could not be reached, or failed; a retry completes the tenant."""
+
+    code = "identity_provider_unavailable"
+    status = 503
+    title = "Identity provider unavailable"
