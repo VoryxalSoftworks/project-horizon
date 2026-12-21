@@ -7,7 +7,6 @@ ARG KUBECTL_VERSION=v1.37.4
 ARG COMPOSE_VERSION=v5.8.1
 
 USER root
-# `node` is the one the runner brings for its own actions: setup-terraform's wrapper calls it by name.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential make zstd pipx unzip xz-utils ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
@@ -15,12 +14,9 @@ RUN apt-get update \
  && curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl.sha256" \
       | sed 's#$#  /usr/local/bin/kubectl#' | sha256sum -c - \
  && chmod +x /usr/local/bin/kubectl \
- && cd /usr/local/lib/docker/cli-plugins \
- && curl -fsSLO "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64" \
- && curl -fsSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64.sha256" \
-      | sha256sum -c - \
- && mv docker-compose-linux-x86_64 docker-compose && chmod +x docker-compose && cd / \
- && ln -s /home/runner/externals/node24/bin/node /usr/local/bin/node \
+ && curl -fsSLo /tmp/docker-compose-linux-x86_64 "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64" \
+ && curl -fsSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64.sha256" | (cd /tmp && sha256sum -c -) \
+ && install -D -m 0755 /tmp/docker-compose-linux-x86_64 /usr/local/lib/docker/cli-plugins/docker-compose && rm /tmp/docker-compose-linux-x86_64 \
  && curl -fsSLo /tmp/awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
  && unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws /tmp/awscli.zip
 

@@ -88,7 +88,7 @@ It asks nothing, does only what is missing, and does nothing when the runner is 
 1. **Linux.** On Windows it works inside WSL2's default distribution, which must be Ubuntu or Debian.
 2. **GitHub CLI.** It installs `gh` in Ubuntu if it is missing or too old, and signs it in with the login the person already uses on Windows. The login goes from one `gh` to the other and is never shown to the agent or logged. In Ubuntu it is stored as `gh auth login` stores it: in a file only that user can read. If this login may not register runners yet (§4), it stops here, and a later claim tries again.
 3. **Docker.** It starts the Docker this PC has, Docker Desktop or Docker Engine. It installs Docker Engine in Ubuntu only where there is none, and never replaces one.
-4. **Service.** `infra/runner/install.sh` builds the runner image (GitHub's runner image plus make, build tools, zstd, pipx, kubectl, Docker Compose, Node.js, the AWS CLI and the job guard) and starts `horizon-runners.service`, which updates itself from then on.
+4. **Service.** `infra/runner/install.sh` builds the runner image (GitHub's runner image plus make, build tools, zstd, pipx, kubectl, the Docker compose plugin, the AWS CLI and the job guard) and starts `horizon-runners.service`, which updates itself from then on.
 5. **Restart.** Linger starts the service with Linux. On Windows, the scheduled task "Horizon CI runner" starts Docker Desktop, or Ubuntu if the runner uses the Docker Engine there, when the person signs in.
 
 It ends with a notice for the person: what now runs on their PC, the risk, and how to remove it.

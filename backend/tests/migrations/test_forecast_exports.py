@@ -14,7 +14,9 @@ from datetime import date
 from typing import Any
 
 import httpx
+import pyarrow as pa
 import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
 import pytest
 from python_calamine import CalamineWorkbook
 from sqlalchemy import text
@@ -181,6 +183,48 @@ def test_a_forecast_export_has_history_point_and_range_per_series_and_period(
     with_exports(tenants, scenario)
 
 
+def test_a_parquet_export_has_the_csvs_rows_with_their_types(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(x: Exports) -> None:
+        as_csv = await finished(x.api, x.acme, x.run_id, "forecast", "csv")
+        exported = await finished(x.api, x.acme, x.run_id, "forecast", "parquet")
+        assert exported["status"] == "ready", exported
+        table = pq.read_table(io.BytesIO(await downloaded(x.api, x.acme, exported["id"])))
+        holdout = await finished(x.api, x.acme, x.run_id, "holdout", "parquet")
+        report = pq.read_table(io.BytesIO(await downloaded(x.api, x.acme, holdout["id"])))
+        async with runtime(API) as (work, _):
+            found, _cursor = await audit.list_events(work, x.acme, audit.EventFilter(), PageParams(100, None))
+
+        assert exported["rows"] == table.num_rows == as_csv["rows"]
+        csv = csv_rows(await downloaded(x.api, x.acme, as_csv["id"]))
+        # The same rows; a CSV reads an empty text cell as "", where Parquet keeps the null.
+        assert table.to_pylist() == [{k: None if v == "" else v for k, v in row.items()} for row in csv]
+        assert table.column("observation_state").null_count == HORIZON * len(SERIES)  # forecast rows
+        assert table.schema.field("period_start").type == pa.date32()
+        assert table.schema.field("forecast").type == pa.float64()
+        assert table.schema.field("item_code").type == pa.string()
+        assert holdout["status"] == "ready" and report.num_rows == holdout["rows"] > 0
+        assert report.schema.field("decision_lag").type == pa.bool_()
+        requested_parquet = [
+            e for e in found if e.action == "export.requested" and e.target_id in {exported["id"], holdout["id"]}
+        ]
+        assert [e.details["format"] for e in requested_parquet] == ["parquet", "parquet"]
+        assert ("export.downloaded", exported["id"]) in {(e.action, e.target_id) for e in found}
+
+    with_exports(tenants, scenario)
+
+
+def test_another_tenant_cannot_download_a_parquet_export(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(x: Exports) -> None:
+        exported = await finished(x.api, x.acme, x.run_id, "forecast", "parquet")
+        globex = await new_tenant(x.tenants, "globex")
+
+        download = await link(x.api, globex, exported["id"])
+
+        assert (download.status_code, download.json()["code"]) == (404, "export_not_found")
+
+    with_exports(tenants, scenario)
+
+
 def test_history_used_is_the_cleansed_history(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(x: Exports) -> None:
         exported = await finished(x.api, x.acme, x.run_id, "forecast", "csv")
@@ -288,7 +332,7 @@ def test_only_a_completed_run_is_exported(migrated: str, tenants: list[TenantCon
 
         refused = await requested(x.api, x.acme, running, "forecast", "csv")
         unknown = await requested(x.api, x.acme, uuid.uuid4(), "forecast", "csv")
-        invalid = await requested(x.api, x.acme, x.run_id, "forecast", "parquet")
+        invalid = await requested(x.api, x.acme, x.run_id, "forecast", "json")
 
         assert (refused.status_code, refused.json()["code"]) == (409, "run_not_completed")
         assert (unknown.status_code, unknown.json()["code"]) == (404, "run_not_found")
