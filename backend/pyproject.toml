@@ -89,8 +89,9 @@ testpaths = ["tests", "src/horizon/modules"]
 addopts = "-m 'not integration'"
 markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
 
-# `pytest --cov` (the CI `integration` job posts the report on the PR).
+# `pytest --cov`. The CI `coverage` job combines the data of several jobs, so paths are relative to backend/.
 [tool.coverage.run]
+relative_files = true
 source = ["horizon"]
 omit = ["*/horizon/modules/*/tests/*"]
 

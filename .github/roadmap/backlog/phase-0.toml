@@ -222,6 +222,25 @@ acceptance = [
 prereqs = []
 
 
+# #338
+[[issue]]
+key = "p0-ci-less-work"
+milestone = "m0-local"
+area = "infra"
+title = "infra: pull requests run only the CI jobs their changes can affect"
+outcome = "A pull request runs only the `ci` jobs its changes can affect, and the integration tests finish inside their 10-minute limit on a contributor's own PC. A documentation-only pull request stops running the backend, web, infra and preview jobs, and no test runs twice for one commit."
+acceptance = [
+  "On a pull request, a `ci` job is skipped when every changed file is on that job's list of paths that cannot affect it. A path on no list, a change to a workflow, or a failure to work out the changes runs every job",
+  "Pushes to `main` and merge groups run every job",
+  "A skipped job counts as green for the required checks, `merge-when-ready` and workbot's evidence, and a job that has not been created yet never does",
+  "`docs`, `secrets` and `workbot` run on every pull request",
+  "The unit tests run once per commit, and the coverage comment still covers the whole backend (unit and integration tests)",
+  "Every integration test runs in exactly one job, each integration job keeps the 10-minute limit, and both pass on a self-hosted runner, shown by a linked run",
+  "`tools/tests/` covers the rules above, including that no path a backend test reads is on the list that skips the backend jobs",
+  "The pull request reports the job times of a documentation-only and a backend pull request, before and after",
+]
+prereqs = []
+
 # #153
 [[issue]]
 key = "p0-web-path"
