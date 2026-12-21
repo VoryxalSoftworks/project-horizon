@@ -206,13 +206,13 @@ def test_a_pipeline_given_up_on_is_not_cancelled() -> None:
         await asyncio.sleep(22 * BUDGET)
         return reply, client.finished
 
-    reply, finished = asyncio.run(scenario())
+    reply, finished = simulate(scenario())
     assert isinstance(reply, ValkeyUnavailable) and finished == 1
 
 
 def test_a_command_waits_for_its_turn_a_bounded_time() -> None:
     client = FakeClient(delay=BUDGET / 2)
-    replies = asyncio.run(outcomes_of(client, 20 * MAX_COMMANDS, max_wait=BUDGET))
+    replies = simulate(outcomes_of(client, 20 * MAX_COMMANDS, max_wait=BUDGET))
     assert replies[0] == ("GET", 0)
     assert isinstance(replies[-1], ValkeyUnavailable) and replies[-1].reason == "queue_timeout"
 
@@ -277,7 +277,7 @@ def test_after_a_warm_up_the_first_command_takes_one_pipeline() -> None:
         await commands.evalsha(SCRIPT, ["k"], [])
         return client
 
-    assert len(asyncio.run(scenario()).pipelines) == 1
+    assert len(simulate(scenario()).pipelines) == 1
 
 
 def test_a_warm_up_without_valkey_lets_the_process_start(monkeypatch: pytest.MonkeyPatch) -> None:
