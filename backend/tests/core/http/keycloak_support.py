@@ -18,6 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -102,6 +103,9 @@ class Admin:
         self._created.append(f"/organizations/{organization}")
         return organization
 
+    def alias(self, organization: str) -> str:
+        return str(self._http.get(f"/organizations/{organization}").raise_for_status().json()["alias"])
+
     def get(self, path: str, **params: str) -> object:
         """A JSON answer of the realm's admin API; `None` for 404."""
         response = self._http.get(path, params=params)
@@ -159,62 +163,109 @@ class LoginResult:
     tokens: dict[str, str] | None  # the token response when the login completed
     page: str  # otherwise the page Keycloak showed after the password (an OTP form, an error)
     otp_secret: str | None = None  # the secret this login set up, when it set up OTP
+    asked_password: bool = False  # Keycloak showed a password form
+    offered: tuple[str, ...] = ()  # the organization aliases of the selection page, when it showed one
 
 
-def browser_login(
-    user: User, *, client_id: str = WEB_CLIENT, set_up_otp: bool = False, otp_secret: str | None = None
-) -> LoginResult:
-    """Sign in as a browser does: authorization request with PKCE, the login form, then the code exchange.
-    With `set_up_otp` an OTP setup page is completed; with `otp_secret` an OTP form is answered (with the code of
-    the next period, which the realm's look-ahead accepts and which no earlier login used)."""
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    with httpx.Client(timeout=10, follow_redirects=False) as browser:
-        page = browser.get(
+_ORGANIZATION_CHOICE = re.compile(r'name="kc.org"[^>]*value="([^"]*)"')
+
+
+class Browser:
+    """One browser: its cookies, and so its Keycloak SSO session, last across sign-ins. Keycloak's cookies are
+    Secure, which httpx does not send over the local stack's http, so the jar is kept here and sent by hand."""
+
+    def __init__(self) -> None:
+        self._http = httpx.Client(timeout=10, follow_redirects=False)
+        self._cookies: dict[str, str] = {}
+
+    def __enter__(self) -> Browser:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._http.close()
+
+    def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        cookie = "; ".join(f"{name}={value}" for name, value in self._cookies.items())
+        response = self._http.request(method, url, headers={"Cookie": cookie}, **kwargs)
+        for header in response.headers.get_list("set-cookie"):
+            name, _, rest = header.partition("=")
+            value = rest.split(";", 1)[0]
+            if value and "max-age=0" not in header.lower() and "1970" not in header:  # deleted: past expiry
+                self._cookies[name] = value
+            else:
+                self._cookies.pop(name, None)
+        return response
+
+    def sign_in(
+        self,
+        user: User,
+        *,
+        scope: str = "openid",
+        choose: str | None = None,
+        client_id: str = WEB_CLIENT,
+        set_up_otp: bool = False,
+        otp_secret: str | None = None,
+        parameters: dict[str, str] | None = None,
+    ) -> LoginResult:
+        """Sign in as a browser does: authorization request with PKCE, then the pages Keycloak shows, then the
+        code exchange. A password form gets the user's password; an organization selection page gets `choose`
+        (or ends the login when it is None); with `set_up_otp` an OTP setup page is completed; with `otp_secret`
+        an OTP form is answered (with the code of the next period, which the realm's look-ahead accepts and which
+        no earlier login used). `parameters` adds to the authorization request (`prompt`, `max_age`)."""
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        answer = self._send(
+            "GET",
             f"{ISSUER}/protocol/openid-connect/auth",
             params={
                 "client_id": client_id,
                 "response_type": "code",
                 "redirect_uri": REDIRECT,
-                "scope": "openid",
+                "scope": scope,
                 "state": secrets.token_urlsafe(8),
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                **(parameters or {}),
             },
         )
-        match = _FORM_ACTION.search(page.text)
-        assert match, f"no login form ({page.status_code})"
-        action = html.unescape(match.group(1) or match.group(2))
-        # Keycloak's session cookies are Secure, which httpx does not send over the local stack's http: send them.
-        jar = "; ".join(f"{cookie.name}={cookie.value}" for cookie in browser.cookies.jar)
-        answer = browser.post(
-            action,
-            data={"username": user.username, "password": user.password, "credentialId": ""},
-            headers={"Cookie": jar},
-        )
         set_up: str | None = None
-        for _ in range(5):
+        asked_password = False
+        offered: tuple[str, ...] = ()
+        for _ in range(8):
             location = answer.headers.get("location", "")
-            if answer.status_code == 302 and location.startswith(KEYCLOAK):  # a required action, an OTP step
-                answer = browser.get(location, headers={"Cookie": jar})
+            if answer.status_code == 302 and location.startswith(KEYCLOAK):  # a required action, the next step
+                answer = self._send("GET", location)
                 continue
-            if answer.status_code != 200:
+            form = _ANY_FORM_ACTION.search(answer.text) if answer.status_code == 200 else None
+            if form is None:
                 break
+            action = html.unescape(form.group(1))
             secret_match = _TOTP_SECRET.search(answer.text)
-            form = _ANY_FORM_ACTION.search(answer.text)
-            if secret_match and set_up_otp and form:
+            fields: dict[str, str]
+            if 'name="password"' in answer.text and not asked_password:
+                asked_password = True
+                login = _FORM_ACTION.search(answer.text)
+                assert login, "no login form"
+                action = html.unescape(login.group(1) or login.group(2))
+                fields = {"username": user.username, "password": user.password, "credentialId": ""}
+            elif _ORGANIZATION_CHOICE.search(answer.text):
+                offered = tuple(html.unescape(alias) for alias in _ORGANIZATION_CHOICE.findall(answer.text))
+                if choose is None:
+                    break
+                fields = {"kc.org": choose}
+            elif secret_match and set_up_otp:
                 set_up = html.unescape(secret_match.group(1) or secret_match.group(2))
                 fields = {"totp": totp(set_up), "totpSecret": set_up, "userLabel": "synthetic", "mode": "manual"}
-            elif not secret_match and otp_secret and form and 'name="otp"' in answer.text:
+            elif not secret_match and otp_secret and 'name="otp"' in answer.text:
                 fields = {"otp": totp(otp_secret, time.time() + 30)}
             else:
                 break
-            answer = browser.post(html.unescape(form.group(1)), data=fields, headers={"Cookie": jar})
+            answer = self._send("POST", action, data=fields)
         location = answer.headers.get("location", "")
         if answer.status_code != 302 or not location.startswith(REDIRECT):
-            return LoginResult(None, answer.text, set_up)
+            return LoginResult(None, answer.text, set_up, asked_password, offered)
         code = parse_qs(urlparse(location).query)["code"][0]
-        tokens = browser.post(
+        tokens = self._http.post(
             f"{ISSUER}/protocol/openid-connect/token",
             data={
                 "grant_type": "authorization_code",
@@ -224,4 +275,12 @@ def browser_login(
                 "code_verifier": verifier,
             },
         ).raise_for_status()
-        return LoginResult(tokens.json(), "", set_up)
+        return LoginResult(tokens.json(), "", set_up, asked_password, offered)
+
+
+def browser_login(
+    user: User, *, client_id: str = WEB_CLIENT, set_up_otp: bool = False, otp_secret: str | None = None
+) -> LoginResult:
+    """A sign-in in a new browser (no SSO session), with the default scopes."""
+    with Browser() as browser:
+        return browser.sign_in(user, client_id=client_id, set_up_otp=set_up_otp, otp_secret=otp_secret)

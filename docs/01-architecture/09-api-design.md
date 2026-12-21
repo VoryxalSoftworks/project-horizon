@@ -133,6 +133,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
+| `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
 | `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
@@ -157,6 +158,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
+| `user_not_found` | 404 | User not found | `modules.tenancy.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
