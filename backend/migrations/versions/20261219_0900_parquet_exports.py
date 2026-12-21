@@ -5,7 +5,7 @@ this revision never writes the new value. A downgrade restores the old CHECK, an
 recorded (an export expires in 7 days).
 
 Revision ID: 8f2d6b4a1c93
-Revises: c3a9d5e7f214
+Revises: c4e8a1f6b392
 Create Date: 2026-12-19 09:00:00
 """
 
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "8f2d6b4a1c93"
-down_revision: str | Sequence[str] | None = "c3a9d5e7f214"
+down_revision: str | Sequence[str] | None = "c4e8a1f6b392"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
