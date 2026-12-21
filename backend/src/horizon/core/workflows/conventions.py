@@ -90,7 +90,7 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
     client: Client,
     grants: TenantGrants,
     context: TenantContext,
-    run: Callable[[Any, Input], Awaitable[Result]],
+    run: Callable[[Any, Input], Awaitable[Result]] | str,  # the workflow's run method, or its type name
     build: Callable[[TenantGrant], Input],
     *,
     kind: str,

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-14 |
 | **Related** | [Development workflow](development-workflow.md) · [Forecasting engine §14](../01-architecture/04-forecasting-engine.md#14-model-governance) |
 
 ---
@@ -46,6 +46,10 @@ The planning engine's invariants ([domain model §6](../01-architecture/01-domai
 5. Publish a plan; confirm that snapshots were frozen and the version is read-only.
 6. Accept replenishment recommendations; export them.
 7. SSO login through a test IdP; access denied outside the user's data scope.
+
+**Implemented: the forecasting workflow through the API** (journeys 1 and 2 without the UI, #152). One driver, `backend/tests/migrations/workflow.py`, takes a synthetic Protheus sales extract through upload, ingestion, snapshot, forecast run, holdout report, export and download, and names the failed step and the run when one fails. It runs twice in CI:
+- in the `integration` job, in process against the CI services with the workers of every queue it uses (`test_workflow.py`), in under two minutes;
+- in the `preview` job, against the deployed API and worker images with a token from Keycloak ([11-infrastructure §4](../01-architecture/11-infrastructure.md#4-environments)).
 
 ## 5. ML evaluation gates
 

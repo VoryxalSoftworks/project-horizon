@@ -35,6 +35,9 @@ spec:
               value: {{ $value | int64 | quote }}  {{- /* YAML numbers are floats: never 2e+06 */}}
             {{- end }}
             {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8000

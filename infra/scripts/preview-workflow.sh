@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# The forecasting workflow on the preview (#152, docs/01-architecture/11-infrastructure.md §4): the local stack's
+# services for the kind cluster, then a synthetic extract through upload, snapshot, run, holdout and export.
+#   preview-workflow.sh services     start the services, join them to the kind network, migrate, create a tenant
+#   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
+#   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
+#   preview-workflow.sh down         stop the services and drop their data
+# Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator).
+set -euo pipefail
+project=horizon-preview
+services=(postgres clickhouse valkey minio temporal keycloak)
+work="${RUNNER_TEMP:-/tmp}/horizon-preview"
+compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
+# The runner reaches the services on the local stack's ports, with the local stack's defaults.
+backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
+
+case "${1:-}" in
+  services)
+    # A run killed before its `down` (a lost runner) leaves containers and volumes: start clean.
+    compose down -v --remove-orphans
+    rm -rf "$work" && mkdir -p "$work"
+    # The services publish the local stack's ports: say which one another process holds, rather than time out.
+    for port in 5432 6379 7233 8080 8123 8233 9000 9900 9901; do
+      if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "port $port is in use on this runner (a local stack, or another job's services)" >&2
+        exit 1
+      fi
+    done
+    compose up -d --wait "${services[@]}"
+    for service in "${services[@]}"; do
+      docker network connect --alias "$service" kind "$project-$service-1"
+    done
+    backend python -m horizon.entrypoints.db_roles
+    backend python tools/lake_local.py
+    (cd backend && HORIZON_ENVIRONMENT=ci uv run --no-sync alembic upgrade head)
+    backend python -m horizon.entrypoints.clickhouse_migrate
+    created="$(backend python -m horizon.entrypoints.admin create-tenant --slug preview --name "Preview")"
+    echo "$created"
+    sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created" >"$work/tenant"
+    backend python -m horizon.synthetic --profile tiny --out "$work/synthetic" --overwrite
+    ;;
+  check)
+    ns="$2"; release="$3"
+    kubectl -n "$ns" rollout status deploy/horizon-worker --timeout=300s
+    kubectl -n "$ns" wait pod -l app.kubernetes.io/name=horizon-worker --for=condition=Ready --timeout=120s
+    kubectl -n "$ns" port-forward "svc/$release" 18081:80 >"$work/pf.log" 2>&1 &
+    pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+    for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1 && break; sleep 1; done
+    # Signed in now: the realm's access tokens last five minutes.
+    (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
+      --tenant "$(cat "$work/tenant")" --roles planning-admin --out "$work/token")
+    # The pre-signed URLs name the storage as the cluster sees it (minio:9000); the runner reaches it on 9900.
+    uv run --project backend --no-sync python backend/tests/migrations/workflow.py \
+      --api-url http://127.0.0.1:18081 --token-file "$work/token" \
+      --extract "$work/synthetic/erp/SD2.csv" --storage-address 127.0.0.1:9900
+    ;;
+  logs)
+    ns="$2"
+    kubectl -n "$ns" get pods -o wide || true
+    kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
+    kubectl -n "$ns" logs deploy/horizon-api --tail=200 || true
+    kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
+    ;;
+  down)
+    compose down -v --remove-orphans
+    rm -rf "$work"
+    ;;
+  *)
+    echo "usage: $0 services | check <namespace> <api-release> | logs <namespace> | down" >&2
+    exit 2
+    ;;
+esac

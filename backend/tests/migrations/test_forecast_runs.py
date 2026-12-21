@@ -36,7 +36,8 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.infrastructure import accuracy_table
-from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities, RunInput
+from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
+from horizon.modules.forecasting.workflows.run_input import RunInput
 from horizon.modules.ingestion import api as ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]

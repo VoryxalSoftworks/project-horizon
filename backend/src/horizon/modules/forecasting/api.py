@@ -72,16 +72,15 @@ from horizon.modules.forecasting.domain.runs import (
 )
 from horizon.modules.forecasting.workflows.export import EXPORT_TASK_QUEUE, ForecastExportWorkflow
 from horizon.modules.forecasting.workflows.export_activities import ExportActivities
-from horizon.modules.forecasting.workflows.forecast_run import (
+from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities, ForecastRunWorkflow
+from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
+from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
     PROJECTION_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
-    ForecastActivities,
-    ForecastRunWorkflow,
 )
-from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)

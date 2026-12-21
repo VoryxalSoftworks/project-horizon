@@ -12,10 +12,9 @@ the run never completes and the scope's published run stays as it was.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from uuid import UUID
 
 from temporalio import activity, workflow
@@ -31,43 +30,30 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.audit.api import Actor
     from horizon.modules.forecasting.application import export_files, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
-    from horizon.modules.forecasting.domain.runs import RunManifest, RunStatus
+    from horizon.modules.forecasting.domain.runs import RunStatus
+    from horizon.modules.forecasting.workflows.run_input import (
+        COMPUTE_ATTEMPT,
+        COMPUTE_WINDOW,
+        LOAD_ATTEMPT,
+        LOAD_HEARTBEAT_TIMEOUT,
+        LOAD_WINDOW,
+        PROJECT,
+        PROJECTION_TASK_QUEUE,
+        PUBLISH_WINDOW,
+        RUN_KIND,
+        STEP_WINDOW,
+        RunInput,
+        parse_manifest,
+        parse_request,
+    )
     from horizon.modules.ingestion.api import IngestionError
 
-FORECAST_TASK_QUEUE = "horizon-forecast"
-# Compute alone: one run holds a tenant's panel in memory, so its workers take one at a time
-# (`max_concurrent_activities=1`). A run waits for one in Temporal, where no attempt's timeout runs, and the
-# small steps on FORECAST_TASK_QUEUE never wait behind a compute.
-FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
-RUN_KIND = "forecast-run"  # the workflow's type and the `kind` of its id
-# Every step has a window, retries included, and the grant covers their sum, so a run that fails is still marked
-# failed under a valid grant. A run that needs more compute is started again as a new run, or moves to the cluster
-# runner (§12).
-STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
-COMPUTE_ATTEMPT = timedelta(hours=2)
-COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
-PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
-# The projection load (issue #18), on its own queue: workflows/projection.py.
-PROJECTION_TASK_QUEUE = "horizon-projection-load"
-PROJECT = "forecasting.project"
-LOAD_ATTEMPT = timedelta(minutes=30)
-LOAD_WINDOW = timedelta(hours=1)  # waiting for a load worker and for the tenant's earlier load included
-LOAD_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 _PROJECTIONS = "projections-18"  # the patch that added the load: runs started before it publish without
-# 7 h 40 min: the grant's TTL.
-RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 # Compute reports that it is alive: a lost worker is noticed in minutes, not after an attempt's timeout, and a
 # cancellation reaches the activity.
 HEARTBEAT = timedelta(seconds=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
-
-
-@dataclass(frozen=True, kw_only=True)
-class RunInput(TenantScoped):
-    run_id: str
-    manifest: str  # RunManifest as JSON, see `manifest_json`
-    compute_queue: str = FORECAST_COMPUTE_QUEUE
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -91,30 +77,6 @@ class ProjectInput(TenantScoped):
 class EndInput(TenantScoped):
     run_id: str
     status: str
-
-
-def manifest_json(manifest: RunManifest) -> str:
-    return json.dumps(
-        {
-            "scope": manifest.scope,
-            "snapshot_id": str(manifest.snapshot_id),
-            "as_of": manifest.as_of.isoformat(),
-            "horizon": manifest.horizon,
-            "configuration": dict(manifest.configuration),
-        },
-        sort_keys=True,
-    )
-
-
-def parse_manifest(body: str) -> RunManifest:
-    raw = json.loads(body)
-    return RunManifest(
-        raw["scope"],
-        UUID(raw["snapshot_id"]),
-        date.fromisoformat(raw["as_of"]),
-        int(raw["horizon"]),
-        raw["configuration"],
-    )
 
 
 def _actor() -> Actor:
@@ -164,7 +126,7 @@ class ForecastActivities:
                 self._unit_of_work,
                 _tenant(),
                 UUID(arg.run_id),
-                parse_manifest(arg.manifest),
+                parse_manifest(arg.manifest) if arg.manifest else runs.manifest_of(parse_request(arg.request)),
                 code_version=self._code_version,
                 actor=_actor(),
             )

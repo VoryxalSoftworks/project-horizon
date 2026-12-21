@@ -37,8 +37,9 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.backtesting import BacktestInputs, backtest_series, rule_name
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
-from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.domain.errors import InvalidRunRequest, RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
+    RUN,
     Json,
     OutputsInvalid,
     RunAccuracy,
@@ -47,6 +48,7 @@ from horizon.modules.forecasting.domain.runs import (
     RunNotFound,
     RunNotRunning,
     RunRecord,
+    RunRequest,
     RunStatus,
     canonical,
     supersedes,
@@ -55,7 +57,6 @@ from horizon.modules.forecasting.infrastructure import accuracy_table, runs_tabl
 from horizon.modules.ingestion import api as ingestion
 
 COMPLETED_TOPIC = "forecasting.run_completed"
-RUN = "forecast_run"  # the audit log's target type
 OUTPUT_MANIFEST = "output_manifest.json"
 _EVENTS = uuid.UUID("4b0c1d0e-5f3a-4e7b-9a61-2f0d8c3b7e15")  # names the events of a run, with its id
 logger = logging.getLogger("horizon.forecasting")
@@ -181,6 +182,24 @@ def _float(value: Json) -> float:
 def _lags(value: Json) -> tuple[int, int]:
     first, last = _list(value)
     return _int(first), _int(last)
+
+
+def manifest_of(request: RunRequest) -> RunManifest:
+    """The manifest of a run asked for through the API: its settings with this code's models, choice rule and
+    method versions. `InvalidRunRequest` when they cannot make a run."""
+    try:
+        settings = RunSettings(
+            window=request.window,
+            backtest=BacktestSettings(
+                horizon=request.backtest_horizon,
+                step=request.step,
+                decision_lag=request.decision_lag,
+                origins=request.origins,
+            ),
+        )
+        return RunManifest(request.scope, request.snapshot_id, request.as_of, request.horizon, settings.configuration())
+    except ValueError as error:
+        raise InvalidRunRequest(str(error)) from None
 
 
 async def register_run(
