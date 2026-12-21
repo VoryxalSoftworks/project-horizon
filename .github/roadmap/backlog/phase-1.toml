@@ -663,7 +663,7 @@ acceptance = [
   "Repeated refusals (`auth.outcome=rejected` on the server span) raise an alert, with no token or personal data in it.",
   "A load test shows that a flood of forged tokens from one client is refused at the edge, while signed-in users keep their latency objective.",
 ]
-prereqs = ["p0-keycloak"]
+prereqs = ["p0-keycloak", "p1-edge-security", "p0-sandbox-edge"]  # the limit sits in those edges
 
 [[issue]]
 key = "p1-progressive-delivery"
