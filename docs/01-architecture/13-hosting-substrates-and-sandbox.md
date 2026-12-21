@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-19 |
 | **Related** | [ADR-0017](../02-adr/0017-zero-cost-sandbox-on-a-portable-platform-contract.md) · [Infrastructure](11-infrastructure.md) · [Observability & reliability](12-observability-and-reliability.md) · [Work management §5](../03-engineering/work-management.md#5-dependencies-and-completion-evidence) · [`infra/terraform`](../../infra/terraform/README.md) |
 
 ---
@@ -65,6 +65,25 @@ The contract is the full list of what Horizon's code and charts may assume about
 | CI identity | Short-lived where possible | GitHub OIDC → one IAM role per GitHub environment | One API signing key per GitHub environment (§8.1) |
 
 Adding a substrate, such as an Azure dedicated cell or a customer-hosted deployment, means writing a Terraform module that satisfies this table plus a values file. It never means an application change.
+
+### 3.1 ClickHouse settings
+
+What the projections ([02 §4](02-data-platform.md#4-serving-store-clickhouse)) need of each environment:
+
+| Setting | `local`, CI | `oci-compact` (sandbox) | `aws-managed` (staging, production) |
+|---|---|---|---|
+| `HORIZON_CH_URL` | `http://127.0.0.1:8123` | `https://clickhouse.<namespace>.svc:8443`, TLS from cert-manager | `https://` endpoint of the Altinity installation, TLS |
+| `HORIZON_CH_DATABASE` | `horizon` (tests: a throwaway database each) | `horizon` | `horizon` |
+| `HORIZON_CH_CLUSTER` | unset: single-node tables | unset: one replica | the installation's cluster name (`remote_servers`): replicated tables over 3 replicas and Keeper |
+| Tenant key service (`HORIZON_KEY_SERVICE`, `HORIZON_CH_KEY`) | `local` | OCI Vault key ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | AWS KMS HMAC key |
+| `HORIZON_CH_PASSWORD_VERSION` | `1` | raised for a rotation, then `admin clickhouse-identities` twice (08 §4.2) | same |
+| `HORIZON_CH_ADMIN_*` | the compose administrator | migration and operator jobs only; runtimes refuse it | same |
+
+Server settings the loads and retention rely on, in the installation's configuration:
+
+- **Insert deduplication**, which makes a retried load insert nothing twice: single-node tables carry `non_replicated_deduplication_window = 10000`; on a cluster, `merge_tree.replicated_deduplication_window` must be at least 10,000.
+- **Lightweight deletes** (on by default from ClickHouse 23.3), used by retention.
+- **Settings profiles**, created by the migrations; on a cluster, user directories in replicated access storage (`user_directories.replicated`), so a user, role or row policy made on one node exists on all.
 
 ## 4. Substrates
 
