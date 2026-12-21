@@ -69,3 +69,9 @@ def test_the_image_runs_the_guard() -> None:
     dockerfile = (ROOT / "infra/runner/Dockerfile").read_text(encoding="utf-8")
     assert "ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/horizon/job-started.sh" in dockerfile
     assert "COPY --chmod=0755 job-started.sh job_guard.py /opt/horizon/" in dockerfile
+
+
+def test_the_image_has_what_the_checks_call() -> None:
+    """Hosted runners ship these: `tools` calls `docker compose`, and setup-terraform's wrapper calls `node`."""
+    dockerfile = (ROOT / "infra/runner/Dockerfile").read_text(encoding="utf-8")
+    assert "docker-compose" in dockerfile and "/usr/local/bin/node" in dockerfile
