@@ -82,7 +82,7 @@ That is acceptable only while the repository is private and limited to its membe
 3. **GitHub CLI.** Inside Ubuntu, install `gh` from <https://cli.github.com> and run `gh auth login` with your own account.
 4. **Install.** Run `make setup` in your clone, from Windows or Linux, and answer `y`. Without make: `uv run --no-project tools/runner/enrol.py`. It asks once and remembers the answer; `--again` asks again. If something from steps 1 to 3 is missing, it says what and installs nothing.
 
-   It runs `infra/runner/install.sh`, which builds the runner image (`infra/runner/Dockerfile`: GitHub's runner image plus make, build tools, zstd, pipx, kubectl and the AWS CLI, and the job guard), copies the autoscaler to `~/horizon-runner`, turns on linger so the service runs without an open shell, and starts `horizon-runners.service`. After that it updates itself.
+   It runs `infra/runner/install.sh`, which builds the runner image (`infra/runner/Dockerfile`: GitHub's runner image plus make, build tools, zstd, pipx, kubectl, the Docker compose plugin and the AWS CLI, and the job guard), copies the autoscaler to `~/horizon-runner`, turns on linger so the service runs without an open shell, and starts `horizon-runners.service`. After that it updates itself.
 
 On Linux, only Docker and `gh` are needed. macOS is not supported: an admin's PC runs those contributors' checks.
 

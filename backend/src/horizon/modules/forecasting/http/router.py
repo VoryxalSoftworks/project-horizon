@@ -62,7 +62,9 @@ class ExportRequest(_Model):
         description="`forecast`: history used, point forecast and range per series and period; "
         "`holdout`: error and bias by segment and lag range against seasonal naive"
     )
-    format: ExportFormat = Field(description="`csv`, or `xlsx` for up to 1,048,575 rows under the header")
+    format: ExportFormat = Field(
+        description="`csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns"
+    )
 
 
 class ExportOut(_Model):
