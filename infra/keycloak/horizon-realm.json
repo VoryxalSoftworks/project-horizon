@@ -17,7 +17,7 @@
   "maxFailureWaitSeconds": 900,
   "maxDeltaTimeSeconds": 43200,
   "defaultSignatureAlgorithm": "RS256",
-  "accessTokenLifespan": 300,
+  "accessTokenLifespan": 270,
   "accessCodeLifespan": 60,
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 36000,
@@ -150,6 +150,44 @@
         "profile",
         "email"
       ]
+    },
+    {
+      "clientId": "horizon-provisioner",
+      "name": "Horizon tenant provisioning",
+      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): creates organizations only. Its secret is set per environment.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-horizon-provisioner",
+      "enabled": true,
+      "serviceAccountClientId": "horizon-provisioner",
+      "clientRoles": {
+        "realm-management": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
+        ]
+      }
     }
   ],
   "scopeMappings": [],
@@ -165,6 +203,16 @@
           "contributor",
           "approver",
           "viewer"
+        ]
+      }
+    ],
+    "realm-management": [
+      {
+        "client": "horizon-provisioner",
+        "roles": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
         ]
       }
     ]

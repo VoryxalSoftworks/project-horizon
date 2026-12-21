@@ -166,6 +166,16 @@ allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+id = "operator-context-guarded"
+name = "Only operator commands make an operator's tenant context (ADR-0021)"
+type = "forbidden"
+source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+forbidden_modules = ["horizon.core.operator"]
+ignore_imports = ["horizon.entrypoints.admin -> horizon.core.operator"]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "provider-sdks-in-platform"
 name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 type = "forbidden"

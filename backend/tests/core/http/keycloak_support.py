@@ -106,6 +106,19 @@ class Admin:
     def alias(self, organization: str) -> str:
         return str(self._http.get(f"/organizations/{organization}").raise_for_status().json()["alias"])
 
+    def get(self, path: str, **params: str) -> object:
+        """A JSON answer of the realm's admin API; `None` for 404."""
+        response = self._http.get(path, params=params)
+        return None if response.status_code == 404 else response.raise_for_status().json()
+
+    def post(self, path: str, body: object) -> None:
+        """Send a JSON body to the realm's admin API; any refusal fails the test."""
+        self._http.post(path, json=body).raise_for_status()
+
+    def track(self, path: str) -> None:
+        """Delete this admin API path on close, as what the tests made themselves."""
+        self._created.append(path)
+
     def user(
         self, *organizations: str, roles: tuple[str, ...] = ("viewer",), tenant_id: uuid.UUID | None = None
     ) -> User:

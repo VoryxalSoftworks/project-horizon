@@ -108,7 +108,8 @@ def test_a_user_signs_in_and_the_api_binds_their_tenant(admin: Admin) -> None:
     assert caller.user_id == user.id
     assert caller.roles == frozenset({"demand-planner"})
     token_claims = claims(token)
-    assert token_claims["exp"] - token_claims["iat"] == 300  # 5 min access tokens (08 §2)
+    # 270 s, so with the API's clock skew a token, revoked or not, is accepted at most 5 minutes (08 §2)
+    assert token_claims["exp"] - token_claims["iat"] == 270
     assert "email" not in token_claims and "name" not in token_claims  # no personal data unless asked for
 
 

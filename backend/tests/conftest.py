@@ -81,6 +81,25 @@ def local_lake() -> None:
 
 
 @pytest.fixture(scope="session")
+def local_keycloak() -> None:
+    """The realm and the provisioner's local secret on the local stack's Keycloak, as `make up` sets them."""
+    import importlib.util
+
+    from horizon.core.settings import load_settings
+
+    path = Path(__file__).resolve().parents[2] / "tools/keycloak_local.py"
+    spec = importlib.util.spec_from_file_location("keycloak_local", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for name in list(os.environ):
+            if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
+                monkeypatch.delenv(name)
+        module.bootstrap(load_settings())
+
+
+@pytest.fixture(scope="session")
 def database_roles() -> None:
     """The database roles on the local stack's `horizon` database, as `make up` creates them. Idempotent.
 
