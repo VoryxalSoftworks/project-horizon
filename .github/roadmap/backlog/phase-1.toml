@@ -258,6 +258,35 @@ acceptance = [
 ]
 prereqs = ["p0-upload", "p0-tenant-grants"]
 
+# #316
+[[issue]]
+key = "p1-ingest-gateway-deploy"
+milestone = "m1-integrations"
+area = "infra"
+title = "infra: deploy the ingestion gateway (agent hostname, edge mTLS, NetworkPolicy)"
+outcome = "The ingestion gateway runs on sandbox behind its own hostname, where the edge verifies agent certificates, and nothing but the edge reaches it."
+acceptance = [
+  "A `gateway` role in the Horizon chart (its own namespace, image digest, `ingest_rt` credentials, the agent CA bundle, probes, read-only root), deployed and smoke-checked by `deploy.yml`",
+  "The agent hostname's edge verifies client certificates against the agent CA trust store, forwards the verified certificate in `HORIZON_GATEWAY_CLIENT_CERT_HEADER` and replaces any header of that name a client sends; the user-facing hostname accepts no agent certificate",
+  "A NetworkPolicy lets only the edge reach the gateway, and lets the gateway reach only PostgreSQL, the object store, the key service and Temporal; a test shows another pod is refused",
+  "`ingest_rt` is declared with the other roles (CloudNativePG managed roles), and the `gateway` lake identity exists on both clouds from `infra/lake/policies/gateway.json`",
+]
+prereqs = ["p1-ingest-gateway", "p0-helm-platform", "p0-sandbox-edge", "p0-sandbox-data-services"]
+
+# #317
+[[issue]]
+key = "p1-ingest-parquet"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: ingest Parquet extracts from Bridge Agents"
+outcome = "Ingestion reads Parquet files, the format Bridge Agents send their extracts in (03-integrations §3.3), with the same inspection, mapping, staging and quality checks as CSV and XLSX."
+acceptance = [
+  "An upload may be `application/vnd.apache.parquet`: inspection checks its size, its magic bytes and its schema, and records its column names as the header",
+  "A mapping maps Parquet columns as it maps CSV columns, and typed columns (dates, numbers) are read as their types, never through text",
+  "Staging reads the file in row groups, so a large extract is never held whole; the row limit of files does not apply to agent extracts, whose size the gateway's quotas bound",
+]
+prereqs = ["p1-ingest-gateway"]
+
 [[issue]]
 key = "p1-bridge"
 milestone = "m1-integrations"
@@ -282,7 +311,7 @@ acceptance = [
   "Mappings versioned per tenant",
   "Tested on PostgreSQL, SQL Server and Oracle",
 ]
-prereqs = ["p1-bridge"]
+prereqs = ["p1-bridge", "p1-ingest-parquet"]
 
 [[issue]]
 key = "p1-connectors"
@@ -522,6 +551,20 @@ acceptance = [
   "Limits warn before they block",
 ]
 prereqs = ["p1-forecast-run"]
+
+# #319
+[[issue]]
+key = "p1-metering-seats-storage"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: meter planner seats and storage"
+outcome = "Planner seats and storage are metered per tenant, daily and append-only, beside active series, and compared with the plan's limits by the same rule."
+acceptance = [
+  "Planner seats are counted daily as the users with an editing role (pricing §5), from identity tables in PostgreSQL",
+  "Storage is counted daily as the tenant's bytes in the lake and in ClickHouse",
+  "Both go in `billing.usage_daily` through the daily usage job, and plans gain their seat limits; seats warn like active series and never block",
+]
+prereqs = ["p1-metering"]
 
 [[issue]]
 key = "p1-admin-console"

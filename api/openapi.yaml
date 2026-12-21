@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.1.0
+  version: 0.3.0
 paths:
   /v1/uploads:
     post:
@@ -304,6 +304,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/dq-settings:
+    get:
+      tags:
+      - ingestion
+      summary: Read Dq Settings
+      operationId: read_dq_settings_v1_dq_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DqSettings'
+    put:
+      tags:
+      - ingestion
+      summary: Update Dq Settings
+      description: 'Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload.'
+      operationId: update_dq_settings_v1_dq_settings_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DqSettings'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DqSettings'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/data-readiness:
+    get:
+      tags:
+      - ingestion
+      summary: Read Data Readiness
+      description: How ready the tenant's demand history is for forecasting, and the parts of the score.
+      operationId: read_data_readiness_v1_data_readiness_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataReadinessOut'
   /v1/audit-events:
     get:
       tags:
@@ -398,6 +450,368 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/usage:
+    get:
+      tags:
+      - billing
+      summary: Read Usage
+      description: 'The month''s usage per meter: each day''s record, the peak, the plan''s limit and where the peak stands.
+
+        Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.'
+      operationId: read_usage_v1_usage_get
+      parameters:
+      - name: month
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^\d{4}-(0[1-9]|1[0-2])$
+          - type: 'null'
+          description: YYYY-MM, in UTC; the current month by default
+          title: Month
+        description: YYYY-MM, in UTC; the current month by default
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-runs/{run_id}/exports:
+    post:
+      tags:
+      - forecasting
+      summary: Request Export
+      description: Make a file of a completed run in the background. Poll the export, then download it.
+      operationId: request_export_v1_forecast_runs__run_id__exports_post
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/exports/{export_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Export
+      operationId: read_export_v1_exports__export_id__get
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Export Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/exports/{export_id}/download:
+    get:
+      tags:
+      - forecasting
+      summary: Download Export
+      description: A redirect to the file, by a link that lasts 60 seconds. Each download is audited.
+      operationId: download_export_v1_exports__export_id__download_get
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Export Id
+      responses:
+        '307':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-schedules/{scope}:
+    put:
+      tags:
+      - forecasting
+      summary: Save Schedule
+      description: 'Run the scope''s forecast on a schedule. Each start repeats the scope''s published run (configuration,
+
+        horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
+
+        one. Missed starts (the scheduler was down) give one run, not one per missed period.'
+      operationId: save_schedule_v1_forecast_schedules__scope__put
+      parameters:
+      - name: scope
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
+          title: Scope
+        description: The forecast scope, such as `default`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - forecasting
+      summary: Delete Schedule
+      description: Stop the scope's schedule; runs it started go on.
+      operationId: delete_schedule_v1_forecast_schedules__scope__delete
+      parameters:
+      - name: scope
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+          description: The forecast scope, such as `default`
+          title: Scope
+        description: The forecast scope, such as `default`
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/forecast-schedules:
+    get:
+      tags:
+      - forecasting
+      summary: List Schedules
+      operationId: list_schedules_v1_forecast_schedules_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ScheduleOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/events:
+    post:
+      tags:
+      - forecasting
+      summary: Record Event
+      description: 'Record an event the tenant''s forecast runs use as calendar features from now on. An event never changes:
+
+        delete it and record another.'
+      operationId: record_event_v1_events_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - forecasting
+      summary: List Events
+      description: The tenant's events that are not deleted, by first day.
+      operationId: list_events_v1_events_get
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Events that end on or after this day
+          title: From
+        description: Events that end on or after this day
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          description: Events that start on or before this day
+          title: To
+        description: Events that start on or before this day
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_EventOut_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/events/{event_id}:
+    get:
+      tags:
+      - forecasting
+      summary: Read Event
+      operationId: read_event_v1_events__event_id__get
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Event Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - forecasting
+      summary: Delete Event
+      description: Delete an event; deleting it again changes nothing. Runs whose as-of date came before still use it.
+      operationId: delete_event_v1_events__event_id__delete
+      parameters:
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Event Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -457,11 +871,12 @@ components:
           - user
           - system
           - operator
+          - agent
           title: Actor Type
         actor_id:
           type: string
           title: Actor Id
-          description: The user's id in the identity provider, the workflow's id, or the command
+          description: The user's id in the identity provider, the workflow's id, the command, or the agent's id
         action:
           type: string
           title: Action
@@ -574,6 +989,12 @@ components:
           - type: 'null'
           title: Snapshot Id
           description: The demand or inventory snapshot the batch made, once it is committed
+        waiting_for:
+          items:
+            type: string
+          type: array
+          title: Waiting For
+          description: 'For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one'
       additionalProperties: false
       type: object
       required:
@@ -608,6 +1029,40 @@ components:
       - items
       - next_cursor
       title: CursorPage[AuditEventOut]
+    CursorPage_EventOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/EventOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[EventOut]
+    CursorPage_ScheduleOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ScheduleOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ScheduleOut]
     CursorPage_SeriesOut_:
       properties:
         items:
@@ -625,6 +1080,47 @@ components:
       - items
       - next_cursor
       title: CursorPage[SeriesOut]
+    DataReadinessOut:
+      properties:
+        score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Score
+          description: The score of the grain committed last; null until there is one
+        as_of:
+          type: string
+          format: date
+          title: As Of
+          description: The day freshness was measured at (UTC)
+        grains:
+          items:
+            $ref: '#/components/schemas/GrainReadinessOut'
+          type: array
+          title: Grains
+          description: Each grain of demand history, the one committed last first
+      additionalProperties: false
+      type: object
+      required:
+      - score
+      - as_of
+      - grains
+      title: DataReadinessOut
+    DayOut:
+      properties:
+        day:
+          type: string
+          format: date
+          title: Day
+        quantity:
+          type: integer
+          title: Quantity
+      additionalProperties: false
+      type: object
+      required:
+      - day
+      - quantity
+      title: DayOut
     DqReportOut:
       properties:
         batch_id:
@@ -676,6 +1172,207 @@ components:
       - series_listed
       - created_at
       title: DqReportOut
+    DqSettings:
+      properties:
+        referential_integrity:
+          type: string
+          enum:
+          - warning
+          - blocking
+          title: Referential Integrity
+          description: 'How codes missing from master data count: reported, or the batch is quarantined'
+      additionalProperties: false
+      type: object
+      required:
+      - referential_integrity
+      title: DqSettings
+    EventIn:
+      properties:
+        kind:
+          $ref: '#/components/schemas/EventKind'
+          description: '`holiday`, `promotion`, `campaign`, `closure` or `other`'
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+          description: What the event is, for the planners
+        starts_on:
+          type: string
+          format: date
+          title: Starts On
+          description: First day
+        ends_on:
+          type: string
+          format: date
+          title: Ends On
+          description: Last day, at most a year after the first
+        location_codes:
+          items:
+            type: string
+          type: array
+          maxItems: 1000
+          title: Location Codes
+          description: Locations it applies to; empty for all
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - name
+      - starts_on
+      - ends_on
+      title: EventIn
+    EventKind:
+      type: string
+      enum:
+      - holiday
+      - promotion
+      - campaign
+      - closure
+      - other
+      title: EventKind
+    EventOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        kind:
+          type: string
+          title: Kind
+        name:
+          type: string
+          title: Name
+        starts_on:
+          type: string
+          format: date
+          title: Starts On
+        ends_on:
+          type: string
+          format: date
+          title: Ends On
+        location_codes:
+          items:
+            type: string
+          type: array
+          title: Location Codes
+        recorded_at:
+          type: string
+          format: date-time
+          title: Recorded At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - kind
+      - name
+      - starts_on
+      - ends_on
+      - location_codes
+      - recorded_at
+      title: EventOut
+    Every:
+      type: string
+      enum:
+      - daily
+      - weekly
+    ExportFormat:
+      type: string
+      enum:
+      - csv
+      - xlsx
+      title: ExportFormat
+    ExportKind:
+      type: string
+      enum:
+      - forecast
+      - holdout
+      title: ExportKind
+    ExportOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        kind:
+          type: string
+          title: Kind
+        format:
+          type: string
+          title: Format
+        status:
+          type: string
+          title: Status
+          description: queued, ready or failed
+        rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Rows
+        bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Bytes
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: Why it failed, for example `export_too_large`
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - run_id
+      - kind
+      - format
+      - status
+      - rows
+      - bytes
+      - sha256
+      - error_code
+      - created_at
+      - finished_at
+      - expires_at
+      title: ExportOut
+    ExportRequest:
+      properties:
+        kind:
+          $ref: '#/components/schemas/ExportKind'
+          description: '`forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive'
+        format:
+          $ref: '#/components/schemas/ExportFormat'
+          description: '`csv`, or `xlsx` for up to 1,048,575 rows under the header'
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - format
+      title: ExportRequest
     FindingOut:
       properties:
         rule:
@@ -738,6 +1435,95 @@ components:
       - bucket
       title: GrainIn
       description: What one row of the file is, for example an item at a location in a week.
+    GrainOut:
+      properties:
+        keys:
+          items:
+            type: string
+          type: array
+          title: Keys
+        bucket:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          title: Bucket
+      additionalProperties: false
+      type: object
+      required:
+      - keys
+      - bucket
+      title: GrainOut
+    GrainReadinessOut:
+      properties:
+        grain:
+          $ref: '#/components/schemas/GrainOut'
+        snapshot_id:
+          type: string
+          format: uuid
+          title: Snapshot Id
+        version:
+          type: integer
+          title: Version
+        score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Score
+          description: From 0 to 100
+        parts:
+          items:
+            $ref: '#/components/schemas/ReadinessPartOut'
+          type: array
+          title: Parts
+        first_period:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First Period
+        last_period:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Period
+        series:
+          type: integer
+          title: Series
+        periods:
+          type: integer
+          title: Periods
+          description: Of every series, between its first and last row
+        missing:
+          type: integer
+          title: Missing
+          description: Periods with no row, or marked missing
+        items_with_history:
+          type: integer
+          title: Items With History
+          description: Active items with at least one recorded period
+        active_items:
+          type: integer
+          title: Active Items
+          description: Active items in master data when the snapshot was made
+      additionalProperties: false
+      type: object
+      required:
+      - grain
+      - snapshot_id
+      - version
+      - score
+      - parts
+      - first_period
+      - last_period
+      - series
+      - periods
+      - missing
+      - items_with_history
+      - active_items
+      title: GrainReadinessOut
     HTTPValidationError:
       properties:
         detail:
@@ -766,6 +1552,14 @@ components:
       required:
       - dataset
       title: IngestRequest
+    LimitState:
+      type: string
+      enum:
+      - ok
+      - warning
+      - limit_reached
+      - blocked
+      title: LimitState
     MappingIn:
       properties:
         columns:
@@ -843,6 +1637,49 @@ components:
       - options
       - grain
       title: MappingOut
+    Meter:
+      type: string
+      enum:
+      - active_series
+      title: Meter
+    MeterOut:
+      properties:
+        meter:
+          $ref: '#/components/schemas/Meter'
+        peak:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Peak
+          description: 'The month''s largest daily record: what the plan''s limit is compared with'
+        limit:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Limit
+          description: The plan's limit, or the negotiated one; null without a plan
+        state:
+          $ref: '#/components/schemas/LimitState'
+        days:
+          items:
+            $ref: '#/components/schemas/DayOut'
+          type: array
+          title: Days
+        warnings:
+          items:
+            $ref: '#/components/schemas/WarningOut'
+          type: array
+          title: Warnings
+      additionalProperties: false
+      type: object
+      required:
+      - meter
+      - peak
+      - limit
+      - state
+      - days
+      - warnings
+      title: MeterOut
     OptionsIn:
       properties:
         date_format:
@@ -888,6 +1725,103 @@ components:
       - rule
       title: ProblemOut
       description: 'A rule the file broke: counts and row numbers (from 0, after the header), never values.'
+    ReadinessPartOut:
+      properties:
+        name:
+          type: string
+          title: Name
+          description: history_length, coverage, gaps or freshness
+        weight:
+          type: integer
+          title: Weight
+          description: Its share of 100 points
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+          description: From 0 to 1; null when it cannot be measured, and the others share it
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - weight
+      - value
+      title: ReadinessPartOut
+    ScheduleIn:
+      properties:
+        every:
+          $ref: '#/components/schemas/Every'
+          description: '`daily`, or `weekly` on `weekday`'
+        weekday:
+          anyOf:
+          - type: integer
+            maximum: 6.0
+            minimum: 0.0
+          - type: 'null'
+          title: Weekday
+          description: 0 is Monday; only for `weekly`
+        time:
+          type: string
+          format: time
+          title: Time
+          description: Local time of the start, in `time_zone`, such as `06:00`
+        time_zone:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Time Zone
+          description: IANA time zone, such as `America/Sao_Paulo`
+        paused:
+          type: boolean
+          title: Paused
+          description: A paused schedule starts nothing until it is saved unpaused
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - every
+      - time
+      - time_zone
+      title: ScheduleIn
+    ScheduleOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        every:
+          type: string
+          title: Every
+        weekday:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Weekday
+        time:
+          type: string
+          format: time
+          title: Time
+        time_zone:
+          type: string
+          title: Time Zone
+        paused:
+          type: boolean
+          title: Paused
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - scope
+      - every
+      - weekday
+      - time
+      - time_zone
+      - paused
+      - updated_at
+      title: ScheduleOut
     SeriesOut:
       properties:
         keys:
@@ -1075,6 +2009,28 @@ components:
       - headers
       - expires_at
       title: UploadTicketOut
+    UsageOut:
+      properties:
+        month:
+          type: string
+          title: Month
+        plan:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan
+        meters:
+          items:
+            $ref: '#/components/schemas/MeterOut'
+          type: array
+          title: Meters
+      additionalProperties: false
+      type: object
+      required:
+      - month
+      - plan
+      - meters
+      title: UsageOut
     ValidationError:
       properties:
         loc:
@@ -1101,3 +2057,27 @@ components:
       - msg
       - type
       title: ValidationError
+    WarningOut:
+      properties:
+        threshold:
+          type: integer
+          title: Threshold
+          description: Percent of the limit
+        quantity:
+          type: integer
+          title: Quantity
+        limit:
+          type: integer
+          title: Limit
+        raised_at:
+          type: string
+          format: date-time
+          title: Raised At
+      additionalProperties: false
+      type: object
+      required:
+      - threshold
+      - quantity
+      - limit
+      - raised_at
+      title: WarningOut

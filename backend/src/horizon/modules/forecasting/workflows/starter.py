@@ -1,0 +1,71 @@
+"""Starting and cancelling forecast runs: the API's side of the workflow. Only the API's identity may start
+workflows, and it issues the grant from a verified tenant context (ADR-0016)."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from temporalio.client import Client
+from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
+
+from horizon.core.grants import TenantGrants
+from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.ids import uuid7
+from horizon.core.tenancy import TenantContext
+from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
+from horizon.modules.forecasting.domain.runs import RunManifest
+from horizon.modules.forecasting.workflows.forecast_run import (
+    FORECAST_COMPUTE_QUEUE,
+    FORECAST_TASK_QUEUE,
+    RUN_BUDGET,
+    RUN_KIND,
+    ForecastRunWorkflow,
+    RunInput,
+    manifest_json,
+)
+
+_UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED)
+
+
+async def start_forecast_run(
+    client: Client,
+    grants: TenantGrants,
+    context: TenantContext,
+    manifest: RunManifest,
+    *,
+    run_id: UUID | None = None,
+    task_queue: str = FORECAST_TASK_QUEUE,
+    compute_queue: str = FORECAST_COMPUTE_QUEUE,
+) -> UUID:
+    """Start the run now and return its id, a new one unless `run_id` is given. Starting a run id again starts
+    nothing: the run that has it goes on (or has finished)."""
+    run_id = run_id or uuid7()
+    try:
+        await start_tenant_workflow(
+            client,
+            grants,
+            context,
+            ForecastRunWorkflow.run,
+            lambda grant: RunInput(
+                grant=grant, run_id=str(run_id), manifest=manifest_json(manifest), compute_queue=compute_queue
+            ),
+            kind=RUN_KIND,
+            key=str(run_id),
+            task_queue=task_queue,
+            ttl=RUN_BUDGET,
+        )
+    except WorkflowAlreadyStartedError:
+        pass
+    except RPCError as exc:
+        if exc.status in _UNREACHABLE:
+            raise WorkflowsUnavailable("background work cannot be started now; try again") from None
+        raise
+    return run_id
+
+
+async def cancel_forecast_run(client: Client, context: TenantContext, run_id: UUID) -> None:
+    """Ask the run to stop. The workflow marks it `cancelled` unless it completed first. The id is built from the
+    caller's tenant, so a tenant cannot cancel another's run."""
+    handle = client.get_workflow_handle(workflow_id(str(context.tenant_id), RUN_KIND, str(run_id)))
+    await handle.cancel()

@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from horizon.benchmarks.datasets import load_panel, sha256_file, split
+from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha256_file, split
 from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, ModelResult, Result, Split
 from horizon.ml import metrics
@@ -61,10 +61,12 @@ def _host() -> dict[str, str | int]:
     }
 
 
-def run(manifest: Manifest, name: str, data_dir: Path) -> tuple[Result, Path]:
-    """Score every model on one dataset, write the result file and return it with its path."""
+def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage = open_lake) -> tuple[Result, Path]:
+    """Score every model on one dataset, write the result file and return it with its path.
+
+    `open_storage` is called only for a dataset in object storage that is not on disk yet."""
     dataset = manifest.get(name)
-    panel = load_panel(dataset, data_dir)
+    panel = load_panel(dataset, data_dir, open_storage)
     history, actual = split(panel, dataset)
 
     models: dict[str, ModelResult] = {}

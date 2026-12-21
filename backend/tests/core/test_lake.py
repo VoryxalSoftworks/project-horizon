@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -19,7 +20,7 @@ from horizon.core.lake import (
     file_key,
 )
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedPut
+from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage, PresignedGet, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 TENANT = TenantContext(uuid.UUID("0190a0a0-0000-7000-8000-000000000001"))
@@ -240,6 +241,27 @@ class SigningStorage(MemoryStorage):
         self.signed.append((key, content_length, dict(tags)))
         return PresignedPut(url=f"https://store/{key}", headers={}, expires_at=datetime.now(UTC) + expires)
 
+    def presign_get(self, key: str, *, filename: str, expires: timedelta) -> PresignedGet:  # type: ignore[override]
+        self.signed.append((key, 0, {"filename": filename}))
+        return PresignedGet(url=f"https://store/{key}", expires_at=datetime.now(UTC) + expires)
+
+
+def test_a_download_url_names_one_file_in_the_tenants_exports() -> None:
+    storage = SigningStorage()
+
+    TenantLake(storage, TENANT).presign_download(ID, "forecast.csv", expires=timedelta(seconds=60))
+
+    assert storage.signed == [(f"tenant={TENANT.tenant_id}/exports/{ID}/forecast.csv", 0, {"filename": "forecast.csv"})]
+
+
+@pytest.mark.parametrize("name", ["../raw/x.parquet", "a/b.csv", ".."])
+def test_a_download_url_cannot_leave_its_prefix(name: str) -> None:
+    storage = SigningStorage()
+
+    with pytest.raises(InvalidLakePath):
+        TenantLake(storage, TENANT).presign_download(ID, name, expires=timedelta(seconds=60))
+    assert storage.signed == []
+
 
 def test_an_upload_url_names_one_file_in_the_tenants_uploads() -> None:
     storage = SigningStorage()
@@ -271,3 +293,40 @@ def test_a_finished_table_is_known_before_any_rewrite() -> None:
     assert asyncio.run(lake.has_table(prefix)) is False
     asyncio.run(lake.write_table(prefix, table))
     assert asyncio.run(lake.has_table(prefix)) is True
+
+
+def test_the_manifest_records_each_part_checksum(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("horizon.core.lake.PART_ROWS", 2)
+    storage = MemoryStorage()
+    lake = TenantLake(storage, TENANT)
+    prefix = lake.layout.features(ID, ID)
+    keys = asyncio.run(lake.write_table(prefix, pa.table({"n": [1, 2, 3]})))
+
+    manifest = asyncio.run(lake.verify_table(prefix))
+
+    assert manifest.rows == 3
+    assert [part.rows for part in manifest.parts] == [2, 1]
+    assert [part.sha256 for part in manifest.parts] == [
+        hashlib.sha256(storage.objects[key][0]).hexdigest() for key in keys
+    ]
+
+
+def test_verifying_refuses_a_changed_or_missing_part() -> None:
+    storage = MemoryStorage()
+    lake = TenantLake(storage, TENANT)
+    prefix, other = lake.layout.features(ID, ID), lake.layout.features(ID, uuid.uuid4())
+    asyncio.run(lake.write_table(prefix, pa.table({"n": [1, 2, 3]})))
+    asyncio.run(lake.write_table(other, pa.table({"n": [4, 5, 6]})))  # same row count: only the checksum differs
+    part = prefix.key + "part-00000.parquet"
+    original = storage.objects[part]
+
+    storage.objects[part] = storage.objects[other.key + "part-00000.parquet"]
+    with pytest.raises(InvalidLakePath):
+        asyncio.run(lake.verify_table(prefix))
+    with pytest.raises(InvalidLakePath):
+        asyncio.run(lake.read_table(prefix))
+    del storage.objects[part]
+    with pytest.raises(InvalidLakePath):
+        asyncio.run(lake.verify_table(prefix))
+    storage.objects[part] = original
+    assert asyncio.run(lake.verify_table(prefix)).rows == 3

@@ -11,16 +11,17 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker scheduler web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
 
-setup: ## Install dependencies from the lock files (backend, and web once it exists)
+setup: ## Install dependencies from the lock files; offers once to run your CI checks on this PC
 	uv sync --project backend --all-groups --locked
 ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
+	@uv run --no-project tools/runner/enrol.py
 
 up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles and the lake
 	$(COMPOSE) up -d --wait
@@ -33,13 +34,14 @@ down: ## Stop the local stack and keep its data
 reset: ## Stop the local stack and wipe its volumes
 	$(COMPOSE) down -v --remove-orphans
 
-migrate: ## Apply the database migrations to the local stack (run `make up` first)
+migrate: ## Apply the PostgreSQL and ClickHouse migrations to the local stack (run `make up` first)
 	uv run --directory backend alembic upgrade head
+	$(UV) python -m horizon.entrypoints.clickhouse_migrate
 
 seed: ## Write synthetic demand data to data/synthetic (PROFILE=tiny|default|large, SEED=42)
 	$(UV) python -m horizon.synthetic --profile $(PROFILE) --seed $(SEED) --out data/synthetic --overwrite
 
-bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny)
+bench: ## Run the forecasting benchmark on one dataset (DATASET=synthetic-default|synthetic-tiny|m5-ca1-weekly)
 	$(UV) python -m horizon.benchmarks run $(DATASET)
 
 module: ## Create a backend module from the template (NAME=<snake_case name>)
@@ -72,6 +74,9 @@ api: ## Run the API with reload on http://localhost:8000
 
 worker: ## Run a Temporal worker against the local stack (run `make up` first); Ctrl+C stops it gracefully
 	$(UV) python -m horizon.entrypoints.worker
+
+scheduler: ## Run the scheduler of tenants' scheduled starts against the local stack (ADR-0020)
+	$(UV) python -m horizon.entrypoints.scheduler
 
 web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
 	pnpm --filter @horizon/web dev

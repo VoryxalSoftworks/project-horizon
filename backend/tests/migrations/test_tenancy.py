@@ -189,9 +189,11 @@ def test_the_tenants_table_is_isolated_by_its_own_id(migrated: str, connect: Con
     assert row["qual"] == row["checks"] == expected
 
 
-def test_the_admin_command_creates_a_tenant(migrated: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_admin_command_creates_a_tenant(
+    migrated: str, clickhouse_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert admin.main(["create-tenant", "--slug", "acme", "--name", "Acme Foods"]) == 0
-    assert "tenant created:" in capsys.readouterr().out
+    assert "tenant created:" in (out := capsys.readouterr().out) and "ClickHouse users created" in out
     assert admin.main(["create-tenant", "--slug", "acme", "--name", "Acme Foods"]) == 1
     assert "tenant_slug_taken" in capsys.readouterr().err
     assert admin.main(["create-tenant", "--slug", "Not A Slug", "--name", "Acme Foods"]) == 1

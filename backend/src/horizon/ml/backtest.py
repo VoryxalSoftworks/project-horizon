@@ -54,7 +54,7 @@ class Runner(Protocol):
     one by one, and `ThreadPoolExecutor(n).map` on several cores: most of the time is in numpy, which lets other
     threads run. A cluster's runner takes its place later (04-forecasting-engine §12)."""
 
-    def __call__(self, function: Callable[[Panel], Origin], parts: Iterable[Panel], /) -> Iterable[Origin]: ...
+    def __call__[Part, Done](self, function: Callable[[Part], Done], parts: Iterable[Part], /) -> Iterable[Done]: ...
 
 
 @dataclass(frozen=True, slots=True)

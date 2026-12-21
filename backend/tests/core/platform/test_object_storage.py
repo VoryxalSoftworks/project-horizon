@@ -133,3 +133,29 @@ def test_presign_put_refuses_an_expiry_outside_what_s3_allows(monkeypatch: pytes
         signing_storage(monkeypatch).presign_put(
             "k", content_type="text/csv", content_length=1, tags={}, expires=timedelta(seconds=seconds)
         )
+
+
+def test_presign_get_signs_one_key_for_its_lifetime_as_an_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
+    get = signing_storage(monkeypatch).presign_get(
+        "tenant=x/exports/e/forecast-r.csv", filename="forecast-r.csv", expires=timedelta(seconds=60)
+    )
+
+    url = urlsplit(get.url)
+    query = parse_qs(url.query)
+    assert url.path == "/horizon-lake-local/tenant%3Dx/exports/e/forecast-r.csv"
+    assert query["X-Amz-Expires"] == ["60"]
+    assert query["response-content-disposition"] == ['attachment; filename="forecast-r.csv"']
+
+
+@pytest.mark.parametrize("seconds", [0, 7 * 24 * 3600 + 1])
+def test_presign_get_refuses_an_expiry_outside_what_s3_allows(monkeypatch: pytest.MonkeyPatch, seconds: int) -> None:
+    with pytest.raises(ValueError, match="expires"):
+        signing_storage(monkeypatch).presign_get("k", filename="f.csv", expires=timedelta(seconds=seconds))
+
+
+@pytest.mark.parametrize(
+    "filename", ["", 'a".csv', "a/b.csv", "a\\b.csv", "a\r\nb.csv", "a;b.csv", "a\tb.csv", "a\x00b", "ação.csv", ".x"]
+)
+def test_presign_get_names_only_a_plain_file(monkeypatch: pytest.MonkeyPatch, filename: str) -> None:
+    with pytest.raises(ValueError, match="filename"):
+        signing_storage(monkeypatch).presign_get("k", filename=filename, expires=timedelta(seconds=60))

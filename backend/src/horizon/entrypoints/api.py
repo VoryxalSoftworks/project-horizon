@@ -19,6 +19,7 @@ from redis.asyncio import Redis
 
 from horizon import __version__
 from horizon.core.cache import TenantCache
+from horizon.core.clickhouse import check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
@@ -42,6 +43,8 @@ from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit import api as audit
+from horizon.modules.billing import api as billing
+from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.api")
@@ -175,6 +178,7 @@ def create_app(
 ) -> FastAPI:
     """Build the API. `readiness_checks` replaces the real dependency checks (tests only)."""
     settings = settings or load_settings()
+    check_runtime(settings, needs_projections=False)  # the ClickHouse administrator never runs in the API
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
     telemetry = configure_telemetry(settings, role="api")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
@@ -229,6 +233,8 @@ def create_app(
     instrument_app(app, telemetry)  # outermost: the server span covers every middleware
     app.include_router(ingestion.router)
     app.include_router(audit.router)
+    app.include_router(billing.router)
+    app.include_router(forecasting_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

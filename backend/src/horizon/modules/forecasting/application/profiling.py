@@ -92,13 +92,14 @@ class ProfilingInputs:
 
 async def profile_series(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, run_id: UUID, inputs: ProfilingInputs
-) -> None:
-    """Write the run's `profiles` and `corrections`. Repeating it for the same run changes nothing; a retry
-    writes only what an attempt before it did not finish. Raises `RunInputsChanged` for other inputs."""
+) -> list[str]:
+    """Write the run's `profiles` and `corrections`, and return their names. Repeating it for the same run changes
+    nothing; a retry writes only what an attempt before it did not finish. Raises `RunInputsChanged` for other
+    inputs."""
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json())
     missing = [name for name in (CORRECTIONS, PROFILES) if await tables.finished(name) is None]
     if not missing:
-        return
+        return [CORRECTIONS, PROFILES]
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
@@ -112,6 +113,7 @@ async def profile_series(
         await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
     logger.info("series profiled", extra={"run_id": str(run_id), "snapshot_id": str(inputs.snapshot_id), **counts})
+    return [CORRECTIONS, PROFILES]
 
 
 async def read_profiles(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:

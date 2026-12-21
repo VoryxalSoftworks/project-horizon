@@ -15,7 +15,7 @@ import hashlib
 import io
 import json
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -30,7 +30,7 @@ from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.errors import HorizonError
 from horizon.core.lake_files import LakeFile
-from horizon.core.platform.object_storage import ObjectStorage, PresignedPut
+from horizon.core.platform.object_storage import ObjectStorage, PresignedGet, PresignedPut
 from horizon.core.tenancy import TenantContext
 
 CLASS_TAG = "horizon-class"
@@ -126,12 +126,29 @@ def file_key(prefix: LakePrefix, name: str) -> str:
     return prefix.key + name
 
 
+@dataclass(frozen=True, slots=True)
+class TablePart:
+    """One Parquet part of a finished table. `sha256` is `None` for parts written before checksums."""
+
+    name: str
+    rows: int
+    sha256: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TableManifest:
+    """What a finished table holds, as its manifest lists it."""
+
+    rows: int
+    parts: tuple[TablePart, ...]
+
+
 class TenantLake:
     """Reads and writes one tenant's lake. Every key is checked to stay under the tenant's prefix.
 
-    A table write ends with a manifest listing its parts and their row counts; readers read only what a manifest
-    lists, so they never see a write in progress, a failed write or a stray file. A prefix with a manifest is
-    final. One without is an unfinished write, and writing it again replaces it: a retried job (Temporal retries
+    A table write ends with a manifest listing its parts, their row counts and SHA-256; readers read only what a
+    manifest lists, so they never see a write in progress, a failed write or a stray file. A prefix with a manifest
+    is final. One without is an unfinished write, and writing it again replaces it: a retried job (Temporal retries
     activities) writes the same part names over the same keys.
 
     Parquet encoding and decoding run in threads (pyarrow releases the GIL), so a large table never blocks the
@@ -166,8 +183,9 @@ class TenantLake:
                         pending = asyncio.ensure_future(asyncio.to_thread(_encode, table, starts[number + 1]))
                     name = f"part-{number:05d}.parquet"
                     written += buffer.getbuffer().nbytes
+                    sha256 = await asyncio.to_thread(_digest, buffer.getbuffer())
                     await self._storage.put(file_key(prefix, name), buffer, tags=tags, content_type=PARQUET)
-                    parts.append({"name": name, "rows": rows})
+                    parts.append({"name": name, "rows": rows, "sha256": sha256})
             finally:
                 pending.cancel()
             manifest = {"rows": table.num_rows, "parts": parts}
@@ -187,32 +205,102 @@ class TenantLake:
     async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
         """The parts of the table under `prefix`, one at a time: memory holds about two parts, not the table.
 
-        Raises `InvalidLakePath` when the prefix holds no finished table, or a part's row count differs from the
-        manifest (a part replaced after the write).
+        Raises `InvalidLakePath` when the prefix holds no finished table, or a part's checksum or row count differs
+        from the manifest (a part replaced after the write).
         """
-        self._check(prefix.key)
-        if not await self._storage.exists(prefix.key + MANIFEST):
-            raise InvalidLakePath("no finished table under the prefix")
-        manifest = json.loads(bytes(await self._storage.get(prefix.key + MANIFEST)))
-        parts = [(file_key(prefix, str(part["name"])), int(part["rows"])) for part in manifest["parts"]]
+        manifest = await self.table_manifest(prefix)
+        parts = [(file_key(prefix, part.name), part) for part in manifest.parts]
         if not parts:
             return
         # Not the current span: a generator suspends at each `yield`, in its consumer's context.
         span = _tracer.start_span("lake.read_table", attributes={"lake.data_class": prefix.data_class.value})
         pending = asyncio.ensure_future(self._storage.get(parts[0][0]))
         try:
-            for number, (_, rows) in enumerate(parts):
+            for number, (_, listed) in enumerate(parts):
                 data = await pending
                 if number + 1 < len(parts):
                     pending = asyncio.ensure_future(self._storage.get(parts[number + 1][0]))
+                if listed.sha256 is not None and await asyncio.to_thread(_digest, data) != listed.sha256:
+                    raise InvalidLakePath("a lake part does not match its manifest")
                 part = await asyncio.to_thread(_decode, data)
-                if part.num_rows != rows:
+                if part.num_rows != listed.rows:
                     raise InvalidLakePath("a lake part does not match its manifest")
                 yield part
-            span.set_attributes({"lake.parts": len(parts), "lake.rows": int(manifest["rows"])})
+            span.set_attributes({"lake.parts": len(parts), "lake.rows": manifest.rows})
         finally:
             pending.cancel()
             span.end()
+
+    async def table_manifest(self, prefix: LakePrefix) -> TableManifest:
+        """The manifest of the finished table under `prefix`. Raises `InvalidLakePath` when there is none."""
+        self._check(prefix.key)
+        if not await self._storage.exists(prefix.key + MANIFEST):
+            raise InvalidLakePath("no finished table under the prefix")
+        listed = json.loads(bytes(await self._storage.get(prefix.key + MANIFEST)))
+        parts = tuple(TablePart(str(p["name"]), int(p["rows"]), p.get("sha256")) for p in listed["parts"])
+        return TableManifest(int(listed["rows"]), parts)
+
+    async def verify_table(self, prefix: LakePrefix) -> TableManifest:
+        """Re-read every part of the table under `prefix` and compare it with its checksum, without decoding it;
+        returns the manifest. Raises `InvalidLakePath` for a missing table or part, a part without a checksum or
+        one that differs: a job checks its outputs this way before it reports them complete."""
+        manifest = await self.table_manifest(prefix)
+        for part in manifest.parts:
+            if part.sha256 is None:
+                raise InvalidLakePath("a lake part has no checksum to verify")
+            key = file_key(prefix, part.name)
+            if not await self._storage.exists(key):
+                raise InvalidLakePath("a lake part the manifest lists is missing")
+            if await asyncio.to_thread(_digest, await self._storage.get(key)) != part.sha256:
+                raise InvalidLakePath("a lake part does not match its manifest")
+        return manifest
+
+    async def read_part_bytes(
+        self, prefix: LakePrefix, *, skip: Collection[str] = ()
+    ) -> AsyncIterator[tuple[TablePart, memoryview]]:
+        """The Parquet bytes of each part of the table under `prefix`, but those whose SHA-256 is in `skip`,
+        checked against the manifest's checksum and never decoded: for sending a table on as it is (to ClickHouse,
+        say). One part in memory at a time, and the next one downloading. Raises `InvalidLakePath` as
+        `verify_table` does."""
+        manifest = await self.table_manifest(prefix)
+        wanted = [(file_key(prefix, part.name), part) for part in manifest.parts if part.sha256 not in skip]
+        async for part, data in self._checked(wanted):
+            yield part, data
+
+    async def read_file_bytes(self, files: Sequence[LakeFile]) -> AsyncIterator[tuple[LakeFile, memoryview]]:
+        """The bytes of each listed file, checked as `read_files` checks them, never decoded."""
+        for file in files:
+            self._check(file.key)
+        pending: asyncio.Future[memoryview] | None = None
+        try:
+            for number, file in enumerate(files):
+                data = await (pending if pending is not None else self._storage.get(file.key))
+                pending = (
+                    asyncio.ensure_future(self._storage.get(files[number + 1].key)) if number + 1 < len(files) else None
+                )
+                if data.nbytes != file.bytes or await asyncio.to_thread(_digest, data) != file.sha256:
+                    raise InvalidLakePath("a lake file is not the one that was listed")
+                yield file, data
+        finally:
+            if pending is not None:
+                pending.cancel()
+
+    async def _checked(self, parts: list[tuple[str, TablePart]]) -> AsyncIterator[tuple[TablePart, memoryview]]:
+        pending: asyncio.Future[memoryview] | None = None
+        try:
+            for number, (key, part) in enumerate(parts):
+                if part.sha256 is None:
+                    raise InvalidLakePath("a lake part has no checksum to verify")
+                data = await (pending if pending is not None else self._storage.get(key))
+                pending = (
+                    asyncio.ensure_future(self._storage.get(parts[number + 1][0])) if number + 1 < len(parts) else None
+                )
+                if await asyncio.to_thread(_digest, data) != part.sha256:
+                    raise InvalidLakePath("a lake part does not match its manifest")
+                yield part, data
+        finally:
+            if pending is not None:
+                pending.cancel()
 
     async def read_table(self, prefix: LakePrefix) -> pa.Table:
         """The whole table under `prefix`; for tables that fit in memory. Large ones: `read_parts`."""
@@ -284,6 +372,13 @@ class TenantLake:
             expires=expires,
         )
         return key, put
+
+    def presign_download(self, export_id: UUID, name: str, *, expires: timedelta) -> PresignedGet:
+        """A URL for the tenant to fetch `exports/{export_id}/{name}` directly, so the bytes never pass through the
+        API. Only exports are signed for reading: everything else stays behind the API."""
+        key = file_key(self.layout.exports(export_id), name)
+        self._check(key)
+        return self._storage.presign_get(key, filename=name, expires=expires)
 
     async def read_file(self, prefix: LakePrefix, name: str) -> bytes:
         key = file_key(prefix, name)

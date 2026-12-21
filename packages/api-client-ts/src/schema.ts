@@ -165,6 +165,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dq-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Dq Settings */
+        get: operations["read_dq_settings_v1_dq_settings_get"];
+        /**
+         * Update Dq Settings
+         * @description Applies to batches checked from now on. Only a tenant admin: blocking can quarantine every upload.
+         */
+        put: operations["update_dq_settings_v1_dq_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/data-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Data Readiness
+         * @description How ready the tenant's demand history is for forecasting, and the parts of the score.
+         */
+        get: operations["read_data_readiness_v1_data_readiness_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-events": {
         parameters: {
             query?: never;
@@ -177,6 +218,127 @@ export interface paths {
          * @description What was changed in the tenant, by whom and from where, the newest first.
          */
         get: operations["read_audit_events_v1_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Usage
+         * @description The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
+         *     Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block.
+         */
+        get: operations["read_usage_v1_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-runs/{run_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Export
+         * @description Make a file of a completed run in the background. Poll the export, then download it.
+         */
+        post: operations["request_export_v1_forecast_runs__run_id__exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Export */
+        get: operations["read_export_v1_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/exports/{export_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Export
+         * @description A redirect to the file, by a link that lasts 60 seconds. Each download is audited.
+         */
+        get: operations["download_export_v1_exports__export_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-schedules/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Schedule
+         * @description Run the scope's forecast on a schedule. Each start repeats the scope's published run (configuration,
+         *     horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
+         *     one. Missed starts (the scheduler was down) give one run, not one per missed period.
+         */
+        put: operations["save_schedule_v1_forecast_schedules__scope__put"];
+        post?: never;
+        /**
+         * Delete Schedule
+         * @description Stop the scope's schedule; runs it started go on.
+         */
+        delete: operations["delete_schedule_v1_forecast_schedules__scope__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Schedules */
+        get: operations["list_schedules_v1_forecast_schedules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -265,10 +427,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator";
+            actor_type: "user" | "system" | "operator" | "agent";
             /**
              * Actor Id
-             * @description The user's id in the identity provider, the workflow's id, or the command
+             * @description The user's id in the identity provider, the workflow's id, the command, or the agent's id
              */
             actor_id: string;
             /**
@@ -345,11 +507,23 @@ export interface components {
              * @description The demand or inventory snapshot the batch made, once it is committed
              */
             snapshot_id: string | null;
+            /**
+             * Waiting For
+             * @description For a validated hierarchy batch: the hierarchy datasets with no validated batch yet. Levels, nodes and leaves load together once each has one
+             */
+            waiting_for?: string[];
         };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {
             /** Items */
             items: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[ScheduleOut] */
+        CursorPage_ScheduleOut_: {
+            /** Items */
+            items: components["schemas"]["ScheduleOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -359,6 +533,35 @@ export interface components {
             items: components["schemas"]["SeriesOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** DataReadinessOut */
+        DataReadinessOut: {
+            /**
+             * Score
+             * @description The score of the grain committed last; null until there is one
+             */
+            score: number | null;
+            /**
+             * As Of
+             * Format: date
+             * @description The day freshness was measured at (UTC)
+             */
+            as_of: string;
+            /**
+             * Grains
+             * @description Each grain of demand history, the one committed last first
+             */
+            grains: components["schemas"]["GrainReadinessOut"][];
+        };
+        /** DayOut */
+        DayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Quantity */
+            quantity: number;
         };
         /** DqReportOut */
         DqReportOut: {
@@ -391,6 +594,79 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** DqSettings */
+        DqSettings: {
+            /**
+             * Referential Integrity
+             * @description How codes missing from master data count: reported, or the batch is quarantined
+             * @enum {string}
+             */
+            referential_integrity: "warning" | "blocking";
+        };
+        /** @enum {string} */
+        Every: "daily" | "weekly";
+        /**
+         * ExportFormat
+         * @enum {string}
+         */
+        ExportFormat: "csv" | "xlsx";
+        /**
+         * ExportKind
+         * @enum {string}
+         */
+        ExportKind: "forecast" | "holdout";
+        /** ExportOut */
+        ExportOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Kind */
+            kind: string;
+            /** Format */
+            format: string;
+            /**
+             * Status
+             * @description queued, ready or failed
+             */
+            status: string;
+            /** Rows */
+            rows: number | null;
+            /** Bytes */
+            bytes: number | null;
+            /** Sha256 */
+            sha256: string | null;
+            /**
+             * Error Code
+             * @description Why it failed, for example `export_too_large`
+             */
+            error_code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** ExportRequest */
+        ExportRequest: {
+            /** @description `forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive */
+            kind: components["schemas"]["ExportKind"];
+            /** @description `csv`, or `xlsx` for up to 1,048,575 rows under the header */
+            format: components["schemas"]["ExportFormat"];
         };
         /**
          * FindingOut
@@ -431,6 +707,60 @@ export interface components {
              */
             bucket: "day" | "week" | "month";
         };
+        /** GrainOut */
+        GrainOut: {
+            /** Keys */
+            keys: string[];
+            /**
+             * Bucket
+             * @enum {string}
+             */
+            bucket: "day" | "week" | "month";
+        };
+        /** GrainReadinessOut */
+        GrainReadinessOut: {
+            grain: components["schemas"]["GrainOut"];
+            /**
+             * Snapshot Id
+             * Format: uuid
+             */
+            snapshot_id: string;
+            /** Version */
+            version: number;
+            /**
+             * Score
+             * @description From 0 to 100
+             */
+            score: number | null;
+            /** Parts */
+            parts: components["schemas"]["ReadinessPartOut"][];
+            /** First Period */
+            first_period: string | null;
+            /** Last Period */
+            last_period: string | null;
+            /** Series */
+            series: number;
+            /**
+             * Periods
+             * @description Of every series, between its first and last row
+             */
+            periods: number;
+            /**
+             * Missing
+             * @description Periods with no row, or marked missing
+             */
+            missing: number;
+            /**
+             * Items With History
+             * @description Active items with at least one recorded period
+             */
+            items_with_history: number;
+            /**
+             * Active Items
+             * @description Active items in master data when the snapshot was made
+             */
+            active_items: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -446,6 +776,11 @@ export interface components {
              */
             mapping_id?: string | null;
         };
+        /**
+         * LimitState
+         * @enum {string}
+         */
+        LimitState: "ok" | "warning" | "limit_reached" | "blocked";
         /** MappingIn */
         MappingIn: {
             /**
@@ -488,6 +823,30 @@ export interface components {
             options: components["schemas"]["OptionsIn"];
             grain: components["schemas"]["GrainIn"] | null;
         };
+        /**
+         * Meter
+         * @enum {string}
+         */
+        Meter: "active_series";
+        /** MeterOut */
+        MeterOut: {
+            meter: components["schemas"]["Meter"];
+            /**
+             * Peak
+             * @description The month's largest daily record: what the plan's limit is compared with
+             */
+            peak: number | null;
+            /**
+             * Limit
+             * @description The plan's limit, or the negotiated one; null without a plan
+             */
+            limit: number | null;
+            state: components["schemas"]["LimitState"];
+            /** Days */
+            days: components["schemas"]["DayOut"][];
+            /** Warnings */
+            warnings: components["schemas"]["WarningOut"][];
+        };
         /** OptionsIn */
         OptionsIn: {
             /**
@@ -516,6 +875,74 @@ export interface components {
             rows?: number | null;
             /** First Rows */
             first_rows?: number[];
+        };
+        /** ReadinessPartOut */
+        ReadinessPartOut: {
+            /**
+             * Name
+             * @description history_length, coverage, gaps or freshness
+             */
+            name: string;
+            /**
+             * Weight
+             * @description Its share of 100 points
+             */
+            weight: number;
+            /**
+             * Value
+             * @description From 0 to 1; null when it cannot be measured, and the others share it
+             */
+            value: number | null;
+        };
+        /** ScheduleIn */
+        ScheduleIn: {
+            /** @description `daily`, or `weekly` on `weekday` */
+            every: components["schemas"]["Every"];
+            /**
+             * Weekday
+             * @description 0 is Monday; only for `weekly`
+             */
+            weekday?: number | null;
+            /**
+             * Time
+             * Format: time
+             * @description Local time of the start, in `time_zone`, such as `06:00`
+             */
+            time: string;
+            /**
+             * Time Zone
+             * @description IANA time zone, such as `America/Sao_Paulo`
+             */
+            time_zone: string;
+            /**
+             * Paused
+             * @description A paused schedule starts nothing until it is saved unpaused
+             * @default false
+             */
+            paused: boolean;
+        };
+        /** ScheduleOut */
+        ScheduleOut: {
+            /** Scope */
+            scope: string;
+            /** Every */
+            every: string;
+            /** Weekday */
+            weekday: number | null;
+            /**
+             * Time
+             * Format: time
+             */
+            time: string;
+            /** Time Zone */
+            time_zone: string;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** SeriesOut */
         SeriesOut: {
@@ -658,6 +1085,15 @@ export interface components {
              */
             expires_at: string;
         };
+        /** UsageOut */
+        UsageOut: {
+            /** Month */
+            month: string;
+            /** Plan */
+            plan: string | null;
+            /** Meters */
+            meters: components["schemas"]["MeterOut"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -670,6 +1106,23 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WarningOut */
+        WarningOut: {
+            /**
+             * Threshold
+             * @description Percent of the limit
+             */
+            threshold: number;
+            /** Quantity */
+            quantity: number;
+            /** Limit */
+            limit: number;
+            /**
+             * Raised At
+             * Format: date-time
+             */
+            raised_at: string;
         };
     };
     responses: never;
@@ -974,6 +1427,111 @@ export interface operations {
             };
         };
     };
+    read_dq_settings_v1_dq_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DqSettings"];
+                };
+            };
+        };
+    };
+    update_dq_settings_v1_dq_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DqSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DqSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_usage_v1_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM, in UTC; the current month by default */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_data_readiness_v1_data_readiness_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataReadinessOut"];
+                };
+            };
+        };
+    };
     read_audit_events_v1_audit_events_get: {
         parameters: {
             query?: {
@@ -1000,6 +1558,199 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_AuditEventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_export_v1_forecast_runs__run_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_export_v1_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_export_v1_exports__export_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_schedule_v1_forecast_schedules__scope__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The forecast scope, such as `default` */
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_schedule_v1_forecast_schedules__scope__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The forecast scope, such as `default` */
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_schedules_v1_forecast_schedules_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_ScheduleOut_"];
                 };
             };
             /** @description Validation Error */

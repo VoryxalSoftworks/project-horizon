@@ -5,12 +5,31 @@ forecast run (issue #24); given an inventory snapshot it also finds the stockout
 (issue #230). `backtest_series` measures the models on the same history: rolling origins choose one
 per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB) compete
 with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
-and the defaults stay seasonal naive alone. The run itself, which gives the run id, passes them and calls both
-from a workflow, is #101.
+and the defaults stay seasonal naive alone.
 
-Both need the `ml` dependency group, which the API's image does not have.
+A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`, with its compute step on
+`FORECAST_COMPUTE_QUEUE`: it registers the run and its
+manifest, profiles, backtests with the challengers, forecasts each series with its chosen model, verifies the
+outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
+`cancel_forecast_run` are the API's side; `published_run` is what planners see.
+
+Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_TASK_QUEUE`
+(`export_activities`); the API reaches them through `horizon.modules.forecasting.http.router`, which needs no `ml`.
+
+Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
+`PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
+`forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
+operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
+
+All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol
+
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
@@ -24,6 +43,8 @@ from horizon.modules.forecasting.application.backtesting import (
     read_backtest_scores,
     read_selection,
 )
+from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
+from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -32,10 +53,138 @@ from horizon.modules.forecasting.application.profiling import (
     read_corrections,
     read_profiles,
 )
+from horizon.modules.forecasting.application.projections import ProjectionMismatch, project_run, projection_ready
+from horizon.modules.forecasting.application.runs import (
+    COMPLETED_TOPIC,
+    OUTPUT_MANIFEST,
+    ProjectionsNotReady,
+    RunSettings,
+    get_run,
+    published_run,
+)
 from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
+from horizon.modules.forecasting.domain.runs import (
+    DEFAULT_SCOPE,
+    OutputsInvalid,
+    RunManifest,
+    RunNotCompleted,
+    RunNotFound,
+    RunNotRunning,
+    RunRecord,
+    RunStatus,
+)
+from horizon.modules.forecasting.workflows.export import EXPORT_TASK_QUEUE, ForecastExportWorkflow
+from horizon.modules.forecasting.workflows.export_activities import ExportActivities
+from horizon.modules.forecasting.workflows.forecast_run import (
+    FORECAST_COMPUTE_QUEUE,
+    FORECAST_TASK_QUEUE,
+    PROJECTION_TASK_QUEUE,
+    RUN_BUDGET,
+    RUN_KIND,
+    ForecastActivities,
+    ForecastRunWorkflow,
+)
+from horizon.modules.forecasting.workflows.projection import LOADS_AT_ONCE, ProjectionActivities
+from horizon.modules.forecasting.workflows.retention import ProjectionRedriveWorkflow, ProjectionRetentionWorkflow
+from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
+
+WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
+PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
+
+
+class WorkerResources(Protocol):
+    """What the worker gives activities (horizon.entrypoints.worker.Resources)."""
+
+    @property
+    def unit_of_work(self) -> UnitOfWork: ...
+
+    @property
+    def storage(self) -> ObjectStorage: ...
+
+    @property
+    def code_version(self) -> str: ...
+
+    @property
+    def clickhouse(self) -> ClickHouse | None: ...
+
+    @property
+    def identities(self) -> TenantIdentities | None: ...
+
+
+def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `FORECAST_TASK_QUEUE`, bound to the worker's clients and code version. With ClickHouse,
+    publication waits for the run's projections."""
+    projected = resources.clickhouse is not None and resources.identities is not None
+    projections = (projection_ready(resources.unit_of_work),) if projected else ()
+    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version, projections)
+    return (made.register, made.verify, made.complete, made.projections, made.publish, made.end)
+
+
+def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `PROJECTION_TASK_QUEUE`. Refuses a worker without ClickHouse: its loads could never run."""
+    if resources.clickhouse is None or resources.identities is None:
+        raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+    made = ProjectionActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
+    return (made.project, made.redrive, made.prune)
+
+
+def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activity of `FORECAST_COMPUTE_QUEUE`: its workers run one at a time."""
+    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
+    return (made.compute,)
+
+
+def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The activities of `EXPORT_TASK_QUEUE`."""
+    made = ExportActivities(resources.unit_of_work, resources.storage)
+    return (made.make, made.finish)
+
+
+EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
+    "CALENDAR",
+    "EXPORT_TASK_QUEUE",
+    "EXPORT_WORKFLOWS",
+    "export_activities",
     "CHALLENGERS",
+    "COMPLETED_TOPIC",
+    "DEFAULT_SCOPE",
+    "FORECAST",
+    "FORECAST_COMPUTE_QUEUE",
+    "FORECAST_TASK_QUEUE",
+    "LOADS_AT_ONCE",
+    "PROJECTION_TASK_QUEUE",
+    "PROJECTION_WORKFLOWS",
+    "OUTPUT_MANIFEST",
+    "RUN_BUDGET",
+    "RUN_KIND",
+    "WORKFLOWS",
+    "ForecastInputs",
+    "ForecastRunWorkflow",
+    "OutputsInvalid",
+    "ProjectionMismatch",
+    "ProjectionsNotReady",
+    "RunManifest",
+    "RunNotCompleted",
+    "RunNotFound",
+    "RunNotRunning",
+    "RunRecord",
+    "RunSettings",
+    "RunStatus",
+    "WorkerResources",
+    "cancel_forecast_run",
+    "compute_activities",
+    "project_run",
+    "projection_activities",
+    "projection_ready",
+    "forecast_schema",
+    "get_run",
+    "published_run",
+    "read_calendar_features",
+    "read_forecast",
+    "start_forecast_run",
+    "worker_activities",
     "CORRECTIONS_SCHEMA",
     "PROFILES_SCHEMA",
     "SCORES_SCHEMA",

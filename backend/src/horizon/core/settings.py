@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
@@ -63,7 +63,11 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
+    "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
+    "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
 }
+# The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
+LOCAL_CLICKHOUSE_ADMIN = ("horizon", "horizon")
 # Only `local` runs the telemetry backend (the `lgtm` service of the local stack).
 _LOCAL_ONLY_DEFAULTS: dict[str, str] = {"otlp_endpoint": "http://127.0.0.1:4318"}
 # Environments on the aws-managed substrate, whose Temporal is Temporal Cloud (13-hosting-substrates §3).
@@ -73,7 +77,8 @@ _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", 
 # Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
 # its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
 LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
-LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker"}  # PostgreSQL role → lake user
+# PostgreSQL role → lake user
+LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker", INGEST: "horizon-gateway"}
 
 
 def local_lake_credentials(role: str) -> tuple[str, str] | None:
@@ -151,6 +156,20 @@ class Settings(BaseSettings):
     # OTLP/HTTP base URL; signals go to /v1/traces, /v1/metrics and /v1/logs. None: export nothing.
     otlp_endpoint: str | None = None
 
+    # ClickHouse, the serving store (horizon.core.clickhouse). None: not configured, and runs publish without
+    # projections. Tenant users' passwords are derived by the key service under `ch_key`; the administrator's
+    # credentials are for migrations and provisioning only.
+    ch_url: str | None = None
+    ch_database: str = Field(default="horizon", pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    # The cluster whose nodes replicate the tables (`remote_servers`); None: one node, single-node tables.
+    ch_cluster: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,62}$")
+    ch_key: str | None = None
+    ch_password_version: int = Field(default=1, ge=1)
+    ch_admin_user: str | None = None
+    ch_admin_password: SecretStr | None = None
+    ch_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
+    ch_max_connections: int = Field(default=32, gt=0, le=1_000)
+
     # Envelope encryption (horizon.core.platform.key_service). None: not configured.
     key_service: KeyServiceName | None = None
     local_key: SecretStr | None = None  # base64 of 32 bytes; `local` key service only
@@ -175,6 +194,16 @@ class Settings(BaseSettings):
     worker_max_concurrent_activities: int = Field(default=100, gt=0, le=10_000)
     worker_max_concurrent_workflow_tasks: int = Field(default=100, gt=0, le=10_000)
 
+    # The ingestion gateway (horizon_gateway, ADR-0014). The agent CA's certificates (PEM): None accepts no agent.
+    # The edge verifies each agent's client certificate and forwards it, URL-encoded, in the named header.
+    gateway_agent_ca: str | None = None
+    gateway_client_cert_header: str = Field(default="ssl-client-cert", pattern=r"^[a-z0-9-]{1,64}$")
+    # Per tenant: uploads waiting for their file or still staging, and declared upload bytes a UTC day.
+    gateway_open_uploads: int = Field(default=4, gt=0, le=1_000)
+    gateway_daily_upload_bytes: int = Field(default=20 * 1024**3, gt=0)
+    gateway_agent_requests_per_minute: int = Field(default=120, gt=0, le=60_000)  # per agent, per gateway process
+    gateway_max_in_flight: int = Field(default=32, gt=0, le=10_000)  # requests one process serves at once
+
     @model_validator(mode="before")
     @classmethod
     def _local_defaults(cls, data: Any) -> Any:
@@ -186,6 +215,11 @@ class Settings(BaseSettings):
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
                 role = _local_database_role.get()
                 defaults |= {"pg_user": role, "pg_password": local_password(role)}
+                if role == ADMIN:
+                    defaults |= {
+                        "ch_admin_user": LOCAL_CLICKHOUSE_ADMIN[0],
+                        "ch_admin_password": LOCAL_CLICKHOUSE_ADMIN[1],
+                    }
                 lake = local_lake_credentials(role)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
@@ -252,6 +286,18 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _clickhouse_complete(self) -> Settings:
+        if self.ch_url is None:
+            return self
+        if self.ch_key is None or self.key_service is None:
+            raise ValueError(
+                f"ClickHouse is partly configured; also set {ENV_PREFIX}CH_KEY and {ENV_PREFIX}KEY_SERVICE"
+            )
+        if not self.is_local and not self.ch_url.startswith("https://"):
+            raise ValueError(f"{ENV_PREFIX}CH_URL must be https:// outside the local environments")
+        return self
+
+    @model_validator(mode="after")
     def _database_all_or_nothing(self) -> Settings:
         database = {"pg_host": self.pg_host, "pg_user": self.pg_user, "pg_password": self.pg_password}
         missing = [name for name, value in database.items() if value is None]
@@ -282,6 +328,11 @@ class Settings(BaseSettings):
     @property
     def object_storage_configured(self) -> bool:
         return self.s3_bucket is not None
+
+    @property
+    def clickhouse_configured(self) -> bool:
+        """ClickHouse and the key that derives tenant passwords: the runtimes can reach tenant identities."""
+        return self.ch_url is not None and self.ch_key is not None and self.key_service is not None
 
     @property
     def temporal_configured(self) -> bool:

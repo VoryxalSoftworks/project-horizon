@@ -1,0 +1,390 @@
+"""Forecast runs: a permanent id, a manifest, immutable results and one place that says what is visible
+(04-forecasting-engine §12.1).
+
+The steps, each safe to repeat with the same run id:
+
+1. `register_run` records the run and its manifest. The same id with another manifest is refused.
+2. `compute_run` profiles, makes the calendar features, backtests and forecasts into the run's prefix in the
+   lake; finished tables are kept.
+3. `verify_run` re-reads every table the run made against its checksums and writes the output manifest.
+4. `complete_run` marks the run completed and writes its `forecasting.run_completed` event in one transaction.
+5. `publish_run` moves the scope's published pointer to the run once its projections are ready; never back to
+   an older run.
+
+Until step 5, planners see the previous published run of the scope. `end_run` marks a run that failed or was
+cancelled: it never completes, so it is never published.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from uuid import UUID
+
+from horizon.core.lake import InvalidLakePath, TenantLake
+from horizon.core.outbox import write_event
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml import backtest, cleansing, forecast
+from horizon.ml.backtest import BacktestSettings, Model, Runner
+from horizon.ml.challengers import CHALLENGERS
+from horizon.ml.cleansing import CleansingSettings
+from horizon.modules.audit import api as audit
+from horizon.modules.forecasting.application.backtesting import BacktestInputs, backtest_series, rule_name
+from horizon.modules.forecasting.application.calendar import CalendarInputs, calendar_step, known_by
+from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
+from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
+from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.domain.runs import (
+    Json,
+    OutputsInvalid,
+    RunManifest,
+    RunNotCompleted,
+    RunNotFound,
+    RunNotRunning,
+    RunRecord,
+    RunStatus,
+    canonical,
+    supersedes,
+)
+from horizon.modules.forecasting.infrastructure import runs_table
+from horizon.modules.ingestion import api as ingestion
+
+COMPLETED_TOPIC = "forecasting.run_completed"
+RUN = "forecast_run"  # the audit log's target type
+OUTPUT_MANIFEST = "output_manifest.json"
+_EVENTS = uuid.UUID("4b0c1d0e-5f3a-4e7b-9a61-2f0d8c3b7e15")  # names the events of a run, with its id
+logger = logging.getLogger("horizon.forecasting")
+
+# Whether a projection of the run (a serving table) is loaded. None exists yet: ClickHouse loads come with the
+# serving read model, and publication waits for every one the caller names.
+type Projection = Callable[[TenantContext, UUID], Awaitable[bool]]
+
+
+class ProjectionsNotReady(RunNotCompleted):
+    """A projection of the run is not loaded yet; asking again later can succeed."""
+
+    code = "run_projections_not_ready"
+    title = "Forecast run projections are not ready"
+
+
+@dataclass(frozen=True, slots=True)
+class RunSettings:
+    """How a run forecasts. With the snapshot, the as-of date and the horizon, it is the run's manifest."""
+
+    window: int  # periods of history, with the backtest's holdout
+    backtest: BacktestSettings
+    cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+    challengers: tuple[str, ...] = tuple(CHALLENGERS)
+
+    def __post_init__(self) -> None:
+        if unknown := set(self.challengers) - set(CHALLENGERS):
+            raise ValueError(f"unknown challengers: {sorted(unknown)}")
+
+    @property
+    def models(self) -> dict[str, Model]:
+        return {name: CHALLENGERS[name] for name in self.challengers}
+
+    def configuration(self) -> dict[str, Json]:
+        """Every setting, the models, the choice rule and the method versions, as JSON."""
+        backtest_settings: dict[str, Json] = {
+            "horizon": self.backtest.horizon,
+            "step": self.backtest.step,
+            "decision_lag": list(self.backtest.decision_lag),
+            "lag_ranges": [list(lags) for lags in self.backtest.lag_ranges],
+            "origins": self.backtest.origins,
+            "quantiles": list(self.backtest.quantiles),
+        }
+        cleansing_settings: dict[str, Json] = dict(asdict(self.cleansing))
+        return {
+            "window": self.window,
+            "backtest": backtest_settings,
+            "cleansing": cleansing_settings,
+            "models": list(backtest.with_benchmark(self.models)),
+            "choose": rule_name(backtest.choose_lowest_error),
+            "methods": {
+                "backtest": backtest.METHOD,
+                "cleansing": cleansing.METHOD,
+                "forecast": forecast.METHOD,
+            },
+        }
+
+    @classmethod
+    def from_configuration(cls, configuration: Mapping[str, Json]) -> RunSettings:
+        """The settings `configuration()` gave. Raises `RunInputsChanged` for one this code does not make, such as
+        other method versions: the run would give other results than its manifest says."""
+        try:
+            raw_backtest, raw_cleansing = _object(configuration["backtest"]), _object(configuration["cleansing"])
+            settings = cls(
+                window=_int(configuration["window"]),
+                backtest=BacktestSettings(
+                    horizon=_int(raw_backtest["horizon"]),
+                    step=_int(raw_backtest["step"]),
+                    decision_lag=_lags(raw_backtest["decision_lag"]),
+                    lag_ranges=tuple(_lags(lags) for lags in _list(raw_backtest["lag_ranges"])),
+                    origins=_int(raw_backtest["origins"]),
+                    quantiles=tuple(_float(q) for q in _list(raw_backtest["quantiles"])),
+                ),
+                cleansing=CleansingSettings(
+                    outliers=bool(raw_cleansing["outliers"]),
+                    outlier_k=_float(raw_cleansing["outlier_k"]),
+                    stockouts=bool(raw_cleansing["stockouts"]),
+                ),
+                challengers=tuple(str(m) for m in _list(configuration["models"]) if m != backtest.BENCHMARK),
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise RunInputsChanged("the run's configuration cannot be read") from error
+        if settings.configuration() != dict(configuration):
+            raise RunInputsChanged("the run's configuration is not one this code makes")
+        return settings
+
+    def profiling(self, manifest: RunManifest) -> ProfilingInputs:
+        return ProfilingInputs(manifest.snapshot_id, manifest.as_of, self.window, self.cleansing)
+
+    def backtesting(self, manifest: RunManifest) -> BacktestInputs:
+        return BacktestInputs(manifest.snapshot_id, manifest.as_of, self.window, self.backtest, self.cleansing)
+
+    def forecasting(self, manifest: RunManifest) -> ForecastInputs:
+        return ForecastInputs(
+            manifest.snapshot_id, manifest.as_of, self.window, manifest.horizon, self.backtest.quantiles, self.cleansing
+        )
+
+
+def _object(value: Json) -> dict[str, Json]:
+    if not isinstance(value, dict):
+        raise TypeError("expected an object")
+    return value
+
+
+def _list(value: Json) -> list[Json]:
+    if not isinstance(value, list):
+        raise TypeError("expected a list")
+    return value
+
+
+def _int(value: Json) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError("expected an integer")
+    return value
+
+
+def _float(value: Json) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise TypeError("expected a number")
+    return float(value)
+
+
+def _lags(value: Json) -> tuple[int, int]:
+    first, last = _list(value)
+    return _int(first), _int(last)
+
+
+async def register_run(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    manifest: RunManifest,
+    *,
+    code_version: str,
+    actor: audit.Actor,
+) -> RunRecord:
+    """Record the run with its manifest, as `running`. The same id with the same manifest returns the run as it
+    is; with another, raises `RunInputsChanged`. `code_version` is the worker's that records it."""
+    RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, before any work
+    await ingestion.get_snapshot(unit_of_work, context, manifest.snapshot_id)  # raises for a snapshot not here
+    async with unit_of_work.transaction(context) as connection:
+        values: dict[str, object] = {
+            "scope": manifest.scope,
+            "snapshot_id": manifest.snapshot_id,
+            "as_of": manifest.as_of,
+            "horizon": manifest.horizon,
+            "configuration": dict(manifest.configuration),
+            "configuration_sha256": manifest.configuration_sha256,
+            "code_version": code_version,
+        }
+        inserted = await runs_table.insert_run(connection, context.tenant_id, run_id, values)
+        if inserted:
+            details = {"snapshot_id": str(manifest.snapshot_id), "configuration_sha256": manifest.configuration_sha256}
+            await audit.record(
+                connection, context.tenant_id, actor, "forecast_run.registered", target=(RUN, run_id), details=details
+            )
+        run = await runs_table.get_run(connection, run_id)
+    assert run is not None  # inserted or there already, in this tenant (RLS)
+    if not run.has_manifest(manifest):
+        raise RunInputsChanged("this run id has another manifest")
+    if not inserted and run.code_version != code_version:
+        # The configuration's method versions are what the results depend on; the recorded version stays.
+        logger.warning(
+            "forecast run resumed by another code version",
+            extra={"run_id": str(run_id), "recorded": run.code_version, "current": code_version},
+        )
+    return run
+
+
+async def get_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+    async with unit_of_work.transaction(context) as connection:
+        run = await runs_table.get_run(connection, run_id)
+    if run is None:
+        raise RunNotFound("no such forecast run")
+    return run
+
+
+async def published_run(unit_of_work: UnitOfWork, context: TenantContext, scope: str) -> RunRecord | None:
+    """The run planners see in `scope`, if one was published."""
+    async with unit_of_work.transaction(context) as connection:
+        run_id = await runs_table.published_run_id(connection, scope)
+        return None if run_id is None else await runs_table.get_run(connection, run_id)
+
+
+async def compute_run(
+    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, run_id: UUID, *, runner: Runner = map
+) -> list[str]:
+    """Profile, backtest and forecast the run; returns the names of its tables. Raises `RunNotRunning` for a run
+    that failed or was cancelled."""
+    run = await _running(unit_of_work, context, run_id)
+    manifest = RunManifest(run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration)
+    settings = RunSettings.from_configuration(run.configuration)
+    names = await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
+    calendar_inputs = CalendarInputs(
+        run.snapshot_id, run.as_of, settings.window, run.horizon, known_by(run.as_of, run.created_at)
+    )
+    names += await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)
+    names += await backtest_series(
+        unit_of_work,
+        storage,
+        context,
+        run_id,
+        settings.backtesting(manifest),
+        models=settings.models,
+        choose=backtest.choose_lowest_error,
+        runner=runner,
+    )
+    names += await forecast_series(
+        unit_of_work, storage, context, run_id, settings.forecasting(manifest), models=settings.models, runner=runner
+    )
+    return names
+
+
+@dataclass(frozen=True, slots=True)
+class OutputManifest:
+    body: bytes
+    sha256: str
+
+
+async def verify_run(storage: ObjectStorage, context: TenantContext, run_id: UUID, names: Sequence[str]) -> str:
+    """Check every table of the run against the checksums it was written with, write the output manifest (each
+    table's parts, rows and SHA-256) and return the manifest's SHA-256. Raises `OutputsInvalid` for a missing or
+    changed part: the run does not complete."""
+    lake = TenantLake(storage, context)
+    tables: list[Json] = []
+    try:
+        for name in names:
+            listed = await lake.verify_table(lake.layout.forecast_run_table(run_id, name))
+            parts: list[Json] = [{"name": p.name, "rows": p.rows, "sha256": p.sha256} for p in listed.parts]
+            tables.append({"name": name, "rows": listed.rows, "parts": parts})
+    except InvalidLakePath as error:
+        raise OutputsInvalid(f"the run's outputs failed verification: {error}") from None
+    body = canonical({"run_id": str(run_id), "tables": tables})
+    await lake.write_file(lake.layout.forecast_run(run_id), OUTPUT_MANIFEST, io.BytesIO(body), "application/json")
+    return hashlib.sha256(body).hexdigest()
+
+
+async def complete_run(
+    unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, output_manifest_sha256: str, *, actor: audit.Actor
+) -> RunRecord:
+    """Mark the run completed and write its `forecasting.run_completed` event, in one transaction. A completed
+    run is returned as it is; one that failed or was cancelled raises `RunNotRunning`."""
+    async with unit_of_work.transaction(context) as connection:
+        run = await runs_table.get_run(connection, run_id, lock=True)
+        if run is None:
+            raise RunNotFound("no such forecast run")
+        if run.status is RunStatus.COMPLETED:
+            return run
+        if run.status is not RunStatus.RUNNING:
+            raise RunNotRunning(f"the run is {run.status.value}")
+        await runs_table.finish_run(connection, run_id, RunStatus.COMPLETED, output_manifest_sha256)
+        payload = {
+            "run_id": str(run_id),
+            "scope": run.scope,
+            "snapshot_id": str(run.snapshot_id),
+            "as_of": run.as_of.isoformat(),
+            "output_manifest_sha256": output_manifest_sha256,
+        }
+        await write_event(
+            connection, context, uuid.uuid5(_EVENTS, f"{COMPLETED_TOPIC}:{run_id}"), COMPLETED_TOPIC, payload
+        )
+        await audit.record(connection, context.tenant_id, actor, "forecast_run.completed", target=(RUN, run_id))
+        done = await runs_table.get_run(connection, run_id)
+    assert done is not None
+    logger.info("forecast run completed", extra={"run_id": str(run_id)})
+    return done
+
+
+async def publish_run(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    *,
+    actor: audit.Actor,
+    projections: Sequence[Projection] = (),
+) -> bool:
+    """Move the run's scope's published pointer to it, once every projection is ready; whether the pointer is at
+    the run now. A newer run already published keeps the pointer: this returns False.
+
+    Raises `RunNotCompleted` for a run that is not completed and `ProjectionsNotReady` while a projection loads."""
+    run = await get_run(unit_of_work, context, run_id)
+    if run.status is not RunStatus.COMPLETED:
+        raise RunNotCompleted(f"the run is {run.status.value}")
+    for ready in projections:
+        if not await ready(context, run_id):
+            raise ProjectionsNotReady("a projection of the run is not loaded yet")
+    async with unit_of_work.transaction(context) as connection:
+        published = {"scope": run.scope}
+        if await runs_table.claim_pointer(connection, context.tenant_id, run.scope, run_id):
+            await audit.record(
+                connection, context.tenant_id, actor, "forecast_run.published", target=(RUN, run_id), details=published
+            )
+            return True
+        current_id = await runs_table.published_run_id(connection, run.scope, lock=True)  # serialises publishers
+        if current_id == run_id:
+            return True
+        current = await runs_table.get_run(connection, current_id) if current_id else None
+        if current is not None and not supersedes(run, current):
+            return False
+        await runs_table.move_pointer(connection, run.scope, run_id)
+        await audit.record(
+            connection, context.tenant_id, actor, "forecast_run.published", target=(RUN, run_id), details=published
+        )
+    logger.info("forecast run published", extra={"run_id": str(run_id), "scope": run.scope})
+    return True
+
+
+async def end_run(
+    unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, status: RunStatus, *, actor: audit.Actor
+) -> RunStatus:
+    """Mark a running run `failed` or `cancelled`, and return its status: a completed one stays completed."""
+    if status not in (RunStatus.FAILED, RunStatus.CANCELLED):
+        raise ValueError("a run ends failed or cancelled")
+    async with unit_of_work.transaction(context) as connection:
+        run = await runs_table.get_run(connection, run_id, lock=True)
+        if run is None:
+            raise RunNotFound("no such forecast run")
+        if run.status is not RunStatus.RUNNING:
+            return run.status
+        await runs_table.finish_run(connection, run_id, status)
+        action = "forecast_run.cancelled" if status is RunStatus.CANCELLED else "forecast_run.failed"
+        await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id))
+    logger.info("forecast run ended", extra={"run_id": str(run_id), "status": status.value})
+    return status
+
+
+async def _running(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+    run = await get_run(unit_of_work, context, run_id)
+    if run.status not in (RunStatus.RUNNING, RunStatus.COMPLETED):
+        raise RunNotRunning(f"the run is {run.status.value}")
+    return run

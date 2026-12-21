@@ -35,7 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.canonical.contracts import CONTRACTS
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
-from horizon.modules.catalog.domain.errors import InvalidAttributes, InvalidHierarchy
+from horizon.modules.catalog.domain.attributes import parse_attributes
+from horizon.modules.catalog.domain.errors import InvalidHierarchy
 
 BATCH_ROWS = 10_000  # rows per statement: bounded memory and statement time for any upload
 _SQL_TYPES = {"string": "text", "date": "date", "int64": "bigint", "float64": "double precision"}
@@ -53,6 +54,7 @@ def _entity(name: str, code: str, *columns: Column[Any]) -> Table:
         *columns,
         Column("attributes", JSONB, nullable=False),
         Column("active", Boolean, nullable=False),
+        Column("placeholder", Boolean, nullable=False),
         Column("updated_at", DateTime(timezone=True), nullable=False),
     )
 
@@ -74,7 +76,13 @@ ENTITY_TABLES: dict[str, tuple[Table, str]] = {
     ),
     "locations": (
         _entity(
-            "locations", "location_code", Column("name", Text), Column("location_type", Text), Column("region", Text)
+            "locations",
+            "location_code",
+            Column("name", Text),
+            Column("location_type", Text),
+            Column("region", Text),
+            Column("state", Text),
+            Column("municipality_code", Text),
         ),
         "location_code",
     ),
@@ -141,44 +149,34 @@ def _values(batch: pa.Table, name: str) -> list[Any]:
     return [None] * batch.num_rows
 
 
-def _attributes(value: object) -> dict[str, Any]:
-    if value is None:
-        return {}
-    try:
-        parsed = json.loads(str(value), parse_constant=_no_constant)
-    except (json.JSONDecodeError, ValueError):
-        parsed = None
-    if not isinstance(parsed, dict):
-        raise InvalidAttributes("attributes must be a JSON object, without NaN or Infinity")
-    if "\\u0000" in json.dumps(parsed):
-        raise InvalidAttributes("attributes must not contain the NUL character")  # jsonb refuses it
-    return parsed
-
-
-def _no_constant(name: str) -> None:
-    raise ValueError(name)
-
-
 def _with_history(dataset: str, change: str) -> str:
     """`change`, a statement on the dataset's table aliased `t`, and a history row for every row it writes, in
     one statement: an entity cannot change without its history. The time is taken as each history row is written,
     after the entity's row lock, so an entity's versions are in the order they committed."""
     table, _ = ENTITY_TABLES[dataset]
     names = ", ".join(c.name for c in CONTRACTS[dataset].columns)
+    returned = ", ".join(f"t.{c.name}" for c in CONTRACTS[dataset].columns)
     # Identifiers come from the contracts and the table definitions, never from the upload; values are bound.
     return f"""
         WITH changed AS (
             {change}
-            RETURNING t.tenant_id, t.id, t.active, {", ".join(f"t.{c.name}" for c in CONTRACTS[dataset].columns)}
+            RETURNING t.tenant_id, t.id, t.active, t.placeholder, {returned}
         )
-        INSERT INTO catalog.{table.name}_history (tenant_id, entity_id, active, {names}, valid_from, batch_id)
-        SELECT tenant_id, id, active, {names}, clock_timestamp(), CAST(:batch_id AS uuid) FROM changed
+        INSERT INTO catalog.{table.name}_history
+            (tenant_id, entity_id, active, placeholder, {names}, valid_from, batch_id)
+        SELECT tenant_id, id, active, placeholder, {names}, clock_timestamp(), CAST(:batch_id AS uuid) FROM changed
     """  # noqa: S608
 
 
 async def lock_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str) -> None:
     """Let one full load of the dataset at a time run, until this transaction ends."""
     key = f"catalog.master_data:{tenant_id}:{dataset}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+async def lock_hierarchies(connection: AsyncConnection, tenant_id: UUID) -> None:
+    """Let one load of the tenant's levels, nodes and leaves at a time run, until this transaction ends."""
+    key = f"catalog.hierarchies:{tenant_id}"
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
@@ -189,6 +187,7 @@ async def upsert_entities(
 
     Each batch is one statement over `unnest` of column arrays: no per-row round trips, and a row that is
     already identical is not rewritten (no dead tuple, no history row, `updated_at` keeps meaning "last change").
+    A placeholder is never identical: the load replaces it, with the same values too, and clears its mark.
     Returns the rows inserted or changed.
     """
     table, code = ENTITY_TABLES[dataset]
@@ -205,9 +204,10 @@ async def upsert_entities(
             FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
                 AS u(id, {", ".join(names)}, attributes)
             ON CONFLICT (tenant_id, {code}) DO UPDATE
-            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, updated_at = now()
-            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active)
-                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true)
+            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, placeholder = false,
+                updated_at = now()
+            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active, t.placeholder)
+                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true, false)
             """,  # noqa: S608
         )
     )
@@ -220,11 +220,69 @@ async def upsert_entities(
             "batch_id": batch_id,
             "id": [uuid7() for _ in range(batch.num_rows)],
             **{name: _values(batch, name) for name in names},
-            "attributes": [json.dumps(_attributes(value)) for value in attributes],
+            "attributes": [json.dumps(parse_attributes(value)) for value in attributes],
         }
         result = await connection.execute(statement, parameters)
         written += result.rowcount
     return written
+
+
+# What a placeholder holds in each NOT NULL column besides its code: the code as its name, and the neutral value of
+# each required code (a unit, an active item, a virtual location). Values are SQL literals or the code itself.
+_PLACEHOLDER_VALUES: dict[str, dict[str, str]] = {
+    "items": {"description": "u.code", "uom": "'UN'", "lifecycle_status": "'active'"},
+    "locations": {"name": "u.code", "location_type": "'virtual'"},
+    "customers": {"name": "u.code"},
+    "channels": {"name": "u.code"},
+}
+
+
+async def missing_codes(connection: AsyncConnection, dataset: str, codes: list[str]) -> list[str]:
+    """The codes the dataset has no row for, placeholder, active or not, in code order. None when the dataset has
+    no rows at all: no master data, nothing a code could be missing from. Takes no lock."""
+    table, code = ENTITY_TABLES[dataset]
+    if (await connection.execute(text(f"SELECT NOT EXISTS (SELECT FROM catalog.{table.name})"))).scalar_one():  # noqa: S608
+        return []
+    statement = text(
+        f"""
+        SELECT u.code FROM unnest(CAST(:codes AS text[])) AS u(code)
+        WHERE NOT EXISTS (SELECT FROM catalog.{table.name} AS e WHERE e.{code} = u.code)
+        """  # noqa: S608
+    )
+    ordered = sorted(set(codes))
+    missing: list[str] = []
+    for start in range(0, len(ordered), BATCH_ROWS):
+        result = await connection.execute(statement, {"codes": ordered[start : start + BATCH_ROWS]})
+        missing.extend(result.scalars())
+    return sorted(missing)
+
+
+async def add_placeholders(
+    connection: AsyncConnection, tenant_id: UUID, dataset: str, codes: list[str], *, batch_id: UUID
+) -> int:
+    """Add a placeholder entity for each of the codes the dataset still has no row for, with a history row each.
+    Call it under `lock_entities`, with codes from `missing_codes`. Returns how many it added."""
+    table, code = ENTITY_TABLES[dataset]
+    values = _PLACEHOLDER_VALUES[dataset]
+    statement = text(
+        _with_history(
+            dataset,
+            f"""
+            INSERT INTO catalog.{table.name} AS t (tenant_id, id, {code}, {", ".join(values)}, placeholder)
+            SELECT CAST(:tenant_id AS uuid), u.id, u.code, {", ".join(values.values())}, true
+            FROM unnest(CAST(:id AS uuid[]), CAST(:code AS text[])) AS u(id, code)
+            WHERE NOT EXISTS (SELECT FROM catalog.{table.name} AS e WHERE e.{code} = u.code)
+            ON CONFLICT (tenant_id, {code}) DO NOTHING
+            """,  # noqa: S608
+        )
+    )
+    added = 0
+    ordered = sorted(set(codes))  # the order every writer of the dataset uses
+    for start in range(0, len(ordered), BATCH_ROWS):
+        part = ordered[start : start + BATCH_ROWS]
+        parameters = {"tenant_id": tenant_id, "batch_id": batch_id, "id": [uuid7() for _ in part], "code": part}
+        added += (await connection.execute(statement, parameters)).rowcount
+    return added
 
 
 async def deactivate_missing(connection: AsyncConnection, dataset: str, rows: pa.Table, *, batch_id: UUID) -> int:
@@ -275,6 +333,40 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
             )
         )
     return pa.Table.from_batches(batches, schema=schema)
+
+
+async def unknown_location_codes(connection: AsyncConnection, codes: list[str]) -> list[str]:
+    """The codes, in code order, that no location of the tenant has, placeholders counted as known."""
+    statement = text(
+        """
+        SELECT u.code FROM unnest(CAST(:codes AS text[])) AS u(code)
+        WHERE NOT EXISTS (SELECT FROM catalog.locations AS e WHERE e.location_code = u.code)
+        ORDER BY u.code
+        """
+    )
+    return [row[0] for row in await connection.execute(statement, {"codes": sorted(set(codes))})]
+
+
+async def read_places(connection: AsyncConnection) -> dict[str, tuple[str | None, str | None]]:
+    """The state and municipality code of every location that has either, by location code."""
+    locations, _ = ENTITY_TABLES["locations"]
+    query = select(locations.c.location_code, locations.c.state, locations.c.municipality_code).where(
+        locations.c.state.is_not(None) | locations.c.municipality_code.is_not(None)
+    )
+    result = await connection.stream(query)
+    return {row[0]: (row[1], row[2]) async for row in result}
+
+
+async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: bool) -> pa.StringArray:
+    """Every loaded code of a dataset, without the rest of its rows. Placeholders are left out: nobody loaded them,
+    so a fact that names one still names a code that master data does not describe."""
+    table, code = ENTITY_TABLES[dataset]
+    query = select(table.c[code]).where(table.c.placeholder.is_(False))
+    if active_only:
+        query = query.where(table.c.active)
+    result = await connection.stream(query)
+    chunks = [pa.array([row[0] for row in part], pa.string()) async for part in result.partitions(BATCH_ROWS)]
+    return pa.concat_arrays(chunks) if chunks else pa.array([], pa.string())
 
 
 def content_digest(*tables: pa.Table) -> str:

@@ -10,7 +10,7 @@ file's table (at most `MAX_ROWS` rows) fits in memory.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -21,6 +21,14 @@ import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import Bucket, DatasetContract, Grain
 from horizon.core.canonical.validation import SAMPLE_ROWS, ValidationReport, validate
+from horizon.modules.ingestion.domain.history import (
+    BatchProfile,
+    is_small,
+    profile,
+    shifted_periods,
+    stale_periods,
+    unknown_rows,
+)
 
 MAX_SERIES = 50_000  # series listed per report, the worst gaps first; the totals cover every series
 
@@ -36,7 +44,7 @@ class Finding:
     rule: str
     severity: Severity
     column: str | None
-    count: int  # rows that break the rule; for `gaps`, periods
+    count: int  # rows that break the rule; for `gaps`, `distribution_shift` and `stale_data`, periods
     first_rows: tuple[int, ...] = ()  # up to 10, from 0, after the header
 
     def as_dict(self) -> dict[str, object]:
@@ -83,34 +91,61 @@ class QualityReport:
     findings: tuple[Finding, ...]
     totals: Totals | None  # None when the dataset has no observation states, or its grain is broken
     series: tuple[SeriesCounts, ...]
+    profile: BatchProfile | None = None  # what later batches are compared with; None when the grain is broken
 
     @property
     def blocked(self) -> bool:
         return any(finding.severity is Severity.BLOCKING for finding in self.findings)
 
 
-def assess(table: pa.Table, contract: DatasetContract, grain: Grain | None, *, today: date) -> QualityReport:
+def assess(
+    table: pa.Table,
+    contract: DatasetContract,
+    grain: Grain | None,
+    *,
+    today: date,
+    known_codes: Mapping[str, pa.StringArray] | None = None,
+    unknown_code_severity: Severity = Severity.WARNING,
+    earlier: Sequence[BatchProfile] = (),
+) -> QualityReport:
     """Every finding of `table`, which is in `contract`'s schema, and its counts per series. A period that
-    starts after `today` is in the future."""
+    starts after `today` is in the future.
+
+    `known_codes` are the tenant's master data codes by key column; a column without any is not checked.
+    `earlier` are the committed batches of the same dataset and grain, the oldest first."""
     if contract.fact is not None and grain is None:  # a mapping saved before grains were declared
         finding = Finding("grain_undeclared", Severity.BLOCKING, None, table.num_rows)
         return QualityReport(table.num_rows, (finding,), None, ())
     checked = validate(table, contract, grain)
     findings = [Finding(v.rule, Severity.BLOCKING, v.column, v.rows, v.first_rows) for v in checked.violations]
     if contract.fact is None or grain is None:
-        return QualityReport(table.num_rows, tuple(findings), None, ())
+        current = profile(table, contract)
+        _compare_volume(findings, current, earlier)
+        return QualityReport(table.num_rows, tuple(findings), None, (), current)
 
     period = contract.fact.period
     _add(findings, "future_period", Severity.BLOCKING, period, pc.greater(table.column(period), pa.scalar(today)))
-    if "observation_state" not in contract.names:
-        return QualityReport(table.num_rows, tuple(findings), None, ())
-    _add(findings, "negative_quantity", Severity.INFO, "quantity", pc.less(table.column("quantity"), pa.scalar(0.0)))
+    for key in contract.fact.keys:
+        known = (known_codes or {}).get(key)
+        if key in grain.keys and known is not None and len(known):
+            _add(findings, "unknown_code", unknown_code_severity, key, unknown_rows(table.column(key), known))
+    observations = "observation_state" in contract.names
+    if observations:
+        negative = pc.less(table.column("quantity"), pa.scalar(0.0))
+        _add(findings, "negative_quantity", Severity.INFO, "quantity", negative)
     if table.num_rows == 0 or not _countable(checked, period, grain.keys):
         return QualityReport(table.num_rows, tuple(findings), None, ())
-    totals, series = _series(table, contract, grain, period)
-    if totals.missing:
+    totals, series = _series(table, contract, grain, period) if observations else (None, ())
+    if totals is not None and totals.missing:
         findings.append(Finding("gaps", Severity.WARNING, period, totals.missing))
-    return QualityReport(table.num_rows, tuple(findings), totals, series)
+    current = profile(table, contract)
+    _compare_volume(findings, current, earlier)
+    if shifted := shifted_periods(current, earlier, grain.bucket):
+        rows = tuple(current.first_rows[day] for day in shifted[:SAMPLE_ROWS])
+        findings.append(Finding("distribution_shift", Severity.WARNING, period, len(shifted), rows))
+    if (behind := stale_periods(current, earlier, grain.bucket, today)) is not None:
+        findings.append(Finding("stale_data", Severity.WARNING, period, behind))
+    return QualityReport(table.num_rows, tuple(findings), totals, series, current)
 
 
 def _add(findings: list[Finding], rule: str, severity: Severity, column: str, mask: Any) -> None:  # noqa: ANN401
@@ -118,6 +153,11 @@ def _add(findings: list[Finding], rule: str, severity: Severity, column: str, ma
     if count:
         rows = pc.indices_nonzero(mask).slice(0, SAMPLE_ROWS).to_pylist()
         findings.append(Finding(rule, severity, column, count, tuple(int(i) for i in rows if i is not None)))
+
+
+def _compare_volume(findings: list[Finding], current: BatchProfile, earlier: Sequence[BatchProfile]) -> None:
+    if is_small(current.rows, earlier):
+        findings.append(Finding("volume_anomaly", Severity.WARNING, None, current.rows))
 
 
 def _countable(checked: ValidationReport, period: str, keys: frozenset[str]) -> bool:

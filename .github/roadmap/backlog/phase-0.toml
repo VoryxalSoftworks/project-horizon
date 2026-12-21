@@ -184,6 +184,26 @@ acceptance = [
 ]
 prereqs = ["p0-self-hosted-light-runner"]
 
+# #331
+[[issue]]
+key = "p0-contributor-runners"
+milestone = "m0-local"
+area = "infra"
+title = "infra: each contributor's checks run on their own self-hosted runners"
+outcome = "The checks of a contributor's pull request run on that contributor's own PC. Installing, registering, updating and removing the runners, and routing the checks to them, are automatic after one confirmation on the PC, and no required check depends on a single person's machine being on."
+acceptance = [
+  "Every job of `ci` and `quickstart` on a pull request asks for the label of the PR author (`horizon-ci-<login>`) while the routing variable is on; pushes to `main`, bots, fork PRs, deploy, infra, workbot and merge-when-ready never ask for a contributor's label",
+  "`make setup` on Windows with WSL2 and Docker, or on Linux with Docker, asks once and then installs the runner service; a second run changes nothing, and declining leaves the PC untouched",
+  "The service registers one-job runners with the contributor's own `gh` login; no shared token is stored, printed or sent to a contributor",
+  "A contributor's PC refuses a job whose pull request was opened by someone else, before any step of the job runs",
+  "When the author's PC is offline or not enrolled, a repository admin's PC takes the job after 10 minutes; the shared pools run on every enrolled admin's PC, not on one",
+  "The service updates itself from `main`, and removes its runners and stops once its owner no longer has write access to the repository",
+  "The decision logic is unit-tested; the runbook covers enrolment, opting out, the risk, the one-time operator steps and switching back",
+  "On a pull request by each of two contributors, every `ci` job ran on that author's runner, shown by the runner names in the linked runs",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
 
 # #153
 [[issue]]
@@ -1360,6 +1380,33 @@ acceptance = [
 evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
 prereqs = ["p0-merge-when-ready"]
 
+# #246
+[[issue]]
+key = "p0-dq-placeholders"
+milestone = "m0-data"
+area = "data"
+title = "data: placeholder master data for codes that facts name and master data lacks"
+outcome = "When a fact batch names a code that the tenant's master data does not have, and unknown codes are a warning, the code gets a placeholder in master data. #211 only reports the codes."
+acceptance = [
+  "An unknown code of a committed fact batch gets one placeholder entity in master data, marked as a placeholder, when the tenant's severity is `warning`.",
+  "A later master data load of that code replaces the placeholder's values and clears the mark.",
+  "With severity `blocking`, no placeholder is made.",
+]
+prereqs = ["p0-dq-history", "p0-snapshot-datasets"]
+
+# #249
+[[issue]]
+key = "p0-test-temporal-isolation"
+milestone = "m0-local"
+area = "platform"
+title = "platform: concurrent integration runs share one Temporal task queue"
+outcome = "Two integration test runs against the same local stack don't interfere: today they share one Temporal task queue and fail each other's workflows."
+acceptance = [
+  "Two integration runs started at the same time against one local stack both pass.",
+  "No manual step is needed: each run gets its own task queue or namespace by itself.",
+]
+prereqs = ["p0-dq-history"]
+
 # #256
 [[issue]]
 key = "p0-sandbox-benchmark-data"
@@ -1387,3 +1434,33 @@ acceptance = [
   "A check fails when a generator change moves the pin of any synthetic dataset, not only `synthetic-tiny` (for example a nightly job, or a test that compares the profiles' output hashes)",
 ]
 prereqs = ["p0-benchmark-m5"]
+
+[[issue]]
+key = "p0-tenant-schedules"
+milestone = "m0-core"
+area = "platform"
+title = "platform: scheduled workflows for each tenant"
+outcome = "A tenant's workflow runs on a schedule (a weekly forecast run, the purge of expired idempotency keys) and every start gets its own grant for its own workflow id (ADR-0016). A Temporal Schedule starts each run under a new id, while a grant names one id and lives at most 7 days, so a schedule cannot carry a grant today."
+acceptance = [
+  "An ADR (or an amendment to ADR-0016) decides who issues the grant of a scheduled start and how a tenant's schedule is authorised, without giving workers the right to issue grants",
+  "A tenant's schedules are stored with the tenant (forced RLS) and created or changed by the API from a verified tenant context",
+  "Each due start gets a new workflow id and a grant issued for it, with the workflow's own time budget as its TTL; a missed start is started once, not once per missed period",
+  "Forecast runs are scheduled per tenant and scope with it, through `forecasting.api.start_forecast_run`",
+  "Integration tests: a schedule starts runs with new ids, pausing it stops them, and one tenant's schedule never starts another tenant's workflow",
+]
+prereqs = ["p0-tenant-grants", "p1-forecast-run"]
+
+[[issue]]
+key = "p0-outbox-dispatch"
+milestone = "m0-core"
+area = "platform"
+title = "platform: deliver outbox events"
+outcome = "Domain events written to `core.outbox` in the transaction of their change (the first is `forecasting.run_completed`) reach their consumers at least once, in order per tenant, and a delivered event is marked so it is not delivered again (02-data-platform §5)."
+acceptance = [
+  "A worker reads the pending events of each tenant in its tenant context (forced RLS, the worker is `NOBYPASSRLS`), oldest first, in bounded batches",
+  "Each event goes to the consumers registered for its topic; consumers are idempotent by `event_id`, and a test delivers an event twice with one effect",
+  "A consumer that fails is retried with backoff without holding back other tenants; an event that keeps failing is parked and counted, not lost",
+  "Dispatch lag (age of the oldest pending event) and parked events are metrics, with an alert threshold documented",
+  "Delivered events are removed after a retention period, in bounded deletes",
+]
+prereqs = ["p1-forecast-run"]

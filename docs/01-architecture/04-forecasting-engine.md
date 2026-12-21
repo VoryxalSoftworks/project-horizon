@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-15 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -134,6 +134,26 @@ The stored history never changes: only the run's copy of the panel is marked. Ea
 
 Leakage is prevented by construction: features are computed by `mlforecast` with explicit availability lags, and drivers carry an `available_at` timestamp. Only values known at the forecast origin are used (for example planned promotions, but not realised prices).
 
+**Implemented: calendar and events** (`horizon.ml.calendar`, `forecasting.api.read_calendar_features`; #98). No model reads them yet: the global model does (#27), and cleansing keeps the peaks they explain (#231).
+
+- **Holidays** of a location, for any year from 1950 to 2100:
+  - national and state holidays from the `holidays` package;
+  - Carnaval, Ash Wednesday, Corpus Christi, Christmas Eve and New Year's Eve as `optional` days. Retail treats them as holidays and industry often does not;
+  - municipal holidays on fixed dates from `horizon/ml/calendar/municipal.toml`, by IBGE code. It starts with the state capitals; Brasília's holidays are the Federal District's, and a date that is already a state holiday is left out. Locations of a municipality without its own holidays share their state's work and cache. Each line names its sources, and other municipalities are added by a pull request with sources, or by a tenant as events.
+  - A day counts once, as its first kind (national, state, municipal, optional).
+- **Place of a location:** `state` (UF) and `municipality_code` (IBGE) in the `locations` contract ([canonical contracts](../03-engineering/canonical-contracts.md)). A location without them gets national holidays only, and the run logs how many have none.
+- **Commercial dates** by rule: Dia das Mães, Dia dos Namorados, Dia dos Pais, Dia das Crianças, Black Friday and Natal.
+- **Tenant events** (`forecasting.events`, `POST/GET/DELETE /v1/events`): holiday, promotion, campaign, closure or other, with first and last day (at most 367 days) and the locations they apply to (none: all).
+  - An event is never changed: a change is a deletion and a new event.
+  - A tenant has at most 10,000 events that are not deleted.
+- **Features**, per location and period (`calendar_features`, one table per run):
+  - days in the period and working days (Monday to Friday, without the location's national, state and municipal holidays);
+  - holidays by kind;
+  - for each commercial date, whether it falls in the period, and whole weeks to the next and from the last, capped at 8;
+  - days of tenant events by kind, in the period, the next one and the previous one (leads and lags).
+- **One table per run:** a run makes it after profiling, from the first period of its window to the last of its horizon. The backtest's origins and the forecast read their rows from it, so both see the same features. Locations that share a place and the same events share their values: the cost follows distinct groups, and the table is locations × periods of 16-bit integers, built once without a sort (5,000 locations × 300 weeks: 1.5 million rows, about 140 MB). Daily runs over many locations make large tables: 50,000 locations × 1,500 days would be 75 million rows, and are not supported by this one table yet.
+- **Known at the as-of date:** a run reads only the events recorded before its registration and before the end of its as-of date, and not deleted by then. The same moment filters deletions, so every attempt of a run reads the same events, and an event recorded later never reaches it. The table's metadata names the calendar's version (the `holidays` version and the SHA-256 of the municipal file); a deploy that updates the calendar while a run retries keeps the table the run made.
+
 ## 6. Backtesting
 
 **Rolling-origin cross-validation**, trained on the cleansed target and scored against the recorded demand:
@@ -258,6 +278,8 @@ PostgreSQL decides what is visible, object storage holds immutable inputs and re
 2. One PostgreSQL transaction marks the run `completed` and writes the outbox event that makes it eligible for publication.
 3. If the run needs a serving projection, a worker loads it into ClickHouse **for that run_id**. The **published pointer** (per tenant and scope) moves to the run only after the projection is ready.
 4. Every step is idempotent by `run_id`. A retry reuses the run ID and repeats any step safely. Until the pointer moves, planners keep seeing the previous complete run; a run is never half-visible and never published twice.
+
+**Implemented** (`forecasting.api`, `ForecastRunWorkflow` on the `horizon-forecast` task queue): a run is registered in `forecasting.runs` with its manifest, as `running`. The configuration holds the window, the backtest and cleansing settings, the models, the choice rule and the method versions, with its SHA-256; the code version is the commit of the worker that registers it. The run profiles the series, backtests seasonal naive, ETS and TSB with the per-series choice (§6), and forecasts the horizon after the as-of date with each series' chosen model (`forecast` table, point and quantiles). Every table's manifest lists its parts with their SHA-256. Before completion, the workflow re-reads every part against it and writes `output_manifest.json` (each table's parts, rows and checksums), whose SHA-256 the run keeps. Completion and the `forecasting.run_completed` event in `core.outbox` are one transaction. The pointer (`forecasting.published_runs`, one per tenant and scope) moves forward only: a run with an older as-of date that completes late never takes it back. Where ClickHouse is configured, the workflow loads the run's forecast and its snapshot's history into it after completion, on the `horizon-projection-load` queue, and publication waits until `forecasting.run_projections` records the load ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). A failed load leaves the run completed and unpublished. The compute step runs on its own task queue, `horizon-forecast-compute`, one run at a time per process, and heartbeats, so a lost worker is noticed in minutes and a cancellation reaches it; the small steps stay on `horizon-forecast` and never wait behind a compute. Runs start on demand (`start_forecast_run`, one workflow id per run id) and are cancellable (`cancel_forecast_run`): a cancelled or failed run is marked so and never completes. Every step has a window, retries included (compute 5 h, load 1 h, publication 30 min, each other step 10 min), and the grant is issued for their sum with a margin, 7 h 40 min, so a run that fails is still marked under a valid grant. Runs can also be scheduled per tenant and scope, daily or weekly at a local time in a time zone (`PUT /v1/forecast-schedules/{scope}`, [ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)). The scheduler (`python -m horizon.entrypoints.scheduler`) starts each due run through `start_forecast_run`. A scheduled run repeats the scope's published run (configuration, horizon, grain) on the newest snapshot of that grain, as of the period that holds the due date. A scope without a published run is skipped until it has one, and so is a start that would repeat a run already made (same snapshot, as-of date and configuration). A tenant has at most 100 schedules (`409 schedule_limit_reached`). Each due time has its own run id, so a repeated start names the same run, and missed periods give one run. Delivering outbox events waits for the dispatcher (#271); the workflow moves the pointer itself, so publication does not depend on it.
 
 ## 13. Configuration
 

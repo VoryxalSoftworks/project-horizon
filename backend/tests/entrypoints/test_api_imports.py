@@ -1,0 +1,18 @@
+"""The API's image installs no `ml` dependency group: the API imports none of it (issue #151 adds the forecasting
+router, which must stay light)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+
+def test_the_api_imports_nothing_from_the_ml_group() -> None:
+    probe = (
+        "import sys, horizon.entrypoints.api; heavy = ('polars', 'statsforecast', 'xlsxwriter', 'horizon.ml', "
+        "'horizon.modules.forecasting.application.export_files', 'horizon.modules.forecasting.api'); "
+        "print(sorted(m for m in sys.modules if m.startswith(heavy)))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)  # noqa: S603
+
+    assert loaded.stdout.strip() == "[]"
