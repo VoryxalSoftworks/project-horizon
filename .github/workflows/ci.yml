@@ -13,9 +13,35 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+# Every job of a pull request runs on its author's own PC (label horizon-ci-<login>) while HORIZON_PR_RUNNERS is
+# `own`. A push by someone else to the author's branch runs on the shared runners instead: docs/04-operations/self-hosted-runner.md. The expression is the same in every job (tools/tests/test_workflows.py).
+#
+# On a pull request a heavy job runs only if the changes can affect it (issue #338): `changes` works that out with
+# tools/ci_scope.py, and each job runs unless its output says `false`, so a failure there runs everything. A skipped job
+# still posts a check run, concluded `skipped`, which counts as green. Pushes to main and merge groups run every job.
 jobs:
+  changes:
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      migrations: ${{ steps.scope.outputs.migrations }}
+      integration: ${{ steps.scope.outputs.integration }}
+      coverage: ${{ steps.scope.outputs.coverage }}
+      web: ${{ steps.scope.outputs.web }}
+      infra: ${{ steps.scope.outputs.infra }}
+      preview: ${{ steps.scope.outputs.preview }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its parents: the script compares it with the first one, the base
+      - id: scope
+        run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"
+
   backend:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -33,8 +59,18 @@ jobs:
         working-directory: backend
       - run: uv run lint-imports  # module boundaries, repository-structure §2
         working-directory: backend
-      - run: uv run pytest
+      - run: uv run pytest --cov --cov-report=  # the only run of the unit tests: `coverage` reports it
         working-directory: backend
+        env:
+          COVERAGE_FILE: .coverage.unit
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-unit
+          path: backend/.coverage.unit
+          include-hidden-files: true
+          overwrite: true  # a re-run replaces the earlier attempt's file
+          retention-days: 1
       # 09-api-design §1: a breaking change to api/openapi.yaml fails unless info.version moves with it
       # (major, or minor before 1.0). In this job because the `main` ruleset requires it.
       - name: Breaking changes in the API contract
@@ -56,7 +92,9 @@ jobs:
   migrations:
     # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
     # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.migrations != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     services:
       postgres:
@@ -90,12 +128,15 @@ jobs:
     # Integration tests against the services of the local stack. Every image, credential, command and host port
     # below equals infra/docker/compose.yaml (tools/tests/test_local_stack.py fails on any drift), so the settings
     # fall back to the same local defaults as after `make up`, and this runs exactly what a developer runs.
-    # The unit tests run here too, so the coverage posted on the PR covers the whole backend.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    # The unit tests run in `backend` alone; `coverage` adds their data to the report.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write  # the coverage comment
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]  # the suite in two jobs, each under 10 minutes (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -170,11 +211,49 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --locked
-      - run: uv run --no-sync pytest -m "integration or not integration" --cov
-      - name: Coverage report
+      - run: uv run --no-sync pytest -m integration --cov --cov-report= --part ${{ matrix.part }}/2
+        env:
+          COVERAGE_FILE: .coverage.${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}  # failing tests still report, so the PR comment never shows a stale push
+        with:
+          name: coverage-${{ matrix.part }}
+          path: backend/.coverage.${{ matrix.part }}
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 1
+
+  coverage:
+    # One report of the unit tests and the two integration parts, in the job summary and in one comment on the PR.
+    needs: [changes, backend, integration]
+    if: ${{ !cancelled() && needs.changes.outputs.coverage != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write  # the coverage comment
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: backend
+          merge-multiple: true
+      - name: Coverage report
         run: |
-          uv run --no-sync coverage report --format=markdown --skip-covered --sort=cover > coverage.md
+          for part in unit 1 2; do
+            [ -f ".coverage.$part" ] || printf '**Partial:** the job of the tests `%s` left no coverage data.\n\n' "$part"
+          done > coverage.md
+          # The version of backend/uv.lock, without installing the backend.
+          uvx coverage@7.18.0 combine
+          uvx coverage@7.18.0 report --format=markdown --skip-covered --sort=cover >> coverage.md
           cat coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage comment on the PR
         # One comment per PR, updated in place. Fork PRs get a read-only token, so they keep the job summary only.
@@ -199,7 +278,9 @@ jobs:
 
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +296,7 @@ jobs:
       - run: pnpm -r run build
 
   workbot:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -226,7 +307,7 @@ jobs:
       - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -237,11 +318,15 @@ jobs:
           fail: true
 
   infra:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.infra != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false  # the wrapper needs node on the PATH; the self-hosted runner image has none
       - run: terraform fmt -check -recursive -diff infra/terraform
       - name: terraform validate
         run: |
@@ -269,7 +354,7 @@ jobs:
           python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -282,8 +367,13 @@ jobs:
     # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the image,
     # deploy it with the real Helm chart to a throwaway Kubernetes cluster and run the
     # same smoke checks the cloud deployments run.
-    needs: [backend, infra]
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    # A skipped `backend` or `infra` is fine: the changes can't affect it. A failed one still stops this job.
+    needs: [changes, backend, infra]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.preview != 'false' &&
+      contains(fromJSON('["success", "skipped"]'), needs.backend.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.infra.result) }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

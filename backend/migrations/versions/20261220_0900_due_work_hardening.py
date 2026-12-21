@@ -8,7 +8,7 @@
   that do not exist are deleted first.
 
 Revision ID: d5f2b8a4c106
-Revises: c4e8a1f6b392
+Revises: 8f2d6b4a1c93
 Create Date: 2026-12-20 09:00:00
 """
 
@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "d5f2b8a4c106"
-down_revision: str | Sequence[str] | None = "c4e8a1f6b392"
+down_revision: str | Sequence[str] | None = "8f2d6b4a1c93"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -16,16 +16,18 @@ COMPOSE := docker compose -f infra/docker/compose.yaml
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
 
-setup: ## Install dependencies from the lock files (backend, and web once it exists)
+setup: ## Install dependencies from the lock files; offers once to run your CI checks on this PC
 	uv sync --project backend --all-groups --locked
 ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
+	@uv run --no-project tools/runner/enrol.py
 
-up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles and the lake
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secret
 	$(COMPOSE) up -d --wait
 	$(UV) python -m horizon.entrypoints.db_roles
 	$(UV) tools/lake_local.py
+	$(UV) tools/keycloak_local.py
 
 down: ## Stop the local stack and keep its data
 	$(COMPOSE) down
