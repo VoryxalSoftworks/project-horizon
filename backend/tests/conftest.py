@@ -17,6 +17,23 @@ from horizon.core.telemetry import configure_telemetry
 os.environ["HORIZON_OTLP_ENDPOINT"] = ""
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--part", metavar="I/N", help="run only every Nth test file, from the Ith (CI splits the suite)")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep the files of `--part I/N`. Whole files, so module fixtures run once; in turn, so slow neighbours part."""
+    option: str | None = config.getoption("--part")
+    if option is None:
+        return
+    part, parts = (int(number) for number in option.split("/"))
+    if not 1 <= part <= parts:
+        raise pytest.UsageError("--part is I/N, with I from 1 to N")
+    kept = set(sorted({item.path for item in items})[part - 1 :: parts])
+    config.hook.pytest_deselected(items=[item for item in items if item.path not in kept])
+    items[:] = [item for item in items if item.path in kept]
+
+
 @pytest.fixture(autouse=True)
 def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each test starts from the local defaults, whatever HORIZON_* the shell exports."""
@@ -78,6 +95,25 @@ def local_lake() -> None:
             if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(name)
         module.bootstrap(load_settings(local_database_role=ADMIN))
+
+
+@pytest.fixture(scope="session")
+def local_keycloak() -> None:
+    """The realm and the provisioner's local secret on the local stack's Keycloak, as `make up` sets them."""
+    import importlib.util
+
+    from horizon.core.settings import load_settings
+
+    path = Path(__file__).resolve().parents[2] / "tools/keycloak_local.py"
+    spec = importlib.util.spec_from_file_location("keycloak_local", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for name in list(os.environ):
+            if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
+                monkeypatch.delenv(name)
+        module.bootstrap(load_settings())
 
 
 @pytest.fixture(scope="session")

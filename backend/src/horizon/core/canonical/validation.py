@@ -16,6 +16,8 @@ import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import (
     CODE_MAX_LENGTH,
+    MUNICIPALITY_CODE,
+    STATE_CODES,
     ColumnType,
     DatasetContract,
     Grain,
@@ -97,8 +99,13 @@ def validate(
             )
         if column.minimum is not None or column.maximum is not None:
             found.add("out_of_range", column.name, _out_of_range(values, column.minimum, column.maximum))
+        if column.pattern is not None:
+            unmatched = pc.invert(pc.match_substring_regex(values, f"^{column.pattern}$"))
+            found.add("bad_format", column.name, _known(unmatched))
     for earlier, later in contract.ordered:
         found.add("out_of_order", later, _known(pc.less(table.column(later), table.column(earlier))))
+    if contract.places is not None:
+        found.add("state_mismatch", contract.places[1], _outside_state(table, *contract.places))
     if contract.fact is not None and grain is not None:
         _fact_rules(table, contract, grain, found)
     else:
@@ -191,6 +198,17 @@ def _known(mask: Any) -> Any:  # noqa: ANN401 - pyarrow arrays
 def _not_in(values: Any, allowed: tuple[str, ...]) -> Any:  # noqa: ANN401
     outside = pc.invert(pc.is_in(values, value_set=pa.array(allowed, pa.string())))
     return pc.and_(pc.is_valid(values), outside)  # a null is the `null` rule's business, not this one
+
+
+def _outside_state(table: pa.Table, state: str, municipality: str) -> Any:  # noqa: ANN401
+    """Rows whose municipality code does not start with the code of their state, when both are set."""
+    states = pa.array(list(STATE_CODES), pa.string())
+    codes = pa.array(list(STATE_CODES.values()), pa.string())
+    expected = pc.take(codes, pc.index_in(table.column(state), value_set=states))  # null for an unknown state
+    found = table.column(municipality)
+    prefix = pc.utf8_slice_codeunits(found, 0, 2)
+    well_formed = pc.match_substring_regex(found, f"^{MUNICIPALITY_CODE}$")  # a bad code is `bad_format` only
+    return _known(pc.and_(well_formed, pc.not_equal(prefix, expected)))
 
 
 def _bad_code(values: Any) -> Any:  # noqa: ANN401
