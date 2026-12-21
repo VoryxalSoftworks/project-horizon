@@ -1464,3 +1464,16 @@ acceptance = [
   "Delivered events are removed after a retention period, in bounded deletes",
 ]
 prereqs = ["p1-forecast-run"]
+
+# #339
+[[issue]]
+key = "p0-api-client-regen"
+milestone = "m0-core"
+area = "platform"
+title = "platform: the TypeScript API client is stale against openapi.yaml"
+outcome = "The `web` check passes on `main` and on pull requests again. Today it fails on every pull request: `packages/api-client-ts/src/schema.ts` no longer matches `api/openapi.yaml`, because #297 added `/v1/events` to the contract without regenerating the client."
+acceptance = [
+  "`packages/api-client-ts/src/schema.ts` is regenerated from `api/openapi.yaml` with `pnpm --filter @horizon/api-client-ts run generate`, and nothing else in the client changes",
+  "`pnpm -r run test` passes, shown by the pull request's own `web` job",
+]
+prereqs = []
