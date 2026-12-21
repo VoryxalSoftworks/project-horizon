@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import autoscale as a
@@ -430,3 +431,11 @@ def test_updates_between_jobs(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) ->
     (tmp_path / "pinned").touch()
     scaler.maintain({}, NOW + 20_000)
     assert updates == ["new"]
+
+
+def test_a_slow_pc_can_run_one_docker_job_at_a_time() -> None:
+    limits = {"": 2, "1": 1, "2": 2, "0": 1, "9": 2, "many": 2}
+    assert {value: a.docker_job_limit({a.DOCKER_JOBS_SETTING: value}) for value in limits} == limits
+    assert a.docker_job_limit({}) == a.MAX_DOCKER_JOBS
+    service = (Path(a.__file__).parents[2] / "infra/runner/horizon-runners.service").read_text(encoding="utf-8")
+    assert "EnvironmentFile=-%h/.config/horizon/ci-runner.conf" in service

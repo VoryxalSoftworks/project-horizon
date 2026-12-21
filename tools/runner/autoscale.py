@@ -39,7 +39,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -70,6 +70,7 @@ LOCAL_VARIABLES = {
 
 CONTRIBUTOR_PREFIX = "horizon-ci-"  # + the login of the pull request's author (.github/workflows/ci.yml)
 MAX_DOCKER_JOBS = 2  # on one PC, over all its pools: three saturated a 4-core PC until WSL stopped answering
+DOCKER_JOBS_SETTING = "HORIZON_RUNNER_DOCKER_JOBS"  # a slower PC's own limit, in ~/.config/horizon/ci-runner.conf
 RESCUE_AFTER_S = 600  # an admin's PC takes a contributor's job queued this long…
 ABSENT_S = 120  # …when none of the author's own runners has been online for this long
 CHECK_ACCESS_EVERY_S = 600
@@ -202,6 +203,12 @@ def decide(
         if slot.dind_running and unused and slot.index not in decision.start:
             decision.stop_dind.append(slot.index)
     return decision
+
+
+def docker_job_limit(environment: Mapping[str, str]) -> int:
+    """How many Docker jobs this PC runs at once: its own setting, from 1 to MAX_DOCKER_JOBS."""
+    setting = environment.get(DOCKER_JOBS_SETTING, "")
+    return min(max(int(setting), 1), MAX_DOCKER_JOBS) if setting.isdecimal() else MAX_DOCKER_JOBS
 
 
 def epoch(timestamp: str) -> float:
@@ -796,7 +803,7 @@ class Autoscaler:
             pools = (*pools, self.rescue_pool(queued, states, runners, now))
         self.drop_unserved(pools, states, runners)
         docker_runners = {name(p, i, "runner") for p in pools if p.docker for i in range(1, p.max_slots + 1)}
-        room = MAX_DOCKER_JOBS - sum(states.get(runner) == "running" for runner in docker_runners)
+        room = docker_job_limit(os.environ) - sum(states.get(runner) == "running" for runner in docker_runners)
         for pool in pools:
             if not self.local:
                 pool = replace(
