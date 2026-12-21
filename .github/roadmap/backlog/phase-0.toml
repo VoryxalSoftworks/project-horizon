@@ -1481,3 +1481,43 @@ acceptance = [
   "Delivered events are removed after a retention period, in bounded deletes",
 ]
 prereqs = ["p1-forecast-run"]
+
+[[issue]]
+key = "p0-scheduler-deploy"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: deploy the scheduler of tenants' scheduled starts"
+outcome = "The scheduler (`python -m horizon.entrypoints.scheduler`, ADR-0020) runs in every deployed environment with the API's database identity and the grant key, so scheduled forecast runs start there; its lag and failure alerts are wired."
+acceptance = [
+  "A chart (or the runtime chart's values) deploys the scheduler with two replicas, the API's database role and the grant key service, and no ClickHouse administrator",
+  "SIGTERM lets a replica give back its leased rows before the pod stops (termination grace period above one tick)",
+  "Alerts on `horizon.scheduler.lag` above 10 minutes and on growing `horizon.scheduler.failures`, each with a runbook",
+]
+prereqs = ["p0-helm-platform", "p0-tenant-schedules"]
+
+[[issue]]
+key = "p0-due-work-hardening"
+milestone = "m0-core"
+area = "platform"
+title = "platform: harden the cross-tenant due-work index"
+outcome = "`core.due_work`, the one tenant table without RLS (ADR-0020), is written only where it must be, its leases do not depend on a replica's clock, and a tenant's rows go when the tenant goes."
+acceptance = [
+  "`api_rt` gets column-level grants on `core.due_work` (only the columns each statement needs), checked by the privilege matrix",
+  "Lease and due comparisons use the database's clock, so a replica with a skewed clock neither shortens nor stretches a lease",
+  "Erasing or offboarding a tenant deletes its due rows; a test shows none is left",
+]
+prereqs = ["p0-tenant-schedules"]
+
+[[issue]]
+key = "p0-clickhouse-projection-ops"
+milestone = "m0-core"
+area = "data"
+title = "data: operate ClickHouse serving projections (retention, re-drive, replication)"
+outcome = "Serving projections in ClickHouse (#18) stay bounded and recoverable: old runs' rows are removed, a failed load can be loaded again, and the tables replicate where the environment has more than one replica."
+acceptance = [
+  "Projections of runs no longer published or past retention are dropped in bounded deletes (by partition where possible)",
+  "An operator command re-drives a failed projection load for one run, idempotently, and is audited",
+  "Replicated table engines in environments with more than one ClickHouse replica; the local stack keeps single-node tables",
+  "Deployed environments document the ClickHouse URL, the tenant key service and the server settings the loads rely on",
+]
+prereqs = ["p0-clickhouse"]
