@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install or update the self-hosted CI runners on this machine (docs/04-operations/self-hosted-runner.md).
-# `make setup` runs it after asking (tools/runner/enrol.py), and the service itself when `main` has a newer version.
+# tools/runner/enrol.py runs it (for an AI agent, or `make setup` after asking), and the service itself when `main` has a newer version.
 # By hand: inside the WSL distribution that has Docker, with `gh` logged in.
 #   infra/runner/install.sh
 #   HORIZON_RUNNER_PIN=1 infra/runner/install.sh   # keep this version: no self-update, to test a change
