@@ -17,6 +17,23 @@ from horizon.core.telemetry import configure_telemetry
 os.environ["HORIZON_OTLP_ENDPOINT"] = ""
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--part", metavar="I/N", help="run only every Nth test file, from the Ith (CI splits the suite)")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep the files of `--part I/N`. Whole files, so module fixtures run once; in turn, so slow neighbours part."""
+    option: str | None = config.getoption("--part")
+    if option is None:
+        return
+    part, parts = (int(number) for number in option.split("/"))
+    if not 1 <= part <= parts:
+        raise pytest.UsageError("--part is I/N, with I from 1 to N")
+    kept = set(sorted({item.path for item in items})[part - 1 :: parts])
+    config.hook.pytest_deselected(items=[item for item in items if item.path not in kept])
+    items[:] = [item for item in items if item.path in kept]
+
+
 @pytest.fixture(autouse=True)
 def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each test starts from the local defaults, whatever HORIZON_* the shell exports."""

@@ -1,7 +1,7 @@
-"""Runner selection in the GitHub Actions workflows (issue #199).
+"""Runner selection in the GitHub Actions workflows (issues #199 and #331).
 
-While the repository is private, jobs run on a self-hosted runner named by the `HORIZON_RUNNER`
-repository variable; unset, they fall back to GitHub-hosted runners. Standard library and pytest only,
+A pull request's checks run on its author's own PC while `HORIZON_PR_RUNNERS` is `own`. Every other job runs on a
+self-hosted runner named by the `HORIZON_RUNNER` repository variable; unset, on GitHub-hosted runners. Standard library and pytest only,
 so the CI `workbot` job runs these without installing the backend.
 """
 
@@ -14,6 +14,17 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+# A pull request from a branch of this repository, opened by a person, who also made this push: never a fork, a bot,
+# someone else's commits, a push to main or a schedule.
+AUTHOR = "github.event.pull_request.user.login"
+OWN = (
+    "vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.event.pull_request.user.type != 'Bot' && "
+    f"github.event.sender.login == {AUTHOR}"
+)
+PR_RUNNER = f"${{{{ {OWN} && format('horizon-ci-{{0}}', {AUTHOR}) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}}}"
+CONTRIBUTOR_WORKFLOWS = {"ci.yml", "quickstart.yml"}
 # Short jobs that start no containers (issue #207): a second runner takes them, so they never wait behind CI.
 LIGHT_RUNNER = "${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
 LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml"}
@@ -40,9 +51,24 @@ def test_linux_jobs_use_runner_variable() -> None:
     wrong = [
         f"{name}:{number}: runs-on: {value}"
         for name, number, value in runs_on_lines()
-        if name not in LIGHT_WORKFLOWS and value not in (RUNNER, MATRIX_RUNNER)
+        if name not in LIGHT_WORKFLOWS | CONTRIBUTOR_WORKFLOWS and value != RUNNER
     ]
     assert not wrong, f"runs-on must be {RUNNER}:\n" + "\n".join(wrong)
+
+
+def test_pr_jobs_ask_for_the_authors_runner() -> None:
+    values = [value for name, _, value in runs_on_lines() if name == "ci.yml"]
+    assert values and set(values) == {PR_RUNNER}
+
+
+def test_only_ci_and_quickstart_use_contributor_labels() -> None:
+    """Workbot, merge, deploy and infra hold secrets or write access: they stay on the shared pools."""
+    users = {
+        path.name
+        for path in WORKFLOWS
+        if re.search(r"horizon-ci-|HORIZON_PR_RUNNERS", path.read_text(encoding="utf-8"))
+    }
+    assert users == CONTRIBUTOR_WORKFLOWS
 
 
 def test_short_jobs_use_the_light_runner() -> None:
@@ -67,11 +93,13 @@ def test_only_quickstart_uses_a_matrix_runner() -> None:
 
 
 def test_quickstart_matrix_skips_hosted_only_os() -> None:
-    """With HORIZON_RUNNER set, the matrix is that runner alone: no Windows or macOS legs."""
+    """On the author's PC or with HORIZON_RUNNER set, the matrix is that runner alone: no Windows or macOS legs."""
     text = (ROOT / ".github" / "workflows" / "quickstart.yml").read_text(encoding="utf-8")
     match = re.search(r"^\s*os:\s*\$\{\{(.+)\}\}\s*$", text, re.MULTILINE)
     assert match, "quickstart.yml has no matrix os expression"
     expression = match.group(1).strip()
-    first, _, fallback = expression.partition("||")
+    own, _, rest = expression.partition("||")
+    assert own.strip() == f"{OWN} && fromJSON(format('[\"horizon-ci-{{0}}\"]', {AUTHOR}))"
+    first, _, fallback = rest.partition("||")
     assert first.strip() == "vars.HORIZON_RUNNER && fromJSON(format('[\"{0}\"]', vars.HORIZON_RUNNER))"
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
