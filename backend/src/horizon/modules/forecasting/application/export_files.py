@@ -14,7 +14,9 @@ written to the worker's temporary disk, then sent to the lake.
 
 Cells are data, never formulas: XLSX cells are written as strings or numbers, and a CSV text cell that a
 spreadsheet would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a
-leading `'`. Codes come from tenant uploads.
+leading `'`. Codes come from tenant uploads. Parquet keeps every value as written, with its type (text, date,
+number, boolean, null): its readers are BI tools and data lakes, which never evaluate a cell. Each block is one
+row group (zstd), so a Parquet export, like a CSV, is never held whole and has no row limit.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
 import xlsxwriter  # type: ignore[import-untyped]  # the package ships no type hints
 
 from horizon.core.lake import TenantLake
@@ -83,7 +86,7 @@ async def make_export(
 
     def fits(rows: int) -> None:
         if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
-            raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV")
+            raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV or Parquet")
 
     if export.kind is domain.ExportKind.HOLDOUT:
         header, blocks, rows = await _holdout(storage, context, run)
@@ -91,7 +94,7 @@ async def make_export(
         header, blocks, rows = await _forecast(unit_of_work, storage, context, run, fits)
     fits(rows)
     with tempfile.TemporaryFile() as file:
-        writer = _write_csv if export.format is domain.ExportFormat.CSV else _write_xlsx
+        writer = _WRITERS[export.format]
         await asyncio.to_thread(writer, file, header, blocks, export.kind.value, run.created_at)
         size, digest = await asyncio.to_thread(_digest, file)
         file.seek(0)
@@ -346,6 +349,31 @@ def _write_xlsx(file: IO[bytes], header: list[str], blocks: Iterator[pa.Table], 
                     _write_cell(sheet_, row, column, record[name], dates)
                 row += 1
     workbook.close()
+
+
+def _write_parquet(
+    file: IO[bytes], header: list[str], blocks: Iterator[pa.Table], sheet: str, created: datetime
+) -> None:
+    """One row group per block, zstd, the columns' own types. With no series, the header as text columns."""
+    del sheet, created  # a Parquet file has neither (its metadata names no time, so the bytes repeat)
+    writer: pq.ParquetWriter | None = None
+    for block in blocks:
+        table = block.select(header)
+        if writer is None:
+            writer = pq.ParquetWriter(file, table.schema, compression="zstd")
+        writer.write_table(table, row_group_size=max(table.num_rows, 1))
+    if writer is None:
+        empty = pa.schema([pa.field(name, pa.string()) for name in header])
+        pq.write_table(empty.empty_table(), file, compression="zstd")
+    else:
+        writer.close()
+
+
+_WRITERS: dict[domain.ExportFormat, Callable[[IO[bytes], list[str], Iterator[pa.Table], str, datetime], None]] = {
+    domain.ExportFormat.CSV: _write_csv,
+    domain.ExportFormat.XLSX: _write_xlsx,
+    domain.ExportFormat.PARQUET: _write_parquet,
+}
 
 
 def _write_cell(sheet: Any, row: int, column: int, value: object, dates: Any) -> None:  # noqa: ANN401

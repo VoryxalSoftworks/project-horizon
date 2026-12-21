@@ -316,14 +316,20 @@ def test_ci_integration_runs_the_local_command() -> None:
     assert run, "the job runs pytest with a -m expression"
     assert run.group(1) in {"integration", "integration or not integration"}, run.group(1)
     # An assignment (`HORIZON_X: …` in env, `HORIZON_X=…` in a run line) is an override; reading the
-    # `vars.HORIZON_RUNNER` repository variable in runs-on (issue #199) is not.
-    assert not re.search(r"HORIZON_\w+\s*[:=]", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
+    # `vars.HORIZON_*` repository variables in runs-on, or comparing one with `==` (issues #199 and #331), is not.
+    assert not re.search(r"HORIZON_\w+\s*(?::|=(?!=))", job), "no HORIZON_* override: CI uses the same local defaults as `make up`"
     assert int(scalar(job, "timeout-minutes", 4) or 0) <= 10, "testing-strategy §2: integration < 10 min"
 
 
 def test_ci_integration_reports_coverage() -> None:
     job = ci_job()
     assert re.search(r"pytest -m .* --cov\b", job), "the test run collects coverage"
+    parts = re.search(r"^ {8}part: \[([\d, ]+)\]", job, re.M)
+    total = re.search(r"--part \$\{\{ matrix\.part \}\}/(\d+)", job)
+    assert parts and total, "the suite runs in parts"
+    assert parts.group(1) == ", ".join(str(n) for n in range(1, int(total.group(1)) + 1)), "every part runs"
+    job = ci_job("coverage")
+    assert "coverage combine" in job
     assert "coverage report --format=markdown" in job
     assert "$GITHUB_STEP_SUMMARY" in job and COVERAGE_MARKER in job
     assert scalar(block(job, "permissions", 4), "pull-requests", 6) == "write"
