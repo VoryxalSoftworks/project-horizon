@@ -1,7 +1,8 @@
 """Public interface of the forecasting module, the only file other modules may import.
 
 `profile_series` classifies the series of a demand snapshot and corrects their outliers and stockouts for one
-forecast run (issue #24). `backtest_series` measures the models on the same history: rolling origins choose one
+forecast run (issue #24); given an inventory snapshot it also finds the stockouts that the demand does not mark
+(issue #230). `backtest_series` measures the models on the same history: rolling origins choose one
 per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB) compete
 with seasonal naive there, and `choose_lowest_error` picks one per series (issue #150): a caller passes both,
 and the defaults stay seasonal naive alone.
