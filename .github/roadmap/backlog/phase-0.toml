@@ -184,6 +184,26 @@ acceptance = [
 ]
 prereqs = ["p0-self-hosted-light-runner"]
 
+# #331
+[[issue]]
+key = "p0-contributor-runners"
+milestone = "m0-local"
+area = "infra"
+title = "infra: each contributor's checks run on their own self-hosted runners"
+outcome = "The checks of a contributor's pull request run on that contributor's own PC. Installing, registering, updating and removing the runners, and routing the checks to them, are automatic after one confirmation on the PC, and no required check depends on a single person's machine being on."
+acceptance = [
+  "Every job of `ci` and `quickstart` on a pull request asks for the label of the PR author (`horizon-ci-<login>`) while the routing variable is on; pushes to `main`, bots, fork PRs, deploy, infra, workbot and merge-when-ready never ask for a contributor's label",
+  "`make setup` on Windows with WSL2 and Docker, or on Linux with Docker, asks once and then installs the runner service; a second run changes nothing, and declining leaves the PC untouched",
+  "The service registers one-job runners with the contributor's own `gh` login; no shared token is stored, printed or sent to a contributor",
+  "A contributor's PC refuses a job whose pull request was opened by someone else, before any step of the job runs",
+  "When the author's PC is offline or not enrolled, a repository admin's PC takes the job after 10 minutes; the shared pools run on every enrolled admin's PC, not on one",
+  "The service updates itself from `main`, and removes its runners and stops once its owner no longer has write access to the repository",
+  "The decision logic is unit-tested; the runbook covers enrolment, opting out, the risk, the one-time operator steps and switching back",
+  "On a pull request by each of two contributors, every `ci` job ran on that author's runner, shown by the runner names in the linked runs",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
 
 # #153
 [[issue]]
