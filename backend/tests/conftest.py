@@ -25,6 +25,69 @@ def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
+@pytest.fixture(scope="session")
+def temporal_namespace() -> Iterator[str]:
+    """A namespace of this run's own on the local stack's Temporal dev server, deleted when the run ends.
+
+    Every module's task queue has a fixed name, so two runs against one stack (two worktrees, two sessions)
+    sharing `default` would each take the other's workflows and fail them against its own throwaway database.
+    """
+    import asyncio
+    import uuid
+
+    from google.protobuf.duration_pb2 import Duration
+    from temporalio.api.enums.v1 import IndexedValueType
+    from temporalio.api.operatorservice.v1 import AddSearchAttributesRequest, DeleteNamespaceRequest
+    from temporalio.api.workflowservice.v1 import RegisterNamespaceRequest
+    from temporalio.client import Client
+
+    from horizon.core.settings import load_settings
+    from horizon.core.workflows.conventions import TENANT_ID
+
+    address = load_settings().temporal_address
+    assert address is not None
+    name = f"horizon-test-{uuid.uuid4().hex[:12]}"
+
+    async def create() -> None:
+        client = await Client.connect(address)
+        await client.workflow_service.register_namespace(
+            RegisterNamespaceRequest(namespace=name, workflow_execution_retention_period=Duration(seconds=86_400))
+        )
+        # Search attributes belong to a namespace: compose.yaml registers TenantId on `default` only.
+        await client.operator_service.add_search_attributes(
+            AddSearchAttributesRequest(
+                namespace=name, search_attributes={TENANT_ID.name: IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD}
+            )
+        )
+        own = await Client.connect(address, namespace=name)
+        for _ in range(100):  # a new namespace reaches the server's caches within seconds
+            try:
+                await own.count_workflows()
+                return
+            except Exception:  # noqa: BLE001 - not served yet; the last attempt raises
+                await asyncio.sleep(0.1)
+        await own.count_workflows()
+
+    async def delete() -> None:
+        client = await Client.connect(address)
+        await client.operator_service.delete_namespace(DeleteNamespaceRequest(namespace=name))
+
+    asyncio.run(create())
+    try:
+        yield name
+    finally:
+        asyncio.run(delete())
+
+
+@pytest.fixture(autouse=True)
+def _own_temporal_namespace(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _clean_horizon_environment: None
+) -> None:
+    """Integration tests reach Temporal in this run's own namespace (`temporal_namespace`)."""
+    if request.node.get_closest_marker("integration") is not None:
+        monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", request.getfixturevalue("temporal_namespace"))
+
+
 # What every deployed environment must set (infra/environments/<env>/api.values.yaml renders them).
 DEPLOYED_LIMITS = {
     "HORIZON_LIMITS_SERIES_PER_RUN": "5000",
