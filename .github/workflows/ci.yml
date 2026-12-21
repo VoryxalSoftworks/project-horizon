@@ -13,9 +13,11 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+# Every job of a pull request runs on its author's own PC (label horizon-ci-<login>) while HORIZON_PR_RUNNERS is
+# `own`. A push by someone else to the author's branch runs on the shared runners instead: docs/04-operations/self-hosted-runner.md. The expression is the same in every job (tools/tests/test_workflows.py).
 jobs:
   backend:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +58,7 @@ jobs:
   migrations:
     # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
     # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     services:
       postgres:
@@ -91,7 +93,7 @@ jobs:
     # below equals infra/docker/compose.yaml (tools/tests/test_local_stack.py fails on any drift), so the settings
     # fall back to the same local defaults as after `make up`, and this runs exactly what a developer runs.
     # The unit tests run here too, so the coverage posted on the PR covers the whole backend.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -199,7 +201,7 @@ jobs:
 
   web:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -215,7 +217,7 @@ jobs:
       - run: pnpm -r run build
 
   workbot:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -226,7 +228,7 @@ jobs:
       - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -237,7 +239,7 @@ jobs:
           fail: true
 
   infra:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -269,7 +271,7 @@ jobs:
           python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -283,7 +285,7 @@ jobs:
     # deploy it with the real Helm chart to a throwaway Kubernetes cluster and run the
     # same smoke checks the cloud deployments run.
     needs: [backend, infra]
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
