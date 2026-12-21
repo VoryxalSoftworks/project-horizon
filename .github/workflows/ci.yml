@@ -244,6 +244,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false  # the wrapper needs node on the PATH; the self-hosted runner image has none
       - run: terraform fmt -check -recursive -diff infra/terraform
       - name: terraform validate
         run: |

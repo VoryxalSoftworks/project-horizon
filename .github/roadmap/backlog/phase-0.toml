@@ -204,6 +204,20 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #335
+[[issue]]
+key = "p0-self-hosted-ci-green"
+milestone = "m0-local"
+area = "infra"
+title = "infra: every CI job can pass on the self-hosted runners"
+outcome = "Every `ci` and `quickstart` job can pass on the self-hosted runners. The runner image lacked `node`, which the Terraform wrapper needs, and the Docker compose plugin, so `infra`, `workbot` and `quickstart` failed on every pull request and `merge-when-ready` merged nothing."
+acceptance = [
+  "The runner image has `docker compose`, pinned by version and checked against its published checksum",
+  "`infra` runs Terraform without the wrapper, as `_infra.yml` already does",
+  "`infra`, `workbot` and `quickstart` pass on a self-hosted runner, shown by the pull request's own run",
+]
+prereqs = []
+
 
 # #153
 [[issue]]
