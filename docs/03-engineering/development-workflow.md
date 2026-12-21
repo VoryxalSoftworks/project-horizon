@@ -133,7 +133,7 @@ Logs are one JSON object per line on stdout, uvicorn's included. Each line carri
 
 Integration tests (`@pytest.mark.integration`) use the running local stack and are left out of the default run. Run them after `make up`: `uv run --directory backend pytest -m integration`.
 
-The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. The job also runs the unit tests and posts the backend coverage as one PR comment, updated on every push. A fork PR gets only the job summary.
+The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. The job also runs the unit tests. It runs in three parts, each with a third of the test files (`pytest --part 1/3`), to stay under 10 minutes; the `coverage` job then posts the backend coverage of all three as one PR comment, updated on every push. A fork PR gets only the job summary.
 
 ### Synthetic data
 

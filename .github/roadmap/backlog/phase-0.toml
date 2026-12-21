@@ -214,7 +214,10 @@ outcome = "Every `ci` and `quickstart` job can pass on the self-hosted runners. 
 acceptance = [
   "The runner image has `docker compose`, pinned by version and checked against its published checksum",
   "`infra` runs Terraform without the wrapper, as `_infra.yml` already does",
-  "`infra`, `workbot` and `quickstart` pass on a self-hosted runner, shown by the pull request's own run",
+  "The slot's Docker daemon starts through `dind`, which prepares cgroup v2, so the `preview` job's kind cluster comes up",
+  "The integration suite runs in parts, each under the 10 minutes of testing-strategy §2, with no test left out and one coverage report",
+  "The generated TypeScript client matches `api/openapi.yaml` on `main`",
+  "Every `ci` and `quickstart` job passes on a self-hosted runner, shown by the pull request's own run",
 ]
 prereqs = []
 

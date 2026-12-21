@@ -118,6 +118,8 @@ def test_docker_slot_command_shares_the_daemon_network() -> None:
     assert "hz-horizon-wsl-2-work:/home/runner/_work" in command
     assert command[-3:] == ["./run.sh", "--jitconfig", "CONFIG"]
     dind = a.dind_command(POOL, 2)
+    assert dind[dind.index("--entrypoint") + 1] == "dind" and a.DIND_IMAGE in dind[:-1]
+    assert dind[dind.index(a.DIND_IMAGE) + 1] == "dockerd"  # after `dind` has prepared cgroup v2 for kind
     assert "--privileged" in dind and "hz-horizon-wsl-2-work:/home/runner/_work" in dind
     assert "--host=unix:///var/run/dind/docker.sock" in dind
     assert not any(arg.startswith("--host=tcp") for arg in dind)
