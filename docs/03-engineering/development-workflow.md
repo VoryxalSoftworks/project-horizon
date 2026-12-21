@@ -55,7 +55,7 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 
 | Without make | With make | Does |
 |---|---|---|
-| `uv sync --project backend --all-groups --locked` | `make setup` | Backend dependencies from `backend/uv.lock`; web dependencies too, once the pnpm workspace has a package |
+| `uv sync --project backend --all-groups --locked` | `make setup` | Backend dependencies from `backend/uv.lock`; web dependencies too, once the pnpm workspace has a package. `make setup` also offers, once, to [run your CI checks on your PC](../04-operations/self-hosted-runner.md) |
 | `uv run --project backend tools/check.py [area]` | `make check [AREA=…]` | Every check, or one area: backend, tools, web, infra, docs |
 | — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check, types and module boundaries · format and safe fixes |
 | `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |

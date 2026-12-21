@@ -16,5 +16,9 @@ RUN apt-get update \
  && curl -fsSLo /tmp/awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
  && unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws /tmp/awscli.zip
 
+# Before a job's first step, the guard refuses a pull request that is not by this runner's owner (job_guard.py).
+COPY --chmod=0755 job-started.sh job_guard.py /opt/horizon/
+ENV ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/horizon/job-started.sh
+
 USER runner
 ENV PATH="/home/runner/.local/bin:${PATH}"
