@@ -5,7 +5,7 @@
 
 -- A forecast run's forecast: one row per run × series × period, from the run's `forecast` table in the lake.
 -- `source` is the lake part the rows came from, so a load sends no part twice.
-CREATE TABLE IF NOT EXISTS ${database}.forecast
+CREATE TABLE IF NOT EXISTS ${database}.forecast${on_cluster}
 (
     tenant_id       UUID,
     run_id          UUID,
@@ -25,14 +25,14 @@ CREATE TABLE IF NOT EXISTS ${database}.forecast
     quantiles       Array(Float64),
     CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))
 )
-ENGINE = MergeTree
+ENGINE = ${Replicated}MergeTree
 PARTITION BY toYYYYMM(run_date)
 ORDER BY (tenant_id, run_id, series_id, period_start)
 SETTINGS non_replicated_deduplication_window = 10000;
 
 -- Demand history, per file of a snapshot: a file holds one month and is shared by every later snapshot that
 -- kept the month, so a month is projected once, not once per snapshot. `source` is the file's SHA-256.
-CREATE TABLE IF NOT EXISTS ${database}.demand_history
+CREATE TABLE IF NOT EXISTS ${database}.demand_history${on_cluster}
 (
     tenant_id         UUID,
     source            String,
@@ -48,19 +48,19 @@ CREATE TABLE IF NOT EXISTS ${database}.demand_history
     observation_state LowCardinality(String),
     CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))
 )
-ENGINE = MergeTree
+ENGINE = ${Replicated}MergeTree
 PARTITION BY toYYYYMM(period_start)
 ORDER BY (tenant_id, source, series_id, period_start)
 SETTINGS non_replicated_deduplication_window = 10000;
 
 -- The files of each projected snapshot: a snapshot's history is `demand_history` WHERE source IN its files.
 -- ReplacingMergeTree: a file listed twice is still one file, and IN does not count it twice anyway.
-CREATE TABLE IF NOT EXISTS ${database}.snapshot_files
+CREATE TABLE IF NOT EXISTS ${database}.snapshot_files${on_cluster}
 (
     tenant_id   UUID,
     snapshot_id UUID,
     source      String,
     CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))
 )
-ENGINE = ReplacingMergeTree
+ENGINE = ${Replicated}ReplacingMergeTree
 ORDER BY (tenant_id, snapshot_id, source);

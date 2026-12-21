@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.forecasting.domain.runs import RunRecord, RunStatus
+from horizon.modules.forecasting.infrastructure.projections_table import pruned_projections
 
 _metadata = MetaData(schema="forecasting")
 runs = Table(
@@ -63,10 +65,60 @@ async def finish_run(
     )
 
 
+async def same_run(connection: AsyncConnection, values: dict[str, Any]) -> UUID | None:
+    """A run of the same scope, snapshot, as-of date, horizon and configuration, if there is one."""
+    query = select(runs.c.id).where(
+        runs.c.scope == values["scope"],
+        runs.c.snapshot_id == values["snapshot_id"],
+        runs.c.as_of == values["as_of"],
+        runs.c.horizon == values["horizon"],
+        runs.c.configuration_sha256 == values["configuration_sha256"],
+        runs.c.status != "failed",
+        runs.c.status != "cancelled",
+    )
+    found: UUID | None = (await connection.execute(query.limit(1))).scalar()
+    return found
+
+
 async def published_run_id(connection: AsyncConnection, scope: str, *, lock: bool = False) -> UUID | None:
     query = select(published_runs.c.run_id).where(published_runs.c.scope == scope)
     found: UUID | None = (await connection.execute(query.with_for_update() if lock else query)).scalar()
     return found
+
+
+async def published_runs_of_tenant(connection: AsyncConnection) -> list[RunRecord]:
+    """Every scope's published run, the tenant's under RLS, in scope order."""
+    query = (
+        select(runs)
+        .join(published_runs, (published_runs.c.tenant_id == runs.c.tenant_id) & (published_runs.c.run_id == runs.c.id))
+        .order_by(published_runs.c.scope)
+    )
+    return [_record(row) for row in (await connection.execute(query)).mappings()]
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionView:
+    """What retention needs of a run: its snapshot and status, when it finished, whether planners see it."""
+
+    id: UUID
+    snapshot_id: UUID
+    status: RunStatus
+    finished_at: datetime | None
+    published: bool
+    pruned: bool
+
+
+async def runs_for_retention(connection: AsyncConnection) -> list[RetentionView]:
+    """Every run of the tenant (RLS), with whether it is published and whether its projections were pruned."""
+    published = select(published_runs.c.run_id).where(published_runs.c.run_id == runs.c.id).exists()
+    pruned = select(pruned_projections.c.run_id).where(pruned_projections.c.run_id == runs.c.id).exists()
+    query = select(
+        runs.c.id, runs.c.snapshot_id, runs.c.status, runs.c.finished_at, published.label("p"), pruned.label("x")
+    )
+    return [
+        RetentionView(row.id, row.snapshot_id, RunStatus(row.status), row.finished_at, bool(row.p), bool(row.x))
+        for row in await connection.execute(query.order_by(runs.c.id))
+    ]
 
 
 async def claim_pointer(connection: AsyncConnection, tenant_id: UUID, scope: str, run_id: UUID) -> bool:

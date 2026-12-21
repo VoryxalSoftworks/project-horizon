@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-19 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0017](../02-adr/0017-zero-cost-sandbox-on-a-portable-platform-contract.md) · [Hosting substrates and the sandbox](13-hosting-substrates-and-sandbox.md) · [Observability & reliability](12-observability-and-reliability.md) · [Development workflow](../03-engineering/development-workflow.md) |
 
 ---
@@ -70,7 +70,7 @@ flowchart TB
 | `worker` | Deployment, KEDA scaler on Temporal task-queue backlog | 2 → 30 |
 | `copilot` | Deployment, HPA | 2 → 10 |
 | Ray | KubeRay operator; one ephemeral `RayJob` cluster per forecast run, in its own namespace ([forecasting §12](04-forecasting-engine.md#12-compute-architecture)) | Spot; 0 → 400 vCPU across concurrent runs |
-| ClickHouse | Altinity operator, 3 replicas (1 shard), ClickHouse Keeper × 3 | 3 × r7g.2xlarge-class, gp3 1 TB each |
+| ClickHouse | Altinity operator, 3 replicas (1 shard), ClickHouse Keeper × 3; replicated tables (`HORIZON_CH_CLUSTER`, settings in [13 §3.1](13-hosting-substrates-and-sandbox.md#31-clickhouse-settings)) | 3 × r7g.2xlarge-class, gp3 1 TB each |
 | PostgreSQL | Aurora PostgreSQL 16 | r7g.large-class writer + reader |
 | Redis | ElastiCache (Valkey / Redis OSS compatible) | 2 × cache.r7g.large-class |
 | Workflows | **Temporal Cloud** (namespace per environment), via PrivateLink | Consumption-based |

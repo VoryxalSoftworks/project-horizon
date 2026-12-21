@@ -6,7 +6,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
-from horizon.core.canonical.contracts import DEMAND_HISTORY, INVENTORY_SNAPSHOT, ITEMS, Grain, InvalidGrain
+from horizon.core.canonical.contracts import DEMAND_HISTORY, INVENTORY_SNAPSHOT, ITEMS, LOCATIONS, Grain, InvalidGrain
 from horizon.core.canonical.validation import arrow_schema, merge_reports, validate
 
 ITEM_LOCATION_WEEK = Grain(frozenset({"item_code", "location_code"}), "week")
@@ -178,3 +178,22 @@ def test_nan_and_infinity_are_never_a_recorded_value(number: float) -> None:
 def test_prices_are_not_negative_and_present_text_is_not_blank() -> None:
     table = items({"unit_cost": -0.01, "unit_price": 0.0, "description": "  "})
     assert validate(table, ITEMS).counts() == {("out_of_range", "unit_cost"): 1, ("empty_text", "description"): 1}
+
+
+def test_a_location_s_state_and_municipality_are_checked() -> None:
+    rows = pa.table(
+        {
+            "location_code": ["L1", "L2", "L3", "L4", "L5", "L6"],
+            "name": ["a", "b", "c", "d", "e", "f"],
+            "location_type": ["store"] * 6,
+            "state": ["SP", "SP", "XX", None, "RJ", "SP"],
+            "municipality_code": ["3550308", "3304557", None, "355030", "33045571", "330455"],
+        }
+    )
+    report = validate(rows, LOCATIONS)
+    found = {(v.rule, v.column): v.first_rows for v in report.violations}
+    assert found == {
+        ("not_allowed", "state"): (2,),
+        ("bad_format", "municipality_code"): (3, 4, 5),  # a bad code is not also a mismatch
+        ("state_mismatch", "municipality_code"): (1,),  # a Rio code in São Paulo
+    }
