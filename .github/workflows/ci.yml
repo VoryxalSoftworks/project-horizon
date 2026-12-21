@@ -95,9 +95,10 @@ jobs:
     # The unit tests run here too, so the coverage posted on the PR covers the whole backend.
     runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write  # the coverage comment
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]  # the suite in three jobs, each under 10 minutes (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -172,10 +173,44 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --locked
-      - run: uv run --no-sync pytest -m "integration or not integration" --cov
-      - name: Coverage report
+      - run: uv run --no-sync pytest -m "integration or not integration" --cov --part ${{ matrix.part }}/3
+        env:
+          COVERAGE_FILE: .coverage.${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}  # failing tests still report, so the PR comment never shows a stale push
+        with:
+          name: coverage-${{ matrix.part }}
+          path: backend/.coverage.${{ matrix.part }}
+          include-hidden-files: true
+          retention-days: 1
+
+  coverage:
+    # One report of the three integration parts, in the job summary and in one comment on the PR.
+    needs: integration
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write  # the coverage comment
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+      - run: uv sync --locked
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: backend
+          merge-multiple: true
+      - name: Coverage report
         run: |
+          uv run --no-sync coverage combine
           uv run --no-sync coverage report --format=markdown --skip-covered --sort=cover > coverage.md
           cat coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage comment on the PR
@@ -244,6 +279,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false  # the wrapper needs node on the PATH; the self-hosted runner image has none
       - run: terraform fmt -check -recursive -diff infra/terraform
       - name: terraform validate
         run: |
