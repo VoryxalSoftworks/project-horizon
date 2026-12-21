@@ -28,12 +28,13 @@ for part in "$@"; do
       apt-get update -q && apt-get install -yq gh
       ;;
     docker)
+      # enrol.py asks for this only where no Docker exists; --no-remove is the second guard.
       # The socket belongs to the user, not only to the `docker` group: sessions already open, the user's systemd
       # among them, would not see a new group. Both give the same rights.
       install -d -m 0755 /etc/systemd/system/docker.socket.d
       printf '[Socket]\nSocketUser=%s\n' "$user" > /etc/systemd/system/docker.socket.d/horizon-runner.conf
       systemctl daemon-reload
-      apt-get update -q && apt-get install -yq docker.io
+      apt-get update -q && apt-get install -yq --no-remove docker.io
       systemctl enable docker.socket docker.service
       systemctl restart docker.socket docker.service
       ;;

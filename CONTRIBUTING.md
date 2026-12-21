@@ -36,7 +36,7 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 
 ### Your checks run on your PC
 
-The `ci` and `quickstart` checks of your pull requests run on your own PC. You set nothing up: when your AI agent claims an issue or opens a pull request, it installs the service that does it, tells you so, and repairs it if it stops. Working without an agent? `make setup` offers the same.
+The `ci` and `quickstart` checks of your pull requests run on your own PC. When your AI agent claims an issue or opens a pull request, it installs the service that does it, tells you so, and repairs it if it stops. If one step needs you, such as turning on WSL2, it says which. Working without an agent? `make setup` offers the same.
 
 The service runs code from your pull requests on your PC: read [the risk](docs/04-operations/self-hosted-runner.md#the-risk). To remove it for good, run `uv run --no-project tools/runner/enrol.py --remove`. Without it, or while your PC is off, an admin's PC runs your checks after 10 minutes.
 

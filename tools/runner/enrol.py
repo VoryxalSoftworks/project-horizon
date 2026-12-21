@@ -18,20 +18,28 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSWER = Path.home() / ".config" / "horizon" / "ci-runner"  # "yes" once installed, "no" when declined or removed
+REPO = "VoryxalSoftworks/project-horizon"
 RUNBOOK = "docs/04-operations/self-hosted-runner.md"
 COMMAND = "uv run --no-project tools/runner/enrol.py"
 SERVICE = "horizon-runners.service"
 TASK = "Horizon CI runner"  # Windows: starts the runner's Linux at sign-in
+MIN_GH = (2, 46)  # the oldest tested with the autoscaler; Ubuntu 22.04 ships 2.4
+# One command for everything the hook and --auto need to know, because each call into WSL can take seconds.
+STATE = f"""cat ~/.config/horizon/ci-runner 2>/dev/null
+systemctl --user is-active --quiet {SERVICE} && echo active && timeout 8 docker ps -q >/dev/null 2>&1 && echo docker
+exit 0"""
 RISK = """\
   - The jobs run code from their pull requests, dependencies included, in a privileged container that could reach
     this PC and the GitHub login stored in it.
@@ -51,7 +59,6 @@ NOTICE = f"""CI runner installed. Tell the person whose PC this is:
   - To remove it: {COMMAND} --remove    Details: {RUNBOOK}"""
 
 WSL_FAILED = (-1, 0xFFFFFFFF)  # wsl.exe itself failed, as it does now and then on a PC short of memory
-UNANSWERED = (*WSL_FAILED, 124)  # that, or a time-out: it says nothing about the command
 
 Result = subprocess.CompletedProcess[str]
 
@@ -67,8 +74,9 @@ class Unsupported(Exception):
 def execute(command: list[str], timeout: float = 900) -> Result:
     try:
         return subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout
-        )
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            check=False, timeout=timeout,
+        )  # fmt: skip
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(command, 124, "", "timed out")
     except OSError as error:  # not installed
@@ -83,6 +91,35 @@ def connect(source: list[str], target: list[str]) -> int:
         return first.returncode or second.returncode
     except (OSError, subprocess.TimeoutExpired):
         return 1
+
+
+@contextmanager
+def only_one(folder: Path) -> Iterator[bool]:
+    """False when another enrol.py is at work on this PC. The system drops the lock when its process ends."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "ci-runner.lock").open("a+") as file:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+@dataclass
+class State:
+    known: bool  # False when WSL did not answer
+    declined: bool
+    enrolled: bool
+    healthy: bool  # the service runs and Docker answers
 
 
 @dataclass
@@ -118,20 +155,32 @@ class Machine:
         path = (self.root / relative).as_posix()
         return self.linux("wslpath", "-a", path).stdout.strip() if self.windows else path
 
-    def declined(self) -> bool:
-        return self.answer.exists() and self.answer.read_text(encoding="utf-8").strip() == "no"
+    def as_root(self, *command: str) -> Result:
+        """WSL gives root without a password; Linux only where sudo asks for none."""
+        return self.run([*(["wsl.exe", "-u", "root", "-e"] if self.windows else ["sudo", "-n"]), *command])
 
     def remember(self, reply: str) -> None:
+        """Keep the answer here and, on Windows, in WSL too: enrol.py may run from either side."""
         self.answer.parent.mkdir(parents=True, exist_ok=True)
         self.answer.write_text(f"{reply}\n", encoding="utf-8")
+        if self.windows:
+            self.linux("sh", "-c", f"mkdir -p ~/.config/horizon && echo {reply} > ~/.config/horizon/ci-runner")
 
-    def enrolled(self) -> bool:
-        return self.answer.exists() and self.answer.read_text(encoding="utf-8").strip() == "yes"
+    def forget(self) -> None:
+        self.answer.unlink(missing_ok=True)
+        if self.windows:
+            self.linux("sh", "-c", "rm -f ~/.config/horizon/ci-runner")
 
-    def healthy(self) -> bool | None:
-        """Whether the service runs; None when that could not be found out."""
-        code = self.linux("systemctl", "--user", "is-active", "--quiet", SERVICE).returncode
-        return None if code in UNANSWERED else code == 0
+    def state(self) -> State:
+        here = self.answer.read_text(encoding="utf-8").split() if self.answer.exists() else []
+        result = self.linux("sh", "-c", STATE)
+        words = result.stdout.split() if result.returncode == 0 else []
+        return State(
+            known=result.returncode == 0,
+            declined="no" in here or "no" in words,
+            enrolled="yes" in here or "yes" in words,
+            healthy="active" in words and "docker" in words,
+        )
 
     def has_wsl(self) -> bool:
         listed = self.run(["wsl.exe", "-l", "-q"])
@@ -139,15 +188,15 @@ class Machine:
 
 
 def prepare(pc: Machine, *parts: str) -> None:
-    """Install the missing parts as root: WSL gives that without a password, Linux only where sudo asks for none."""
+    """Install the missing parts as root."""
     user = pc.linux("id", "-un").stdout.strip()
     script = pc.path("infra/runner/prepare.sh")
-    as_root = ["wsl.exe", "-u", "root", "-e"] if pc.windows else ["sudo", "-n"]
-    done = pc.run([*as_root, "bash", script, user, *parts])
+    done = pc.as_root("bash", script, user, *parts)
     if done.returncode == 0:
         return
     if not pc.windows:
-        raise NeedsPerson(f"run this, which needs your password: sudo bash {script} {user} {' '.join(parts)}")
+        command = shlex.join(["sudo", "bash", script, user, *parts])
+        raise NeedsPerson(f"run this, which needs your password: {command}")
     tail = " ".join(done.stderr.split())[-300:]
     raise NeedsPerson(f"{' and '.join(parts)} could not be installed inside WSL ({tail}). Install it there")
 
@@ -177,31 +226,42 @@ def ensure_linux(pc: Machine) -> None:
 
 
 def docker_desktop(pc: Machine) -> bool:
-    """Whether Docker comes from Docker Desktop: its command line has the `desktop` plugin."""
-    return pc.windows and pc.run(["docker.exe", "desktop", "version"]).returncode == 0
+    """Whether Docker Desktop is installed: its command line has the `desktop` plugin."""
+    return pc.which("docker.exe") is not None and pc.run(["docker.exe", "desktop", "version"]).returncode == 0
 
 
 def ensure_docker(pc: Machine) -> None:
-    if pc.works("docker", "info"):
+    """Start the Docker this PC has. Install one only where there is none: a second engine could replace the first."""
+    if pc.works("docker", "ps", "-q"):
         return
-    if not docker_desktop(pc):
-        prepare(pc, "docker")
-    else:
+    desktop = False
+    if pc.works("sh", "-c", "command -v dockerd"):
+        pc.as_root("systemctl", "start", "docker")
+    elif desktop := docker_desktop(pc):
         pc.run(["docker.exe", "desktop", "start"])
-        for _ in range(12):
-            if pc.works("docker", "info"):
-                return
-            pc.wait(5)
-    if not pc.works("docker", "info"):
-        raise NeedsPerson(
-            "in Docker Desktop, Settings → Resources → WSL integration, turn it on for Ubuntu"
-            if docker_desktop(pc)
-            else "Docker was installed but does not answer: see `systemctl status docker`"
-        )
+    elif not pc.works("sh", "-c", "command -v docker"):
+        prepare(pc, "docker")
+    for attempt in range(12):
+        if pc.works("docker", "ps", "-q"):
+            return
+        if not desktop or attempt == 11:
+            break
+        pc.wait(5)
+    if desktop:
+        raise NeedsPerson("in Docker Desktop, Settings → Resources → WSL integration, turn it on for Ubuntu")
+    raise NeedsPerson(
+        "make `docker ps` work for your Linux user: `sudo systemctl start docker`, and if it says permission denied, "
+        "`sudo usermod -aG docker $USER` and sign in again"
+    )
+
+
+def gh_version(pc: Machine) -> tuple[int, ...]:
+    found = re.search(r"gh version (\d+)\.(\d+)", pc.linux("gh", "--version").stdout)
+    return tuple(int(part) for part in found.groups()) if found else (0,)
 
 
 def ensure_login(pc: Machine) -> None:
-    if not pc.works("sh", "-c", "command -v gh"):
+    if gh_version(pc) < MIN_GH:
         prepare(pc, "gh")
     if pc.works("gh", "auth", "status", "--hostname", "github.com"):
         return
@@ -213,11 +273,42 @@ def ensure_login(pc: Machine) -> None:
     raise NeedsPerson(f"sign in to GitHub: run `{'wsl ' if pc.windows else ''}gh auth login` in a terminal")
 
 
-def start_at_sign_in(pc: Machine) -> bool:
+def ensure_allowed(pc: Machine) -> None:
+    """Stop before installing a service that GitHub would not let work, or that the project has switched off."""
+
+    def ask(*command: str) -> str:
+        return pc.linux("gh", *command).stdout.strip()
+
+    if ask("api", f"repos/{REPO}", "--jq", ".private") == "false":
+        raise Unsupported("the repository is public, and strangers' code must not reach this PC")
+    if ask("variable", "get", "HORIZON_PR_RUNNERS", "--repo", REPO) == "shared" and not ask(
+        "variable", "get", "HORIZON_RUNNER", "--repo", REPO
+    ):
+        raise Unsupported("the project does not use runners on people's PCs at the moment")
+    listing = pc.linux("gh", "api", f"repos/{REPO}/actions/runners?per_page=1", "--jq", ".total_count")
+    if listing.returncode != 0:
+        if "HTTP 403" in listing.stderr or "HTTP 404" in listing.stderr:
+            raise Unsupported(f"your GitHub account may not register runners yet; an admin allows it ({RUNBOOK}, §4)")
+        raise NeedsPerson("GitHub did not answer: check the internet connection")
+
+
+def ensure_linger(pc: Machine) -> None:
+    """The user's services run from boot, not only while someone has a shell open."""
+    user = pc.linux("id", "-un").stdout.strip()
+    if "yes" in pc.linux("loginctl", "show-user", user, "-p", "Linger").stdout:
+        return
+    if pc.as_root("loginctl", "enable-linger", user).returncode != 0:
+        raise NeedsPerson(f"run this, which needs your password: sudo loginctl enable-linger {shlex.quote(user)}")
+
+
+def start_at_sign_in(pc: Machine) -> None:
     """Windows stops an idle WSL and does not start it by itself, so a task of this user does, without a window."""
-    if not pc.windows:
-        return True  # linger starts the service at boot
-    start = "docker.exe desktop start" if docker_desktop(pc) else "wsl.exe -e sleep infinity"
+    if not pc.which("powershell.exe"):
+        return  # not Windows: linger starts the service at boot
+    if pc.run(["schtasks.exe", "/query", "/tn", TASK]).returncode == 0:
+        return
+    engine = pc.linux("docker", "info", "--format", "{{.OperatingSystem}}").stdout.strip()
+    start = "docker.exe desktop start" if engine == "Docker Desktop" else "wsl.exe -e sleep infinity"
     script = (
         "$ErrorActionPreference='Stop';"
         "$me=[Security.Principal.WindowsIdentity]::GetCurrent().Name;"
@@ -227,28 +318,27 @@ def start_at_sign_in(pc: Machine) -> bool:
         f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Force | Out-Null;"
         f"Start-ScheduledTask '{TASK}'"
     )
-    return pc.run(["powershell.exe", "-NoProfile", "-Command", script]).returncode == 0
+    if pc.run(["powershell.exe", "-NoProfile", "-Command", script]).returncode != 0:
+        print("The runner works, but after a restart of Windows it waits until Docker Desktop or WSL is open.")
 
 
 def set_up(pc: Machine) -> str:
     """Install or repair the runner. Returns repaired, installed or failed, or raises what stands in the way."""
     ensure_linux(pc)
-    ensure_docker(pc)
-    if pc.healthy():  # it only waited for Docker
-        pc.remember("yes")
-        print("CI runner: running.")
-        return "repaired"
     ensure_login(pc)
-    if pc.windows:
-        # As root here, so install.sh needs no sudo password.
-        user = pc.linux("id", "-un").stdout.strip()
-        pc.run(["wsl.exe", "-u", "root", "-e", "loginctl", "enable-linger", user])
+    ensure_allowed(pc)
+    ensure_docker(pc)
+    if pc.state().healthy:  # it only waited for Docker
+        start_at_sign_in(pc)
+        pc.remember("yes")
+        print("CI runner: running again.")
+        return "repaired"
+    ensure_linger(pc)
     done = pc.linux("bash", pc.path("infra/runner/install.sh"))
     if done.returncode != 0:
         print("CI runner not installed:\n" + "\n".join((done.stdout + done.stderr).strip().splitlines()[-8:]))
         return "failed"
-    if not start_at_sign_in(pc):
-        print("The runner works, but nothing starts it after a restart of Windows until Docker Desktop or WSL is open.")
+    start_at_sign_in(pc)
     pc.remember("yes")
     print(NOTICE)
     return "installed"
@@ -266,22 +356,30 @@ def guarded(pc: Machine) -> str:
 
 
 def auto(pc: Machine, *, again: bool = False) -> str:
-    if pc.declined() and not again:
-        print(f"This PC opted out of the CI runner. To set it up after all: {COMMAND} --auto --again")
-        return "declined"
-    healthy = pc.healthy()
-    if healthy and pc.works("docker", "info"):
-        print("CI runner: running. Nothing to do.")
-        return "running"
-    if healthy is None and pc.enrolled():
-        print("CI runner: installed, but this PC is too busy to say whether it runs. Nothing changed.")
-        return "unknown"
-    return guarded(pc)
+    with only_one(pc.answer.parent) as alone:
+        if not alone:
+            print("CI runner: already being set up on this PC by another agent. Nothing to do.")
+            return "busy"
+        state = pc.state()
+        if again:
+            pc.forget()
+        elif state.declined:
+            print(f"This PC opted out of the CI runner. To set it up after all: {COMMAND} --auto --again")
+            return "declined"
+        if state.healthy:
+            start_at_sign_in(pc)
+            pc.remember("yes")
+            print("CI runner: running. Nothing to do.")
+            return "running"
+        if not state.known and pc.has_wsl():
+            print("CI runner: WSL does not answer, perhaps because this PC is busy. Nothing changed.")
+            return "unknown"
+        return guarded(pc)
 
 
 def ask_first(pc: Machine, *, again: bool, interactive: bool, ask: Callable[[str], str] = input) -> str:
     if pc.answer.exists() and not again:
-        return "answered"
+        return "answered"  # nothing else is read, so `make setup` stays quick
     if not interactive:
         if not os.environ.get("CI"):
             print(f"To run your CI checks on this PC: {COMMAND}, in a terminal")
@@ -295,21 +393,27 @@ def ask_first(pc: Machine, *, again: bool, interactive: bool, ask: Callable[[str
         pc.remember("no")
         print(f"Not installed. To be asked again: {COMMAND} --again")
         return "declined"
-    return guarded(pc)
+    return auto(pc, again=True)
 
 
 def remove(pc: Machine) -> str:
     pc.remember("no")  # first, so that no agent sets it up again whatever happens next
-    done = pc.linux("bash", pc.path("infra/runner/uninstall.sh"))
-    if pc.windows:
-        script = f"Get-ScheduledTask '{TASK}' -ErrorAction SilentlyContinue | Stop-ScheduledTask -PassThru | "
-        script += "Unregister-ScheduledTask -Confirm:$false"
-        pc.run(["powershell.exe", "-NoProfile", "-Command", script])
-    if done.returncode != 0:
-        print(f"The service could not be removed: {done.stderr.strip()[-300:]}\nBy hand: {RUNBOOK}")
-        return "failed"
-    print("CI runner removed. Docker, gh and your GitHub login stay. An admin's PC runs your checks from now on.")
-    return "removed"
+    with only_one(pc.answer.parent) as alone:
+        if not alone:
+            print(f"It is being set up right now. In a few minutes, run {COMMAND} --remove again.")
+            return "busy"
+        done = pc.linux("bash", pc.path("infra/runner/uninstall.sh"))
+        left = [] if done.returncode == 0 else [(done.stdout + done.stderr).strip()[-300:] or "WSL did not answer"]
+        if pc.which("powershell.exe") and pc.run(["schtasks.exe", "/query", "/tn", TASK]).returncode == 0:
+            script = f"$ErrorActionPreference='Stop'; Stop-ScheduledTask '{TASK}'; "
+            script += f"Unregister-ScheduledTask '{TASK}' -Confirm:$false"
+            if pc.run(["powershell.exe", "-NoProfile", "-Command", script]).returncode != 0:
+                left.append(f"the scheduled task '{TASK}' is still there")
+        if left:
+            print(f"CI runner not fully removed: {'; '.join(left)}.\nThen run {COMMAND} --remove again.")
+            return "incomplete"
+        print("CI runner removed. Docker, gh and your GitHub login stay. An admin's PC runs your checks from now on.")
+        return "removed"
 
 
 def is_trigger(command: str) -> bool:
@@ -328,10 +432,8 @@ def hook(pc: Machine, event: str, environment: Mapping[str, str]) -> str:
     elsewhere = environment.get("CI") or environment.get("CLAUDE_CODE_REMOTE") == "true"
     if elsewhere or pc.platform not in ("win32", "linux") or not is_trigger(command):
         return ""
-    if pc.declined():
-        return ""
-    healthy = pc.healthy()
-    if healthy or (healthy is None and pc.enrolled()):
+    state = pc.state()
+    if state.declined or state.healthy or (state.enrolled and not state.known):
         return ""
     advice = (
         f"The CI runner of the person you work for is not running on this PC. Run `{COMMAND} --auto` from the "
@@ -352,8 +454,8 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     if args.hook:
-        pc = Machine(run=lambda command: execute(command, timeout=10), attempts=1)
-        if advice := hook(pc, sys.stdin.read(), os.environ):
+        pc = Machine(run=lambda command: execute(command, timeout=20), attempts=1)
+        if advice := hook(pc, sys.stdin.buffer.read().decode("utf-8", "replace"), os.environ):
             print(advice)
         return
     pc = Machine()

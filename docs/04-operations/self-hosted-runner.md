@@ -73,7 +73,7 @@ The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autosca
 
 That is acceptable only while the repository is private and limited to its members.
 
-**Before making the repository public:** delete `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`, set `HORIZON_PR_RUNNERS` to `shared` and, on every enrolled PC, `systemctl --user disable --now horizon-runners`; then remove any runner left under Settings → Actions → Runners. A self-hosted runner on a public repository runs code from strangers' pull requests.
+**Before making the repository public:** delete `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`, set `HORIZON_PR_RUNNERS` to `shared` and run `uv run --no-project tools/runner/enrol.py --remove` on every enrolled PC, so that no agent sets it up again; then remove any runner left under Settings → Actions → Runners. A self-hosted runner on a public repository runs code from strangers' pull requests.
 
 ## 2. Install
 
@@ -86,10 +86,10 @@ uv run --no-project tools/runner/enrol.py --auto
 It asks nothing, does only what is missing, and does nothing when the runner is up:
 
 1. **Linux.** On Windows it works inside WSL2's default distribution, which must be Ubuntu or Debian.
-2. **Docker.** It starts Docker Desktop if that is installed. Otherwise it installs Docker Engine in Ubuntu.
-3. **GitHub CLI.** It installs `gh` in Ubuntu and signs it in with the login the person already uses on Windows. The login goes from one `gh` to the other and is never shown to the agent or logged. In Ubuntu it is stored as `gh auth login` stores it: in a file only that user can read.
+2. **GitHub CLI.** It installs `gh` in Ubuntu if it is missing or too old, and signs it in with the login the person already uses on Windows. The login goes from one `gh` to the other and is never shown to the agent or logged. In Ubuntu it is stored as `gh auth login` stores it: in a file only that user can read. If this login may not register runners yet (§4), it stops here, and a later claim tries again.
+3. **Docker.** It starts the Docker this PC has, Docker Desktop or Docker Engine. It installs Docker Engine in Ubuntu only where there is none, and never replaces one.
 4. **Service.** `infra/runner/install.sh` builds the runner image (GitHub's runner image plus make, build tools, zstd, pipx, kubectl, the AWS CLI and the job guard) and starts `horizon-runners.service`, which updates itself from then on.
-5. **Restart.** Linger starts the service with Linux. On Windows, the scheduled task "Horizon CI runner" starts Docker Desktop, or WSL when Docker Engine runs there, when the person signs in.
+5. **Restart.** Linger starts the service with Linux. On Windows, the scheduled task "Horizon CI runner" starts Docker Desktop, or Ubuntu if the runner uses the Docker Engine there, when the person signs in.
 
 It ends with a notice for the person: what now runs on their PC, the risk, and how to remove it.
 
@@ -100,8 +100,9 @@ It ends with a notice for the person: what now runs on their PC, the risk, and h
 | WSL2 | PowerShell as administrator: `wsl --install -d Ubuntu`, restart, choose a Linux user name |
 | systemd in an old WSL distribution | `wsl --shutdown` after the agent turned it on (it closes everything open in WSL) |
 | A GitHub login on the PC | `wsl gh auth login` (`gh auth login` on Linux) |
+| A Docker that does not start, or that this user may not use | What it prints: start it, or join the `docker` group |
 | WSL integration in Docker Desktop | Settings → Resources → WSL integration, on for Ubuntu |
-| Docker or `gh` on a Linux where `sudo` asks for a password | The `sudo bash infra/runner/prepare.sh …` line it prints |
+| Docker, `gh` or linger on a Linux where `sudo` asks for a password | The `sudo …` line it prints |
 
 **Opting out.** `enrol.py --remove` removes the service and is remembered: no agent installs it again unless the person asks (`--auto --again`). A "no" to `make setup`, which asks before installing, counts the same. macOS is not supported. In all these cases an admin's PC runs the person's checks.
 
