@@ -34,6 +34,10 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
 5. When every check on the latest commit is green and the branch is up to date with `main`, the `merge-when-ready` workflow squash-merges the PR, usually within 15 minutes. No approval is needed. To keep a PR open, for a review or for timing, add the `merge:hold` label ([ADR-0019](docs/02-adr/0019-merge-when-ready-workflow.md)).
 
+### Your checks run on your PC
+
+The `ci` and `quickstart` checks of your pull requests run on your own PC. `make setup` offers to install the service that does it; it asks once, needs Docker (with WSL2 on Windows) and a `gh` login, and looks after itself from then on. While your PC is off, or if you decline, an admin's PC runs them after 10 minutes. Read [the risk](docs/04-operations/self-hosted-runner.md#the-risk) before saying yes.
+
 ### Optional: pre-commit
 
 [`.pre-commit-config.yaml`](.pre-commit-config.yaml) runs ruff (lint), the ruff formatter, gitleaks and an end-of-file fixer on every commit. It's optional: CI runs the same checks, so skipping the hooks never lets anything through. To enable them, run `uvx pre-commit install` once. To run them on every file, use `uvx pre-commit run --all-files`.
