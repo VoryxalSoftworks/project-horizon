@@ -14,9 +14,11 @@ from horizon.modules.catalog.application.master_data import (
     lock_hierarchies_in,
     lock_master_data_in,
     read_known_codes,
+    read_location_places,
     read_master_data,
     replace_hierarchies_in,
     replace_master_data_in,
+    unknown_location_codes_in,
 )
 from horizon.modules.catalog.domain.attributes import RefusedRows, refused_attributes
 from horizon.modules.catalog.domain.errors import (
@@ -43,8 +45,10 @@ __all__: list[str] = [
     "lock_hierarchies_in",
     "lock_master_data_in",
     "read_known_codes",
+    "read_location_places",
     "read_master_data",
     "refused_attributes",
     "replace_hierarchies_in",
     "replace_master_data_in",
+    "unknown_location_codes_in",
 ]

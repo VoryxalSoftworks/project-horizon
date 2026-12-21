@@ -17,9 +17,9 @@ from horizon.core.db_roles import ADMIN
 from horizon.core.settings import SettingsError, load_settings
 
 
-async def _migrate(clickhouse: ClickHouse, admin: Credentials) -> list[str]:
+async def _migrate(clickhouse: ClickHouse, admin: Credentials, cluster: str | None) -> list[str]:
     try:
-        return await migrate(clickhouse, admin)
+        return await migrate(clickhouse, admin, cluster=cluster)
     finally:
         await clickhouse.aclose()
 
@@ -40,7 +40,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: set HORIZON_CH_ADMIN_USER and HORIZON_CH_ADMIN_PASSWORD", file=sys.stderr)
         return 2
     try:
-        applied = asyncio.run(_migrate(clickhouse, admin))
+        applied = asyncio.run(_migrate(clickhouse, admin, settings.ch_cluster))
     except MigrationError as error:
         print(f"migration: {error}", file=sys.stderr)
         return 1

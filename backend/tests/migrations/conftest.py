@@ -129,7 +129,7 @@ def tenants() -> Iterator[list[TenantContext]]:
 
 async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database: str) -> None:
     """The database and everything named after it: its tenants' users, row policies, roles and profiles."""
-    roles = [f"{database}_reader", f"{database}_batch"]
+    roles = [f"{database}_reader", f"{database}_batch", f"{database}_retention"]
     users = await clickhouse.query(
         admin,
         "SELECT DISTINCT user_name FROM system.role_grants WHERE granted_role_name IN {roles:Array(String)}",
@@ -145,7 +145,7 @@ async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database:
         await clickhouse.execute(admin, f"DROP ROW POLICY IF EXISTS {name} ON {database}.{table}", in_database=False)
     for role in roles:
         await clickhouse.execute(admin, f"DROP ROLE IF EXISTS {role}", in_database=False)
-    for profile in (f"{database}_interactive", f"{database}_batch"):
+    for profile in (f"{database}_interactive", f"{database}_batch", f"{database}_retention"):
         await clickhouse.execute(admin, f"DROP SETTINGS PROFILE IF EXISTS {profile}", in_database=False)
     await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database}", in_database=False)
 

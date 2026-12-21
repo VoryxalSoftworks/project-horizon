@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-19 |
 | **Related** | [Data platform](02-data-platform.md) · [ADR-0012](../02-adr/0012-bridge-agent-in-go.md) · [API design](09-api-design.md) |
 
 Integration is where planning projects die. Our target is **14 days from contract to first backtested forecast**. That is only possible if connecting the ERP is a product, not a project.
@@ -131,14 +131,15 @@ Agent traffic comes from inside customer networks, from machines Horizon does no
 
 | Aspect | Design |
 |---|---|
-| Entry point | Its own hostname (`agents.{region}.…`) and its own load balancer with **mTLS verification** against the agent CA trust store. The user-facing API hostname does not accept agent certificates, and the agent hostname accepts nothing else. |
-| Surface | Only `/agent/v1/*`: enrolment with a one-time token, plan download, batch creation and completion, heartbeats, logs. No user endpoints, no planning or forecast data. |
+| Entry point | Its own hostname (`agents.{region}.…`) and its own load balancer with **mTLS verification** against the agent CA trust store. The load balancer forwards the verified client certificate, URL-encoded, in one header (`HORIZON_GATEWAY_CLIENT_CERT_HEADER`) and replaces any header of that name a client sends. The gateway verifies the chain again against the agent CA (`HORIZON_GATEWAY_AGENT_CA`) on every request. The user-facing API hostname does not accept agent certificates, and the agent hostname accepts nothing else. |
+| Surface | Only `/agent/v1/*`. **Implemented** (#103): uploads (`POST /uploads` for a write-once URL, `:complete`, `GET`), `:ingest` into a dataset, `GET /batches/{id}`, and `POST /heartbeat`, the same flow as `/v1/uploads` with the agent as the audit actor (`agent`). Enrolment with a one-time token and certificate rotation come with the agent (#34), plan download with the SQL connector, logs later. No user endpoints, no planning or forecast data, no OpenAPI page. |
 | Code | A small service in the monorepo (`backend/src/horizon_gateway`), built into its own image. It may import only `horizon.core` and the ingestion module's public contracts; an import-linter contract enforces this. |
 | Network | Own Kubernetes namespace; NetworkPolicy allows egress only to PostgreSQL, the S3 / KMS / STS endpoints and Temporal. It cannot reach ClickHouse, Redis, Keycloak or the `api` pods. |
-| Credentials | PostgreSQL role `ingest_rt` limited to agent, batch and job-plan tables; S3 permission only to create pre-signed uploads under `tenant={id}/raw/`; Temporal permission only to start ingestion workflows. |
+| Credentials | PostgreSQL role `ingest_rt`: agents, uploads and batches, the mappings it reads, audit inserts, and the ids of the snapshots a batch made (job-plan tables join with the SQL connector). The `gateway` lake identity can only write under `tenant=*/uploads/`, which is where a pre-signed upload lands; it reads nothing. Temporal: it starts ingestion workflows, each with a tenant grant it makes with the grant key. |
 | Plan signing | Job plans are signed by the core platform when a tenant admin approves them, with a KMS key the gateway **cannot use**. The gateway only serves plans that are already signed, so a compromised gateway cannot push new SQL to customer agents. |
-| Tenant context | Taken only from the verified client certificate ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)). |
-| Scaling and release | Scales on connected agents and upload rate; can be released and rolled back independently of the monolith. |
+| Tenant context | Taken only from the verified client certificate: its one `urn:horizon:agent:<tenant_id>:<agent_id>` URI SAN, which enrolment signs. Inside that context the agent's record (`ingestion.agents`) must be active and name the certificate's SHA-256, so a revoked agent or a replaced certificate acts for nobody ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)). |
+| Backpressure and quotas | Per tenant, counted in PostgreSQL under a per-tenant lock (the gateway has no Valkey): 4 open uploads (a file awaited while its URL works, or a batch still staging) and 20 GiB of declared upload bytes a UTC day; over either, `429 quota_exceeded` with `Retry-After`, and nothing is recorded. Per gateway process: 120 requests a minute per agent (`429 rate_limited`), and at most 32 requests at once; the next gets `503 gateway_overloaded` with `Retry-After: 5` before any work, and the agent keeps the extract in its local buffer. All are settings (`HORIZON_GATEWAY_*`). |
+| Scaling and release | Scales on connected agents and upload rate; can be released and rolled back independently of the monolith. Its deployment (chart, hostname, load balancer mTLS, NetworkPolicy, cloud identities) is a follow-up of #103. |
 
 Customer pushes through the public API (`/v1/imports`) use user or API-key tokens and stay on the main `api`. They are authenticated like any other API call.
 
@@ -159,7 +160,7 @@ Write-back never writes to ERP transactional tables directly. Horizon writes **p
 
 | Data | Source (candidate) | Use |
 |---|---|---|
-| Brazilian national, state and municipal holidays; commercial dates (Carnaval, Dia das Mães, Black Friday, Natal) | Maintained internally as a versioned dataset | Calendar features (P1) |
+| Brazilian national, state and municipal holidays; commercial dates (Carnaval, Dia das Mães, Black Friday, Natal) | National and state: the `holidays` package. Municipal: a versioned file in the code, by IBGE code, starting with the state capitals. Commercial dates: rules in the code ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) | Calendar features (P1) |
 | Weather (historical + forecast) | A commercial weather API with Brazilian coverage, aggregated to municipality / state | Driver for weather-sensitive categories (P2) |
 | Macro indicators (IPCA, IBC-Br, retail sales, FX) | Public sources (IBGE, Banco Central SGS API) | Optional drivers for monthly horizons (P2) |
 
