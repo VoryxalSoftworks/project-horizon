@@ -98,6 +98,12 @@ def test_auto_asks_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert pc.did("install.sh") == ["wsl.exe -e bash /mnt/my repo/infra/runner/install.sh"]
 
 
+def test_only_the_repository_root_is_translated(tmp_path: Path) -> None:
+    pc = Pc(tmp_path)
+    e.auto(pc.machine)
+    assert {c[-1] for c in pc.ran if "wslpath" in c} == {"/my repo"}
+
+
 def test_auto_installs_only_what_is_missing(tmp_path: Path) -> None:
     complete = Pc(tmp_path / "a")
     assert e.auto(complete.machine) == "installed"

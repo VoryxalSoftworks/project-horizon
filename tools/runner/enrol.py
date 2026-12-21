@@ -152,8 +152,12 @@ class Machine:
         return self.linux(*command).returncode == 0
 
     def path(self, relative: str) -> str:
-        path = (self.root / relative).as_posix()
-        return self.linux("wslpath", "-a", path).stdout.strip() if self.windows else path
+        root = self.root.as_posix()
+        if self.windows:
+            # Only the root is translated: for a subfolder that a container mounts, wslpath can answer with Docker
+            # Desktop's own mount of it, where the rest of the repository is missing.
+            root = self.linux("wslpath", "-a", root).stdout.strip()
+        return f"{root}/{relative}"
 
     def as_root(self, *command: str) -> Result:
         """WSL gives root without a password; Linux only where sudo asks for none."""
