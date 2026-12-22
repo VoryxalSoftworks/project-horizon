@@ -165,20 +165,6 @@ acceptance = [
 ]
 prereqs = ["p1-stockout-detection", "p1-backtesting"]
 
-# #353
-[[issue]]
-key = "p1-run-inventory-stockouts"
-milestone = "m1-forecasting"
-area = "forecasting"
-title = "forecasting: forecast runs use an inventory snapshot"
-outcome = "A forecast run uses the stockouts that inventory finds in every step. Profiling (#230) and backtests (#266) accept an inventory snapshot, but `RunManifest` has none, so no run passes one, and the final forecast (`horizon.ml.forecast`) trains only with the stockouts that the tenant's file marks."
-acceptance = [
-  "A run records in its manifest the inventory snapshot it uses, or that it has none, and passes it to profiling, the backtest and the final forecast. A repeated run with the same manifest gives the same results.",
-  "The final forecast trains on the expected demand of the periods found this way, as the backtest does, and a test proves it.",
-  "Runs without an inventory snapshot give the same results as before.",
-]
-prereqs = ["p1-backtest-inventory-stockouts", "p1-discontinued-items"]
-
 # #354
 [[issue]]
 key = "p1-long-inventory-stockouts"
@@ -207,6 +193,20 @@ acceptance = [
   "Runs without an inventory snapshot give the same results as before.",
 ]
 prereqs = ["p1-long-inventory-stockouts"]
+
+# #353
+[[issue]]
+key = "p1-run-inventory-stockouts"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: forecast runs use an inventory snapshot"
+outcome = "A forecast run uses the stockouts that inventory finds in every step. Profiling (#230) and backtests (#266) accept an inventory snapshot, but `RunManifest` has none, so no run passes one, and the final forecast (`horizon.ml.forecast`) trains only with the stockouts that the tenant's file marks."
+acceptance = [
+  "A run records in its manifest the inventory snapshot it uses, or that it has none, and passes it to profiling, the backtest and the final forecast. A repeated run with the same manifest gives the same results.",
+  "The final forecast trains on the expected demand of the periods found this way, as the backtest does, and a test proves it.",
+  "Runs without an inventory snapshot give the same results as before.",
+]
+prereqs = ["p1-backtest-inventory-stockouts", "p1-discontinued-items"]
 
 # #362
 [[issue]]
