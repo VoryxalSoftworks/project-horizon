@@ -1,4 +1,13 @@
-import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 
 import { AuthPage, type AuthPageKind } from "./AuthPage";
@@ -127,9 +136,10 @@ export function AuthProvider({
     [session],
   );
 
-  // Back from Keycloak can restore the page as it was left, with nothing under way any more.
+  // Back from Keycloak can restore the page as it was left, with nothing under way any more. A layout effect, so
+  // that no other page, such as "signed out", is ever on screen with this listener.
   const starting = state.kind === "starting";
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!starting) return;
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) run(enter(session, devServer));

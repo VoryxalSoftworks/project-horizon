@@ -305,6 +305,7 @@ describe("a user of several organizations", () => {
     fireEvent.click(button);
     fireEvent.click(await screen.findByRole("button", { name: ptBR["auth.tryAgain"] }));
     expect(here()).toBe("/forecast-runs");
+    expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();
   });
 
   it("a page restored by Back is loaded again", async () => {
