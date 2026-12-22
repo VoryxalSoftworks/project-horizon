@@ -173,7 +173,7 @@ def test_code_that_uses_an_adapter_keeps_the_contract(src: Path) -> None:
 
 
 # Binding a tenant without a context is reserved to tenant creation (08-multi-tenancy-and-security §4.1).
-PROVISIONING = "Tenants are bound only by the unit of work and tenant creation"
+PROVISIONING = "Tenants are bound only by the unit of work, provisioning, admin"
 
 
 @pytest.mark.parametrize(
