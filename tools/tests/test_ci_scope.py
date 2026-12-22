@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ci_scope  # noqa: E402
 
 BACKEND = {"backend", "migrations", "integration", "coverage"}
-ALL = {*BACKEND, "bridge-agent", "web", "infra", "preview"}
+ALL = {*BACKEND, "web", "infra", "preview"}
 
 
 def jobs(*changed: str) -> set[str]:
@@ -45,9 +45,9 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("pnpm-lock.yaml", {"web"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),
         ("infra/runner/Dockerfile", {"infra"}),
-        ("infra/docker/compose.yaml", ALL - {"bridge-agent", "web"}),
-        ("infra/helm/horizon-api/values.yaml", ALL - {"bridge-agent", "web"}),
-        ("infra/environments/preview/api.values.yaml", ALL - {"bridge-agent", "web"}),
+        ("infra/docker/compose.yaml", ALL - {"web"}),
+        ("infra/helm/horizon-api/values.yaml", ALL - {"web"}),
+        ("infra/environments/preview/api.values.yaml", ALL - {"web"}),
         ("backend/src/horizon/modules/catalog/api.py", BACKEND | {"preview"}),
         ("backend/src/horizon/core/settings.py", BACKEND | {"preview", "infra"}),
         ("backend/migrations/versions/0001_x.py", BACKEND | {"preview"}),
@@ -57,7 +57,6 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("tools/lake_local.py", BACKEND | {"infra"}),
         ("tools/keycloak_local.py", BACKEND | {"infra"}),
         ("tools/new_module.py", BACKEND | {"infra"}),
-        ("apps/bridge-agent/go.mod", ALL),
         ("benchmarks/datasets.toml", ALL),
         (".github/workflows/ci.yml", ALL),
         (".github/actions/x/action.yml", ALL),

@@ -224,6 +224,23 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #345
+[[issue]]
+key = "p0-runners-by-visibility"
+milestone = "m0-local"
+area = "infra"
+title = "infra: GitHub's runners while the repository is public, the contributors' PCs while it is private"
+outcome = "Nobody switches anything when the repository's visibility changes: while it is public every job runs on GitHub's own runners, which are free there, and no contributor's PC runs a job; while it is private jobs run on the contributors' PCs as before."
+acceptance = [
+  "While the repository is public, every job of every workflow asks for a GitHub-hosted runner, whatever the `HORIZON_*RUNNER*` variables say; while it is private, the present routing is unchanged",
+  "While the repository is public, the service on a PC starts no runner, removes its waiting ones and never moves jobs back to the PCs; if it cannot tell the visibility, it starts none; when the repository is private again, it goes on by itself",
+  "A PC can run one Docker job at a time (`HORIZON_RUNNER_DOCKER_JOBS=1`), and updates keep that setting",
+  "A test fails when a workflow gets a `runs-on` without the visibility condition, and the runbook describes both modes and what to check before making the repository public",
+  "One run of `ci` on GitHub's runners while public and, when the repository is private again, one on a contributor's PC are linked",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
 # #335
 [[issue]]
 key = "p0-self-hosted-ci-green"

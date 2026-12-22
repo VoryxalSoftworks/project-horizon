@@ -19,7 +19,7 @@ concurrency:
 jobs:
   review:
     if: github.event_name == 'pull_request' && github.event.label.name == 'ai:review'
-    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -55,7 +55,7 @@ jobs:
       contains(github.event.comment.body, '@claude') &&
       !startsWith(github.event.comment.body, '/ai-edit') &&
       contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association)
-    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read          # read-only: cannot push
@@ -84,7 +84,7 @@ jobs:
     if: >-
       github.event_name == 'issue_comment' && github.event.issue.pull_request &&
       startsWith(github.event.comment.body, '/ai-edit')
-    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: write         # may push to this PR's branch

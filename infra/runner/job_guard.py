@@ -1,9 +1,12 @@
-"""Refuse a job that is not for this runner, before its containers and steps start (issue #331).
+"""Refuse a job that is not for this runner, before its containers and steps start (issues #331 and #345).
+
+No runner on a person's PC works for a public repository: strangers can open pull requests there, and a pull request can
+edit `runs-on`.
 
 A runner labelled `horizon-ci-<login>` works only for pull requests that <login> opened from a branch of this
 repository. The label alone does not ensure that: anyone who can push a branch can edit `runs-on`. This reads the
 event GitHub sent with the job, which a workflow cannot change. Runners of the shared pools set no
-HORIZON_PR_AUTHOR and take any job. A workflow's `env` does not reach this hook: the runner starts it with its own
+HORIZON_PR_AUTHOR and take any job of the private repository. A workflow's `env` does not reach this hook: the runner starts it with its own
 environment (JobHookProvider.cs in actions/runner).
 
 A failing hook is not enough: GitHub still runs the steps marked `if: always()`. So a refusal also ends the process
@@ -21,6 +24,8 @@ from pathlib import Path
 
 def refusal(event_name: str, event: dict, author: str) -> str | None:
     """Why this runner does not take the job, or None when it does."""
+    if event["repository"]["private"] is not True:
+        return "the repository is public, and this runner is a person's PC"
     if not author:
         return None
     if event_name != "pull_request":
