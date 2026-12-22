@@ -55,6 +55,7 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("api/openapi.yaml", BACKEND | {"web", "preview"}),
         ("tools/check.py", {"infra"}),
         ("tools/lake_local.py", BACKEND | {"infra"}),
+        ("tools/keycloak_local.py", BACKEND | {"infra"}),
         ("tools/new_module.py", BACKEND | {"infra"}),
         ("benchmarks/datasets.toml", ALL),
         (".github/workflows/ci.yml", ALL),
