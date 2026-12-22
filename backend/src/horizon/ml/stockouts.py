@@ -8,6 +8,10 @@ classification and cleansing see is a copy with those periods marked.
 What a period without stock sold says little about its demand, so the expected demand it is compared with comes from
 the other periods. With the zeros of a long stockout in it, that demand would fall to zero and hide the stockout (#354).
 
+Balances may be rarer than the periods (#363). Between two consecutive empty ones there was no stock either, when
+every period between them recorded a demand of zero: a delivery would still be there at the second balance. A sale
+proves that one came, and nobody knows which periods it lasted, so those periods stay as recorded.
+
 A balance belongs to the period that contains its date, and only balances inside the panel's periods count: a
 panel ends at its as-of date, so nothing found here can have seen a later balance. When the grain has a location
 a series uses the stock of its item there; without one its item is out of stock only when no location has any.
@@ -25,9 +29,10 @@ import pyarrow.compute as pc
 
 from horizon.ml.classification import SHORT_HISTORY, Classification, classify
 from horizon.ml.cleansing import CleansingSettings, expected_demand
+from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
 
-METHOD = "in-stock-1"  # changes with any change to which periods this module finds
+METHOD = "in-stock-2"  # changes with any change to which periods this module finds
 NO_BALANCE, IN_STOCK, OUT_OF_STOCK = 0, 1, 2  # by precedence: one empty balance makes a period out of stock
 Stock = npt.NDArray[np.int8]
 Mask = npt.NDArray[np.bool_]
@@ -88,12 +93,14 @@ class StockBuilder:
 
 
 def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | None = None) -> Mask:
-    """The observed periods with no stock on hand that sold less than their expected demand, which is estimated
-    from the periods that are not among them. A series with too few of those to be classified has none. With stockout
-    corrections turned off there are none: a period would be censored and never filled."""
-    candidates: Mask = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & (stock == OUT_OF_STOCK)
+    """The observed periods with no stock on hand, by a balance or between two empty ones, that sold less than their
+    expected demand, which is estimated from the periods that are not among them. A series with too few of those to be
+    classified has none. With stockout corrections turned off there are none: a period would be censored and never
+    filled."""
     if not (settings or CleansingSettings()).stockouts:
-        candidates[:] = False
+        return np.zeros(panel.state.shape, dtype=np.bool_)
+    empty = (stock == OUT_OF_STOCK) | _unsold_gaps(panel.quantity, stock)
+    candidates: Mask = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & empty
     if not candidates.any():
         return candidates
     others = with_stockouts(panel, candidates)
@@ -102,6 +109,31 @@ def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | Non
     with np.errstate(invalid="ignore"):
         found: Mask = candidates & (panel.quantity < expected) & (classes.code != SHORT_HISTORY)[:, None]
     return found
+
+
+def _unsold_gaps(quantity: Matrix, stock: Stock) -> Mask:
+    """The periods without a balance between two consecutive empty ones, where every period between the two has a
+    recorded demand of zero. A sale, a return or a missing period leaves the whole gap out."""
+    gaps: Mask = np.zeros(stock.shape, dtype=np.bool_)
+    rows = np.flatnonzero((stock == OUT_OF_STOCK).sum(axis=1) > 1)
+    if rows.size == 0:
+        return gaps
+    codes = stock[rows]
+    unknown = codes == NO_BALANCE
+    periods = np.arange(stock.shape[1], dtype=np.int32)
+    last = periods.size - 1
+    # The nearest balance on each side. Without one it is the first or last period, which then has no balance
+    # itself, so the test for an empty one fails.
+    before = np.maximum.accumulate(np.where(unknown, 0, periods), axis=1)
+    after = np.minimum.accumulate(np.where(unknown, last, periods)[:, ::-1], axis=1)[:, ::-1]
+    not_zero = np.cumsum(unknown & (quantity[rows] != 0), axis=1, dtype=np.int32)
+
+    def at(values: npt.NDArray[np.generic], index: npt.NDArray[np.int32]) -> npt.NDArray[np.generic]:
+        return np.take_along_axis(values, index, axis=1)
+
+    between = unknown & (at(codes, before) == OUT_OF_STOCK) & (at(codes, after) == OUT_OF_STOCK)
+    gaps[rows] = between & (at(not_zero, before) == at(not_zero, after))
+    return gaps
 
 
 def with_stockouts(panel: Panel, found: Mask) -> Panel:

@@ -15,7 +15,7 @@ from horizon.core.canonical.contracts import INVENTORY_SNAPSHOT
 from horizon.core.canonical.validation import arrow_schema
 from horizon.ml.classification import CLASSES, Classification, classify
 from horizon.ml.cleansing import STOCKOUT, CleansingSettings, cleanse, training_target
-from horizon.ml.panel import CENSORED, OBSERVED, Panel
+from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel
 from horizon.ml.stockouts import (
     IN_STOCK,
     NO_BALANCE,
@@ -203,3 +203,75 @@ def test_a_normal_week_inside_a_long_stockout_is_not_marked() -> None:
 def test_a_series_almost_never_in_stock_has_nothing_to_compare_with(in_stock: int, found: bool) -> None:
     demand, stock = long_stockout(in_stock, 156, sold=2.0)
     assert find_stockouts(demand, stock).any() == found
+
+
+# ---- balances rarer than the demand periods (#363) --------------------------------------------------------- #
+
+
+def rare_balances(first: int = 40, last: int = 66, level: float | None = None) -> tuple[Panel, np.ndarray]:
+    """`long_stockout`, with a balance every fourth week only. `level` is what a week with stock sells."""
+    demand, stock = long_stockout(first, last)
+    if level is not None:
+        demand.quantity[demand.quantity > 0] = level
+    stock[0, np.arange(156) % 4 != 0] = NO_BALANCE
+    return demand, stock
+
+
+def found_weeks(demand: Panel, stock: np.ndarray) -> list[int]:
+    weeks: list[int] = find_stockouts(demand, stock).nonzero()[1].tolist()
+    return weeks
+
+
+def test_a_long_stockout_is_found_with_a_balance_every_fourth_week() -> None:
+    demand, stock = rare_balances(40, 66)
+    marked, classes, found = mark_stockouts(demand.with_stock(stock))
+    assert found.nonzero()[1].tolist() == list(range(40, 65))  # week 64 has the last empty balance
+    assert CLASSES[classes.code[0]] == "smooth"
+    target = training_target(marked, cleanse(marked, classes))
+    assert 0.75 < target[0, 40:65].mean() / 10.5 < 1.25
+
+
+@pytest.mark.parametrize("sold", [1.0, 14.0])
+def test_a_sale_between_two_empty_balances_leaves_the_gap_as_recorded(sold: float) -> None:
+    demand, stock = rare_balances()
+    demand.quantity[0, 50] = sold  # a delivery came after the balance of week 48 and was gone by week 52's
+    assert found_weeks(demand, stock) == [week for week in range(40, 65) if week not in (49, 50, 51)]
+
+
+def test_a_balance_with_stock_ends_the_stretch() -> None:
+    demand, stock = rare_balances()
+    stock[0, 52] = IN_STOCK
+    assert found_weeks(demand, stock) == [*range(40, 49), *range(56, 65)]
+
+
+@pytest.mark.parametrize("recorded", [np.nan, -2.0])
+def test_a_missing_period_or_a_return_leaves_the_gap_as_recorded(recorded: float) -> None:
+    demand, stock = rare_balances()
+    demand.quantity[0, 50] = recorded
+    state = np.where(np.isfinite(demand.quantity), demand.state, MISSING).astype(np.int8)
+    assert found_weeks(replace(demand, state=state), stock) == [w for w in range(40, 65) if w not in (49, 50, 51)]
+
+
+@pytest.mark.parametrize("sold", [16.0, 20.0])
+@pytest.mark.parametrize("week", [48, 50])  # with a balance of its own, and between two
+def test_a_normal_week_between_empty_balances_is_not_marked(week: int, sold: float) -> None:
+    demand, stock = rare_balances(level=16.0)  # every week with stock sells 16, so 16 is expected
+    demand.quantity[0, week] = sold
+    weeks = found_weeks(demand, stock)
+    assert week not in weeks and {40, 44, 52, 56, 60, 64} <= set(weeks)
+
+
+def test_gaps_of_different_series_do_not_mix() -> None:
+    (one, stock), (other, other_stock) = rare_balances(40, 66), rare_balances(80, 90)
+    demand = panel(np.vstack([one.quantity, other.quantity]))
+    found = find_stockouts(demand, np.vstack([stock, other_stock]))
+    assert [row.nonzero()[0].tolist() for row in found] == [list(range(40, 65)), list(range(80, 89))]
+
+
+def test_a_panel_without_stock_comes_back_as_it_is() -> None:
+    demand, _ = rare_balances()
+    marked, classes, found = mark_stockouts(demand)
+    assert marked is demand and not found.any()
+    np.testing.assert_array_equal(classes.code, classify(demand).code)
+    unknown = np.full(demand.state.shape, NO_BALANCE, dtype=np.int8)
+    assert not find_stockouts(demand, unknown).any()
