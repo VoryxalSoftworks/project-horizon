@@ -902,10 +902,12 @@ class Bot:
         return next((pr["number"] for pr in prs if pr.get("merged_at") and pr.get("merge_commit_sha") == sha), None)
 
     def verify_on_main(self, issue: dict, landed: dict[str, int]) -> tuple[bool, str]:
-        """Whether main passed the full CI with one of the ``landed`` commits (sha -> PR number) in it.
+        """Whether main passed the full CI with every one of the ``landed`` commits (sha -> PR number) in it.
 
         The merge gates still hold: a hand merge can skip them, so they are checked again here.
         """
+        if not landed:
+            return False, "GitHub does not say which commit the pull request was merged as"
         unmet = self.unmet(self.prereqs(issue))
         if unmet:
             return False, "prerequisites are not done: " + ", ".join(f"#{p.number} ({p.reason})" for p in unmet)
@@ -919,17 +921,19 @@ class Bot:
             return False, f"no successful `ci` run of a push to `{main}`"
         green = run["head_sha"]
         reasons = []
-        for sha, number in landed.items():
+        for sha, number in landed.items():  # every one: a later part of the work may be unapproved, or what broke main
             if self.gh.get(f"{self.gh.r}/compare/{sha}...{green}?per_page=1")["status"] not in ("ahead", "identical"):
                 reasons.append(f"the newest green commit, `{green[:7]}`, does not contain `{sha[:7]}` (#{number}); "
                                f"wait for `ci` to pass on `{main}`")
                 continue
             ok, lines = self.evaluate_approval({"number": number}, [issue["number"]])
-            if ok:
-                return True, (f"proven on `{main}`, not by the pull request's own checks: `{main}` passed every `ci` "
-                              f"job at `{green[:7]}` ({run['html_url']}), which contains `{sha[:7]}` (#{number})")
-            reasons += lines
-        return False, "; ".join(reasons)
+            if not ok:
+                reasons += [f"#{number}, merged as `{sha[:7]}`: {line}" for line in lines]
+        if reasons:
+            return False, "; ".join(reasons)
+        commits = ", ".join(f"`{sha[:7]}` (#{number})" for sha, number in landed.items())
+        return True, (f"proven on `{main}`, not by the pull request's own checks: `{main}` passed every `ci` job at "
+                      f"`{green[:7]}` ({run['html_url']}), which contains {commits}")
 
     def verify_workflow_run(self, issue: dict, details: str) -> tuple[bool, str]:
         m = re.search(r"workflow\s*[:=]\s*([\w./-]+\.ya?ml)", details)

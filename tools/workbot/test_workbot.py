@@ -720,6 +720,52 @@ def test_commit_without_a_merged_pr_is_refused(gh):
     assert not ok and "no merged pull request" in why
 
 
+def test_commit_of_a_merged_pr_that_is_not_its_merge_commit_is_refused(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 54, [2])
+    gh.prs[54]["merge_commit_sha"] = "merge54"
+    gh.closers[1] = [{"__typename": "Commit", "oid": "sha54"}]
+    green_main(gh, "sha54", "merge54")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "no merged pull request" in why
+
+
+def test_unknown_merge_commit_is_refused_with_a_reason(gh):
+    merged_by_hand(gh)
+    del gh.prs[50]["merge_commit_sha"]
+    green_main(gh)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "which commit" in why
+
+
+def second_part(gh, files=("docs/glossary.md",)):
+    """PR 55 also closes issue 1, merged by hand after PR 50 as ``merge55``."""
+    merged_pr(gh, 55, [1])
+    gh.prs[55]["merge_commit_sha"] = "merge55"
+    gh.pr_files[55] = list(files)
+    add_check(gh, "sha55", "backend", conclusion="failure")
+
+
+def test_green_main_must_contain_every_part(gh):
+    # The later part may be what broke main since.
+    merged_by_hand(gh)
+    second_part(gh)
+    green_main(gh, "merge50")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "`merge55`" in why
+    green_main(gh, "merge50", "merge55")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok and "`merge50` (#50)" in why and "`merge55` (#55)" in why
+
+
+def test_green_main_needs_plan_approval_for_every_part(gh):
+    merged_by_hand(gh)  # Tier 1
+    second_part(gh, files=["infra/terraform/main.tf"])  # Tier 3
+    green_main(gh, "merge50", "merge55")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "plan:approved" in why and "#55" in why
+
+
 def test_green_head_never_asks_for_main(gh):
     gh.add_issue(1, body(), state="closed", reason="completed")
     merged_pr(gh, 53, [1])
