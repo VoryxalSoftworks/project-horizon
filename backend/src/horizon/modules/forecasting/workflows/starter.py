@@ -1,5 +1,8 @@
 """Starting and cancelling forecast runs: the API's side of the workflow. Only the API's identity may start
-workflows, and it issues the grant from a verified tenant context (ADR-0016)."""
+workflows, and it issues the grant from a verified tenant context (ADR-0016).
+
+Light: the workflow is started by its type name (`RUN_KIND`), so the API imports neither the workflow nor its
+steps, which need the `ml` group."""
 
 from __future__ import annotations
 
@@ -14,15 +17,15 @@ from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
-from horizon.modules.forecasting.domain.runs import RunManifest
-from horizon.modules.forecasting.workflows.forecast_run import (
+from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
+from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
-    ForecastRunWorkflow,
     RunInput,
     manifest_json,
+    request_json,
 )
 
 _UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED)
@@ -32,24 +35,28 @@ async def start_forecast_run(
     client: Client,
     grants: TenantGrants,
     context: TenantContext,
-    manifest: RunManifest,
+    manifest: RunManifest | RunRequest,
     *,
     run_id: UUID | None = None,
     task_queue: str = FORECAST_TASK_QUEUE,
     compute_queue: str = FORECAST_COMPUTE_QUEUE,
 ) -> UUID:
     """Start the run now and return its id, a new one unless `run_id` is given. Starting a run id again starts
-    nothing: the run that has it goes on (or has finished)."""
+    nothing: the run that has it goes on (or has finished). A `RunRequest` (the API's) is resolved into the
+    manifest by the worker when it registers the run."""
+    fields = (
+        {"request": request_json(manifest)}
+        if isinstance(manifest, RunRequest)
+        else {"manifest": manifest_json(manifest)}
+    )
     run_id = run_id or uuid7()
     try:
         await start_tenant_workflow(
             client,
             grants,
             context,
-            ForecastRunWorkflow.run,
-            lambda grant: RunInput(
-                grant=grant, run_id=str(run_id), manifest=manifest_json(manifest), compute_queue=compute_queue
-            ),
+            RUN_KIND,
+            lambda grant: RunInput(grant=grant, run_id=str(run_id), compute_queue=compute_queue, **fields),
             kind=RUN_KIND,
             key=str(run_id),
             task_queue=task_queue,

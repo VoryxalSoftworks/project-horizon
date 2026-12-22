@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-14 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -44,6 +44,8 @@ apps/web/src/
 ```
 
 Features import shared code from `design-system` and `lib`, never from each other (ESLint boundaries rule).
+
+The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
 
 ## 3. The planning grid
 

@@ -48,10 +48,10 @@ from horizon.modules.forecasting.application.backtesting import SCORES, SELECTIO
 from horizon.modules.forecasting.application.forecast import FORECAST
 from horizon.modules.forecasting.application.profiling import CORRECTIONS
 from horizon.modules.forecasting.application.run_tables import read_history, read_run_table
-from horizon.modules.forecasting.application.runs import RunSettings
+from horizon.modules.forecasting.application.runs import RunSettings, get_run
 from horizon.modules.forecasting.domain import exports as domain
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
-from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound, RunRecord, RunStatus
+from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotCompleted, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import exports_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
@@ -161,6 +161,34 @@ def holdout_report(scores: pa.Table, decision_lag: tuple[int, int]) -> pa.Table:
             }
         )
     return pa.Table.from_pylist(rows, schema=HOLDOUT_SCHEMA)
+
+
+async def holdout_accuracy(
+    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, run_id: UUID
+) -> RunAccuracy | None:
+    """The run's holdout error over every series at its decision lag, from its backtest scores: what the forecast
+    review shows (04-forecasting-engine §12.1). None when the holdout has no row at that lag."""
+    run = await get_run(unit_of_work, context, run_id)
+    scores = await read_run_table(storage, context, run.id, SCORES)
+    return accuracy_at_decision_lag(
+        holdout_report(scores, RunSettings.from_configuration(run.configuration).backtest.decision_lag)
+    )
+
+
+def accuracy_at_decision_lag(report: pa.Table) -> RunAccuracy | None:
+    for row in report.to_pylist():
+        if row["scope"] == "all" and row["decision_lag"]:
+            return RunAccuracy(
+                lag_first=row["lag_first"],
+                lag_last=row["lag_last"],
+                series=row["series"],
+                demand=row["demand"],
+                wape=row["wape"],
+                bias=row["bias"],
+                seasonal_naive_wape=row["seasonal_naive_wape"],
+                seasonal_naive_bias=row["seasonal_naive_bias"],
+            )
+    return None
 
 
 # ---- the forecast with its history ------------------------------------------------------------------------ #

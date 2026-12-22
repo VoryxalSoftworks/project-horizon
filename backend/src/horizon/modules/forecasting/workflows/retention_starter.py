@@ -13,7 +13,7 @@ from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
-from horizon.modules.forecasting.workflows.forecast_run import PROJECTION_TASK_QUEUE, ProjectInput
+from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import (
     REDRIVE_BUDGET,
     REDRIVE_KIND,
@@ -22,6 +22,7 @@ from horizon.modules.forecasting.workflows.retention import (
     ProjectionRetentionWorkflow,
     RetentionInput,
 )
+from horizon.modules.forecasting.workflows.run_input import PROJECTION_TASK_QUEUE
 
 
 async def start_due_retention(

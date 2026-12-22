@@ -383,15 +383,23 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --no-banner --redact --verbose --config /repo/.gitleaks.toml
 
   preview:
-    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the image,
-    # deploy it with the real Helm chart to a throwaway Kubernetes cluster and run the
-    # same smoke checks the cloud deployments run.
+    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy the API with
+    # the real Helm chart and the workers to a throwaway Kubernetes cluster, run the same smoke checks the cloud
+    # deployments run, then the forecasting workflow through the deployed API with a signed-in user (#152). The
+    # backing services are the local stack's containers, joined to the cluster's network
+    # (infra/scripts/preview-workflow.sh).
     needs: [backend, infra]
     runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.13"
+          python-version: "3.12"
+      - run: uv sync --project backend --locked --group synthetic  # the driver, the token helper, the generator
       - run: docker build -f infra/docker/api.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-api:ci .
+      - run: docker build -f infra/docker/worker.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-worker:ci .
       - name: The ingestion gateway's image starts, answers its probes and refuses a request without a certificate
         run: |
           docker build -f infra/docker/gateway.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-gateway:ci .
@@ -405,10 +413,19 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: preview
-      - run: kind load docker-image horizon-api:ci --name preview
+      - run: kind load docker-image horizon-api:ci horizon-worker:ci --name preview
+      - run: bash infra/scripts/preview-workflow.sh services
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
       - run: |
+          kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
+      - run: |
           helm upgrade --install horizon-api infra/helm/horizon-api \
-            --namespace horizon --create-namespace \
+            --namespace horizon \
             -f infra/environments/preview/api.values.yaml --wait --timeout 3m
       - run: bash infra/scripts/smoke.sh horizon horizon-api preview ${{ github.sha }}
+      - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
+      - if: failure()
+        run: bash infra/scripts/preview-workflow.sh logs horizon
+      - if: always()  # a self-hosted runner keeps containers between jobs
+        run: bash infra/scripts/preview-workflow.sh down
