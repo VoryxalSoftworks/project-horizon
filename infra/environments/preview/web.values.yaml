@@ -1,0 +1,5 @@
+web:
+  image:
+    repository: horizon-web
+    tag: ci
+    pullPolicy: Never

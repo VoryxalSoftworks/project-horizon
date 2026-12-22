@@ -1,0 +1,10 @@
+# staging: aws-managed, provisional until M1.0 provisions it.
+global:
+  environment: staging
+  imagePullSecrets:
+    - name: ghcr-pull  # created by the deploy job (.github/workflows/_deploy.yml)
+# `horizon_owner` and the ClickHouse DDL administrator, for the migration Job only (08 §4.3): no runtime pod
+# mounts this Secret. External Secrets creates it (#67).
+migrations:
+  envFrom:
+    - secretRef: { name: horizon-migrations }

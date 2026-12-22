@@ -1,14 +1,16 @@
 # sandbox: oci-compact substrate, OCI Always Free (arm64 nodes, multi-arch image).
 # Requests must stay within the capacity budget in
 # docs/01-architecture/13-hosting-substrates-and-sandbox.md §5.1 (api: 0.1 vCPU, 0.5 GiB).
-environment: sandbox
-replicaCount: 1
-resources:
-  requests: { cpu: 100m, memory: 256Mi }
-  limits: { memory: 512Mi }
-# Workload caps from §5.3: one forecast run at a time, 5 000 series per run, 10 demo tenants, 50 MB uploads.
-limits:
-  series_per_run: 5000
-  run_concurrency: 1
-  tenants: 10
-  upload_mb: 50
+api:
+  replicaCount: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  # Workload caps from §5.3: one forecast run at a time, 5 000 series per run, 10 demo tenants, 50 MB uploads.
+  limits:
+    series_per_run: 5000
+    run_concurrency: 1
+    tenants: 10
+    upload_mb: 50
+  envFrom:
+    - secretRef: { name: horizon-api }  # the api's settings and its own credentials (External Secrets)

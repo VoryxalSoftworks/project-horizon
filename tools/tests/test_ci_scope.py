@@ -40,9 +40,9 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("docs/03-engineering/canonical-contracts.md", BACKEND),
         ("docs/01-architecture/09-api-design.md", BACKEND),
         ("backend/src/horizon/modules/copilot/prompts/answer.md", BACKEND | {"preview"}),
-        ("apps/web/src/main.tsx", {"web"}),
-        ("packages/api-client-ts/src/index.ts", {"web"}),
-        ("pnpm-lock.yaml", {"web"}),
+        ("apps/web/src/main.tsx", {"web", "preview"}),
+        ("packages/api-client-ts/src/index.ts", {"web", "preview"}),
+        ("pnpm-lock.yaml", {"web", "preview"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),
         ("infra/runner/Dockerfile", {"infra"}),
         ("infra/docker/compose.yaml", ALL - {"web"}),
@@ -74,7 +74,7 @@ def test_one_unlisted_file_among_docs_runs_everything() -> None:
 
 
 def test_changes_add_up() -> None:
-    assert jobs("apps/web/index.html", "backend/tests/test_api.py", "README.md") == BACKEND | {"web"}
+    assert jobs("apps/web/index.html", "backend/tests/test_api.py", "README.md") == BACKEND | {"web", "preview"}
 
 
 def test_no_changed_files_runs_everything() -> None:

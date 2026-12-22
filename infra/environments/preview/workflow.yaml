@@ -1,4 +1,4 @@
-# The preview's backing-service addresses and its workers, for the CI workflow check (#152,
+# The preview's backing-service addresses, for the CI workflow check (#152,
 # docs/01-architecture/11-infrastructure.md §4). The services are the local stack's containers
 # (infra/docker/compose.yaml), joined to the kind network under their service names; credentials are the local
 # stack's synthetic defaults, which `preview` gets like `local` and `ci` (horizon.core.settings).
@@ -17,44 +17,3 @@ data:
   # Tokens name the issuer the runner signs in at; the keys come from inside the cluster.
   HORIZON_OIDC_ISSUER: http://127.0.0.1:8080/realms/horizon
   HORIZON_OIDC_JWKS_URL: http://keycloak:8080/realms/horizon/protocol/openid-connect/certs
----
-# One container per task queue, as deployed (horizon.entrypoints.worker): the queues of upload, forecast run,
-# projection load and export.
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: horizon-worker
-  labels: { app.kubernetes.io/name: horizon-worker, horizon.dev/environment: preview }
-spec:
-  replicas: 1
-  selector:
-    matchLabels: { app.kubernetes.io/name: horizon-worker }
-  template:
-    metadata:
-      labels: { app.kubernetes.io/name: horizon-worker, horizon.dev/environment: preview }
-    spec:
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        seccompProfile: { type: RuntimeDefault }
-      containers:
-        - &worker
-          name: ingest
-          image: horizon-worker:ci
-          imagePullPolicy: Never
-          args: ["--task-queue", "horizon-ingest"]
-          envFrom: [{ configMapRef: { name: horizon-services } }]
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: ["ALL"] }
-          volumeMounts: [{ name: tmp, mountPath: /tmp }]
-        - { <<: *worker, name: forecast, args: ["--task-queue", "horizon-forecast"] }
-        - { <<: *worker, name: compute, args: ["--task-queue", "horizon-forecast-compute"] }
-        - { <<: *worker, name: projection, args: ["--task-queue", "horizon-projection-load"] }
-        - { <<: *worker, name: export, args: ["--task-queue", "horizon-forecast-export"] }
-      volumes:
-        - { name: tmp, emptyDir: {} }

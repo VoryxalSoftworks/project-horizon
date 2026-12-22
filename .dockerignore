@@ -2,3 +2,13 @@
 !backend/pyproject.toml
 !backend/uv.lock
 !backend/src/**
+!backend/migrations/**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/web/**
+!packages/**
+!infra/docker/web/**
+**/node_modules
+**/dist
+**/storybook-static

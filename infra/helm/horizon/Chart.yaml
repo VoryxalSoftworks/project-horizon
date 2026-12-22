@@ -1,0 +1,17 @@
+apiVersion: v2
+name: horizon
+description: >-
+  Horizon: every runtime role (api, worker, web) as one release, so `helm upgrade --atomic` changes them together
+  or rolls all of them back, and the migration job that runs before any pod changes.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# The roles are subcharts in charts/, declared here because `helm lint` asks for it: no repository, so nothing is
+# downloaded or built first.
+dependencies:
+  - name: api
+    version: 0.2.0
+  - name: web
+    version: 0.1.0
+  - name: worker
+    version: 0.1.0

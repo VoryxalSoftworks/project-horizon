@@ -1,0 +1,6 @@
+apiVersion: v2
+name: web
+description: Horizon web app, the built assets served by unprivileged nginx (a subchart of `horizon`)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
