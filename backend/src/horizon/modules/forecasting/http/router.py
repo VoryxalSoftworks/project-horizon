@@ -1,9 +1,10 @@
-"""HTTP routes of the forecasting module: exports of a completed forecast run (issue #151) and the tenant's
-events for the calendar features (issue #98).
+"""HTTP routes of the forecasting module: exports of a completed forecast run (issue #151), forecast run
+schedules (issue #270, ADR-0020) and the tenant's events for the calendar features (issue #98).
 
 - The tenant comes only from the verified access token; another tenant's run or export is not found (404).
 - Any role of the tenant reads forecasts, so any role exports and downloads them (08 §3, until the identity
   module's policy engine).
+- A tenant admin or a planning admin saves or deletes a scope's schedule; any role reads them.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
 - Planning admins and demand planners record and delete events; any role reads them.
 - This router imports nothing from the `ml` dependency group, which the API's image does not have: the API
@@ -12,11 +13,12 @@ events for the calendar features (issue #98).
 
 from __future__ import annotations
 
-from datetime import date, datetime
+import datetime as dt
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Query, Response
+from fastapi import Depends, Path, Query, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,13 +28,16 @@ from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_id
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.resources import Database, Lake, Workflows
-from horizon.core.http.roles import DEMAND_PLANNER, PLANNING_ADMIN, require_any_role, require_roles
+from horizon.core.http.roles import DEMAND_PLANNER, PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.core.recurrence import Every, Recurrence
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
+from horizon.modules.forecasting.application import schedules
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
 from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord
+from horizon.modules.forecasting.domain.schedules import InvalidSchedule, RunSchedule
 from horizon.modules.forecasting.workflows.export_starter import start_export
 
 router = api_router(tags=["forecasting"])
@@ -57,7 +62,9 @@ class ExportRequest(_Model):
         description="`forecast`: history used, point forecast and range per series and period; "
         "`holdout`: error and bias by segment and lag range against seasonal naive"
     )
-    format: ExportFormat = Field(description="`csv`, or `xlsx` for up to 1,048,575 rows under the header")
+    format: ExportFormat = Field(
+        description="`csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns"
+    )
 
 
 class ExportOut(_Model):
@@ -130,6 +137,85 @@ async def download_export(
     """A redirect to the file, by a link that lasts 60 seconds. Each download is audited."""
     link = await service.download_export(database, lake, identity.tenant, export_id, actor=actor)
     return RedirectResponse(link.url, status_code=307, headers={"Cache-Control": "no-store"})
+
+
+SCHEDULERS = (TENANT_ADMIN, PLANNING_ADMIN)
+ScopePath = Annotated[
+    str, Path(pattern=r"^[a-z][a-z0-9_-]{0,63}$", description="The forecast scope, such as `default`")
+]
+
+
+class ScheduleIn(_Model):
+    every: Every = Field(description="`daily`, or `weekly` on `weekday`")
+    weekday: int | None = Field(default=None, ge=0, le=6, description="0 is Monday; only for `weekly`")
+    time: dt.time = Field(description="Local time of the start, in `time_zone`, such as `06:00`")
+    time_zone: str = Field(min_length=1, max_length=64, description="IANA time zone, such as `America/Sao_Paulo`")
+    paused: bool = Field(default=False, description="A paused schedule starts nothing until it is saved unpaused")
+
+
+class ScheduleOut(_Model):
+    scope: str
+    every: str
+    weekday: int | None
+    time: dt.time
+    time_zone: str
+    paused: bool
+    updated_at: datetime
+
+    @classmethod
+    def of(cls, schedule: RunSchedule) -> ScheduleOut:
+        recurrence = schedule.recurrence
+        return cls(
+            scope=schedule.scope,
+            every=recurrence.every,
+            weekday=recurrence.weekday,
+            time=recurrence.at,
+            time_zone=recurrence.time_zone,
+            paused=schedule.paused,
+            updated_at=schedule.updated_at,
+        )
+
+
+@router.put(
+    "/forecast-schedules/{scope}",
+    dependencies=[Depends(require_roles(*SCHEDULERS, action="schedule forecast runs"))],
+)
+@audited("forecast_schedule.saved")
+async def save_schedule(
+    scope: ScopePath, body: ScheduleIn, identity: Identity, actor: Caller, database: Database
+) -> ScheduleOut:
+    """Run the scope's forecast on a schedule. Each start repeats the scope's published run (configuration,
+    horizon, grain) on the newest snapshot of its grain; a scope without a published run is skipped until it has
+    one. Missed starts (the scheduler was down) give one run, not one per missed period."""
+    try:
+        recurrence = Recurrence(body.every, body.time, body.time_zone, body.weekday)
+    except ValueError as error:
+        raise InvalidSchedule(str(error)) from None
+    saved = await schedules.save_schedule(
+        database, identity.tenant, scope, recurrence, paused=body.paused, actor=actor, now=datetime.now(UTC)
+    )
+    return ScheduleOut.of(saved)
+
+
+@router.get("/forecast-schedules", dependencies=[Depends(require_any_role(action="read forecast schedules"))])
+async def list_schedules(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[ScheduleOut]:
+    found, cursor = await schedules.list_schedules(database, identity.tenant, page)
+    return CursorPage(items=[ScheduleOut.of(schedule) for schedule in found], next_cursor=cursor)
+
+
+@router.delete(
+    "/forecast-schedules/{scope}",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_roles(*SCHEDULERS, action="delete forecast schedules"))],
+)
+@audited("forecast_schedule.deleted")
+async def delete_schedule(scope: ScopePath, identity: Identity, actor: Caller, database: Database) -> Response:
+    """Stop the scope's schedule; runs it started go on."""
+    await schedules.delete_schedule(database, identity.tenant, scope, actor=actor)
+    return Response(status_code=204)
 
 
 EVENT_WRITERS = (PLANNING_ADMIN, DEMAND_PLANNER)

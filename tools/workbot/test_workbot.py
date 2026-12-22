@@ -680,6 +680,16 @@ def test_merged_pr_still_fails_on_other_pending_check(gh, name):
     assert not ok and f"failing or pending: {name}" in why
 
 
+def test_merged_pr_accepts_skipped_jobs(gh):
+    # #338: `ci` skips the jobs a pull request's changes can't affect.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 44, [1])
+    add_check(gh, "sha44", "docs")
+    add_check(gh, "sha44", "backend", conclusion="skipped")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok, why
+
+
 def test_merged_pr_still_fails_on_red_status(gh):
     gh.add_issue(1, body(), state="closed", reason="completed")
     merged_pr(gh, 42, [1])

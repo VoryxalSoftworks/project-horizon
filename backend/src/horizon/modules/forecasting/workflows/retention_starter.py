@@ -1,0 +1,66 @@
+"""Starting the projection workflows (issue #281): the scheduler's weekly retention pass and the operator's
+re-drive. Both run under the API's identity, which issues the grant from the tenant context."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from temporalio.client import Client
+from temporalio.exceptions import WorkflowAlreadyStartedError
+
+from horizon.core.grants import TenantGrants
+from horizon.core.tenancy import TenantContext
+from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
+from horizon.modules.forecasting.workflows.forecast_run import PROJECTION_TASK_QUEUE, ProjectInput
+from horizon.modules.forecasting.workflows.retention import (
+    REDRIVE_BUDGET,
+    REDRIVE_KIND,
+    RETENTION_BUDGET,
+    ProjectionRedriveWorkflow,
+    ProjectionRetentionWorkflow,
+    RetentionInput,
+)
+
+
+async def start_due_retention(
+    client: Client, grants: TenantGrants, context: TenantContext, due_at: datetime, now: datetime
+) -> datetime:
+    """The scheduler's starter for a `projection-retention` row: prune as of `due_at`, and say when the next pass
+    is due. Starting a week again starts nothing: its workflow goes on, or has finished."""
+    try:
+        await start_tenant_workflow(
+            client,
+            grants,
+            context,
+            ProjectionRetentionWorkflow.run,
+            lambda grant: RetentionInput(grant=grant, now=due_at.isoformat()),
+            kind=RETENTION_KIND,
+            key=due_at.date().isoformat(),
+            task_queue=PROJECTION_TASK_QUEUE,
+            ttl=RETENTION_BUDGET,
+        )
+    except WorkflowAlreadyStartedError:
+        pass
+    return next_weekly_start(now)
+
+
+async def start_redrive(
+    client: Client, grants: TenantGrants, context: TenantContext, run_id: UUID, *, now: datetime
+) -> str:
+    """Start the re-drive of the run's load; returns the workflow's id. Each re-drive is a workflow of its own
+    (`<run>.<time>`), so a run can be re-driven again after one failed; two at once are safe, the load being
+    idempotent."""
+    handle = await start_tenant_workflow(
+        client,
+        grants,
+        context,
+        ProjectionRedriveWorkflow.run,
+        lambda grant: ProjectInput(grant=grant, run_id=str(run_id)),
+        kind=REDRIVE_KIND,
+        key=f"{run_id}.{now:%Y%m%dT%H%M%S}",
+        task_queue=PROJECTION_TASK_QUEUE,
+        ttl=REDRIVE_BUDGET,
+    )
+    return handle.id

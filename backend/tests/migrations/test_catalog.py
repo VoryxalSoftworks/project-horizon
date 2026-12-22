@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
+from organizations_support import InMemoryOrganizations
 
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API, WORKER
@@ -53,8 +54,12 @@ async def unit_of_work(role: str) -> AsyncIterator[UnitOfWork]:
 
 async def two_tenants() -> tuple[TenantContext, TenantContext]:
     async with unit_of_work(API) as work:
-        acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
-        globex = await tenancy.create_tenant(work, slug="globex", name="Globex", actor=ACTOR)
+        acme = await tenancy.create_tenant(
+            work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+        )
+        globex = await tenancy.create_tenant(
+            work, slug="globex", name="Globex", actor=ACTOR, organizations=InMemoryOrganizations()
+        )
     return TenantContext(acme.id), TenantContext(globex.id)
 
 

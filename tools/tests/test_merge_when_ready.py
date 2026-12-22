@@ -115,13 +115,18 @@ def test_horizon_checks_count_only_as_statuses() -> None:
 # --------------------------------------------------------------------------- the client
 
 
+def ci_run(rid: int, conclusion: str | None = "success") -> dict:
+    return {"id": rid, "conclusion": conclusion}
+
+
 class FakeGitHub:
     r = "/repos/o/r"
 
     def __init__(self, prs: list[dict], runs: list[dict], statuses: list[dict], behind_by: int = 0,
-                 workflows: dict[str, str] | None = None) -> None:
+                 workflows: dict[str, str] | None = None, ci: list[dict] | None = None) -> None:
         self.prs, self.runs, self.statuses, self.behind_by = prs, runs, statuses, behind_by
         self.workflows = workflows or {}
+        self.ci = [ci_run(1)] if ci is None else ci
         self.merged: list[tuple[str, dict]] = []
 
     def paginate(self, path: str):
@@ -136,6 +141,8 @@ class FakeGitHub:
             return {"statuses": self.statuses}
         if path == f"{self.r}/compare/main...{SHA}":
             return {"behind_by": self.behind_by}
+        if re.fullmatch(rf"{self.r}/actions/workflows/ci\.yml/runs\?head_sha=\w{{40}}&event=pull_request", path):
+            return {"workflow_runs": self.ci}
         if m := re.fullmatch(rf"{self.r}/actions/runs/(\d+)", path):
             return {"path": self.workflows.get(m.group(1), ".github/workflows/ci.yml")}
         if m := re.fullmatch(rf"{self.r}/pulls/(\d+)", path):
@@ -160,6 +167,29 @@ def test_waiting_pr_is_not_merged(capsys) -> None:
     gh = FakeGitHub([pr()], GREEN_RUNS, GREEN_STATUSES, behind_by=1)
     mwr.run(gh, REQUIRED)
     assert gh.merged == [] and "#7: waiting" in capsys.readouterr().out
+
+
+def test_skipped_required_jobs_merge() -> None:
+    """Issue #338: `ci` skips the jobs the changes can't affect. Skipped is green."""
+    runs = [run("backend", conclusion="skipped"), run("workbot")]
+    gh = FakeGitHub([pr()], runs, GREEN_STATUSES)
+    mwr.run(gh, REQUIRED)
+    assert gh.merged
+
+
+@pytest.mark.parametrize("ci", [[ci_run(1), ci_run(2, None)], [ci_run(2, "cancelled")], []])
+def test_waits_until_the_newest_ci_run_passed(ci: list[dict], capsys) -> None:
+    """A job with `needs` has no check run before those finish: every check so far can be green too early.
+    A run cancelled in between marks the rest as skipped, which is green."""
+    gh = FakeGitHub([pr()], GREEN_RUNS, GREEN_STATUSES, ci=ci)
+    mwr.run(gh, REQUIRED)
+    assert gh.merged == [] and "ci has not passed" in capsys.readouterr().out
+
+
+def test_an_older_unfinished_ci_run_does_not_hold_the_pr() -> None:
+    gh = FakeGitHub([pr()], GREEN_RUNS, GREEN_STATUSES, ci=[ci_run(1, None), ci_run(2)])
+    mwr.run(gh, REQUIRED)
+    assert gh.merged
 
 
 def test_dry_run_merges_nothing() -> None:

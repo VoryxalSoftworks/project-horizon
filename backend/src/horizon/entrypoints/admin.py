@@ -3,15 +3,39 @@ with the API's database role and the ClickHouse administrator), never inside a r
 refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.check_runtime`).
 
     python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
+    python -m horizon.entrypoints.admin deactivate-user --user <id>
+    python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
+    python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
+    python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
+    python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
+    python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
 
-Creating a tenant also creates its ClickHouse users where ClickHouse is configured, with the ClickHouse
+Creating a tenant first creates its organization in Keycloak (alias the slug, attribute `tenant_id`) as the
+realm's client `horizon-provisioner` (HORIZON_KEYCLOAK_PROVISIONER_SECRET), then the tenant row: the same command
+again, with the same slug and name, completes a creation that failed in between, or prints the tenant it made.
+It also creates its ClickHouse users where ClickHouse is configured, with the ClickHouse
 administrator's credentials (HORIZON_CH_ADMIN_*). `clickhouse-identities` does it again for existing tenants: after
 a failed creation, for tenants made before ClickHouse, or for a rotation (`provision_tenant`): a pass with the new
 HORIZON_CH_PASSWORD_VERSION, then, once every runtime has it, a pass with `--retire-previous`. Tenants are listed
 explicitly, or one id per line in `--tenants-file`: the operator's own tenant inventory, since the tenants table is
 readable one tenant at a time (forced RLS).
+
+`clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
+
+Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
+before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given.
+Creating a tenant also enrols it in the weekly projection retention pass (issue #281);
+`projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
+of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
+API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
+
+`deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
+end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
+record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
+is Keycloak's user id, the `sub` of their tokens. Every command here makes the context of a tenant it acts
+for with `horizon.core.operator.operator_context` (ADR-0021).
 
 Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
 platform-admin role.
@@ -23,24 +47,136 @@ import argparse
 import asyncio
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, TenantIdentities, admin_credentials, provision_tenant
+import httpx
+
+from horizon.core.clickhouse import (
+    ClickHouse,
+    ClickHouseError,
+    TenantIdentities,
+    admin_credentials,
+    provision_retention,
+    provision_tenant,
+)
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
+from horizon.core.grants import tenant_grants_from_settings
+from horizon.core.operator import operator_context
 from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
+from horizon.modules.billing import api as billing
+from horizon.modules.forecasting.application.projections import request_redrive
+from horizon.modules.forecasting.application.retention import enroll_retention
+from horizon.modules.forecasting.domain.errors import ForecastingError
+from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.tenancy import api as tenancy
+
+_IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
 
 async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
     engine = create_database_engine(settings)
     try:
-        return await tenancy.create_tenant(
-            UnitOfWork(engine), slug=slug, name=name, actor=Actor.operator("create-tenant")
+        unit_of_work = UnitOfWork(engine)
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            tenant = await tenancy.create_tenant(
+                unit_of_work,
+                slug=slug,
+                name=name,
+                actor=Actor.operator("create-tenant"),
+                organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+        await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        return tenant
+    finally:
+        await engine.dispose()
+
+
+async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_series_limit: int | None) -> None:
+    engine = create_database_engine(settings)
+    try:
+        await billing.set_plan(
+            UnitOfWork(engine),
+            operator_context(tenant_id),
+            plan,
+            active_series_limit=active_series_limit,
+            actor=Actor.operator("set-plan"),
+            now=datetime.now(UTC),
         )
+    finally:
+        await engine.dispose()
+
+
+async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
+    engine = create_database_engine(settings)
+    try:
+        for tenant_id in tenant_ids:
+            await billing.enroll(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+    finally:
+        await engine.dispose()
+
+
+async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
+    engine = create_database_engine(settings)
+    try:
+        for tenant_id in tenant_ids:
+            await enroll_retention(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+    finally:
+        await engine.dispose()
+
+
+async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
+    """Start the re-drive; returns its workflow id. Raises `SettingsError` without the grant key."""
+    grants = tenant_grants_from_settings(settings)
+    if grants is None:
+        raise SettingsError("a re-drive issues a tenant grant; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY")
+    engine = create_database_engine(settings)
+    try:
+        client = await connect(settings)
+        context = operator_context(tenant_id)
+        return await request_redrive(
+            UnitOfWork(engine),
+            context,
+            run_id,
+            lambda: start_redrive(client, grants, context, run_id, now=datetime.now(UTC)),
+            actor=Actor.operator("projection-redrive"),
+        )
+    finally:
+        await engine.dispose()
+
+
+async def _deactivate_user(settings: Settings, user_id: UUID) -> list[UUID]:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.deactivate_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                actor=Actor.operator("deactivate-user"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.remove_member(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                user_id=user_id,
+                actor=Actor.operator("remove-member"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
     finally:
         await engine.dispose()
 
@@ -53,6 +189,7 @@ async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_pre
     if clickhouse is None or identities is None or admin is None:
         raise SettingsError("set HORIZON_CH_URL, HORIZON_CH_KEY, HORIZON_CH_ADMIN_USER and HORIZON_CH_ADMIN_PASSWORD")
     try:
+        await provision_retention(clickhouse, admin, identities, keep_previous=keep_previous)
         for tenant_id in tenant_ids:
             await provision_tenant(clickhouse, admin, identities, tenant_id, keep_previous=keep_previous)
     finally:
@@ -70,6 +207,75 @@ def _read_ids(path: Path | None) -> list[UUID]:
     return [UUID(line.strip()) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _billing_command(arguments: argparse.Namespace) -> int:
+    try:
+        tenant_ids = (
+            [arguments.tenant]
+            if arguments.command == "set-plan"
+            else [*arguments.tenant, *_read_ids(arguments.tenants_file)]
+        )
+        settings = load_settings()
+    except ValueError:
+        print(f"{arguments.command}: a line of the tenants file is not a tenant id", file=sys.stderr)
+        return 2
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    if not tenant_ids:
+        print(f"{arguments.command}: name tenants with --tenant or --tenants-file", file=sys.stderr)
+        return 2
+    if not settings.database_configured:
+        print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
+        return 2
+    try:
+        if arguments.command == "set-plan":
+            asyncio.run(_set_plan(settings, arguments.tenant, arguments.plan, arguments.active_series_limit))
+            print(f"tenant {arguments.tenant} is on {arguments.plan}")
+        else:
+            asyncio.run(_enroll(settings, tenant_ids))
+            print(f"daily usage due for {len(tenant_ids)} tenant(s)")
+    except billing.BillingError as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _projection_command(arguments: argparse.Namespace) -> int:
+    try:
+        tenant_ids = (
+            [arguments.tenant]
+            if arguments.command == "projection-redrive"
+            else [*arguments.tenant, *_read_ids(arguments.tenants_file)]
+        )
+        settings = load_settings()
+    except ValueError:
+        print(f"{arguments.command}: a line of the tenants file is not a tenant id", file=sys.stderr)
+        return 2
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    if not tenant_ids:
+        print(f"{arguments.command}: name tenants with --tenant or --tenants-file", file=sys.stderr)
+        return 2
+    if not settings.database_configured:
+        print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
+        return 2
+    if arguments.command == "projection-retention-enroll":
+        asyncio.run(_enroll_retention(settings, tenant_ids))
+        print(f"projection retention due for {len(tenant_ids)} tenant(s)")
+        return 0
+    try:
+        workflow_id = asyncio.run(_redrive(settings, arguments.tenant, arguments.run))
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    except ForecastingError as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+    print(f"re-drive started: {workflow_id}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -82,7 +288,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     identities.add_argument(
         "--retire-previous", action="store_true", help="accept only the current password version (a rotation's end)"
     )
+    plan = commands.add_parser("set-plan", help="put a tenant on a plan")
+    plan.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    plan.add_argument("--plan", required=True, choices=sorted(billing.PLANS), help="the plan (pricing §3)")
+    plan.add_argument("--active-series-limit", type=int, help="a negotiated limit in place of the plan's")
+    enroll = commands.add_parser("billing-enroll", help="make tenants' daily usage job due")
+    enroll.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
+    enroll.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    retention = commands.add_parser("projection-retention-enroll", help="make tenants' projection retention due")
+    retention.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
+    retention.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
+    redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
+    deactivate = commands.add_parser("deactivate-user", help="disable a user and end their sessions")
+    deactivate.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
+    remove.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    remove.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     arguments = parser.parse_args(argv)
+
+    if arguments.command in ("set-plan", "billing-enroll"):
+        return _billing_command(arguments)
+    if arguments.command in ("projection-retention-enroll", "projection-redrive"):
+        return _projection_command(arguments)
 
     if arguments.command == "clickhouse-identities":
         try:
@@ -110,9 +339,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command == "deactivate-user":
+            tenants = asyncio.run(_deactivate_user(settings, arguments.user))
+            print(f"user deactivated, sessions ended; audited in {len(tenants)} tenant(s)")
+            return 0
+        if arguments.command == "remove-member":
+            removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))
+            print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
+            return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
     except tenancy.TenancyError as error:
         print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
+    except tenancy.IdentityProviderRefused as error:  # the provisioning client's secret or roles, a proxy
+        print(f"identity provider: {error}", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")
     clickhouse = _clickhouse_settings()

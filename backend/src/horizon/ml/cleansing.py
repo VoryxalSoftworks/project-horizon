@@ -103,7 +103,51 @@ def training_target(panel: Panel, corrections: Corrections) -> Matrix:
     return target
 
 
+def expected_demand(panel: Panel, classes: Classification, settings: CleansingSettings | None = None) -> Matrix:
+    """The demand that every period would normally have: what a stockout is filled with (§4.1, step 5). NaN for
+    a series without a class."""
+    chosen = settings or CleansingSettings()
+    return np.concatenate([_fit(panel, classes, chosen, block).estimate for block in blocks(panel)])
+
+
+@dataclass(frozen=True, slots=True)
+class _Fit:
+    """For a block of series: what the recorded demand says each period would normally be."""
+
+    outlier: Mask
+    kept: Mask  # peaks a known event explains: beyond the limit, and left as recorded
+    limit: Matrix  # the capped value of a period beyond either limit
+    typical: Matrix  # the square of the expected root
+    estimate: Matrix  # `typical`, scaled so that over the observed periods it adds up to the demand
+
+
 def _cleanse(panel: Panel, classes: Classification, settings: CleansingSettings, block: slice) -> Corrections:
+    quantity, state = panel.quantity[block], panel.state[block]
+    fit = _fit(panel, classes, settings, block)
+    outlier, kept, limit = fit.outlier, fit.kept, fit.limit
+    typical, estimate = fit.typical, fit.estimate
+    stockout = np.zeros_like(outlier)
+    if settings.stockouts:  # never below what was sold
+        sold = np.where(np.isfinite(quantity), quantity, 0.0)
+        stockout = (state == CENSORED) & np.isfinite(estimate) & (estimate > sold)
+
+    series, period = np.nonzero(outlier | stockout | kept)
+    filled = stockout[series, period]
+    explained = kept[series, period]
+    return Corrections(
+        series=series + block.start,
+        period=period,
+        reason=np.where(filled, STOCKOUT, np.where(explained, EVENT, OUTLIER)).astype(np.int8),
+        recorded=quantity[series, period],
+        corrected=np.where(
+            filled, estimate[series, period], np.where(explained, quantity[series, period], limit[series, period])
+        ),
+        expected=np.where(filled, estimate[series, period], typical[series, period]),
+        limit=np.where(filled, np.nan, limit[series, period]),
+    )
+
+
+def _fit(panel: Panel, classes: Classification, settings: CleansingSettings, block: slice) -> _Fit:
     quantity, state, code = panel.quantity[block], panel.state[block], classes.code[block]
     observed = (state == OBSERVED) & np.isfinite(quantity)
     demand = observed & (quantity > 0)
@@ -137,26 +181,7 @@ def _cleanse(panel: Panel, classes: Classification, settings: CleansingSettings,
     fitted = np.where(observed & np.isfinite(typical), typical, 0.0).sum(axis=1)
     actual = np.where(observed, np.maximum(target, 0.0), 0.0).sum(axis=1)
     ratio = np.divide(actual, fitted, out=np.zeros_like(actual), where=fitted > 0)
-    estimate = typical * ratio[:, None]
-    stockout = np.zeros_like(demand)
-    if settings.stockouts:  # never below what was sold
-        sold = np.where(np.isfinite(quantity), quantity, 0.0)
-        stockout = (state == CENSORED) & np.isfinite(estimate) & (estimate > sold)
-
-    series, period = np.nonzero(outlier | stockout | kept)
-    filled = stockout[series, period]
-    explained = kept[series, period]
-    return Corrections(
-        series=series + block.start,
-        period=period,
-        reason=np.where(filled, STOCKOUT, np.where(explained, EVENT, OUTLIER)).astype(np.int8),
-        recorded=quantity[series, period],
-        corrected=np.where(
-            filled, estimate[series, period], np.where(explained, quantity[series, period], limit[series, period])
-        ),
-        expected=np.where(filled, estimate[series, period], typical[series, period]),
-        limit=np.where(filled, np.nan, limit[series, period]),
-    )
+    return _Fit(outlier, kept, limit, typical, typical * ratio[:, None])
 
 
 def _isolated(root: Matrix, limit: Matrix, demand: Mask) -> Mask:

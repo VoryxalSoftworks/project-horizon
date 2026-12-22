@@ -15,6 +15,7 @@ import pytest
 from horizon.core.db_roles import API, OWNER, RUNTIME_GRANTS, RUNTIME_ROLES, WORKER
 from horizon.core.tenant_tables import (
     CANONICAL_CONDITION,
+    CROSS_TENANT_INDEX,
     TENANT_SETTING,
     TENANT_TABLES_WITHOUT_TENANT_INDEX,
     UNISOLATED_TENANT_TABLES,
@@ -255,6 +256,23 @@ def test_the_guard_catches_a_tenant_table_without_proper_isolation(migrated: str
         "public.snapshot",
         "public.widened",
     ]
+
+
+def test_the_cross_tenant_index_is_exempt_only_while_it_holds_ids_and_times(migrated: str, connect: Connect) -> None:
+    async def scenario() -> tuple[list[str], list[str]]:
+        owner = await connect(OWNER, migrated)
+        try:
+            before = sorted(r["name"] for r in await owner.fetch(UNISOLATED_TENANT_TABLES))
+            await owner.execute("ALTER TABLE core.due_work ADD COLUMN note text")  # a value slipped into the index
+            after = sorted(r["name"] for r in await owner.fetch(UNISOLATED_TENANT_TABLES))
+            await owner.execute("ALTER TABLE core.due_work DROP COLUMN note")
+            return before, after
+        finally:
+            await owner.close()
+
+    before, after = asyncio.run(scenario())
+    assert CROSS_TENANT_INDEX not in before
+    assert CROSS_TENANT_INDEX in after
 
 
 def test_the_index_guard_catches_tables_rls_would_scan_in_full(migrated: str, connect: Connect) -> None:
