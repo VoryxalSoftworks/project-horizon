@@ -25,6 +25,8 @@
 - **Purge.** Each run ends with `outbox.purge`: delivered events older than `RETENTION`, and consumers' records of
   the same age, `PURGE_BATCH` rows per statement and at most `MAX_PURGE_STATEMENTS` statements of each. A record of
   an event that is not delivered (pending or parked) is kept: re-driving a parked event must not repeat an effect.
+- **Re-drive.** Once the cause is fixed, an operator makes a tenant's parked events pending again (`redrive_parked`,
+  issue #303): in their old place, with their retries starting over, and the dispatcher due.
 
 The activities run as `worker_rt` (`NOBYPASSRLS`) in the grant's tenant context. Order is creation order per
 tenant: two transactions of one tenant that commit out of their start order can be delivered out of order.
@@ -35,7 +37,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -49,13 +51,15 @@ with workflow.unsafe.imports_passed_through():
     from opentelemetry import metrics
     from opentelemetry.metrics import Counter, Histogram
     from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncConnection
     from temporalio.client import Client, WorkflowExecutionStatus
     from temporalio.exceptions import WorkflowAlreadyStartedError
     from temporalio.service import RPCError, RPCStatusCode
 
     from horizon.core.auditing import not_audited
     from horizon.core.grants import TenantGrants
-    from horizon.core.outbox import Consumer, Event
+    from horizon.core.outbox import TOPIC, Consumer, Event
+    from horizon.core.schedules import put_due
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import (
@@ -137,6 +141,8 @@ _PARK = text(
     "UPDATE core.outbox SET parked_at = now(), failure = :failure "
     "WHERE tenant_id = :tenant_id AND event_id = :event_id AND dispatched_at IS NULL AND parked_at IS NULL"
 )
+_REDRIVE = text("SELECT topic, redriven FROM core.redrive_outbox(CAST(:topic AS text))")
+_PARKED = text("SELECT count(*) FROM core.outbox WHERE tenant_id = :tenant_id AND parked_at IS NOT NULL")
 _PURGE_EVENTS = text(
     "DELETE FROM core.outbox WHERE tenant_id = :tenant_id AND event_id IN ("
     "SELECT event_id FROM core.outbox WHERE tenant_id = :tenant_id "
@@ -236,6 +242,25 @@ async def park_event(unit_of_work: UnitOfWork, context: TenantContext, event_id:
     _counter("horizon.outbox.events_parked", "Outbox events parked after their delivery kept failing").add(1)
     logger.warning("outbox event parked", extra={"event_id": str(event_id), "failure": name})
     return True
+
+
+async def redrive_parked(
+    connection: AsyncConnection, context: TenantContext, topic: str | None = None
+) -> dict[str, int]:
+    """Make the tenant's parked events (of `topic`, if given) pending again and its dispatcher due, in the caller's
+    transaction, which audits it. Returns how many of each topic. Runs as the API's role."""
+    if topic is not None and not TOPIC.fullmatch(topic):
+        raise ValueError("a topic is named like 'forecasting.run_completed'")
+    redriven = {row[0]: row[1] for row in await connection.execute(_REDRIVE, {"topic": topic})}
+    if redriven:
+        await put_due(connection, context.tenant_id, KIND, ITEM, datetime.now(UTC))
+    return redriven
+
+
+async def parked_count(unit_of_work: UnitOfWork, context: TenantContext) -> int:
+    """How many events of the tenant are parked."""
+    async with unit_of_work.transaction(context) as connection:
+        return int((await connection.execute(_PARKED, {"tenant_id": context.tenant_id})).scalar_one())
 
 
 async def purge_delivered(
