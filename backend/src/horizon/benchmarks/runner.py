@@ -21,6 +21,7 @@ from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, Mode
 from horizon.ml import metrics
 from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.challengers import CHALLENGERS
+from horizon.ml.challengers import MODELS as ALL
 from horizon.ml.classification import INTERMITTENT, LUMPY, classify
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
@@ -40,11 +41,13 @@ def _positional(model: Callable[..., Forecast]) -> Model:
     return run
 
 
-# Every model the suite scores: seasonal naive and every challenger the forecast runs compete with.
+# What the suite scores: seasonal naive and every challenger the forecast runs compete with, and on request
+# the models a run may name besides them (AutoARIMA, which costs too much to score on every change).
 MODELS: dict[str, Model] = {
     "seasonal_naive": _seasonal_naive,
     **{name: _positional(model) for name, model in CHALLENGERS.items()},
 }
+ALL_MODELS: dict[str, Model] = {**MODELS, **{name: _positional(m) for name, m in ALL.items() if name not in MODELS}}
 
 
 def _intermittent(history: Matrix) -> np.ndarray:
@@ -78,17 +81,25 @@ def _host() -> dict[str, str | int]:
     }
 
 
-def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage = open_lake) -> tuple[Result, Path]:
+def run(
+    manifest: Manifest,
+    name: str,
+    data_dir: Path,
+    open_storage: OpenStorage = open_lake,
+    *,
+    every_model: bool = False,
+) -> tuple[Result, Path]:
     """Score every model on one dataset, write the result file and return it with its path.
 
-    `open_storage` is called only for a dataset in object storage that is not on disk yet."""
+    `open_storage` is called only for a dataset in object storage that is not on disk yet. `every_model` adds
+    the models a run may name besides the challengers every run computes."""
     dataset = manifest.get(name)
     panel = load_panel(dataset, data_dir, open_storage)
     history, actual = split(panel, dataset)
 
     subset = _intermittent(history)
     models: dict[str, ModelResult] = {}
-    for model_name, model in MODELS.items():
+    for model_name, model in (ALL_MODELS if every_model else MODELS).items():
         started = time.perf_counter()
         forecast = model(history, dataset.horizon, dataset.season_length, QUANTILES)
         seconds = time.perf_counter() - started
