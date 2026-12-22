@@ -71,6 +71,7 @@
   },
   "clients": [
     {
+      "id": "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10",
       "clientId": "horizon-api",
       "name": "Horizon API",
       "description": "The audience of access tokens; holds the application roles. It signs nobody in.",

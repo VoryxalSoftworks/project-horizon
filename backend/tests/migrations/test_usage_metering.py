@@ -23,7 +23,7 @@ from test_upload_routes import VIEWER, Api, HeaderIdentity
 from horizon.core.clickhouse import ClickHouse, TenantIdentities, admin_credentials, provision_tenant
 from horizon.core.db_roles import ADMIN, API, OWNER, WORKER
 from horizon.core.http.pagination import PageParams
-from horizon.core.http.roles import TENANT_ADMIN
+from horizon.core.permissions import TENANT_ADMIN
 from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect as connect_temporal
