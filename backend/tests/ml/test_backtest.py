@@ -234,6 +234,18 @@ def test_an_origin_inside_a_long_stockout_finds_what_came_before_it() -> None:
     assert not origin.scored[0].any() and origin.scored[1].all()
 
 
+def test_an_origin_between_two_empty_balances_does_not_use_the_later_one() -> None:
+    demand, stock = with_empty_shelves(*range(56, 65))
+    stock[0, 57:64] = NO_BALANCE  # empty balances in periods 56 and 64 only, and the origin is at 60
+    without = stock.copy()
+    without[0, 64] = NO_BALANCE
+    one, two = forecast(demand.with_stock(stock), 60), forecast(demand.with_stock(without), 60)
+    np.testing.assert_array_equal(one.point, two.point)
+    np.testing.assert_array_equal(one.quantiles, two.quantiles)
+    np.testing.assert_array_equal(one.scale, two.scale)
+    assert not one.scored[0].any() and two.scored[0].all()  # it only says what is not scored
+
+
 def test_the_stock_of_a_scored_period_reaches_no_model() -> None:
     demand, stock = with_empty_shelves(61)
     one, two = forecast(demand, 60), forecast(demand.with_stock(stock), 60)
