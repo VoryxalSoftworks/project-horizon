@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-20 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -11,7 +11,7 @@
 ## 1. Branching
 
 - **Trunk-based.** `main` is always releasable. Short-lived branches (`feat/…`, `fix/…`, `chore/…`, `docs/…`), merged within a few days.
-- Large features ship **behind feature flags**, merged incrementally rather than on long-lived branches.
+- Large features ship **behind feature flags**, merged incrementally rather than on long-lived branches. A flag is defined in `REGISTRY` in `backend/src/horizon/modules/tenancy/domain/flags.py`: a key `<module>.<name>`, its owner (that module), an expiry date, what it switches, the environments where it is on by default, and whether a tenant admin may turn it on or off for the tenant (`PUT /v1/feature-flags/{key}`, audited). Backend code asks `tenancy.api.flag_enabled` (routes and worker activities alike); the web app asks `useFlag` (`apps/web/src/app/flags.tsx`), which only hides what is off. A flag past its expiry date fails the backend check, so the owner removes it once the feature has shipped, or extends it, in a reviewed change.
 - Branch protection on `main` (`.github/governance/rulesets/main.json`): required checks including `horizon/dependencies` and `horizon/approval`, code-owner review, linear history (squash merge). Not enforceable on the current GitHub plan; see [work management §9](work-management.md#9-what-github-does-not-enforce-on-the-current-plan).
 - Every change starts from a claimed work item ([work management](work-management.md)): one owner, a 48-hour update rule, and prerequisites checked at claim, start, merge and deployment.
 

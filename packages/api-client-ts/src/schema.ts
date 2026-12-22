@@ -414,6 +414,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feature-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Feature Flags
+         * @description Every feature flag and whether it is on for the caller's tenant.
+         */
+        get: operations["read_feature_flags_v1_feature_flags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feature-flags/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Feature Flag
+         * @description Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant's choice:
+         *     `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.
+         */
+        put: operations["update_feature_flag_v1_feature_flags__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -811,6 +852,14 @@ export interface components {
             /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
             format: components["schemas"]["ExportFormat"];
         };
+        /** FeatureFlagsOut */
+        FeatureFlagsOut: {
+            /**
+             * Flags
+             * @description Every flag, in key order
+             */
+            flags: components["schemas"]["FlagOut"][];
+        };
         /**
          * FindingOut
          * @description A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.
@@ -832,6 +881,24 @@ export interface components {
             count: number;
             /** First Rows */
             first_rows: number[];
+        };
+        /** FlagChoice */
+        FlagChoice: {
+            /**
+             * Enabled
+             * @description Whether the flag is on for the tenant
+             */
+            enabled: boolean;
+        };
+        /** FlagOut */
+        FlagOut: {
+            /**
+             * Key
+             * @description `<module>.<name>`
+             */
+            key: string;
+            /** Enabled */
+            enabled: boolean;
         };
         /**
          * GrainIn
@@ -2080,6 +2147,62 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_feature_flags_v1_feature_flags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureFlagsOut"];
+                };
+            };
+        };
+    };
+    update_feature_flag_v1_feature_flags__key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The flag's key, `<module>.<name>` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagOut"];
+                };
             };
             /** @description Validation Error */
             422: {
