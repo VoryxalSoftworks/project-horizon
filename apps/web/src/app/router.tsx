@@ -3,32 +3,51 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useMatches,
   type RouterHistory,
 } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
 
+import { useAccount, useCan } from "../auth/AuthProvider";
+import type { Permission } from "../auth/me";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { useLocale } from "../i18n/I18nProvider";
 import type { MessageId } from "../i18n/locales";
+import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
 import { HomePage } from "./HomePage";
 import { useTheme } from "./theme";
 
-/** The side navigation. A feature adds its route below and its entry here. */
-export const navigation: readonly { to: string; labelId: MessageId }[] = [
-  { to: "/", labelId: "home.navLabel" },
-  { to: "/forecast-runs", labelId: "review.navLabel" },
+/** Who may open a route: the holders of a permission, or everyone who is signed in. */
+type OpenTo = Permission | "everyone";
+
+declare module "@tanstack/react-router" {
+  interface StaticDataRouteOption {
+    /** Every route has it (guards.test.tsx). The app shows "no access" for a route without it. */
+    openTo?: OpenTo;
+  }
+}
+
+/** The side navigation. A feature adds its route below and its entry here; an entry shows to those it is open to. */
+export const navigation: readonly { to: string; labelId: MessageId; openTo: OpenTo }[] = [
+  { to: "/", labelId: "home.navLabel", openTo: "everyone" },
+  { to: "/forecast-runs", labelId: "review.navLabel", openTo: "data.read" },
 ];
 
 function Root() {
   const { choice, setChoice } = useTheme();
   const { locale, setLocale } = useLocale();
   const intl = useIntl();
-  const items: NavItem[] = navigation.map(({ to, labelId }) => ({
-    to,
-    label: intl.formatMessage({ id: labelId }),
-  }));
+  const { me, signOut } = useAccount();
+  const can = useCan();
+  const isOpen = (openTo: OpenTo | undefined) =>
+    openTo !== undefined && (openTo === "everyone" || can(openTo));
+  // Checked here, above the screen: one the user may not open never mounts, so it asks the API nothing.
+  const openTo = useMatches({ select: (matches) => matches.at(-1)?.staticData.openTo });
+  const items: NavItem[] = navigation
+    .filter((entry) => isOpen(entry.openTo))
+    .map(({ to, labelId }) => ({ to, label: intl.formatMessage({ id: labelId }) }));
   return (
     <AppShell
       navigation={items}
@@ -36,25 +55,35 @@ function Root() {
       onThemeChange={setChoice}
       locale={locale}
       onLocaleChange={setLocale}
+      userName={me.display_name}
+      organization={me.tenant.name}
+      onSignOut={signOut}
     >
-      <Outlet />
+      {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
     </AppShell>
   );
 }
 
-const rootRoute = createRootRoute({ component: Root });
+const rootRoute = createRootRoute({ component: Root, staticData: { openTo: "everyone" } });
 
-const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage });
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  staticData: { openTo: "everyone" },
+  component: HomePage,
+});
 
 const runsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forecast-runs",
+  staticData: { openTo: "data.read" },
   component: RunsPage,
 });
 
 const runReviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forecast-runs/$runId",
+  staticData: { openTo: "data.read" },
   component: function RunReviewRoute() {
     const runId = runReviewRoute.useParams({ select: (params: { runId: string }) => params.runId });
     return <RunReviewPage runId={runId} />;

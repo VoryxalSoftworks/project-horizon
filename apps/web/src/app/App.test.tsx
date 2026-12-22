@@ -3,11 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { en, ptBR } from "../test/intl";
+import { apiFor, meFixture } from "../test/me";
+import { fakeProvider } from "../test/provider";
 import { App } from "./App";
 
 describe("App", () => {
   beforeEach(() => {
     localStorage.setItem(LOCALE_STORAGE_KEY, "pt-BR");
+    fakeProvider().api = apiFor(meFixture()); // answers without a token, as the development identity
   });
 
   afterEach(() => {
