@@ -125,3 +125,7 @@
 "ingestion.inventory_snapshots(tenant_id)" = ["SELECT"]
 "ingestion.inventory_snapshots(id)" = ["SELECT"]
 "ingestion.inventory_snapshots(batch_id)" = ["SELECT"]
+
+[audit_rt]
+"audit.events" = ["SELECT"]
+"platform.grant_runs" = ["INSERT", "SELECT"]

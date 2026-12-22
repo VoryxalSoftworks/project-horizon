@@ -3,6 +3,8 @@
 infra/lake/retention.json. Run `make up` first, then `uv run --directory backend pytest -m integration`."""
 
 import asyncio
+import base64
+import hashlib
 import io
 import json
 import time
@@ -10,7 +12,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import boto3
@@ -19,10 +21,11 @@ import pytest
 from botocore.exceptions import ClientError
 from mypy_boto3_s3 import S3Client
 
-from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
+from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, WORKER
 from horizon.core.lake import CLASS_TAG, TenantLake
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectAlreadyExists, ObjectStorage
 from horizon.core.settings import (
+    LOCAL_AUDIT_BUCKET,
     LOCAL_BENCHMARK_LAKE_USER,
     load_settings,
     local_lake_credentials,
@@ -289,3 +292,92 @@ def test_a_presigned_download_reads_one_export_until_it_expires(tenant: str) -> 
     assert (status, read, disposition) == (200, body, 'attachment; filename="f.csv"')
     assert other == 403
     assert http_get(link.url)[0] == 403
+
+
+# The audit bucket (08 §10; issue #213): each sealed day's digest is written once, locked in compliance mode.
+
+
+def _audit_storage() -> ObjectStorage:
+    return ObjectStorage.from_settings(load_settings(local_database_role=AUDITOR))
+
+
+def test_the_audit_bucket_is_locked_in_compliance_mode() -> None:
+    lock = client(ADMIN).get_object_lock_configuration(Bucket=LOCAL_AUDIT_BUCKET)["ObjectLockConfiguration"]
+    assert lock["ObjectLockEnabled"] == "Enabled"
+    assert lock["Rule"]["DefaultRetention"]["Mode"] == "COMPLIANCE"
+
+
+def test_a_digest_cannot_be_deleted_or_overwritten() -> None:
+    storage = _audit_storage()
+    key = f"audit/tenant={uuid.uuid4()}/date=2026-12-18/digest.json"
+    until = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=2)
+    asyncio.run(storage.put_locked(key, b'{"digest": "a"}', content_type="application/json", retain_until=until))
+
+    with pytest.raises(ObjectAlreadyExists):
+        asyncio.run(storage.put_locked(key, b'{"digest": "b"}', content_type="application/json", retain_until=until))
+    (first,) = asyncio.run(storage.versions(key))
+    retention = asyncio.run(storage.retention(key, first.version_id))
+    assert retention is not None
+    assert retention.mode == "COMPLIANCE"
+    assert retention.until >= until
+
+    admin = client(ADMIN)  # the store's root user: compliance mode binds it too
+    with pytest.raises(ClientError, match="AccessDenied|locked|WORM"):
+        admin.delete_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, VersionId=first.version_id)
+    with pytest.raises(ClientError):
+        admin.put_object_retention(
+            Bucket=LOCAL_AUDIT_BUCKET,
+            Key=key,
+            VersionId=first.version_id,
+            Retention={"Mode": "GOVERNANCE", "RetainUntilDate": datetime.now(UTC) + timedelta(seconds=5)},
+        )
+    # A locked put without the write-once condition adds a version, which the check reports; the locked first
+    # version stays as it was.
+    _locked_put(client(AUDITOR), key, b'{"digest": "c"}')
+    versions = asyncio.run(storage.versions(key))
+    assert len(versions) == 2
+    assert versions[0] == first
+    assert asyncio.run(storage.get_version(key, first.version_id)) == b'{"digest": "a"}'
+
+
+def _locked_put(s3: S3Client, key: str, body: bytes) -> None:
+    s3.put_object(
+        Bucket=LOCAL_AUDIT_BUCKET,
+        Key=key,
+        Body=body,
+        ContentMD5=base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode(),
+        ObjectLockMode="COMPLIANCE",
+        ObjectLockRetainUntilDate=datetime.now(UTC) + timedelta(minutes=2),
+    )
+
+
+def test_the_audit_worker_writes_only_locked_digests() -> None:
+    key = f"audit/tenant={uuid.uuid4()}/date=2026-12-18/digest.json"
+    with pytest.raises(ClientError, match="AccessDenied"):
+        client(AUDITOR).put_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, Body=b"{}")
+
+
+def test_a_locked_put_fails_on_a_bucket_without_object_lock(bucket: str, tenant: str) -> None:
+    lake = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+    until = datetime.now(UTC) + timedelta(minutes=2)
+    with pytest.raises(ClientError):
+        asyncio.run(
+            lake.put_locked(f"{tenant}raw/digest.json", b"{}", content_type="application/json", retain_until=until)
+        )
+
+
+def test_the_audit_worker_deletes_nothing_and_reaches_only_its_bucket(bucket: str, tenant: str) -> None:
+    audit = client(AUDITOR)
+    key = f"audit/tenant={uuid.uuid4()}/date=2026-12-18/digest.json"
+    _locked_put(audit, key, b"{}")
+    with pytest.raises(ClientError, match="AccessDenied"):
+        audit.delete_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key)
+    with pytest.raises(ClientError, match="AccessDenied"):
+        audit.put_object(Bucket=LOCAL_AUDIT_BUCKET, Key="elsewhere/x", Body=b"{}")
+    with pytest.raises(ClientError, match="AccessDenied"):
+        audit.put_object(Bucket=bucket, Key=f"{tenant}raw/x", Body=b"{}")
+    for role in (API, WORKER):
+        with pytest.raises(ClientError, match="AccessDenied"):
+            client(role).get_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key)
+        with pytest.raises(ClientError, match="AccessDenied"):
+            client(role).put_object(Bucket=LOCAL_AUDIT_BUCKET, Key=key, Body=b"{}")
