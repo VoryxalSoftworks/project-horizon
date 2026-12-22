@@ -4,6 +4,122 @@ info:
   title: Horizon API
   version: 0.3.0
 paths:
+  /v1/agents:
+    post:
+      tags:
+      - ingestion
+      summary: Create Agent
+      description: 'A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
+
+        sends data for the whole tenant.'
+      operationId: create_agent_v1_agents_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewAgentOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid agent; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_agent
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/uploads:
     post:
       tags:
@@ -26,12 +142,138 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadTicketOut'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid Idempotency-Key
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: Idempotency-Key in use
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Unsupported file; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - unsupported_file
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: &id001
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: ^[\x21-\x7e]+$
   /v1/uploads/{upload_id}:complete:
     post:
       tags:
@@ -54,12 +296,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Upload not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - upload_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
   /v1/uploads/{upload_id}:
     get:
       tags:
@@ -81,12 +424,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Upload not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - upload_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/uploads/{upload_id}/mappings/{dataset}:
     get:
       tags:
@@ -117,12 +560,126 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MappingOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Mapping not found; Upload not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - mapping_not_found
+                      - upload_not_found
+        '409':
+          description: Upload not ready
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - upload_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
     put:
       tags:
       - ingestion
@@ -160,12 +717,127 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MappingOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Upload not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - upload_not_found
+        '409':
+          description: Upload not ready
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - upload_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid grain; Invalid mapping; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_grain
+                      - invalid_mapping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/uploads/{upload_id}:ingest:
     post:
       tags:
@@ -196,12 +868,130 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Mapping not found; Upload not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - mapping_not_found
+                      - upload_not_found
+        '409':
+          description: Upload already ingested; Upload not ready
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - already_ingested
+                      - upload_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid grain; Invalid mapping; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_grain
+                      - invalid_mapping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
   /v1/batches/{batch_id}:
     get:
       tags:
@@ -223,12 +1013,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Batch not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - batch_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/batches/{batch_id}/dq-report:
     get:
       tags:
@@ -251,12 +1141,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DqReportOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Batch not found; Data quality report not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - batch_not_found
+                      - dq_report_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/batches/{batch_id}/dq-report/series:
     get:
       tags:
@@ -298,12 +1289,126 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CursorPage_SeriesOut_'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid cursor
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Batch not found; Data quality report not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - batch_not_found
+                      - dq_report_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/dq-settings:
     get:
       tags:
@@ -317,6 +1422,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DqSettings'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
     put:
       tags:
       - ingestion
@@ -336,12 +1521,99 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DqSettings'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/data-readiness:
     get:
       tags:
@@ -356,6 +1628,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DataReadinessOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/audit-events:
     get:
       tags:
@@ -444,12 +1796,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CursorPage_AuditEventOut_'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid cursor
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/usage:
     get:
       tags:
@@ -478,12 +1930,99 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UsageOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/forecast-runs/{run_id}/exports:
     post:
       tags:
@@ -512,12 +2051,127 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExportOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Forecast run is not completed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_completed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Export too large for XLSX; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_too_large
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
   /v1/exports/{export_id}:
     get:
       tags:
@@ -539,12 +2193,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExportOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Export not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/exports/{export_id}/download:
     get:
       tags:
@@ -563,12 +2317,138 @@ paths:
       responses:
         '307':
           description: Successful Response
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Export not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_not_found
+        '409':
+          description: Export not ready
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_not_ready
+        '410':
+          description: Export expired
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_expired
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/forecast-schedules/{scope}:
     put:
       tags:
@@ -603,12 +2483,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScheduleOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: Forecast schedule limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - schedule_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Forecast schedule is not valid; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_schedule
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
     delete:
       tags:
       - forecasting
@@ -628,12 +2609,112 @@ paths:
       responses:
         '204':
           description: Successful Response
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast schedule not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forecast_schedule_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/forecast-schedules:
     get:
       tags:
@@ -667,12 +2748,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CursorPage_ScheduleOut_'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid cursor
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/events:
     post:
       tags:
@@ -695,12 +2876,136 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventOut'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid Idempotency-Key
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: Idempotency-Key in use; Too many events
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - too_many_events
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Invalid event; Unknown locations; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - invalid_event
+                      - unknown_locations
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
     get:
       tags:
       - forecasting
@@ -756,12 +3061,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CursorPage_EventOut_'
-        '422':
-          description: Validation Error
+        '400':
+          description: Invalid cursor
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/events/{event_id}:
     get:
       tags:
@@ -783,12 +3188,112 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventOut'
-        '422':
-          description: Validation Error
+        '401':
+          description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Event not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - event_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
     delete:
       tags:
       - forecasting
@@ -806,12 +3311,358 @@ paths:
       responses:
         '204':
           description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Event not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - event_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
         '422':
-          description: Validation Error
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /v1/feature-flags:
+    get:
+      tags:
+      - tenancy
+      summary: Read Feature Flags
+      description: Every feature flag and whether it is on for the caller's tenant.
+      operationId: read_feature_flags_v1_feature_flags_get
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: '#/components/schemas/FeatureFlagsOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /v1/feature-flags/{key}:
+    put:
+      tags:
+      - tenancy
+      summary: Update Feature Flag
+      description: 'Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant''s choice:
+
+        `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.'
+      operationId: update_feature_flag_v1_feature_flags__key__put
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 101
+          description: The flag's key, `<module>.<name>`
+          title: Key
+        description: The flag's key, `<module>.<name>`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlagChoice'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlagOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Feature flag not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - flag_not_found
+        '409':
+          description: Feature flag is not a tenant choice
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - flag_not_tenant_choice
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /healthz:
     get:
       summary: Healthz
@@ -855,6 +3706,19 @@ paths:
                 title: Response Version Version Get
 components:
   schemas:
+    AgentIn:
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+          description: The tenant's own name for the agent, such as the plant or server it runs on
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: AgentIn
     AuditEventOut:
       properties:
         id:
@@ -1374,6 +4238,19 @@ components:
       - kind
       - format
       title: ExportRequest
+    FeatureFlagsOut:
+      properties:
+        flags:
+          items:
+            $ref: '#/components/schemas/FlagOut'
+          type: array
+          title: Flags
+          description: Every flag, in key order
+      additionalProperties: false
+      type: object
+      required:
+      - flags
+      title: FeatureFlagsOut
     FindingOut:
       properties:
         rule:
@@ -1409,6 +4286,32 @@ components:
       - first_rows
       title: FindingOut
       description: 'A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.'
+    FlagChoice:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+          description: Whether the flag is on for the tenant
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      title: FlagChoice
+    FlagOut:
+      properties:
+        key:
+          type: string
+          title: Key
+          description: '`<module>.<name>`'
+        enabled:
+          type: boolean
+          title: Enabled
+      additionalProperties: false
+      type: object
+      required:
+      - key
+      - enabled
+      title: FlagOut
     GrainIn:
       properties:
         keys:
@@ -1525,15 +4428,6 @@ components:
       - items_with_history
       - active_items
       title: GrainReadinessOut
-    HTTPValidationError:
-      properties:
-        detail:
-          items:
-            $ref: '#/components/schemas/ValidationError'
-          type: array
-          title: Detail
-      type: object
-      title: HTTPValidationError
     IngestRequest:
       properties:
         dataset:
@@ -1681,6 +4575,36 @@ components:
       - days
       - warnings
       title: MeterOut
+    NewAgentOut:
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          title: Status
+        enrolment_code:
+          type: string
+          title: Enrolment Code
+          description: Give it to `horizon-agent enrol`. Shown once; it works once
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+          description: The code stops working after this
+      additionalProperties: false
+      type: object
+      required:
+      - agent_id
+      - name
+      - status
+      - enrolment_code
+      - expires_at
+      title: NewAgentOut
     OptionsIn:
       properties:
         date_format:
@@ -1696,6 +4620,57 @@ components:
       additionalProperties: false
       type: object
       title: OptionsIn
+    Problem:
+      type: object
+      description: RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed.
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - instance
+      - code
+      properties:
+        type:
+          type: string
+          format: uri
+          description: The error's documentation
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          description: The request's path, without its query
+        code:
+          type: string
+          description: 'Stable: never renamed or reused'
+        correlation_id:
+          type:
+          - string
+          - 'null'
+          description: The request id (X-Request-ID)
+        errors:
+          type: array
+          description: 'Only for validation_failed: where and why, never the value'
+          items:
+            $ref: '#/components/schemas/ProblemFieldError'
+    ProblemFieldError:
+      type: object
+      required:
+      - location
+      - type
+      properties:
+        location:
+          type: array
+          items:
+            type:
+            - string
+            - integer
+        type:
+          type: string
     ProblemOut:
       properties:
         rule:
@@ -2032,32 +5007,6 @@ components:
       - plan
       - meters
       title: UsageOut
-    ValidationError:
-      properties:
-        loc:
-          items:
-            anyOf:
-            - type: string
-            - type: integer
-          type: array
-          title: Location
-        msg:
-          type: string
-          title: Message
-        type:
-          type: string
-          title: Error Type
-        input:
-          title: Input
-        ctx:
-          type: object
-          title: Context
-      type: object
-      required:
-      - loc
-      - msg
-      - type
-      title: ValidationError
     WarningOut:
       properties:
         threshold:
@@ -2082,3 +5031,8 @@ components:
       - limit
       - raised_at
       title: WarningOut
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

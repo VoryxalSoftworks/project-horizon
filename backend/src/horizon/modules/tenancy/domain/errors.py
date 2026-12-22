@@ -35,6 +35,22 @@ class TenantSlugTaken(TenancyError):
     title = "Slug already taken"
 
 
+class FlagNotFound(TenancyError):
+    """No feature flag has this key."""
+
+    code = "flag_not_found"
+    status = 404
+    title = "Feature flag not found"
+
+
+class FlagNotTenantChoice(TenancyError):
+    """The flag is set per environment; a tenant cannot turn it on or off."""
+
+    code = "flag_not_tenant_choice"
+    status = 409
+    title = "Feature flag is not a tenant choice"
+
+
 class TenantNotFound(TenancyError):
     """The context's tenant does not exist."""
 

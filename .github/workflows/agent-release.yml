@@ -1,0 +1,93 @@
+name: agent-release
+
+# Signed Bridge Agent releases (issue #34, ADR-0012, ADR-0022). A person pushes a tag `agent-vMAJOR.MINOR.PATCH`;
+# this builds static binaries for every released platform, writes the release manifest (version, URL and SHA-256
+# of each binary), signs the manifest and each binary with the release key (cosign `sign-blob`), and publishes a
+# GitHub release. Agents read `agent-manifest.json` and `.sig` from the latest release and check the signature
+# against the public key built into them, which comes from the same release key.
+#
+# Secrets, created by a person (AGENTS.md rule 6): AGENT_RELEASE_KEY (cosign.key, `cosign generate-key-pair`) and
+# AGENT_RELEASE_KEY_PASSWORD. Without them the run stops before building anything.
+on:
+  push:
+    tags: ["agent-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: write  # the GitHub release
+    defaults:
+      run:
+        working-directory: apps/bridge-agent
+    env:
+      COSIGN_KEY: ${{ secrets.AGENT_RELEASE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.AGENT_RELEASE_KEY_PASSWORD }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: The release key and a semantic version
+        run: |
+          test -n "$COSIGN_KEY" || { echo "::error::secret AGENT_RELEASE_KEY is not set"; exit 1; }
+          [[ "$TAG" =~ ^agent-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $TAG is not agent-vMAJOR.MINOR.PATCH"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/bridge-agent/go.mod
+          cache-dependency-path: apps/bridge-agent/go.sum
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.6.1
+      - run: go test ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          version="${TAG#agent-v}"
+          release_key=$(cosign public-key --key env://COSIGN_KEY | base64 -w0)
+          module=github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent
+          flags="-s -w -X main.version=$version -X $module/internal/update.ReleaseKey=$release_key"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            os=${target%/*} arch=${target#*/} ext=""
+            [ "$os" = windows ] && ext=".exe"
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/horizon-agent-$os-$arch$ext" ./cmd/horizon-agent
+          done
+      - name: Manifest
+        run: |
+          version="${TAG#agent-v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG"
+          cd dist
+          {
+            printf '{"version":"%s","files":{' "$version"
+            first=1
+            for file in horizon-agent-*; do
+              platform=${file#horizon-agent-}; platform=${platform%.exe}
+              [ $first = 1 ] || printf ','
+              first=0
+              printf '"%s":{"url":"%s/%s","sha256":"%s"}' "$platform" "$base" "$file" "$(sha256sum "$file" | cut -d' ' -f1)"
+            done
+            printf '}}\n'
+          } > agent-manifest.json
+          python3 -m json.tool agent-manifest.json > /dev/null
+      - name: Sign
+        run: |
+          cd dist
+          for file in agent-manifest.json horizon-agent-*; do
+            cosign sign-blob --yes --tlog-upload=false --key env://COSIGN_KEY --output-signature "$file.sig" "$file"
+          done
+          cosign public-key --key env://COSIGN_KEY > cosign.pub
+          cosign verify-blob --insecure-ignore-tlog --key cosign.pub --signature agent-manifest.json.sig agent-manifest.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/* --title "Bridge Agent ${TAG#agent-v}" \
+            --notes "Signed with the release key (cosign.pub). Agents update from agent-manifest.json."

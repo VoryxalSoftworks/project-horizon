@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-14 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -88,5 +88,5 @@ WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation 
 ## 7. Delivery
 
 - Built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache.
-- Feature flags fetched at boot; UI hides features the tenant is not entitled to (the API still enforces).
+- Feature flags fetched at boot (`GET /v1/feature-flags`, `useFlag` in `app/flags.tsx`); UI hides features the tenant is not entitled to or that are off (the API still enforces). A flag is off until they load and when they can't be read.
 - Front-end errors and Web Vitals sent to Sentry and our telemetry pipeline (no plan values in error payloads).

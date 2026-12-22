@@ -32,6 +32,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
@@ -331,7 +332,7 @@ def with_worker(
         async with runtime(WORKER) as (work, storage):
             made = make(work, storage, "test")
             steps = [made.register, made.verify, made.complete, made.projections, made.publish, made.end]
-            interceptors = [TenantGrantInterceptor(grants())]
+            interceptors = [TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))]
             async with (
                 Worker(
                     client,

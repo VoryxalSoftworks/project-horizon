@@ -22,8 +22,9 @@ The flow:
 
 Bridge Agents (issue #103) use the same flow through the ingestion gateway (`horizon_gateway`), which makes the
 tenant context from the agent's certificate: `authenticate_agent` checks the agent's record, `request_agent_upload`
-asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `register_agent` and
-`revoke_agent` manage the records.
+asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `create_agent` gives a
+tenant admin a pending agent and its one-time code, `enrol_agent` spends the code for the agent's first certificate
+and `rotate_certificate` signs the next (#34). `register_agent` and `revoke_agent` manage the records.
 
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
 for the caller's verified tenant.
@@ -35,12 +36,16 @@ from typing import Any, Protocol
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.agents import (
+    Issuer,
     agent_actor,
     authenticate_agent,
+    create_agent,
+    enrol_agent,
     heartbeat,
     register_agent,
     request_agent_upload,
     revoke_agent,
+    rotate_certificate,
 )
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
@@ -69,7 +74,10 @@ from horizon.modules.ingestion.domain.agents import (
     AgentQuotas,
     AgentRefused,
     AgentStatus,
+    EnrolmentCode,
     InvalidAgent,
+    IssuedCertificate,
+    NewAgent,
     QuotaExceeded,
 )
 from horizon.modules.ingestion.domain.errors import (
@@ -102,6 +110,7 @@ from horizon.modules.ingestion.domain.uploads import (
     BatchStatus,
     FileFormat,
     Rejection,
+    Run,
     Upload,
     UploadStatus,
 )
@@ -133,7 +142,14 @@ class WorkerResources(Protocol):
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
     activities = IngestionActivities(resources.unit_of_work, resources.storage)
-    return (activities.inspect, activities.stage, activities.validate, activities.commit, activities.profile)
+    return (
+        activities.inspect,
+        activities.stage,
+        activities.validate,
+        activities.commit,
+        activities.profile,
+        activities.retain,
+    )
 
 
 __all__ = [
@@ -142,14 +158,21 @@ __all__ = [
     "AgentQuotas",
     "AgentRefused",
     "AgentStatus",
+    "EnrolmentCode",
     "InvalidAgent",
+    "IssuedCertificate",
+    "Issuer",
+    "NewAgent",
     "QuotaExceeded",
     "agent_actor",
     "authenticate_agent",
+    "create_agent",
+    "enrol_agent",
     "heartbeat",
     "register_agent",
     "request_agent_upload",
     "revoke_agent",
+    "rotate_certificate",
     "INGEST_TASK_QUEUE",
     "MAX_CONCURRENT_FILES",
     "UPLOAD_URL_TTL",
@@ -175,6 +198,7 @@ __all__ = [
     "ReadinessStats",
     "Rejection",
     "ReportNotFound",
+    "Run",
     "SavedMapping",
     "SeriesCounts",
     "Severity",

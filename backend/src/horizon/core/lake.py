@@ -91,6 +91,10 @@ class LakeLayout:
             DataClass.RAW, _dataset(dataset), f"ingest_date={ingest_date.isoformat()}", f"batch={batch_id}", of=dataset
         )
 
+    def curated_dataset(self, dataset: str) -> LakePrefix:
+        """Where every snapshot of `dataset` keeps its files, one prefix per snapshot (`curated`)."""
+        return self._prefix(DataClass.CURATED, _dataset(dataset), of=dataset)
+
     def curated(self, dataset: str, snapshot_id: UUID) -> LakePrefix:
         return self._prefix(DataClass.CURATED, _dataset(dataset), f"snapshot={snapshot_id}", of=dataset)
 
@@ -384,6 +388,29 @@ class TenantLake:
         key = file_key(prefix, name)
         self._check(key)
         return bytes(await self._storage.get(key))
+
+    async def list_keys(self, prefix: LakePrefix) -> list[str]:
+        """Every key under `prefix`."""
+        return await self._storage.list_keys(prefix.key)
+
+    async def delete_keys(self, keys: Sequence[str], *, at_once: int = 8) -> None:
+        """Delete these keys of the tenant's, a few at a time. Each key is checked to be the tenant's first. One
+        that fails does not stop the others; the first failure is raised once all are tried."""
+        for key in keys:
+            self._check(key)
+        gate = asyncio.Semaphore(at_once)
+
+        async def one(key: str) -> None:
+            async with gate:
+                await self._storage.delete(key)
+
+        failed = [
+            outcome
+            for outcome in await asyncio.gather(*(one(key) for key in keys), return_exceptions=True)
+            if isinstance(outcome, BaseException)
+        ]
+        if failed:
+            raise failed[0]
 
     def _check(self, key: str) -> None:
         if not self.layout.contains(key):  # unreachable through the layout; a guard against a future misuse

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-19 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -11,7 +11,7 @@
 ## 1. Branching
 
 - **Trunk-based.** `main` is always releasable. Short-lived branches (`feat/…`, `fix/…`, `chore/…`, `docs/…`), merged within a few days.
-- Large features ship **behind feature flags**, merged incrementally rather than on long-lived branches.
+- Large features ship **behind feature flags**, merged incrementally rather than on long-lived branches. A flag is defined in `REGISTRY` in `backend/src/horizon/modules/tenancy/domain/flags.py`: a key `<module>.<name>`, its owner (that module), an expiry date, what it switches, the environments where it is on by default, and whether a tenant admin may turn it on or off for the tenant (`PUT /v1/feature-flags/{key}`, audited). Backend code asks `tenancy.api.flag_enabled` (routes and worker activities alike); the web app asks `useFlag` (`apps/web/src/app/flags.tsx`), which only hides what is off. A flag past its expiry date fails the backend check, so the owner removes it once the feature has shipped, or extends it, in a reviewed change.
 - Branch protection on `main` (`.github/governance/rulesets/main.json`): required checks including `horizon/dependencies` and `horizon/approval`, code-owner review, linear history (squash merge). Not enforceable on the current GitHub plan; see [work management §9](work-management.md#9-what-github-does-not-enforce-on-the-current-plan).
 - Every change starts from a claimed work item ([work management](work-management.md)): one owner, a 48-hour update rule, and prerequisites checked at claim, start, merge and deployment.
 
@@ -58,16 +58,16 @@ The README quickstart works with only uv; `make` wraps the same commands. `make 
 | Without make | With make | Does |
 |---|---|---|
 | `uv sync --project backend --all-groups --locked` | `make setup` | Backend dependencies from `backend/uv.lock`; web dependencies too, once the pnpm workspace has a package. `make setup` also offers, once, to [run your CI checks on your PC](../04-operations/self-hosted-runner.md) |
-| `uv run --project backend tools/check.py [area]` | `make check [AREA=…]` | Every check, or one area: backend, tools, web, infra, docs |
+| `uv run --project backend tools/check.py [area]` | `make check [AREA=…]` | Every check, or one area: backend, tools, web, infra, docs, agent |
 | — | `make test` · `make lint` · `make fmt` | Backend and tools tests · lint, format check, types and module boundaries · format and safe fixes |
 | `uv run --project backend python tools/new_module.py <name>` | `make module NAME=<name>` | New backend module from the template ([repository structure §2](repository-structure.md#2-module-layout-backend)) |
 | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` | `make api` | FastAPI with reload |
-| `uv run --project backend uvicorn horizon_gateway.app:app --port 8001 --app-dir backend/src` | — | The ingestion gateway, as `ingest_rt`; it accepts agents once `HORIZON_GATEWAY_AGENT_CA` holds an agent CA |
+| `uv run --project backend uvicorn horizon_gateway.app:app --port 8001 --app-dir backend/src` | — | The ingestion gateway, as `ingest_rt`; it accepts agents once `HORIZON_GATEWAY_AGENT_CA` holds an agent CA, and enrols them once `HORIZON_GATEWAY_AGENT_CA_KEY` holds its key. A Bridge Agent reaches it through `apps/bridge-agent/tools/devedge` ([apps/bridge-agent](../../apps/bridge-agent/README.md)) |
 | `uv run --project backend python -m horizon.entrypoints.scheduler` | `make scheduler` | Starts tenants' scheduled runs when they fall due ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)); needs the stack (`make up`) and a worker (`make worker`) to run them |
 | `uv run --project backend python -m horizon.entrypoints.openapi`, then `pnpm --filter @horizon/api-client-ts run generate` | `make openapi` | Regenerate `api/openapi.yaml` and the TypeScript client's types |
 | `pnpm --filter @horizon/web dev` | `make web` | Web app dev server on `127.0.0.1:5173`; proxies `/api/*` to the API ([apps/web](../../apps/web/README.md)) |
 
-`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy, the import-linter contracts and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area (the web app, the Go bridge agent) adds its checks there.
+`tools/check.py` is the one check command for people, agents and CI parity. It runs ruff, the formatter check, mypy, the import-linter contracts and pytest for the backend, the `tools/` tests (workbot, `check.py`, repository layout), each web package's `lint`, `typecheck` and `test` scripts, `terraform fmt`, the compose file validation and the link check, and prints only what fails. A tool that isn't installed locally (terraform, docker, lychee, pnpm, go, golangci-lint) is reported as skipped, and so is an area with nothing to check yet; CI always runs them. Each new area adds its checks there; the Go Bridge Agent's are `go vet`, `go test` and golangci-lint.
 
 Workspaces: Python uses one uv workspace rooted in `backend/` (`backend/pyproject.toml`, `backend/uv.lock`). TypeScript uses the root pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`). Optional pre-commit hooks are described in [CONTRIBUTING](../../CONTRIBUTING.md#optional-pre-commit).
 

@@ -16,15 +16,27 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.exceptions import ActivityError, ApplicationError, WorkflowAlreadyStartedError
 from temporalio.worker import Worker
 
-from horizon.core.grants import TenantGrants, tenant_grants_from_settings
+from horizon.core.grants import TenantGrant, TenantGrants, tenant_grants_from_settings
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TENANT_ID, start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
 
 pytestmark = pytest.mark.integration
+
+
+def memory_runs() -> GrantRuns:
+    """The run chain record in memory: these tests run no database. tests/migrations/test_grant_runs.py runs it
+    in PostgreSQL."""
+    owners: dict[bytes, str] = {}
+
+    async def record(_context: TenantContext, _grant: TenantGrant, digest: bytes, chain: str) -> str:
+        return owners.setdefault(digest, chain)
+
+    return GrantRuns(record)
 
 
 def local_grants(clock: Callable[[], float] = time.time) -> TenantGrants:
@@ -38,7 +50,7 @@ def with_worker(scenario: Callable[[Client, str], Awaitable[Any]]) -> Any:  # no
 
     async def run() -> Any:  # noqa: ANN401
         client = await connect(load_settings())
-        interceptor = TenantGrantInterceptor(local_grants())
+        interceptor = TenantGrantInterceptor(local_grants(), memory_runs())
         async with Worker(
             client, task_queue=queue, workflows=[SampleWorkflow], activities=[greet], interceptors=[interceptor]
         ):

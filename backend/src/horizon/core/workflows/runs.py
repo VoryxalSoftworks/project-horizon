@@ -1,0 +1,115 @@
+"""Each tenant grant drives one workflow run chain: the first chain that runs an activity with it (08 §4.1).
+
+A grant names one workflow id, but Temporal lets a principal with start rights start that id again (reuse
+policy `ALLOW_DUPLICATE`, `TERMINATE_EXISTING`, or once the old run left retention). A copy of a grant from a
+workflow's history would then drive the new run, with other input, until the grant expires. So the first
+activity that runs with a grant records, atomically, the chain it ran in: `platform.grant_runs`, keyed by the
+grant. Every later activity must run in that chain; another chain fails closed.
+
+The chain is Temporal's `first_execution_run_id`: continue-as-new, a workflow retry and a cron run keep it,
+and a new start gets a new one. The worker's workflow interceptor puts it in each activity's header from
+`workflow.info()`, which a workflow's input cannot change (interceptor.py).
+
+Until the first activity runs, no chain owns the grant: a copy started again in that window, from the honest
+run's history, would own it, and the honest run would fail closed. The window lasts until the first activity
+(a workflow's first step), and the payload codec keeps grants out of readable history (08 §4.2).
+
+A grant's key is its signed message, which names the workflow id and the second it was issued: two grants for
+one id issued in one second share a key, and only the first chain runs. An honest start never makes that
+second grant, because an id runs once (conventions.py).
+
+Cost: each worker remembers the owner of every grant it has asked about (bounded, like verified grants), and
+concurrent first activities of one grant share one query, so a run costs one database round trip per worker,
+not one per activity. A database outage is an ordinary, retried failure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+
+from sqlalchemy import text
+
+from horizon.core.grants import CACHE_SIZE, GrantRejected, TenantGrant
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+
+# What records a grant's chain: (context, grant, digest, chain) → the chain that owns the grant, which is
+# `chain` when this call recorded it first.
+Record = Callable[[TenantContext, TenantGrant, bytes, str], Awaitable[str]]
+
+_CLAIM = text(
+    """
+    INSERT INTO platform.grant_runs (tenant_id, grant_digest, first_run_id, expires_at)
+    VALUES (:tenant_id, :digest, :chain, :expires_at)
+    ON CONFLICT (tenant_id, grant_digest) DO NOTHING
+    RETURNING first_run_id
+    """
+)
+# A separate statement: under READ COMMITTED it sees the row a concurrent claim committed while this one waited.
+_OWNER = text("SELECT first_run_id FROM platform.grant_runs WHERE tenant_id = :tenant_id AND grant_digest = :digest")
+
+
+def grant_key(grant: TenantGrant) -> bytes:
+    """A grant's key in the record: a digest of the signed message. Not of the MAC's text, so another encoding
+    of the same MAC is the same grant."""
+    return hashlib.sha256(grant.message()).digest()
+
+
+class GrantRuns:
+    def __init__(self, record: Record, *, cache_size: int = CACHE_SIZE) -> None:
+        self._record = record
+        self._cache_size = cache_size
+        self._owners: OrderedDict[bytes, str] = OrderedDict()  # grant key → the chain that owns it
+        self._asking: dict[bytes, asyncio.Future[str]] = {}  # records in flight
+
+    @classmethod
+    def in_postgres(cls, unit_of_work: UnitOfWork) -> GrantRuns:
+        async def record(context: TenantContext, grant: TenantGrant, digest: bytes, chain: str) -> str:
+            params = {
+                "tenant_id": context.tenant_id,
+                "digest": digest,
+                "chain": chain,
+                "expires_at": datetime.fromtimestamp(grant.expires_at, UTC),
+            }
+            async with unit_of_work.transaction(context) as connection:
+                owner = (await connection.execute(_CLAIM, params)).scalar_one_or_none()
+                if owner is None:
+                    owner = (await connection.execute(_OWNER, params)).scalar_one()
+            return str(owner)
+
+        return cls(record)
+
+    async def claim(self, context: TenantContext, grant: TenantGrant, chain: str) -> bool:
+        """Check that `grant`, verified for `context`, drives the run chain `chain`, recording it when the grant
+        is new. Returns whether the record was asked (False: the owner was remembered). Raises `GrantRejected`
+        when another chain owns the grant."""
+        key = grant_key(grant)
+        owner = self._owners.get(key)
+        asked = owner is None
+        if owner is None:
+            # Single flight: the first activities of a run on a worker make one query, not one each. The query is
+            # its own task, shielded, so a cancelled activity never cancels the others'.
+            asking = self._asking.get(key)
+            if asking is None:
+                asking = asyncio.ensure_future(self._record(context, grant, key, chain))
+                self._asking[key] = asking
+                asking.add_done_callback(lambda done: self._settle(key, done))
+            owner = await asyncio.shield(asking)
+        else:
+            self._owners.move_to_end(key)
+        if owner != chain:
+            raise GrantRejected("the grant is bound to another run")
+        return asked
+
+    def _settle(self, key: bytes, done: asyncio.Future[str]) -> None:
+        del self._asking[key]
+        if done.cancelled() or done.exception() is not None:
+            return  # failures are never remembered
+        self._owners[key] = done.result()  # an owner never changes: remembering it is always right
+        self._owners.move_to_end(key)
+        if len(self._owners) > self._cache_size:
+            self._owners.popitem(last=False)

@@ -28,11 +28,12 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 ```
 /v1
-├── /me
+├── /me, /feature-flags, /feature-flags/{key}
 ├── /users, /groups, /roles, /api-keys
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
+├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
@@ -52,6 +53,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
+
+`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
@@ -101,6 +104,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
+| `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
+| `flag_not_tenant_choice` | 409 | Feature flag is not a tenant choice | `modules.tenancy.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
@@ -113,6 +118,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `internal_error` | 500 | Internal error | `core.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
+| `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
 | `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
 | `invalid_grain` | 422 | Invalid grain | `core.canonical.contracts` |

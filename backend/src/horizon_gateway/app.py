@@ -6,7 +6,8 @@ user routes, no OpenAPI page, no CORS. It imports only `horizon.core` and the in
 (an import-linter contract), and it never reaches ClickHouse, Valkey, Keycloak or the `api` pods.
 
 Its clients: the database pool, the lake (it signs write-once upload URLs under `uploads/` and reads nothing), and
-Temporal with the grant key, to start the ingestion workflows of the uploads agents send.
+Temporal with the grant key, to start the ingestion workflows of the uploads agents send. With the agent CA's key
+(`gateway_agent_ca_key`) it also enrols agents and rotates their certificates (ADR-0022).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.ingestion.api import AgentQuotas
+from horizon_gateway.authority import AgentAuthority
 from horizon_gateway.identity import AgentCertificates
 from horizon_gateway.limits import Admission, AgentRequests
 from horizon_gateway.routes import router
@@ -88,7 +90,13 @@ def create_app(
     app.state.object_storage = None
     app.state.tenant_workflows = None
     app.state.certificates = None if settings.gateway_agent_ca is None else AgentCertificates(settings.gateway_agent_ca)
+    app.state.authority = (
+        None
+        if settings.gateway_agent_ca is None or settings.gateway_agent_ca_key is None
+        else AgentAuthority(settings.gateway_agent_ca, settings.gateway_agent_ca_key.get_secret_value())
+    )
     app.state.agent_requests = AgentRequests(settings.gateway_agent_requests_per_minute)
+    app.state.enrolments = AgentRequests(settings.gateway_enrolments_per_minute)
     app.state.quotas = AgentQuotas(
         open_uploads=settings.gateway_open_uploads, daily_bytes=settings.gateway_daily_upload_bytes
     )
