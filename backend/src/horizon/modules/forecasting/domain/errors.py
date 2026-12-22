@@ -19,6 +19,14 @@ class InvalidRunRequest(ForecastingError):
     title = "Invalid forecast run request"
 
 
+class ModelWeightsUnavailable(ForecastingError):
+    """A run names a pretrained model whose pinned weights the lake does not have, or has other bytes for."""
+
+    code = "model_weights_unavailable"
+    status = 503
+    title = "Model weights unavailable"
+
+
 class RunInputsChanged(ForecastingError):
     """A run has results already, made from other inputs. A run's results never change: use a new run."""
 

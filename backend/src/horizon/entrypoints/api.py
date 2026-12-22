@@ -137,10 +137,10 @@ async def _serving(settings: Settings) -> AsyncIterator[Serving | None]:
 
 
 async def _tenant_workflows(settings: Settings) -> TenantWorkflows | None:
-    """What starts tenant workflows, or None without Temporal or a grant key. The client connects on first use,
-    so the API starts while Temporal is down; readiness shows it."""
+    """What starts tenant workflows, or None without Temporal, a grant key or a tenant key pattern (the payload
+    codec). The client connects on first use, so the API starts while Temporal is down; readiness shows it."""
     grants = tenant_grants_from_settings(settings)
-    if not settings.temporal_configured or grants is None:
+    if not settings.temporal_configured or grants is None or settings.tenant_key_pattern is None:
         return None
     return TenantWorkflows(await connect(settings, lazy=True), grants)
 

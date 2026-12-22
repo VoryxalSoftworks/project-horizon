@@ -89,6 +89,7 @@ WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation 
 
 ## 7. Delivery
 
-- Built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache.
+- Today the `web` role of the `horizon` chart serves the built assets on every substrate: unprivileged nginx in the cluster (`infra/docker/web.Dockerfile`), hashed files cached for a year and `index.html` never, behind the environment's gateway, which routes `/api` to the API on the same origin. That is the only option on `oci-compact`, which has no CDN.
+- Production target, once `aws-managed` has its edge (CloudFront and WAF, M1.6): built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache. The chart's `web` role then stays for the environments without a CDN.
 - Feature flags fetched at boot (`GET /v1/feature-flags`, `useFlag` in `app/flags.tsx`); UI hides features the tenant is not entitled to or that are off (the API still enforces). A flag is off until they load and when they can't be read.
 - Front-end errors and Web Vitals sent to Sentry and our telemetry pipeline (no plan values in error payloads).

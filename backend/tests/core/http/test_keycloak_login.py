@@ -38,9 +38,8 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
-def admin() -> Iterator[Admin]:
+def admin(local_keycloak: None) -> Iterator[Admin]:
     keycloak = Admin()
-    keycloak.ensure_realm()
     yield keycloak
     keycloak.close()
 
@@ -261,21 +260,6 @@ def test_the_api_serves_a_signed_in_user(admin: Admin) -> None:
     assert (response.status_code, response.json()) == (200, {"tenant": str(user.tenant_id)})
 
 
-def test_a_tenant_admin_must_set_up_a_second_factor(admin: Admin) -> None:
-    tenant_admin = admin.tenant_user(roles=("tenant-admin",))
-
-    blocked = browser_login(tenant_admin)
-    assert blocked.tokens is None and 'name="totpSecret"' in blocked.page  # no token before OTP is set up
-
-    enrolled = browser_login(tenant_admin, set_up_otp=True)
-    assert enrolled.tokens is not None and enrolled.otp_secret is not None
-
-    without_code = browser_login(tenant_admin)
-    assert without_code.tokens is None and 'name="otp"' in without_code.page  # every later login asks for it
-    with_code = browser_login(tenant_admin, otp_secret=enrolled.otp_secret)
-    assert with_code.tokens is not None
-
-
 @pytest.mark.parametrize("forced", [{"prompt": "login"}, {"max_age": "1"}])
 @pytest.mark.parametrize("scope", ["openid organization", "openid organization:{alias}"])
 def test_forced_re_authentication_still_asks_for_the_password(admin: Admin, forced: dict[str, str], scope: str) -> None:
@@ -297,17 +281,15 @@ def test_the_organization_step_does_not_skip_the_second_factor(admin: Admin) -> 
     tenant_admin = admin.user(organization, roles=("tenant-admin",), tenant_id=tenant)
 
     with Browser() as browser:
-        enrolled = browser.sign_in(tenant_admin, set_up_otp=True)  # signed in with OTP: an SSO session
-        assert enrolled.otp_secret is not None
+        assert browser.sign_in(tenant_admin).tokens is not None  # signed in with OTP: an SSO session
         forced = browser.sign_in(
-            tenant_admin, scope=f"openid organization:{admin.alias(organization)}", parameters={"prompt": "login"}
+            tenant_admin,
+            scope=f"openid organization:{admin.alias(organization)}",
+            parameters={"prompt": "login"},
+            answer_otp=False,
         )
 
     assert forced.asked_password and forced.tokens is None and 'name="otp"' in forced.page
-
-
-def test_other_users_are_not_asked_for_a_second_factor(admin: Admin) -> None:
-    assert browser_login(admin.tenant_user(roles=("viewer",))).tokens is not None
 
 
 def test_password_grant_and_implicit_flow_are_refused(admin: Admin) -> None:

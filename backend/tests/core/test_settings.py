@@ -236,17 +236,22 @@ def test_limits_reject_zero_negative_and_text(monkeypatch: pytest.MonkeyPatch, v
         load_settings()
 
 
-def _environment_values() -> dict[str, dict[str, Any]]:
+def _environment_values() -> dict[str, tuple[str, dict[str, Any]]]:
+    """Environment directory → (its HORIZON_ENVIRONMENT, its api values), as the `horizon` chart reads them."""
     root = Path(__file__).resolve().parents[3] / "infra" / "environments"
+
+    def read(path: Path) -> dict[str, Any]:
+        return dict(yaml.safe_load(path.read_text(encoding="utf-8")))
+
     return {
-        path.parent.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in sorted(root.glob("*/api.values.yaml"))
+        path.parent.name: (read(path)["global"]["environment"], read(path.parent / "api.values.yaml")["api"])
+        for path in sorted(root.glob("*/horizon.values.yaml"))
     }
 
 
 def test_every_deployed_environment_sets_every_limit() -> None:
     values = _environment_values()
-    deployed = {env: v for env, v in values.items() if v["environment"] not in LOCAL_ENVIRONMENTS}
+    deployed = {env: api for env, (environment, api) in values.items() if environment not in LOCAL_ENVIRONMENTS}
 
     assert set(deployed) == {"sandbox", "dev", "staging", "production"}
     for env, v in deployed.items():
@@ -257,7 +262,7 @@ def test_every_deployed_environment_sets_every_limit() -> None:
 
 def test_sandbox_limits_match_its_capacity_budget() -> None:
     # 13-hosting-substrates-and-sandbox §5.3: one run at a time, 5 000 series, 10 tenants, 50 MB uploads.
-    limits = _environment_values()["sandbox"]["limits"]
+    limits = _environment_values()["sandbox"][1]["limits"]
 
     assert limits == {"series_per_run": 5000, "run_concurrency": 1, "tenants": 10, "upload_mb": 50}
 
@@ -275,3 +280,16 @@ def test_the_local_stack_keeps_the_provisioners_secret_for_its_jobs() -> None:
     settings = load_settings()
     assert settings.is_local and settings.keycloak_provisioner_secret is not None
     refuse_job_credentials(settings)
+
+
+def test_only_the_local_environments_shorten_the_audit_lock(deployed: None) -> None:
+    assert load_settings().audit_lock_days is None  # deployed: as long as the audit log keeps the day's month
+
+
+def test_local_audit_digests_are_locked_for_a_day() -> None:
+    from horizon.core.db_roles import AUDITOR
+    from horizon.core.settings import LOCAL_AUDIT_BUCKET
+
+    settings = load_settings(local_database_role=AUDITOR)
+    assert settings.audit_lock_days == 1
+    assert settings.s3_bucket == LOCAL_AUDIT_BUCKET

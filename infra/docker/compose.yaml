@@ -124,9 +124,12 @@ services:
     image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
     # The realm is code (infra/keycloak): imported when absent. An existing realm is kept, so a changed realm file
     # needs the realm deleted first (docs/03-engineering/development-workflow.md).
+    # The realm's SMTP settings are `${HORIZON_SMTP_*:default}` placeholders that the import resolves from this
+    # container's environment; their defaults are this stack's Mailpit, so none is set here.
     command: ["start-dev", "--import-realm"]
     depends_on:
       postgres: { condition: service_healthy }
+      mailpit: { condition: service_healthy }
     volumes:
       - ../keycloak/horizon-realm.json:/opt/keycloak/data/import/horizon-realm.json:ro
     environment:

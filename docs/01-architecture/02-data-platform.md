@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -168,14 +168,16 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Who removes them.** The rule is the database function `ingestion.remove_demand_snapshots`, which only `worker_rt` may execute. The runtime roles still cannot update or delete snapshot rows, so a worker can apply this rule and nothing else. The function refuses to keep fewer than 26 versions. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner could bypass RLS. It takes the grain's lock itself, the one a commit takes.
 - **Audit.** Each removal is a `demand_snapshot.removed` audit event, with the version and the number of its files to delete.
 - **Files.** A removed version's files are deleted once no remaining snapshot lists them, so a file that a newer version shares stays. On the versioned bucket a delete leaves a delete marker, and the earlier version stays for 7 days (§6).
-- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/`. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists the dataset once and deletes at most 5,000 files, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
+- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/` and `curated/inventory_snapshot/`, whichever dataset the commit was of. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists each dataset once and deletes at most 5,000 files of each, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
 - **A new reference.** A table that starts to reference demand snapshots, such as a published plan, must be added to the function. A test fails until it is.
 
-Inventory snapshots have no retention yet.
+Inventory snapshots follow the same retention, with a function of their own (§2.5).
 
 ### 2.5 Inventory and master data
 
 An **inventory snapshot** is one version of a tenant's stock balances at one grain. It has every guarantee of a demand snapshot (§2.4), with `snapshot_date` as the period. Its lines, tables (`ingestion.inventory_snapshots`, `ingestion.inventory_snapshot_files`) and files are its own, so it never mixes with demand history of the same grain.
+
+Its retention is that of demand snapshots too (§2.4), after each commit of an inventory batch. The rule is its own function, `ingestion.remove_inventory_snapshots`, with the same safeguards, and a removal is an `inventory_snapshot.removed` audit event. No run or plan references an inventory snapshot yet, so the function keeps the newest 26 versions and checks no reference. Work that makes one reference an inventory snapshot must store its id in a column with a foreign key and add it to the function. A test fails when such a column or key appears without it, but it cannot see an id kept inside a JSON column.
 
 A batch of items, locations, customers or channels is loaded into the catalog's tables (PostgreSQL) as a `full` load (§2.1):
 
@@ -223,16 +225,18 @@ s3://horizon-lake-{env}-{region}/
         output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
         selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
-        backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
+        calibration/part-*.parquet # one row per model, demand class, lag and quantile: its conformal shift (04 §9)
+        backtest_scores/part-*.parquet  # WAPE, bias, MASE per window, model, scope and lag range; holdout coverage and pinball
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
     exports/{export_id}/...
+  models/{name}/{revision}/{file}   # pretrained models' weights: public files, the same for every tenant (04 §5)
 ```
 
 - **One prefix per tenant.** `horizon.core.lake` builds every key from a `TenantContext`, so code acting for one tenant cannot name another tenant's objects. `raw/` and `curated/` hold canonical datasets only, and each Parquet file names its contract and version in its schema metadata ([canonical contracts](../03-engineering/canonical-contracts.md)). Parts hold at most 1 million rows each, in row groups of 128 Ki rows, compressed with zstd. A table write ends with `_manifest.json`, listing its parts and their row counts: readers read only what a manifest lists, so they never see a write in progress or a failed one, and a finished table is never rewritten. A retried job rewrites an unfinished one under the same part names. Encoding and decoding run off the event loop, one part ahead of the transfer, so memory stays at about two parts whatever the table's size.
-- **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes and nothing else. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
+- **Access by runtime** ([security §4.3](08-multi-tenancy-and-security.md#43-database-roles-and-runtime-credentials)): the API writes `uploads/` and reads `exports/`; the worker reads and writes the tenant prefixes, and reads `models/`; nothing else. Only the operator writes `models/`, once per pinned version of a model's weights (`admin publish-weights`); no runtime can. One definition, `infra/lake/policies/`, is read by the local stack (MinIO users), AWS (IAM policies) and OCI (IAM policy statements). Job-scoped credentials for one tenant prefix per job come with the ML job runtime.
 - **Bucket:** `horizon-lake-{env}-{region}` (`horizon-lake-local` on the local stack), private, versioned, TLS only, encrypted at rest under the environment's key. Per-tenant keys ([security §6](08-multi-tenancy-and-security.md#6-encryption-and-key-management)) replace it in a later step.
 - **Object tag `horizon-class`** carries each object's top-level prefix (`uploads`, `raw`, …), and the lifecycle rules (§6) filter on it, because an S3 prefix rule cannot match `tenant=*/raw/` across tenants. OCI's S3 API has no object tags: there the rules match the name pattern `tenant=*/<class>/*` and the runtimes run with `HORIZON_S3_OBJECT_TAGS=false`.
 - Curated snapshots are **logical**: a snapshot manifest in PostgreSQL, not a `_manifest.json`, lists the Parquet files that make it up (§2.4), so unchanged partitions are shared between snapshots (copy-on-write at partition level, no data duplication).
@@ -449,10 +453,10 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced for demand snapshots after each commit (§2.4); plans do not reference snapshots yet. Inventory snapshots: not enforced yet |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
-| Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
+| Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing

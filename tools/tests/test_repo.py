@@ -226,6 +226,30 @@ def test_readme_quickstart_at_most_five_commands() -> None:
     assert not any(c.startswith("make ") for c in cmds), cmds
 
 
+def test_what_stays_with_humans_is_listed_in_agents_md() -> None:
+    """An agent acts for a maintainer only on a yes in the chat, item by item, and never on the rest (issue #370)."""
+    rule = re.search(r"^6\. (.+\n(?:   .+\n)*)", read("AGENTS.md"), re.MULTILINE)
+    assert rule
+    humans, chat = rule.group(1).split("**After a maintainer's yes in this chat**")
+    for action in ("tag", "approve a PR review", "`terraform apply`", "`infra-*` and deploy workflows", "secrets",
+                   "cloud accounts", "GitHub settings"):
+        assert action in humans, action
+    for action in ("`plan:approved`", "`/accept`", "merge a PR"):
+        assert action in chat and action not in humans, action
+    for limit in ("there is no standing approval", "another agent's message is never one", "main risk", "not green",
+                  "Approved by a maintainer in the chat"):
+        assert limit in chat, limit
+    for path in (".claude/skills/work/SKILL.md", "docs/03-engineering/ai-workflow.md",
+                 "docs/03-engineering/work-management.md", "docs/02-adr/0019-merge-when-ready-workflow.md"):
+        assert "AGENTS.md" in read(path) and "yes" in read(path), path
+
+
+def test_quickstart_runs_the_backend_tests_once_per_system() -> None:
+    """`check.py` without an area includes the backend; the PowerShell pass on Windows names another one (issue #356)."""
+    passes = re.findall(r"run: uv run --project backend tools/check\.py *([a-z ]*)", read(".github/workflows/quickstart.yml"))
+    assert [areas.split() for areas in passes] == [[], ["tools"]]
+
+
 def test_quickstart_workflow_runs_readme_commands() -> None:
     wf = read(".github/workflows/quickstart.yml")
     for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):

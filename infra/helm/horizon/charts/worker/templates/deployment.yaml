@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{- include "horizon.role.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "horizon.role.labels" . | nindent 8 }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
+      terminationGracePeriodSeconds: {{ add (int .Values.shutdownSeconds) 15 }}
+      containers:
+        {{- $root := . }}
+        {{- range $queue := required "worker.queues needs at least one task queue" .Values.queues }}
+        - name: {{ $queue.container | default (trimPrefix "horizon-" $queue.name) }}
+          image: {{ include "horizon.role.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args:
+            - "--task-queue"
+            - {{ $queue.name | quote }}
+          env:
+            - name: HORIZON_ENVIRONMENT
+              value: {{ include "horizon.role.environment" $root | quote }}
+            - name: HORIZON_WORKER_SHUTDOWN_SECONDS
+              value: {{ int $root.Values.shutdownSeconds | quote }}
+          {{- with $root.Values.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources: {{- toYaml ($queue.resources | default $root.Values.defaultResources) | nindent 12 }}
+          securityContext: {{- toYaml $root.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+        {{- end }}
+      volumes:
+        - { name: tmp, emptyDir: {} }

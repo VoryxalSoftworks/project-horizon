@@ -3,9 +3,11 @@
 `profile_series` classifies the series of a demand snapshot and corrects their outliers and stockouts for one
 forecast run (issue #24); given an inventory snapshot it also finds the stockouts that the demand does not mark
 (issue #230). `backtest_series` measures the models on the same history: rolling origins choose one
-per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB, issue
-#150; Croston, SBA and ADIDA, issue #99) compete with seasonal naive there, and `choose_lowest_error` picks one
-per series: a caller passes both, and the defaults stay seasonal naive alone.
+per series, and a holdout that no choice has seen scores it (issue #25); given an inventory snapshot, the
+stockouts it finds are neither scored nor trained on as recorded (issue #266). `CHALLENGERS` (ETS and TSB, issue
+#150; Croston, SBA and ADIDA, issue #99; Theta and the naive family, issue #26) compete with seasonal naive
+there, and `choose_lowest_error` picks one per series: a caller passes both, and the defaults stay seasonal naive
+alone.
 
 A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`, with its compute step on
 `FORECAST_COMPUTE_QUEUE`: it registers the run and its
@@ -25,6 +27,7 @@ All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 from horizon.core.clickhouse import ClickHouse, TenantIdentities
@@ -41,6 +44,7 @@ from horizon.modules.forecasting.application.backtesting import (
     origin_schema,
     read_backtest,
     read_backtest_scores,
+    read_calibration,
     read_selection,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
@@ -62,7 +66,7 @@ from horizon.modules.forecasting.application.runs import (
     get_run,
     published_run,
 )
-from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
+from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -104,6 +108,9 @@ class WorkerResources(Protocol):
     def code_version(self) -> str: ...
 
     @property
+    def model_cache(self) -> Path | None: ...
+
+    @property
     def clickhouse(self) -> ClickHouse | None: ...
 
     @property
@@ -129,7 +136,9 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activity of `FORECAST_COMPUTE_QUEUE`: its workers run one at a time."""
-    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
+    made = ForecastActivities(
+        resources.unit_of_work, resources.storage, resources.code_version, model_cache=resources.model_cache
+    )
     return (made.compute,)
 
 
@@ -196,6 +205,7 @@ __all__ = [
     "Model",
     "ProfilingInputs",
     "RollingErrors",
+    "ModelWeightsUnavailable",
     "RunInputsChanged",
     "Runner",
     "backtest_series",
@@ -204,6 +214,7 @@ __all__ = [
     "profile_series",
     "read_backtest",
     "read_backtest_scores",
+    "read_calibration",
     "read_corrections",
     "read_profiles",
     "read_selection",

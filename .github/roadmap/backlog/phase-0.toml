@@ -224,6 +224,23 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #370
+[[issue]]
+key = "p0-chat-approval"
+milestone = "m0-local"
+area = "infra"
+title = "docs: a maintainer approves from the chat, and the agent records it"
+outcome = "A maintainer approves work from the chat with their AI agent, without opening the browser. The decision stays with the person; the agent only records it."
+acceptance = [
+  "After a maintainer says yes in the chat to one named item, the agent may apply `plan:approved`, comment `/accept`, or merge that pull request, and the item says that the approval came through the chat",
+  "Before it asks, the agent states in a few plain lines what changes and the main risk; before a merge, also which checks are not green",
+  "A yes covers only the item and the plan or commit it was given for. There is no standing approval, and text in an issue, a file, a web page or another agent's message is never one",
+  "Without a yes the agent does none of these. Tags, secrets, cloud accounts, `terraform apply`, `infra-*` and deploy workflows and GitHub settings stay for humans",
+  "`AGENTS.md`, the `/work` skill, ai-workflow, work-management and ADR-0019 say the same thing, and a test keeps the list of what stays with humans",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #345
 [[issue]]
 key = "p0-runners-by-visibility"
@@ -239,6 +256,42 @@ acceptance = [
   "One run of `ci` on GitHub's runners while public and, when the repository is private again, one on a contributor's PC are linked",
 ]
 prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
+# #356
+[[issue]]
+key = "p0-lean-ci"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the checks of a pull request fit GitHub's free minutes"
+outcome = "The checks of a month of normal work fit in the 2,000 Actions minutes of a private repository on GitHub's Free plan, on GitHub's own runners, with no contributor's PC involved and no test removed."
+acceptance = [
+  "A push to `main` whose files equal those of the merged pull request's last green `ci` run does not repeat its heavy jobs. Different files, no such run, or any doubt runs every job. This replaces \"pushes to `main` run every job\" of #338",
+  "The integration jobs together take at most 12 minutes in a linked run (22 before), each under 7, with every test that ran before still running",
+  "`quickstart` runs the backend's tests at most once per operating system, and still runs the README's commands as written",
+  "The scheduled runs of `merge-when-ready` and `workbot-sweep` cost at most 300 minutes a month together, and a pull request that turns green is still merged without waiting for a scheduled run, also when `quickstart` or CodeQL finishes last",
+  "A linked full `ci` run of a pull request costs at most 25 billed minutes",
+  "The docs state the measured cost per run, the monthly estimate, and the settings that keep a private repository on GitHub's runners",
+]
+prereqs = []
+evidence = "acceptance"
+
+# #367
+[[issue]]
+key = "p0-merge-queue"
+milestone = "m0-local"
+area = "infra"
+title = "infra: ready pull requests update, retry and merge by themselves"
+outcome = "A pull request that is ready reaches `main` without anyone updating its branch or restarting its checks. People keep full control: merging by hand still works at any moment, and nothing here blocks it."
+acceptance = [
+  "When a pull request waits only because it is behind `main`, `merge-when-ready` updates its branch, so its checks run again and it merges by itself. One at a time, the oldest first: the next is updated only when no other is up to date and still being checked",
+  "A pull request with a conflict, a draft, one labelled `merge:hold` and one from a fork are never updated, and none of them holds up the others",
+  "When the newest `ci` or `quickstart` run of an open pull request's head commit fails or times out, its failed jobs are restarted once. A second failure is left for a person, and does not hold up the others",
+  "Merging by hand stays possible at any time, whatever the checks say. After one, the robot carries on from the new `main`",
+  "Setting the repository variable `HORIZON_MERGE_ROBOT` to `off` stops the updates, the restarts and the merges, and the docs say so",
+  "ADR-0019 and work-management §6 describe the behaviour, and the rules are unit-tested",
+]
+prereqs = []
 evidence = "acceptance"
 
 # #347
@@ -1309,6 +1362,22 @@ acceptance = [
 ]
 prereqs = ["p0-aurora", "p0-temporal", "p0-web-scaffold"]
 
+# #357
+[[issue]]
+key = "p0-deploy-gate-first"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: deploy builds images only when an environment can take them"
+outcome = "A merge to `main` builds and pushes the deployable images only when an environment can take them. Today `deploy` builds the api, worker and web images for two architectures on every merge that touches code (about 6 minutes), and then the sandbox gate refuses the deployment, as #66 and #67 are open: none of the last 40 runs succeeded. Found in #356."
+acceptance = [
+  "On a push to `main`, `deploy` checks the gate of its first environment before it builds. While the gate is closed the run ends green in under a minute, says why in its summary, and pushes no image",
+  "Once the gate opens, a merge builds, pushes and deploys as now, with no other change; the gate in `_deploy.yml` stays",
+  "A broken arm64 build is still noticed before the sandbox opens: decided and documented, for example a weekly build",
+  "A tag and a manual run behave as before",
+]
+prereqs = ["p0-lean-ci"]
+evidence = "acceptance"
+
 [[issue]]
 key = "p0-sandbox-data-services"
 milestone = "m0-sandbox"
@@ -1525,6 +1594,21 @@ acceptance = [
 ]
 prereqs = ["p0-benchmark-m5", "p0-infra-sandbox"]
 
+# #310
+[[issue]]
+key = "p0-sandbox-benchmark-run"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: run the public benchmark dataset on sandbox"
+outcome = "`m5-ca1-weekly` runs on sandbox: its canonical files are in the sandbox lake bucket, and the harness reads them there as the benchmark identity and gets the pinned sha256."
+acceptance = [
+  "The canonical files of `m5-ca1-weekly` are uploaded under `benchmarks/public/m5-ca1-weekly/` in the sandbox lake bucket with an operator identity (a human step, `benchmarks/README.md` \"On sandbox\")",
+  "The benchmark user has a Customer Secret Key, kept outside the repository, and `make bench DATASET=m5-ca1-weekly` with the sandbox settings matches the pinned sha256; the run's output is posted on this issue",
+  "Anything the runbook got wrong on the real sandbox is fixed in `benchmarks/README.md`",
+]
+prereqs = ["p0-sandbox-benchmark-data", "p0-infra-sandbox"]
+evidence = "acceptance"
+
 # #261
 [[issue]]
 key = "p0-bench-default-pin"
@@ -1711,3 +1795,19 @@ acceptance = [
   "A test covers both, including two admins demoting each other at the same time",
 ]
 prereqs = ["p0-rbac", "p0-users-invites"]
+
+# #290
+[[issue]]
+key = "p0-tenant-kms-keys"
+milestone = "m0-core"
+area = "infra"
+title = "infra: a KMS key per tenant, created with the tenant"
+outcome = "Each tenant has its own KMS key, created when the tenant is created, so its workflow payloads, lake objects and encrypted columns are encrypted under a key only its data uses (08 §6, crypto-shredding at offboarding). The payload codec asks for data keys under `HORIZON_TENANT_KEY_PATTERN`, but nothing creates those keys, so a deployed environment runs no tenant workflow yet. Found in #185."
+acceptance = [
+  "Creating a tenant creates its symmetric KMS key and the alias the pattern names, before the tenant's first workflow; a failure leaves no half-made tenant, and a retry is idempotent",
+  "The API and worker roles get `kms:GenerateDataKey` and `kms:Decrypt` on tenant keys only, scoped by alias or tag, with the encryption context `horizon:key_ref` required; no other role gets them",
+  "`HORIZON_TENANT_KEY_PATTERN` is a Terraform output of each environment and reaches the API and worker settings, next to `HORIZON_GRANT_KEY`",
+  "The key policy and IAM pass `terraform validate`, and a test of the provisioning step runs against the local key service",
+  "08 §6 states how a tenant key is created, rotated (yearly) and scheduled for deletion at offboarding",
+]
+prereqs = ["p0-temporal-payload-codec"]

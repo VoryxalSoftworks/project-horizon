@@ -4,8 +4,13 @@ The results are tables under the run's prefix in the lake, written in this order
 
 1. `backtest/origin={date}/model={name}` of each rolling origin: a row per series and lag.
 2. `selection`: the model chosen for each series, from the rolling origins alone.
-3. The same of the holdout. The choice is stored by then, so the holdout cannot change it.
-4. `backtest_scores`: the scores of both windows.
+4. `calibration`: each model's shift of its quantiles, from the rolling origins (`horizon.ml.calibration`).
+5. The same of the holdout, its quantiles shifted. The choice and the shifts are stored by then, so the holdout
+   cannot change them.
+6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
+
+Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
+finds them with the demand and the balances before it.
 
 A table is finished or absent. A retry reads the finished ones and makes the others. One table per model keeps
 memory at one model's rows, however many models compete.
@@ -17,11 +22,12 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from uuid import UUID
 
 import numpy as np
+import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -29,12 +35,13 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, cleansing
+from horizon.ml import backtest, calibration, cleansing, global_model, stockouts
 from horizon.ml.backtest import (
+    AnyModel,
     BacktestSettings,
     Choose,
+    GlobalModel,
     Indices,
-    Model,
     Origin,
     RollingErrors,
     Runner,
@@ -42,21 +49,25 @@ from horizon.ml.backtest import (
     Score,
     Vector,
 )
+from horizon.ml.calibration import Calibration, Residuals
 from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
-from horizon.modules.forecasting.application.calendar import explained_periods
+from horizon.ml.stockouts import StockBuilder, mark_stockouts
+from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
     keyed_table,
     read_history,
+    read_inventory,
     read_run_table,
 )
+from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.ingestion import api as ingestion
 
-SELECTION, SCORES = "selection", "backtest_scores"
+SELECTION, CALIBRATION, SCORES = "selection", "calibration", "backtest_scores"
 logger = logging.getLogger("horizon.forecasting")
 
 SELECTION_SCHEMA = pa.schema(
@@ -86,7 +97,18 @@ _SCORE_FIELDS: list[pa.Field[pa.DataType]] = [
     pa.field("bias", pa.float64()),
     pa.field("mase", pa.float64()),
     pa.field("share_above_zero", pa.float64()),
+    pa.field("coverage", pa.float64()),  # of the holdout's quantiles: the lowest to the highest
+    pa.field("pinball", pa.float64()),  # of the holdout's quantiles, scaled by the demand
 ]
+_CALIBRATION_FIELDS: list[pa.Field[pa.DataType]] = [
+    pa.field("model", pa.string(), nullable=False),
+    pa.field("demand_class", pa.string()),  # null for unclassified series
+    pa.field("lag", pa.int32(), nullable=False),
+    pa.field("quantile", pa.float64(), nullable=False),
+    pa.field("shift", pa.float64(), nullable=False),  # in units of the series' MASE scale
+    pa.field("cells", pa.int64(), nullable=False),  # the class's own residuals at the lag
+]
+CALIBRATION_SCHEMA = pa.schema(_CALIBRATION_FIELDS)
 SCORES_SCHEMA = pa.schema(_SCORE_FIELDS)
 
 
@@ -117,10 +139,21 @@ class BacktestInputs:
     window: int  # periods of history, with the holdout
     settings: BacktestSettings
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+    inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
     def as_json(self, models: Sequence[str], choose: Choose) -> bytes:
-        methods = {"backtest": backtest.METHOD, "cleansing": cleansing.METHOD}
-        body = {**asdict(self), "methods": methods, "models": list(models), "choose": rule_name(choose)}
+        methods = {
+            "backtest": backtest.METHOD,
+            "calibration": calibration.METHOD,
+            "cleansing": cleansing.METHOD,
+            "global_model": global_model.METHOD,
+        }
+        fields = asdict(self)
+        if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
+            del fields["inventory_snapshot_id"]
+        else:
+            methods["stockouts"] = stockouts.METHOD
+        body = {**fields, "methods": methods, "models": list(models), "choose": rule_name(choose)}
         return json.dumps(body, default=str, sort_keys=True).encode()
 
 
@@ -131,7 +164,7 @@ async def backtest_series(
     run_id: UUID,
     inputs: BacktestInputs,
     *,
-    models: Mapping[str, Model] | None = None,
+    models: Mapping[str, AnyModel] | None = None,
     choose: Choose = backtest.choose_benchmark,
     runner: Runner = map,
 ) -> list[str]:
@@ -149,7 +182,7 @@ async def backtest_series(
     grain, holdout = snapshot.grain, inputs.window - settings.horizon
     periods = complete_periods(grain.bucket, inputs.as_of, inputs.window)
     written = [_origin_name(periods[cut], model) for cut in cuts for model in zoo]
-    written += [SELECTION, *(_origin_name(periods[holdout], model) for model in zoo), SCORES]
+    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in zoo), SCORES]
     if await tables.finished(SCORES) is not None:
         return written
 
@@ -160,33 +193,55 @@ async def backtest_series(
     panel = await asyncio.to_thread(builder.build)
     if inputs.cleansing.respect_events:  # each origin keeps the peaks known events explain (#231)
         panel = panel.with_explained((await explained_periods(storage, context, run_id, panel)).mask)
+    if any(isinstance(model, GlobalModel) for model in zoo.values()):  # the calendar of every origin (#27)
+        panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, 0))
 
-    async def origin_at(history: Panel, cut: int) -> Origin:
-        """The origin without its quantiles, which are in the lake: the scores do not need them."""
+    if inputs.inventory_snapshot_id is not None:
+        inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
+        stock = StockBuilder(panel)
+        await read_inventory(storage, context, inventory, stock)
+        panel = panel.with_stock(stock.build())
+
+    async def marked(history: Panel) -> Panel:
+        """`history` with the stockouts found over all of its periods, which says what is scored."""
+        if history.stock is None:
+            return history
+        return (await asyncio.to_thread(mark_stockouts, history, inputs.cleansing))[0]
+
+    async def origin_at(history: Panel, judged: Panel, cut: int, shifts: Calibration | None = None) -> Origin:
+        """The origin, with its quantiles when `shifts` is given: shifted before they are stored. Without, the
+        quantiles stay in the lake: the rolling scores do not need them."""
         names = {model: _origin_name(history.periods[cut], model) for model in zoo}
         points: dict[str, Matrix] = {}
+        spreads: dict[str, npt.NDArray[np.float64]] = {}
         scale: Vector = np.empty(0)
         series = await asyncio.to_thread(backtest.known_series, history, cut)
         for model, name in names.items():
             if (table := await tables.finished(name)) is not None:
-                points[model], scale = await asyncio.to_thread(_stored, table, len(series), settings.horizon)
+                points[model], spreads[model], scale = await asyncio.to_thread(
+                    _stored, table, len(series), settings.horizon, settings.quantiles
+                )
         missing = {model: zoo[model] for model in zoo if model not in points}
         if missing:
             made = await asyncio.to_thread(
-                backtest.forecast_origin, history, cut, settings, missing, inputs.cleansing, runner
+                backtest.forecast_origin, history, cut, settings, missing, inputs.cleansing, runner, judged
             )
+            if shifts is not None:
+                made = _shifted(made, shifts, scopes.demand_class)
             for number, model in enumerate(missing):
                 await tables.write(names[model], await asyncio.to_thread(_table, made, number, history, settings))
-                points[model] = made.point[number]
+                points[model], spreads[model] = made.point[number], made.quantiles[number]
             scale = made.scale
-        recorded, scored = backtest.outcomes(history, cut, settings.horizon, series)
+        recorded, scored = backtest.outcomes(judged, cut, settings.horizon, series)
         point = np.stack([points[model] for model in zoo])
-        return Origin(cut, tuple(zoo), series, point, np.empty((*point.shape, 0)), recorded, scored, scale)
+        spread = np.stack([spreads[model] for model in zoo]) if shifts is not None else np.empty((*point.shape, 0))
+        return Origin(cut, tuple(zoo), series, point, spread, recorded, scored, scale)
 
     known = backtest.before_holdout(panel, settings)
-    rolling = [await origin_at(known, cut) for cut in cuts]
     value, basis = await asyncio.to_thread(totals.by_series, panel.series)
-    scopes = await asyncio.to_thread(backtest.scopes_of, known, value)
+    judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
+    scopes = await asyncio.to_thread(backtest.scopes_of, judged, value)
+    rolling = [await origin_at(known, judged, cut) for cut in cuts]
     errors = await asyncio.to_thread(backtest.rolling_errors, known, rolling, scopes, settings)
     if (chosen := await tables.finished(SELECTION)) is not None:
         choice = _choice(chosen, errors)
@@ -194,7 +249,23 @@ async def backtest_series(
         choice = backtest.check_choice(await asyncio.to_thread(choose, errors), errors)
         await tables.write(SELECTION, await asyncio.to_thread(_selection, panel, errors, choice, basis))
 
-    final = await origin_at(panel, holdout)  # from here on nothing is chosen
+    if (stored := await tables.finished(CALIBRATION)) is not None:
+        shifts = calibration_of(stored, tuple(zoo), settings)
+    else:
+        each = []  # one model at a time: memory holds the residuals of one
+        for model in zoo:
+            found = [
+                await asyncio.to_thread(_residuals, table, judged, cut, settings, scopes.demand_class)
+                for cut in cuts
+                if (table := await tables.finished(_origin_name(known.periods[cut], model))) is not None
+            ]
+            each.append(
+                await asyncio.to_thread(calibration.fit, (model,), [found], settings.quantiles, settings.horizon)
+            )
+        shifts = calibration.combine(each)
+        await tables.write(CALIBRATION, await asyncio.to_thread(_calibration_table, shifts))
+
+    final = await origin_at(panel, await marked(panel), holdout, shifts)  # from here on nothing is chosen or calibrated
     scores = await asyncio.to_thread(_scores, rolling, final, scopes, settings, choice)
     await tables.write(SCORES, scores)
     logger.info(
@@ -295,10 +366,79 @@ def _table(origin: Origin, number: int, panel: Panel, settings: BacktestSettings
     return keyed_table(panel.series.take(np.repeat(origin.series, lags)), columns, origin_schema(settings.quantiles))
 
 
-def _stored(table: pa.Table, series: int, lags: int) -> tuple[Matrix, Vector]:
-    """The forecasts (series, lag) and the MASE scales (series,) that `_table` stored."""
+def _stored(
+    table: pa.Table, series: int, lags: int, quantiles: Sequence[float]
+) -> tuple[Matrix, npt.NDArray[np.float64], Vector]:
+    """The forecasts (series, lag), quantiles (series, lag, quantile) and MASE scales (series,) that `_table`
+    stored."""
     point = table.column("forecast").to_numpy().reshape(series, lags)
-    return point, table.column("mase_scale").to_numpy().reshape(series, lags)[:, 0]
+    spread = np.stack([table.column(_quantile(q)).to_numpy().reshape(series, lags) for q in quantiles], axis=2)
+    scale = np.asarray(table.column("mase_scale").to_numpy(zero_copy_only=False), dtype=np.float64)
+    return point, spread, scale.reshape(series, lags)[:, 0]
+
+
+def _residuals(
+    table: pa.Table, panel: Panel, cut: int, settings: BacktestSettings, demand_class: npt.NDArray[np.int8]
+) -> Residuals:
+    """The residuals of a rolling origin's stored table."""
+    series = backtest.known_series(panel, cut)
+    _, spread, scale = _stored(table, len(series), settings.horizon, settings.quantiles)
+    recorded, scored = backtest.outcomes(panel, cut, settings.horizon, series)
+    return calibration.residuals(spread, recorded, scored, scale, demand_class[series])
+
+
+def _shifted(origin: Origin, shifts: Calibration, demand_class: npt.NDArray[np.int8]) -> Origin:
+    """`origin` with the quantiles of each model shifted by its calibration."""
+    spread = np.stack(
+        [
+            shifts.apply(
+                np.full(len(origin.series), shifts.models.index(model), dtype=np.int64),
+                demand_class[origin.series],
+                origin.quantiles[number],
+                origin.scale,
+            )
+            for number, model in enumerate(origin.models)
+        ]
+    )
+    return replace(origin, quantiles=spread)
+
+
+_CLASS_NAMES = np.array([*CLASSES, None], dtype=object)  # by class code; the last is unclassified
+
+
+def _calibration_table(shifts: Calibration) -> pa.Table:
+    models, codes, lags, quantiles = shifts.shift.shape
+    grid = np.indices((models, codes, lags, quantiles)).reshape(4, -1)
+    return pa.table(
+        {
+            "model": pa.array(np.array(shifts.models, dtype=object)[grid[0]], pa.string()),
+            "demand_class": pa.array(_CLASS_NAMES[grid[1]], pa.string()),
+            "lag": pa.array(grid[2] + 1, pa.int32()),
+            "quantile": pa.array(np.array(shifts.quantiles)[grid[3]], pa.float64()),
+            "shift": pa.array(shifts.shift.reshape(-1), pa.float64()),
+            "cells": pa.array(shifts.cells[grid[0], grid[1], grid[2]], pa.int64()),
+        },
+        schema=CALIBRATION_SCHEMA,
+    )
+
+
+def calibration_of(table: pa.Table, models: Sequence[str], settings: BacktestSettings) -> Calibration:
+    """The calibration that `_calibration_table` stored. Raises `RunInputsChanged` when it is of other models,
+    quantiles or lags."""
+    shape = (len(models), calibration.CLASS_CODES, settings.horizon, len(settings.quantiles))
+    if table.num_rows != int(np.prod(shape)):
+        raise RunInputsChanged("the run's calibration is of other models, quantiles or lags")
+    stored_models = tuple(dict.fromkeys(table.column("model").to_pylist()))
+    stored_quantiles = tuple(dict.fromkeys(table.column("quantile").to_pylist()))
+    if stored_models != tuple(models) or stored_quantiles != tuple(settings.quantiles):
+        raise RunInputsChanged("the run's calibration is of other models, quantiles or lags")
+    shift = np.asarray(table.column("shift").to_numpy()).reshape(shape)
+    cells = np.asarray(table.column("cells").to_numpy()).reshape(shape)[..., 0]
+    return Calibration(tuple(models), tuple(settings.quantiles), shift, cells)
+
+
+async def read_calibration(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
+    return await read_run_table(storage, context, run_id, CALIBRATION)
 
 
 def _selection(panel: Panel, errors: RollingErrors, choice: Indices, basis: str) -> pa.Table:

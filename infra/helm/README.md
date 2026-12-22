@@ -1,0 +1,22 @@
+# Helm charts
+
+`horizon` is the one chart every environment deploys: one release, so `helm upgrade --atomic` changes every role together or rolls all of them back ([infrastructure §5](../../docs/01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery)).
+
+| Part | What |
+|---|---|
+| `charts/api` | The `api` runtime role: Deployment and Service, the workload caps (`limits`, required when deployed). |
+| `charts/worker` | The `worker` runtime role: one Deployment, one container per Temporal task queue (`queues`), a grace period longer than `shutdownSeconds`. |
+| `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service. |
+| `templates/migrations.yaml` | The migration Job, a `pre-install,pre-upgrade` hook: `alembic upgrade head`, then the ClickHouse migrations, with the api image and the migration role's Secret (`migrations.envFrom`), which no runtime pod mounts. |
+
+Values: `infra/environments/<env>/horizon.values.yaml` (`global.environment`, pull secrets, `migrations`), then `api.values.yaml`, `worker.values.yaml` and `web.values.yaml`, each under its role's key. A deployed environment needs a digest for every image and the migration Secret, or the chart refuses to render. The `sandbox` requests must fit the Horizon row of the [capacity budget](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget). Render it the way `_deploy.yml` deploys it:
+
+```bash
+helm template horizon infra/helm/horizon \
+  -f infra/environments/preview/horizon.values.yaml -f infra/environments/preview/api.values.yaml \
+  -f infra/environments/preview/worker.values.yaml -f infra/environments/preview/web.values.yaml
+```
+
+The release was `horizon-api` (the api chart alone) before this chart. An environment that still has that release removes it once (`helm uninstall horizon-api -n horizon`) before its first `horizon` deploy, since the new release owns resources of the same names; no environment had one when the chart changed.
+
+`tools/tests/test_helm_values.py` renders every environment (CI `infra` job); the CI `preview` job deploys it to kind.

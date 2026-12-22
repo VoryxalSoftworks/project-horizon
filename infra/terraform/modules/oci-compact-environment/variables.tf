@@ -54,3 +54,9 @@ variable "region" {
   description = "The region of the environment: part of the lake bucket name, and the Object Storage service principal."
   type        = string
 }
+
+variable "audit_retention_lock_at" {
+  description = "When the audit bucket's retention rule locks (RFC 3339, at least 14 days after it is set). Locked, nobody can shorten or remove it; null leaves it unlocked."
+  type        = string
+  default     = null
+}

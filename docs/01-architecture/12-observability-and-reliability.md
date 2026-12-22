@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Related** | [Infrastructure](11-infrastructure.md) · [Incident response](../04-operations/incident-response.md) |
 
 ---
@@ -52,8 +52,9 @@ flowchart LR
 - Outbox delivery (02 §5): `horizon.outbox.dispatch_lag` is the age of a tenant's oldest pending event when the scheduler looks. Alert when its p99 stays above 5 minutes for 15 minutes. The starter records it, so a stopped scheduler records nothing: the scheduler's own lag alert (next item) covers that. Alert on any increase of `horizon.outbox.events_parked`: an event whose consumers kept failing is waiting for a person. `horizon.outbox.events_delivered` and `horizon.outbox.events_purged` count the rest. None carries a tenant.
 - Scheduled starts ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)): alert when `horizon.scheduler.lag`, the age of the oldest due start, stays above 10 minutes, or when `horizon.scheduler.failures` grows for 15 minutes. Either one means runs start late.
 - Projection retention (02 §4.4): alert when a tenant's `projection-retention` workflow fails two weeks in a row; replaced runs then pile up in ClickHouse. A failed projection load already fails its run's workflow, and is re-driven with `admin projection-redrive`.
-- Snapshot retention (02 §2.4): `horizon.ingestion.snapshots_removed` and `horizon.ingestion.files_removed` count what it removed, with no tenant. A warning `old snapshots were not retained` means one commit's retention failed; the next commit of the grain retries it. Any one of them is not worth an alert, but the same warning on most commits for a day is: check the worker's lake and database errors.
+- Snapshot retention, demand and inventory (02 §2.4, §2.5): `horizon.ingestion.snapshots_removed` and `horizon.ingestion.files_removed` count what it removed, with no tenant. A warning `old snapshots were not retained` means one commit's retention failed; the next commit of the grain retries it. Any one of them is not worth an alert, but the same warning on most commits for a day is: check the worker's lake and database errors.
 - Idempotency key purge (09 §3.4): each run records a span `idempotency.purge` with the keys removed, the batches and the seconds, and adds to the counter `horizon.idempotency.purged_keys`. Neither names the tenant. The scheduler's lag alert covers a purge that does not start. A warning `idempotency purge stopped: a key stayed locked` now and then is expected; every day for the same deployment means a create holds its transaction open for more than 5 s.
+- Audit integrity ([08 §10](08-multi-tenancy-and-security.md#10-audit-log)): the first rule file, `infra/observability/alerts/audit.yaml`, tested with `promtool`. `horizon.audit.seal.last_success` and `horizon.audit.check.last_success` are when each tenant's last daily seal and check finished; more than 30 hours ago alerts, and so does no seal at all. Any increase of `horizon.audit.check.findings` alerts as SEV1. The two gauges carry the tenant's id, unlike the other metrics here, so one tenant's missing seal is not hidden by the others. [Runbook](../04-operations/audit-integrity.md#4-alerts).
 - Severity follows the [incident response](../04-operations/incident-response.md) levels: pages for SEV1 / SEV2 only; the rest go to a ticket queue.
 
 ## 4. Backups and disaster recovery

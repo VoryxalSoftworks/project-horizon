@@ -140,13 +140,14 @@ def test_worker_metrics_carry_task_queue_and_namespace(collector: tuple[str, lis
                 await client.execute_workflow(
                     SampleWorkflow.run,
                     SampleInput(grant=stolen, subject="world"),
-                    id=f"test-{uuid.uuid4().hex}",
+                    id=workflow_id(str(victim.tenant_id), "sample", uuid.uuid4().hex),  # payloads name a tenant
                     task_queue=queue,
                 )
         async with Worker(
             client, task_queue=broken, workflows=[BrokenWorkflow], workflow_runner=UnsandboxedWorkflowRunner()
         ):
-            handle = await client.start_workflow(BrokenWorkflow.run, id=f"test-{uuid.uuid4().hex}", task_queue=broken)
+            broken_id = workflow_id(str(uuid.uuid4()), "broken", uuid.uuid4().hex)
+            handle = await client.start_workflow(BrokenWorkflow.run, id=broken_id, task_queue=broken)
             await asyncio.sleep(3)  # long enough for the failed task to be exported
             await handle.terminate()
 

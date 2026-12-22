@@ -7,7 +7,7 @@ import platform
 import shutil
 import subprocess  # noqa: S404  # git only, with fixed arguments
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,9 +19,12 @@ from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha2
 from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, ModelResult, Result, Split
 from horizon.ml import metrics
+from horizon.ml.backtest import AnyModel, GlobalInputs, GlobalModel
 from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.challengers import CHALLENGERS
+from horizon.ml.challengers import MODELS as ALL
 from horizon.ml.classification import INTERMITTENT, LUMPY, classify
+from horizon.ml.global_model import lgbm
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
 
@@ -31,20 +34,6 @@ Model = Callable[[Matrix, int, int, Sequence[float]], Forecast]
 
 def _seasonal_naive(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
     return seasonal_naive(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
-
-
-def _positional(model: Callable[..., Forecast]) -> Model:
-    def run(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
-        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
-
-    return run
-
-
-# Every model the suite scores: seasonal naive and every challenger the forecast runs compete with.
-MODELS: dict[str, Model] = {
-    "seasonal_naive": _seasonal_naive,
-    **{name: _positional(model) for name, model in CHALLENGERS.items()},
-}
 
 
 def _intermittent(history: Matrix) -> np.ndarray:
@@ -57,6 +46,33 @@ def _intermittent(history: Matrix) -> np.ndarray:
     periods_axis = np.zeros(periods, dtype="datetime64[D]")
     panel = Panel(pa.table({"row": np.arange(count)}), "week", periods_axis, history, state)
     return np.isin(classify(panel).code, (INTERMITTENT, LUMPY))
+
+
+def _lgbm(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """The global model with the demand classes and without a calendar: the datasets have no events."""
+    known = np.isfinite(history)
+    periods = np.arange(history.shape[1]).astype("datetime64[W]").astype("datetime64[D]")
+    series = pa.table({"series": np.arange(len(history))})
+    state = np.where(known, OBSERVED, MISSING).astype(np.int8)
+    classes = classify(Panel(series, "week", periods, history, state)).code
+    inputs = GlobalInputs(classes, None, history.shape[1])
+    return lgbm(history, horizon=horizon, season_length=season_length, quantiles=quantiles, inputs=inputs)
+
+
+def _scored(model: AnyModel) -> Model:
+    if isinstance(model, GlobalModel):  # the only one so far, with the inputs the datasets can give it
+        return _lgbm
+
+    def run(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+    return run
+
+
+# What the suite scores: seasonal naive and every challenger the forecast runs compete with, and on request
+# the models a run may name besides them (AutoARIMA, which costs too much to score on every change).
+MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive, **{n: _scored(m) for n, m in CHALLENGERS.items()}}
+ALL_MODELS: dict[str, Model] = {**MODELS, **{n: _scored(m) for n, m in ALL.items() if n not in MODELS}}
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -78,17 +94,40 @@ def _host() -> dict[str, str | int]:
     }
 
 
-def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage = open_lake) -> tuple[Result, Path]:
-    """Score every model on one dataset, write the result file and return it with its path.
+def pretrained(name: str, directory: Path) -> Model:
+    """A pretrained model of `horizon.ml.foundation.PRETRAINED` whose files are in `directory`; they are checked
+    against the pinned SHA-256 before they are loaded. Needs the `foundation` group."""
+    from horizon.ml.foundation import PRETRAINED  # noqa: PLC0415 - torch loads only when one is scored
+    from horizon.ml.foundation.chronos import Pretrained  # noqa: PLC0415
 
-    `open_storage` is called only for a dataset in object storage that is not on disk yet."""
+    model = Pretrained(PRETRAINED[name], directory)
+
+    def forecast(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+    return forecast
+
+
+def run(
+    manifest: Manifest,
+    name: str,
+    data_dir: Path,
+    open_storage: OpenStorage = open_lake,
+    *,
+    every_model: bool = False,
+    extra: Mapping[str, Model] | None = None,
+) -> tuple[Result, Path]:
+    """Score every model, and the `extra` ones, on one dataset; write the result file and return it with its path.
+
+    `open_storage` is called only for a dataset in object storage that is not on disk yet. `every_model` adds
+    the models a run may name besides the challengers every run computes."""
     dataset = manifest.get(name)
     panel = load_panel(dataset, data_dir, open_storage)
     history, actual = split(panel, dataset)
 
     subset = _intermittent(history)
     models: dict[str, ModelResult] = {}
-    for model_name, model in MODELS.items():
+    for model_name, model in {**(ALL_MODELS if every_model else MODELS), **(extra or {})}.items():
         started = time.perf_counter()
         forecast = model(history, dataset.horizon, dataset.season_length, QUANTILES)
         seconds = time.perf_counter() - started

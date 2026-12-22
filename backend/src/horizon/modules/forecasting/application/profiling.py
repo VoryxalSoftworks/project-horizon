@@ -26,10 +26,11 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.calendar.explained import Explained
-from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification, classify
+from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification
 from horizon.ml.cleansing import EVENT, METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
-from horizon.ml.stockouts import Mask, StockBuilder, find_stockouts, with_stockouts
+from horizon.ml.stockouts import METHOD as STOCKOUT_METHOD
+from horizon.ml.stockouts import Mask, StockBuilder, mark_stockouts
 from horizon.modules.forecasting.application.calendar import explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
@@ -93,6 +94,8 @@ class ProfilingInputs:
         fields = asdict(self)
         if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
             del fields["inventory_snapshot_id"]
+        else:
+            fields["stockout_method"] = STOCKOUT_METHOD
         return json.dumps({**fields, "method": METHOD}, default=str, sort_keys=True).encode()
 
 
@@ -137,15 +140,7 @@ async def read_corrections(storage: ObjectStorage, context: TenantContext, run_i
 def _results(
     recorded: Panel, stock: StockBuilder, inputs: ProfilingInputs, events: Explained | None
 ) -> dict[str, pa.Table]:
-    first: list[Classification] = []
-
-    def recorded_classes() -> Classification:
-        first.append(classify(recorded))
-        return first[0]
-
-    found = find_stockouts(recorded, recorded_classes, stock.build(), inputs.cleansing)
-    panel = with_stockouts(recorded, found)
-    classes = first[0] if first and not found.any() else classify(panel)
+    panel, classes, found = mark_stockouts(recorded.with_stock(stock.build()), inputs.cleansing)
     corrections = cleanse(panel, classes, inputs.cleansing)
     return {
         PROFILES: _profiles(panel, classes, corrections),

@@ -34,7 +34,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
-    from horizon.modules.ingestion.application.retention import retain_demand_snapshots
+    from horizon.modules.ingestion.application.retention import retain_snapshots
     from horizon.modules.ingestion.application.snapshots import commit_batch
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
@@ -141,10 +141,10 @@ class IngestionActivities:
             raise _final(error) from None
 
     @activity.defn(name="ingestion.retain")
-    @audited("demand_snapshot.removed")
+    @audited("demand_snapshot.removed", "inventory_snapshot.removed")
     async def retain(self, arg: BatchInput) -> int:
         try:
-            retained = await retain_demand_snapshots(
+            retained = await retain_snapshots(
                 self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
             )
         except IngestionError as error:

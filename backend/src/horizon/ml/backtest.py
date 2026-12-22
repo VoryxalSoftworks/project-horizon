@@ -7,6 +7,10 @@ works on `before_holdout`, a panel that does not contain the holdout.
 At every origin the history up to it is classified and cleansed anew, so nothing later reaches a model. Errors
 are measured against the recorded demand. A period that is missing or limited by a stockout is not scored, since
 its true demand is unknown.
+
+A panel with `stock` also has the stockouts that inventory finds (#266), found twice. What a model learns from comes
+from the demand and the balances before its origin. Which outcomes are scored comes from all the periods of the panel
+(`judged`), and no model gets to see that.
 """
 
 from __future__ import annotations
@@ -24,7 +28,8 @@ from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.classification import CLASSES, Classification, classify
 from horizon.ml.cleansing import CleansingSettings, Mask, cleanse, training_target
 from horizon.ml.metrics import Matrix, naive_scale
-from horizon.ml.panel import OBSERVED, SEASON_LENGTH, Panel, blocks
+from horizon.ml.panel import OBSERVED, SEASON_LENGTH, AheadFeatures, Panel, blocks
+from horizon.ml.stockouts import mark_stockouts
 
 METHOD = "rolling-origin-1"  # changes with any change to the numbers this module gives
 BENCHMARK = "seasonal_naive"
@@ -47,6 +52,27 @@ class Model(Protocol):
     def __call__(
         self, history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]
     ) -> Forecast: ...
+
+
+@dataclass(frozen=True, slots=True)
+class GlobalInputs:
+    """What a global model knows besides the history: per series of the history."""
+
+    demand_class: npt.NDArray[np.int8]  # codes of `horizon.ml.classification`
+    ahead: AheadFeatures | None  # rows for these series, or None without a calendar
+    cut: int  # the period after the history, on the axis of `ahead`
+
+
+@dataclass(frozen=True, slots=True)
+class GlobalModel:
+    """A model trained on every series at once (04-forecasting-engine §5; #27). It cannot see one part of the series
+    at a time, so the parts are cleansed through the runner and the model runs once on all of them, in this process.
+    `forecast(history, *, horizon, season_length, quantiles, inputs)` keeps the rules of `Model`."""
+
+    forecast: Callable[..., Forecast]
+
+
+AnyModel = Model | GlobalModel
 
 
 class Runner(Protocol):
@@ -100,7 +126,7 @@ class Origin:
     models: tuple[str, ...]
     series: Indices  # rows of the panel
     point: npt.NDArray[np.float64]  # (model, series, lag)
-    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile); not used by the scores
+    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile); empty when not scored
     recorded: Matrix  # (series, lag); NaN where missing
     scored: Mask  # (series, lag)
     scale: Vector  # (series,): the error that MASE divides by; NaN or 0 for none
@@ -151,9 +177,14 @@ class Score:
     bias: float | None
     mase: float | None  # the mean over series and origins
     share_above_zero: float | None  # of the scored periods, those with a forecast above zero
+    # Of the quantiles, when the window's are scored (the holdout's): the share of scored periods between the lowest
+    # and the highest quantile (p10 to p90: the 80 % interval), and the pinball loss summed over periods, divided by
+    # the demand and averaged over the quantiles (scaled CRPS, §6). None without demand or without quantiles.
+    coverage: float | None = None
+    pinball: float | None = None
 
 
-def with_benchmark(models: Mapping[str, Model]) -> dict[str, Model]:
+def with_benchmark(models: Mapping[str, AnyModel]) -> dict[str, AnyModel]:
     """`models` with seasonal naive, which is always computed, first."""
     for name in models:
         if name == CHOSEN or _NAME.fullmatch(name) is None:
@@ -185,26 +216,65 @@ def forecast_origin(
     panel: Panel,
     cut: int,
     settings: BacktestSettings,
-    models: Mapping[str, Model],
+    models: Mapping[str, AnyModel],
     cleansing: CleansingSettings,
     runner: Runner = map,
+    judged: Panel | None = None,
 ) -> Origin:
-    """Forecast the `horizon` periods after the first `cut` of `panel` with every model."""
+    """Forecast the `horizon` periods after the first `cut` of `panel` with every model.
+
+    `judged` is `panel` with the stockouts found over all of its periods (`mark_stockouts`), and says only which
+    outcomes are scored. It is computed when not given; a caller with several origins computes it once."""
     if not 1 <= cut <= len(panel.periods) - settings.horizon:
         raise ValueError(f"an origin after {cut} periods leaves no {settings.horizon} periods to compare with")
+    local = {name: model for name, model in models.items() if not isinstance(model, GlobalModel)}
+    trained = {name: model for name, model in models.items() if isinstance(model, GlobalModel)}
     parts = list(blocks(panel))
-    function = partial(_forecast_part, cut=cut, settings=settings, models=dict(models), cleansing=cleansing)
+    function = partial(
+        _forecast_part, cut=cut, settings=settings, models=local, cleansing=cleansing, keep_history=bool(trained)
+    )
     done = list(runner(function, (_rows(panel, part) for part in parts)))
+    series = np.concatenate([part.series + rows.start for part, rows in zip(done, parts, strict=True)])
+    point = np.concatenate([part.point for part in done], axis=1)
+    spread = np.concatenate([part.quantiles for part in done], axis=1)
+    found = {name: (point[k], spread[k]) for k, name in enumerate(local)}
+    if trained:
+        history = np.concatenate([part.history for part in done])
+        inputs = global_inputs(panel, series, np.concatenate([part.demand_class for part in done]), cut)
+        for name, model in trained.items():
+            made = checked(
+                name,
+                model.forecast(
+                    history,
+                    horizon=settings.horizon,
+                    season_length=SEASON_LENGTH[panel.bucket],
+                    quantiles=settings.quantiles,
+                    inputs=inputs,
+                ),
+                (len(series), settings.horizon),
+                len(settings.quantiles),
+            )
+            found[name] = (made.point, made.quantiles)
+    if judged is None:
+        judged = panel if panel.stock is None else mark_stockouts(panel, cleansing)[0]
+    recorded, scored = outcomes(judged, cut, settings.horizon, series)
+    shape = (0, len(series), settings.horizon)
     return Origin(
         cut,
         tuple(models),
-        np.concatenate([origin.series + part.start for origin, part in zip(done, parts, strict=True)]),
-        np.concatenate([origin.point for origin in done], axis=1),
-        np.concatenate([origin.quantiles for origin in done], axis=1),
-        np.concatenate([origin.recorded for origin in done]),
-        np.concatenate([origin.scored for origin in done]),
-        np.concatenate([origin.scale for origin in done]),
+        series,
+        np.stack([found[name][0] for name in models]) if models else np.empty(shape),
+        np.stack([found[name][1] for name in models]) if models else np.empty((*shape, len(settings.quantiles))),
+        recorded,
+        scored,
+        np.concatenate([part.scale for part in done]),
     )
+
+
+def global_inputs(panel: Panel, series: Indices, demand_class: npt.NDArray[np.int8], cut: int) -> GlobalInputs:
+    """What a global model knows of `series`, besides their history up to `cut`."""
+    ahead = None if panel.ahead is None else panel.ahead.rows(series)
+    return GlobalInputs(demand_class, ahead, cut)
 
 
 def known_series(panel: Panel, cut: int) -> Indices:
@@ -229,7 +299,8 @@ def value_class_a(value: Vector) -> Mask:
 
 
 def scopes_of(known: Panel, value: Vector) -> Scopes:
-    """`known` is the history before the holdout, `value` what each series was worth in its last season."""
+    """`known` is the history before the holdout with its stockouts marked, `value` what each series was worth in its
+    last season."""
     classes: Classification = classify(known)
     return Scopes(classes.code, value_class_a(value))
 
@@ -266,7 +337,7 @@ def score_window(
         origins = [_with_chosen(origin, choice) for origin in origins]
     result = []
     for lags in settings.reported_ranges:
-        sums = [_Sums.of(origin, lags) for origin in origins]
+        sums = [_Sums.of(origin, lags, settings.quantiles) for origin in origins]
         for scope, mask in scopes.masks().items():
             inside = [mask[origin.series] for origin in origins]
             for number, model in enumerate(origins[0].models):
@@ -284,13 +355,24 @@ class _Sums:
     demand: Vector
     scored: Indices
     periods: int
+    covered: npt.NDArray[np.int64] | None  # (model, series): between the lowest and the highest quantile
+    pinball: Matrix | None  # (model, series): summed over periods and quantiles
 
     @staticmethod
-    def of(origin: Origin, lags: LagRange) -> _Sums:
+    def of(origin: Origin, lags: LagRange, levels: Sequence[float] = ()) -> _Sums:
         span = slice(lags[0] - 1, lags[1])
         scored = origin.scored[:, span]
         recorded = np.where(scored, origin.recorded[:, span], 0.0)
         error = np.where(scored, origin.point[:, :, span] - recorded, 0.0)
+        covered = pinball = None
+        if origin.quantiles.shape[-1] == len(levels) and len(levels):
+            spread = origin.quantiles[:, :, span]  # (model, series, lag, quantile)
+            inside = (recorded[None] >= spread[..., 0]) & (recorded[None] <= spread[..., -1])
+            covered = (scored & inside).sum(axis=2)
+            miss = recorded[None, ..., None] - spread
+            q = np.asarray(levels)
+            loss = np.maximum(q * miss, (q - 1) * miss).sum(axis=3)
+            pinball = np.where(scored, loss, 0.0).sum(axis=2)
         return _Sums(
             np.abs(error).sum(axis=2),
             error.sum(axis=2),
@@ -298,6 +380,8 @@ class _Sums:
             recorded.sum(axis=1),
             scored.sum(axis=1),
             scored.shape[1],
+            covered,
+            pinball,
         )
 
 
@@ -322,6 +406,14 @@ def _score(
         usable = i & (s.scored > 0) & (origin.scale > 0)  # false for a NaN scale
         scaled.append(s.absolute[number, usable] / s.scored[usable] / origin.scale[usable])
     ratios = np.concatenate(scaled)
+    coverage = pinball = None
+    covered_sums = [s.covered for s in sums]
+    pinball_sums = [s.pinball for s in sums]
+    if all(c is not None for c in covered_sums) and all(p is not None for p in pinball_sums):
+        covered = sum(int(c[number, i].sum()) for c, i in zip(covered_sums, inside, strict=True) if c is not None)
+        loss = sum(float(p[number, i].sum()) for p, i in zip(pinball_sums, inside, strict=True) if p is not None)
+        coverage = covered / scored if scored else None
+        pinball = loss / demand / origins[0].quantiles.shape[-1] if demand > 0 else None
     with_scores = np.concatenate([o.series[i & (s.scored > 0)] for o, s, i in zip(origins, sums, inside, strict=True)])
     return Score(
         window=window,
@@ -337,6 +429,8 @@ def _score(
         bias=error / demand if demand > 0 else None,
         mase=float(ratios.mean()) if len(ratios) else None,
         share_above_zero=above / scored if scored else None,
+        coverage=coverage,
+        pinball=pinball,
     )
 
 
@@ -348,43 +442,73 @@ def _with_chosen(origin: Origin, choice: Indices) -> Origin:
         (*origin.models, CHOSEN),
         origin.series,
         np.concatenate([origin.point, origin.point[number, rows][None]]),
-        origin.quantiles,
+        np.concatenate([origin.quantiles, origin.quantiles[number, rows][None]])
+        if origin.quantiles.shape[-1]
+        else origin.quantiles,
         origin.recorded,
         origin.scored,
         origin.scale,
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Done:
+    """What a part of the series gives: its rows with a known period before the origin, and their forecasts by the
+    models that are not global."""
+
+    series: Indices  # rows of the part
+    point: npt.NDArray[np.float64]  # (model, series, lag)
+    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile)
+    scale: Vector  # (series,): as in `Origin`
+    history: Matrix  # (series, cut): the cleansed target, kept for a global model; empty otherwise
+    demand_class: npt.NDArray[np.int8]  # (series,)
+
+
 def _forecast_part(
-    part: Panel, *, cut: int, settings: BacktestSettings, models: dict[str, Model], cleansing: CleansingSettings
-) -> Origin:
-    known = _until(part, cut)
-    target = training_target(known, cleanse(known, classify(known), cleansing))
+    part: Panel,
+    *,
+    cut: int,
+    settings: BacktestSettings,
+    models: dict[str, Model],
+    cleansing: CleansingSettings,
+    keep_history: bool = False,
+) -> _Done:
+    known, classes, _ = mark_stockouts(_until(part, cut), cleansing)
+    target = training_target(known, cleanse(known, classes, cleansing))
     series = known_series(part, cut)
     history = target[series]
     season = SEASON_LENGTH[part.bucket]
     shape = (len(series), settings.horizon)
-    forecasts = []
-    for name, model in models.items():
-        made = model(history, horizon=settings.horizon, season_length=season, quantiles=settings.quantiles)
-        if made.point.shape != shape or made.quantiles.shape != (*shape, len(settings.quantiles)):
-            raise ValueError(f"{name} gave forecasts of the wrong shape")
-        if not (np.isfinite(made.point).all() and np.isfinite(made.quantiles).all()):
-            raise ValueError(f"{name} gave a forecast that is not a number")
-        if (made.point < 0).any() or (made.quantiles < 0).any() or (np.diff(made.quantiles, axis=2) < 0).any():
-            raise ValueError(f"{name} gave a negative forecast or quantiles that decrease")
-        forecasts.append(made)
-    recorded, scored = outcomes(part, cut, settings.horizon, series)
-    return Origin(
-        cut,
-        tuple(models),
+    forecasts = [
+        checked(
+            name,
+            model(history, horizon=settings.horizon, season_length=season, quantiles=settings.quantiles),
+            shape,
+            len(settings.quantiles),
+        )
+        for name, model in models.items()
+    ]
+    return _Done(
         series,
-        np.stack([made.point for made in forecasts]),
-        np.stack([made.quantiles for made in forecasts]),
-        recorded,
-        scored,
+        np.stack([made.point for made in forecasts]) if forecasts else np.empty((0, *shape)),
+        np.stack([made.quantiles for made in forecasts])
+        if forecasts
+        else np.empty((0, *shape, len(settings.quantiles))),
         naive_scale(history, season),
+        history if keep_history else np.empty((0, cut)),
+        classes.code[series],
     )
+
+
+def checked(name: str, made: Forecast, shape: tuple[int, int], quantiles: int) -> Forecast:
+    """`made`, if it keeps the rules of `Model`; raises `ValueError` otherwise."""
+    if made.point.shape != shape or made.quantiles.shape != (*shape, quantiles):
+        raise ValueError(f"{name} gave forecasts of the wrong shape")
+    if not (np.isfinite(made.point).all() and np.isfinite(made.quantiles).all()):
+        raise ValueError(f"{name} gave a forecast that is not a number")
+    if (made.point < 0).any() or (made.quantiles < 0).any() or (np.diff(made.quantiles, axis=2) < 0).any():
+        raise ValueError(f"{name} gave a negative forecast or quantiles that decrease")
+    return made
 
 
 def _until(panel: Panel, cut: int) -> Panel:
@@ -392,4 +516,5 @@ def _until(panel: Panel, cut: int) -> Panel:
 
 
 def _rows(panel: Panel, rows: slice) -> Panel:
-    return panel.rows(rows)
+    """A part for the runner, without the features known ahead: only global models read them, here."""
+    return panel.rows(rows).with_ahead(None)

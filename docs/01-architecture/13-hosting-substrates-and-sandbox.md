@@ -105,7 +105,7 @@ flowchart TB
             NLB
             subgraph Nodes["Private node subnet · 2 × A1.Flex (2 OCPU, 12 GB)"]
                 GW["Envoy Gateway<br/>+ cert-manager"]
-                APP["api · worker · ingest-gateway · copilot"]
+                APP["api · worker · web · ingest-gateway · copilot"]
                 KC["Keycloak"]
                 TMP["Temporal"]
                 PG[("CloudNativePG<br/>50 GB PV")]
@@ -148,7 +148,7 @@ The nodes provide 4 OCPU (4 vCPU on Ampere, which has no SMT) and 24 GB. About 3
 | Valkey | 1 | 0.05 | 0.25 GiB | Cache only |
 | Temporal (frontend, history, matching, worker) | 1 each | 0.30 | 1.25 GiB | |
 | Keycloak | 1 | 0.20 | 1.0 GiB | |
-| Horizon `api`, `worker`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.0 GiB | |
+| Horizon `api`, `worker`, `web`, `ingest-gateway`, `copilot` | 1 each | 0.40 | 2.0 GiB | Today: api 0.10 + worker 5 × 0.05 + web 0.01 vCPU; `tools/tests/test_helm_values.py` keeps the chart within this row; the migration Job (0.10, 0.25 GiB, minutes per deploy) and rollout surge pods use the 20 % headroom |
 | Forecast run: `RayJob` head + 1 worker | 0–1 run | 0.50 | 4.0 GiB | Serialised by Temporal (§5.3) |
 | **Total** | | **2.85** | **16.0 GiB** | ≤ 80 % of allocatable |
 
@@ -172,7 +172,7 @@ These limits keep sandbox inside its budget without changing any behaviour of th
 - **Tenants:** at most 10 demo tenants.
 - **Ingestion:** at most 50 MB per upload.
 
-The caps are configuration values (`HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB`), and every environment has them; only the values differ. Each deployed environment sets them under `limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without them (roles that enforce no cap, such as the migration job, don't read them). The `dev`, `staging` and `production` values are provisional until M1.0 provisions those environments.
+The caps are configuration values (`HORIZON_LIMITS_SERIES_PER_RUN`, `_RUN_CONCURRENCY`, `_TENANTS`, `_UPLOAD_MB`), and every environment has them; only the values differ. Each deployed environment sets them under `api.limits` in `infra/environments/<env>/api.values.yaml`, and the API refuses to start without them (roles that enforce no cap, such as the migration job, don't read them). The `dev`, `staging` and `production` values are provisional until M1.0 provisions those environments.
 
 ## 6. Zero-cost guardrails
 
@@ -249,7 +249,7 @@ The pipeline is the one in [development workflow §4](../03-engineering/developm
 
 1. **Build** once per merge, for `linux/amd64` and `linux/arm64`, then push to GHCR. Output: one digest.
 2. **Gate `sandbox`.** workbot checks that every `gate:deploy-sandbox` item is done.
-3. **Deploy `sandbox`.** The reusable deploy workflow runs with `substrate: oci-compact`. It writes an OCI CLI profile from the environment's variables and secret, then generates a kubeconfig for the OKE cluster with a short-lived token. After that it runs the same `helm upgrade --atomic` and the same `smoke.sh` as every environment.
+3. **Deploy `sandbox`.** The reusable deploy workflow runs with `substrate: oci-compact`. It writes an OCI CLI profile from the environment's variables and secret, then generates a kubeconfig for the OKE cluster with a short-lived token. After that it runs the same `helm upgrade --atomic` of the `horizon` chart (the migration Job, then every role) and the same `smoke.sh` as every environment.
 4. **Gate and deploy `dev`.** Only if AWS delivery is enabled, and only if this commit has a successful deployment to `sandbox`. Then `staging` and `production` follow as before.
 
 Infrastructure follows the same pattern: `infra-sandbox.yml` runs `terraform apply` for `envs/sandbox`. It then checks that the nodes are Ready and that the `horizon` namespace and the deploy user's role binding exist. A successful run is the completion evidence for `p0-infra-sandbox`.

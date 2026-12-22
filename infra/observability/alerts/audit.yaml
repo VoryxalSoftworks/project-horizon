@@ -1,0 +1,35 @@
+# Alerts on the audit log's integrity (08-multi-tenancy-and-security §10, 12-observability §3; issue #213).
+# Prometheus rules; `audit.test.yaml` tests them with `promtool test rules`, which the `infra` job of ci runs.
+# The daily run is at 01:15 UTC. 30 hours without a success is a missed day plus almost five hours to recover.
+groups:
+  - name: audit-integrity
+    rules:
+      - alert: AuditSealMissing
+        expr: time() - max by (tenant_id) (max_over_time(horizon_audit_seal_last_success_seconds[7d])) > 30 * 3600
+        for: 15m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant's audit log has not been sealed for more than 30 hours: a closed day has no digest"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - alert: AuditCheckMissing
+        expr: time() - max by (tenant_id) (max_over_time(horizon_audit_check_last_success_seconds[7d])) > 30 * 3600
+        for: 15m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "A tenant's audit log has not been checked against its digests for more than 30 hours"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - alert: AuditRunsAbsent
+        # The two above watch tenants sealed before. This one fires when nothing was ever sealed, or nothing for so
+        # long that no tenant has a series left: the audit worker or the scheduler is not running at all.
+        expr: absent_over_time(horizon_audit_seal_last_success_seconds[30h])
+        for: 15m
+        labels: { severity: sev2 }
+        annotations:
+          summary: "No tenant's audit log was sealed in the last 30 hours"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - alert: AuditMismatch
+        expr: sum by (kind) (increase(horizon_audit_check_findings_total[26h])) > 0
+        labels: { severity: sev1 }
+        annotations:
+          summary: "The audit log or its digests do not match ({{ $labels.kind }}): treat it as tampering until shown otherwise"
+          runbook: docs/04-operations/audit-integrity.md#4-alerts

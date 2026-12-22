@@ -257,7 +257,7 @@ def test_memory_budget_documented() -> None:
 
 CI = ".github/workflows/ci.yml"
 INTEGRATION_JOB = "integration"
-INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak"}
+INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak", "mailpit"}
 # The one allowed difference: CI's Keycloak keeps its embedded dev database, since PostgreSQL has no `keycloak`
 # database before the job's steps run (ci.yml explains it).
 CI_ONLY_UNSET = {"keycloak": {"KC_DB", "KC_DB_URL", "KC_DB_USERNAME", "KC_DB_PASSWORD"}}
@@ -328,7 +328,7 @@ def test_ci_integration_reports_coverage() -> None:
     assert parts.group(1) == ", ".join(str(n) for n in range(1, int(total.group(1)) + 1)), "every part runs"
 
     # The unit tests run once, in `backend`, and their data joins the report (#338).
-    assert re.search(r"uv run pytest --cov --cov-report=(?:\s|$)", ci_job("backend"))
+    assert re.search(r"uv run pytest .*--cov --cov-report=(?:\s|$)", ci_job("backend"))
     assert "COVERAGE_FILE: .coverage.unit" in ci_job("backend")
     assert len(re.findall(r"uv run (?:--no-sync )?pytest\b", read(CI))) == 2, "no other job runs the backend tests"
     assert tomllib.loads(read("backend/pyproject.toml"))["tool"]["coverage"]["run"]["relative_files"] is True

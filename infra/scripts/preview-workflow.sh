@@ -59,6 +59,7 @@ case "${1:-}" in
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
+    kubectl -n "$ns" logs job/horizon-migrations --tail=200 || true  # kept only when it failed
     kubectl -n "$ns" logs deploy/horizon-api --tail=200 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     ;;

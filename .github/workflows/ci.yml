@@ -19,24 +19,31 @@ concurrency:
 #
 # On a pull request a heavy job runs only if the changes can affect it (issue #338): `changes` works that out with
 # tools/ci_scope.py, and each job runs unless its output says `false`, so a failure there runs everything. A skipped job
-# still posts a check run, concluded `skipped`, which counts as green. Pushes to main and merge groups run every job.
+# still posts a check run, concluded `skipped`, which counts as green. A push to main skips a job only when the merged
+# pull request already proved it for the same files (issue #356); merge groups run every job.
 jobs:
   changes:
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # a push to main asks what the merged pull request's run proved
+      pull-requests: read
     outputs:
       backend: ${{ steps.scope.outputs.backend }}
-      migrations: ${{ steps.scope.outputs.migrations }}
       integration: ${{ steps.scope.outputs.integration }}
       coverage: ${{ steps.scope.outputs.coverage }}
       web: ${{ steps.scope.outputs.web }}
       infra: ${{ steps.scope.outputs.infra }}
       preview: ${{ steps.scope.outputs.preview }}
+      bridge-agent: ${{ steps.scope.outputs.bridge-agent }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2  # the merge commit and its parents: the script compares it with the first one, the base
       - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"
 
   backend:
@@ -60,7 +67,8 @@ jobs:
         working-directory: backend
       - run: uv run lint-imports  # module boundaries, repository-structure §2
         working-directory: backend
-      - run: uv run pytest --cov --cov-report=  # the only run of the unit tests: `coverage` reports it
+      # The only run of the unit tests (`coverage` reports it), in one process per processor, four at most (memory).
+      - run: uv run pytest -n logical --maxprocesses 4 --dist loadfile --cov --cov-report=
         working-directory: backend
         env:
           COVERAGE_FILE: .coverage.unit
@@ -90,46 +98,12 @@ jobs:
             tufin/oasdiff:v1.43.0@sha256:ffd1d130c021f7bbde609ae96a2e037a2dba9ca765027aeb4b42a721f3ff4214 \
             breaking /specs/openapi-base.yaml /specs/openapi-head.yaml --fail-on MISSING-VERSION-BUMP
 
-  migrations:
-    # Every migration applies to an empty database, and the latest one is reversible: upgrade to head,
-    # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.migrations != 'false' }}
-    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: horizon
-          POSTGRES_PASSWORD: horizon
-          POSTGRES_DB: horizon
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U horizon -d horizon"
-          --health-interval 5s --health-timeout 3s --health-retries 20
-    env:
-      HORIZON_ENVIRONMENT: ci  # the connection settings default to the local stack's, as above
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: "0.13.13"
-          python-version: "3.12"
-      - run: uv sync --locked --no-dev
-      - run: uv run --no-sync python -m horizon.entrypoints.db_roles  # the roles `make up` creates locally
-      - run: uv run --no-sync alembic upgrade head
-      - run: uv run --no-sync alembic downgrade -1
-      - run: uv run --no-sync alembic upgrade head
-
   integration:
     # Integration tests against the services of the local stack. Every image, credential, command and host port
     # below equals infra/docker/compose.yaml (tools/tests/test_local_stack.py fails on any drift), so the settings
     # fall back to the same local defaults as after `make up`, and this runs exactly what a developer runs.
-    # The unit tests run in `backend` alone; `coverage` adds their data to the report.
+    # The unit tests run in `backend` alone; `coverage` adds their data to the report. The migrations are tested here
+    # too (test_migrations.py: up to head on an empty database, one step down, up again).
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
@@ -186,6 +160,14 @@ jobs:
         options: >-
           --health-cmd "temporal operator cluster health --address 127.0.0.1:7233"
           --health-interval 5s --health-timeout 5s --health-retries 30
+      mailpit:
+        # The realm's SMTP default is `mailpit:1025`: Keycloak reaches it by this service's name; the tests read the
+        # mail through its API.
+        image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+        ports: ["1025:1025", "8025:8025"]
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s --health-timeout 3s --health-retries 20
       keycloak:
         # Its embedded dev database, not PostgreSQL: service containers start before any step, so PostgreSQL has
         # no `keycloak` database yet. No volume either (the checkout comes later): the tests import the realm file
@@ -216,7 +198,8 @@ jobs:
           go-version-file: apps/bridge-agent/go.mod
           cache-dependency-path: apps/bridge-agent/go.sum
       - run: uv sync --locked
-      - run: uv run --no-sync pytest -m integration --cov --cov-report= --part ${{ matrix.part }}/2
+      # As many processes as in `backend`, whole files at a time: every test has its own databases and tenants.
+      - run: uv run --no-sync pytest -m integration -n logical --maxprocesses 4 --dist loadfile --cov --cov-report= --part ${{ matrix.part }}/2
         env:
           COVERAGE_FILE: .coverage.${{ matrix.part }}
       - uses: actions/upload-artifact@v4
@@ -284,6 +267,8 @@ jobs:
   bridge-agent:
     # The Go Bridge Agent (apps/bridge-agent): the same checks `tools/check.py agent` runs, plus static builds of
     # every released platform.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.bridge-agent != 'false' }}
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
@@ -377,15 +362,24 @@ jobs:
       - name: helm lint and render
         run: |
           for env in preview sandbox dev staging production; do
-            helm lint infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml"
-            helm template horizon-api infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml" >/dev/null
+            files=()
+            for name in horizon api worker web; do files+=(-f "infra/environments/$env/$name.values.yaml"); done
+            digests=()
+            [ "$env" = preview ] || for role in api worker web; do digests+=(--set "$role.image.digest=sha256:$(printf '0%.0s' {1..64})"); done
+            helm lint --strict infra/helm/horizon "${files[@]}" "${digests[@]}"
+            helm template horizon infra/helm/horizon "${files[@]}" "${digests[@]}" >/dev/null
           done
-      - name: chart renders every environment's limits
+      - name: chart renders every role, limit and migration Job
         env:
           HORIZON_REQUIRE_HELM: "1"
         run: |
           pip install pytest==8.3.4
           python -m pytest -q tools/tests/test_helm_values.py
+      - name: alert rules fire when they should
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/infra/observability/alerts:/rules:ro" \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            -c 'promtool test rules /rules/*.test.yaml'
 
   secrets:
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
@@ -398,11 +392,11 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --no-banner --redact --verbose --config /repo/.gitleaks.toml
 
   preview:
-    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy the API with
-    # the real Helm chart and the workers to a throwaway Kubernetes cluster, run the same smoke checks the cloud
-    # deployments run, then the forecasting workflow through the deployed API with a signed-in user (#152). The
-    # backing services are the local stack's containers, joined to the cluster's network
-    # (infra/scripts/preview-workflow.sh).
+    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy every role
+    # with the real Helm chart (infra/helm/horizon, its migration Job first) to a throwaway Kubernetes cluster,
+    # run the same smoke checks the cloud deployments run, then the forecasting workflow through the deployed API
+    # with a signed-in user (#152). The backing services are the local stack's containers, joined to the cluster's
+    # network (infra/scripts/preview-workflow.sh).
     # A skipped `backend` or `infra` is fine: the changes can't affect it. A failed one still stops this job.
     needs: [changes, backend, infra]
     if: >-
@@ -418,11 +412,21 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --project backend --locked --group synthetic  # the driver, the token helper, the generator
-      - run: docker build -f infra/docker/api.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-api:ci .
-      - run: docker build -f infra/docker/worker.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-worker:ci .
+      - name: Build the images  # at once, to wait for the slowest one and not for their sum
+        run: |
+          declare -A building
+          for role in api worker gateway web; do
+            docker build -f "infra/docker/$role.Dockerfile" --build-arg HORIZON_COMMIT=${{ github.sha }} \
+              -t "horizon-$role:ci" . > "$RUNNER_TEMP/build-$role.log" 2>&1 &
+            building[$role]=$!
+          done
+          failed=0
+          for role in "${!building[@]}"; do
+            wait "${building[$role]}" || { failed=1; echo "::error::the $role image did not build"; cat "$RUNNER_TEMP/build-$role.log"; }
+          done
+          exit "$failed"
       - name: The ingestion gateway's image starts, answers its probes and refuses a request without a certificate
         run: |
-          docker build -f infra/docker/gateway.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-gateway:ci .
           docker run -d --name gateway --read-only --tmpfs /tmp -p 127.0.0.1:8001:8000 horizon-gateway:ci
           for _ in $(seq 30); do curl -fsS http://127.0.0.1:8001/healthz && break; sleep 1; done
           curl -fsS http://127.0.0.1:8001/healthz
@@ -433,19 +437,22 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: preview
-      - run: kind load docker-image horizon-api:ci horizon-worker:ci --name preview
+      - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci --name preview
       - run: bash infra/scripts/preview-workflow.sh services
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
       - run: |
           kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
       - run: |
-          helm upgrade --install horizon-api infra/helm/horizon-api \
-            --namespace horizon \
-            -f infra/environments/preview/api.values.yaml --wait --timeout 3m
-      - run: bash infra/scripts/smoke.sh horizon horizon-api preview ${{ github.sha }}
+          helm upgrade --install horizon infra/helm/horizon --namespace horizon \
+            -f infra/environments/preview/horizon.values.yaml \
+            -f infra/environments/preview/api.values.yaml \
+            -f infra/environments/preview/worker.values.yaml \
+            -f infra/environments/preview/web.values.yaml \
+            --atomic --wait --timeout 6m
+      - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
       - if: failure()
         run: bash infra/scripts/preview-workflow.sh logs horizon
-      - if: always()  # a self-hosted runner keeps containers between jobs
+      - if: always() && runner.environment == 'self-hosted'  # it keeps containers between jobs
         run: bash infra/scripts/preview-workflow.sh down

@@ -10,11 +10,12 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from uuid import UUID
 
 import numpy as np
+import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -22,12 +23,13 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, cleansing, forecast
-from horizon.ml.backtest import Model, Runner
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model
+from horizon.ml.backtest import AnyModel, BacktestSettings, GlobalModel, Runner
+from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.panel import PanelBuilder
-from horizon.modules.forecasting.application.backtesting import SELECTION
-from horizon.modules.forecasting.application.calendar import explained_periods
+from horizon.modules.forecasting.application.backtesting import SELECTION, calibration_of, read_calibration
+from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -68,7 +70,12 @@ class ForecastInputs:
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
 
     def as_json(self, models: Sequence[str]) -> bytes:
-        methods = {"forecast": forecast.METHOD, "cleansing": cleansing.METHOD}
+        methods = {
+            "calibration": calibration.METHOD,
+            "cleansing": cleansing.METHOD,
+            "forecast": forecast.METHOD,
+            "global_model": global_model.METHOD,
+        }
         return json.dumps(
             {**asdict(self), "methods": methods, "models": list(models)}, default=str, sort_keys=True
         ).encode()
@@ -81,7 +88,7 @@ async def forecast_series(
     run_id: UUID,
     inputs: ForecastInputs,
     *,
-    models: Mapping[str, Model] | None = None,
+    models: Mapping[str, AnyModel] | None = None,
     runner: Runner = map,
 ) -> list[str]:
     """Write the run's `forecast` and return its name. `models` are the backtest's, without seasonal naive.
@@ -97,6 +104,8 @@ async def forecast_series(
     panel = await asyncio.to_thread(builder.build)
     if inputs.cleansing.respect_events:  # the peaks known events explain stay in the target (#231)
         panel = panel.with_explained((await explained_periods(storage, context, run_id, panel)).mask)
+    if any(isinstance(model, GlobalModel) for model in zoo.values()):  # the calendar ahead, for a global model
+        panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, inputs.horizon))
     keys = panel.series.column_names
     if not selection.select(keys).cast(panel.series.schema).equals(panel.series):
         raise RunInputsChanged("the run's selection is of other series")
@@ -114,6 +123,12 @@ async def forecast_series(
         cleansing=inputs.cleansing,
         runner=runner,
     )
+    stored = await read_calibration(storage, context, run_id)
+    shifts = await asyncio.to_thread(_calibration, stored, list(zoo), inputs)
+    classes = _class_codes(selection.column("demand_class").to_pylist())
+    made = replace(
+        made, quantiles=shifts.apply(made.model, classes[made.series], np.asarray(made.quantiles), made.scale)
+    )
     await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, list(zoo), inputs))
     logger.info(
         "series forecast",
@@ -124,6 +139,19 @@ async def forecast_series(
 
 async def read_forecast(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
     return await read_run_table(storage, context, run_id, FORECAST)
+
+
+def _calibration(table: pa.Table, models: list[str], inputs: ForecastInputs) -> calibration.Calibration:
+    """The backtest's calibration, for the same models and quantiles; raises `RunInputsChanged` otherwise."""
+    lags = int(pc.max(table.column("lag")).as_py() or 0)
+    settings = BacktestSettings(horizon=lags, step=1, decision_lag=(1, 1), quantiles=inputs.quantiles)
+    return calibration_of(table, models, settings)
+
+
+def _class_codes(names: list[str | None]) -> npt.NDArray[np.int8]:
+    """The selection's demand classes as codes of `horizon.ml.classification`; unclassified past them."""
+    code = {name: number for number, name in enumerate(CLASSES)}
+    return np.array([code.get(name, len(CLASSES)) if name else len(CLASSES) for name in names], dtype=np.int8)
 
 
 def _table(made: forecast.Future, series: pa.Table, models: list[str], inputs: ForecastInputs) -> pa.Table:
