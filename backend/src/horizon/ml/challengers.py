@@ -1,4 +1,4 @@
-"""The challengers to seasonal naive, on `statsforecast` (04-forecasting-engine §5, ADR-0008).
+"""The challengers to seasonal naive, on `statsforecast` and LightGBM (04-forecasting-engine §5, ADR-0008).
 
 - **ETS** (`ets`): AutoETS over the non-seasonal models, with or without a damped trend (`ZZN`). Seasonal
   naive already carries the yearly season into the per-series choice; the seasonal ETS space costs about
@@ -19,11 +19,13 @@
 - **ARIMA** (`arima`): AutoARIMA over a small non-seasonal space (p and q up to 2, d up to 1, stepwise and
   approximate). It costs about 20 times ETS, so it is in `MODELS`, which the benchmark scores on request, and
   not in `CHALLENGERS`, which a run computes, until the cluster runner splits the series (04 §12).
+- **LightGBM** (`lgbm`): one model trained on every series, a `GlobalModel` (`horizon.ml.global_model`, #27).
 
 TSB, Croston, SBA and ADIDA are for intermittent and lumpy demand, but every challenger competes on every
 series: the backtest keeps the one with the lowest error.
 
-All follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
+All but LightGBM follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown
+period after it
 (missing) takes the last known value, since the models need a gapless series. A series too short for a model,
 or one it cannot fit, gets the mean of its known periods, with the quantiles of those periods, so every series
 has a forecast.
@@ -51,7 +53,9 @@ from statsforecast.models import (
     Theta,
 )
 
+from horizon.ml.backtest import AnyModel, GlobalModel
 from horizon.ml.baselines import Forecast
+from horizon.ml.global_model import NAME, lgbm
 from horizon.ml.metrics import Matrix
 
 MIN_ETS_PERIODS = 8  # AutoETS refuses shorter series, and its variance divides by zero at 7
@@ -128,7 +132,7 @@ def arima(history: Matrix, *, horizon: int, season_length: int, quantiles: Seque
 
 
 # The challengers every forecast run computes, and every model the benchmark scores on request.
-CHALLENGERS = {
+CHALLENGERS: dict[str, AnyModel] = {
     "ets": ets,
     "tsb": tsb,
     "croston": croston,
@@ -139,8 +143,9 @@ CHALLENGERS = {
     "drift": drift,
     "mean": mean,
     "window_mean": window_mean,
+    NAME: GlobalModel(lgbm),
 }
-MODELS = {**CHALLENGERS, "arima": arima}
+MODELS: dict[str, AnyModel] = {**CHALLENGERS, "arima": arima}
 
 
 def _per_series(history: Matrix, horizon: int, quantiles: Sequence[float], fit: _Fit) -> Forecast:

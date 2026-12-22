@@ -13,11 +13,12 @@ from dataclasses import dataclass
 from functools import partial
 
 import numpy as np
+import numpy.typing as npt
 
-from horizon.ml.backtest import Indices, Model, Runner, known_series
+from horizon.ml.backtest import AnyModel, GlobalModel, Indices, Model, Runner, checked, global_inputs, known_series
 from horizon.ml.classification import classify
 from horizon.ml.cleansing import CleansingSettings, cleanse, training_target
-from horizon.ml.metrics import Matrix
+from horizon.ml.metrics import Matrix, naive_scale
 from horizon.ml.panel import SEASON_LENGTH, Panel, Periods, blocks, periods_after
 
 METHOD = "chosen-model-1"  # changes with any change to the numbers this module gives
@@ -32,12 +33,13 @@ class Future:
     periods: Periods  # first day of each period forecast
     point: Matrix  # (series, horizon)
     quantiles: np.ndarray  # (series, horizon, quantiles)
+    scale: npt.NDArray[np.float64]  # (series,): the error of seasonal naive on the history; NaN or 0 for none
 
 
 def forecast_future(
     panel: Panel,
     choice: Indices,
-    models: Mapping[str, Model],
+    models: Mapping[str, AnyModel],
     *,
     horizon: int,
     quantiles: Sequence[float],
@@ -51,23 +53,47 @@ def forecast_future(
         raise ValueError("a choice is the position of one of the models for every series")
     if not len(panel.periods):
         raise ValueError("a forecast needs a history")
+    trained = {
+        number: (name, model)
+        for number, (name, model) in enumerate(models.items())
+        if isinstance(model, GlobalModel) and (choice == number).any()
+    }
+    local = {name: (None if isinstance(model, GlobalModel) else model) for name, model in models.items()}
     parts = list(blocks(panel))
     function = partial(
         _forecast_part,
         choice=choice,
-        models=dict(models),
+        models=local,
         horizon=horizon,
         quantiles=tuple(quantiles),
         cleansing=cleansing,
+        keep_history=bool(trained),
     )
     done = list(runner(function, (_part(panel, rows) for rows in parts)))
-    return Future(
-        np.concatenate([future.series + rows.start for future, rows in zip(done, parts, strict=True)]),
-        np.concatenate([future.model for future in done]),
-        periods_after(panel.bucket, panel.periods[-1], horizon),
-        np.concatenate([future.point for future in done]),
-        np.concatenate([future.quantiles for future in done]),
-    )
+    series = np.concatenate([part.future.series + rows.start for part, rows in zip(done, parts, strict=True)])
+    chosen = np.concatenate([part.future.model for part in done])
+    point = np.concatenate([part.future.point for part in done])
+    spread = np.concatenate([part.future.quantiles for part in done])
+    scale = np.concatenate([part.future.scale for part in done])
+    if trained:
+        history = np.concatenate([part.history for part in done])
+        inputs = global_inputs(panel, series, np.concatenate([part.demand_class for part in done]), len(panel.periods))
+        for number, (name, model) in trained.items():
+            made = checked(
+                name,
+                model.forecast(
+                    history,
+                    horizon=horizon,
+                    season_length=SEASON_LENGTH[panel.bucket],
+                    quantiles=quantiles,
+                    inputs=inputs,
+                ),
+                (len(series), horizon),
+                len(quantiles),
+            )
+            rows = chosen == number
+            point[rows], spread[rows] = made.point[rows], made.quantiles[rows]
+    return Future(series, chosen, periods_after(panel.bucket, panel.periods[-1], horizon), point, spread, scale)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,36 +102,49 @@ class _Part:
     start: int
 
 
+@dataclass(frozen=True, slots=True)
+class _Done:
+    future: Future  # with the rows of global models left to fill
+    history: Matrix  # (series, periods): the cleansed target, kept for a global model; empty otherwise
+    demand_class: npt.NDArray[np.int8]  # (series,)
+
+
 def _part(panel: Panel, rows: slice) -> _Part:
-    return _Part(panel.rows(rows), rows.start)
+    """A part for the runner, without the features known ahead: only global models read them, here."""
+    return _Part(panel.rows(rows).with_ahead(None), rows.start)
 
 
 def _forecast_part(
     part: _Part,
     *,
     choice: Indices,
-    models: dict[str, Model],
+    models: dict[str, Model | None],
     horizon: int,
     quantiles: tuple[float, ...],
     cleansing: CleansingSettings,
-) -> Future:
+    keep_history: bool = False,
+) -> _Done:
+    """Forecast the series of the local models; a global model's (None here) are filled after."""
     panel = part.panel
-    target = training_target(panel, cleanse(panel, classify(panel), cleansing))
+    classes = classify(panel)
+    target = training_target(panel, cleanse(panel, classes, cleansing))
     series = known_series(panel, len(panel.periods))
     chosen = choice[part.start + series]
-    point = np.empty((len(series), horizon))
-    spread = np.empty((len(series), horizon, len(quantiles)))
+    point = np.full((len(series), horizon), np.nan)
+    spread = np.full((len(series), horizon, len(quantiles)), np.nan)
     season = SEASON_LENGTH[panel.bucket]
     for number, (name, model) in enumerate(models.items()):
         rows = np.flatnonzero(chosen == number)
-        if not len(rows):
+        if model is None or not len(rows):
             continue
-        made = model(target[series[rows]], horizon=horizon, season_length=season, quantiles=quantiles)
-        if made.point.shape != (len(rows), horizon) or made.quantiles.shape != (len(rows), horizon, len(quantiles)):
-            raise ValueError(f"{name} gave forecasts of the wrong shape")
-        if not (np.isfinite(made.point).all() and np.isfinite(made.quantiles).all()):
-            raise ValueError(f"{name} gave a forecast that is not a number")
-        if (made.point < 0).any() or (made.quantiles < 0).any() or (np.diff(made.quantiles, axis=2) < 0).any():
-            raise ValueError(f"{name} gave a negative forecast or quantiles that decrease")
+        made = checked(
+            name,
+            model(target[series[rows]], horizon=horizon, season_length=season, quantiles=quantiles),
+            (len(rows), horizon),
+            len(quantiles),
+        )
         point[rows], spread[rows] = made.point, made.quantiles
-    return Future(series, chosen, np.empty(0, dtype="datetime64[D]"), point, spread)
+    kept = target[series] if keep_history else np.empty((0, len(panel.periods)))
+    scale = naive_scale(target[series], season)
+    future = Future(series, chosen, np.empty(0, dtype="datetime64[D]"), point, spread, scale)
+    return _Done(future, kept, classes.code[series])

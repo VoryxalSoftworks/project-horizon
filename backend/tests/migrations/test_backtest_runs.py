@@ -50,7 +50,7 @@ def history(holdout: int = 10, until: int = WEEKS) -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
-RESUMED = {(14, 1), (18, 3), (22, 5), (26, 8)}  # cuts with one model of two written, by writes that succeeded
+RESUMED = {(14, 1), (18, 3), (22, 5), (26, 9)}  # cuts with one model of two written, by writes that succeeded
 
 
 def inputs(snapshot_id: uuid.UUID) -> forecasting.BacktestInputs:
@@ -144,7 +144,7 @@ def test_another_holdout_changes_neither_the_choice_nor_what_led_to_it(
     run(tenants, scenario)
 
 
-@pytest.mark.parametrize("writes", range(10))
+@pytest.mark.parametrize("writes", range(11))
 def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
     migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, writes: int
 ) -> None:
@@ -184,8 +184,9 @@ def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
                 await forecasting.backtest_series(
                     work, storage, acme, broken, asked, models={"mean": mean}, choose=lowest
                 )
-        # Writes: two models at three rolling origins, the selection, two models at the holdout, the scores.
-        assert forecast_cuts == [*CUTS[min(writes // 2, 3) : 3], *([26] if writes < 9 else [])]
+        # Writes: two models at three rolling origins, the selection, the calibration, two models at the holdout,
+        # the scores.
+        assert forecast_cuts == [*CUTS[min(writes // 2, 3) : 3], *([26] if writes < 10 else [])]
         assert len(chosen_times) == 1
         for one, two in zip(
             await everything(storage, acme, whole), await everything(storage, acme, broken), strict=True
@@ -276,7 +277,7 @@ def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
             acme,
             run_id,
             inputs(snapshot.id),
-            models=forecasting.CHALLENGERS,
+            models={n: model for n, model in forecasting.CHALLENGERS.items() if n != "lgbm"},  # test_global_model_runs
             choose=forecasting.choose_lowest_error,
         )
         names = (

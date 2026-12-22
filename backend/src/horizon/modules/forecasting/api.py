@@ -42,6 +42,7 @@ from horizon.modules.forecasting.application.backtesting import (
     origin_schema,
     read_backtest,
     read_backtest_scores,
+    read_calibration,
     read_selection,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
@@ -205,6 +206,7 @@ __all__ = [
     "profile_series",
     "read_backtest",
     "read_backtest_scores",
+    "read_calibration",
     "read_corrections",
     "read_profiles",
     "read_selection",

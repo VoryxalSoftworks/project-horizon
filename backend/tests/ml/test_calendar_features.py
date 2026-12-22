@@ -8,6 +8,7 @@ import pyarrow.compute as pc
 import pytest
 
 from horizon.ml.calendar import Place
+from horizon.ml.calendar.ahead import known_ahead
 from horizon.ml.calendar.explained import explained
 from horizon.ml.calendar.features import EVENT_KINDS, MAX_WEEKS, Event, calendar_features, feature_names
 from horizon.ml.panel import Panel, complete_periods
@@ -163,3 +164,22 @@ def test_a_grain_without_location_reads_the_null_location() -> None:
     found = explained(features(), panel)
 
     assert found.mask[0].any() and found.mask[0].sum() < 30
+
+
+def test_the_calendar_ahead_of_each_series_reaches_past_the_history() -> None:
+    week = WEEKS[45].astype(date)
+    events = [Event("promotion", week, week, EARLY, location_codes=frozenset({"RS1"}))]
+    table = features(events)
+    series = pa.table({"item_code": ["A", "B", "C"], "location_code": ["RS1", "ZZ9", "RS1"]})
+    history = WEEKS[:40]
+    panel = Panel(series, "week", history, np.ones((3, 40)), np.ones((3, 40), dtype=np.int8))
+
+    ahead = known_ahead(table, panel, 10)
+
+    assert ahead.values.shape == (2, 50, len(feature_names()))  # two locations, 40 periods and 10 ahead
+    assert ahead.group[0] == ahead.group[2] != ahead.group[1]
+    promotion = ahead.names.index("event_days_promotion")
+    found = ahead.at(np.array([0, 0, 2]), np.array([45, 44, 45]))
+    assert found[0, promotion] == 1 and found[1, promotion] == 0 and found[2, promotion] == 1
+    assert np.isnan(ahead.at(np.array([1]), np.array([45]))).all()  # a location the calendar lacks
+    assert np.isnan(ahead.at(np.array([0]), np.array([60]))).all()  # past the axis
