@@ -7,7 +7,7 @@ lets the transaction sit idle, so the lock outlives them.
 
 A change can still stay without its event: the identity provider is down when the roles are put back, or finishes a
 call after it timed out; the commit fails, when its outcome may be unknown, so nothing is put back; or the process is
-killed. The first and the commit are logged, and the realm's admin events hold every change. The same command
+killed. All but the last are logged, and the realm's admin events hold every change. The same command
 completes it: every call that succeeds ends the sessions and records the event, also when the member already held
 the roles.
 
@@ -96,7 +96,8 @@ async def set_member_roles(
                     await directory.end_sessions(user_id)
             except BaseException as error:
                 await _restore(directory, context, user_id, before)  # still under the lock
-                if isinstance(error, TimeoutError):
+                if isinstance(error, TimeoutError):  # a call given up may still take effect
+                    _log_difference(context, user_id)
                     raise IdentityProviderUnavailable("the identity provider took too long") from error
                 raise
             committing = True

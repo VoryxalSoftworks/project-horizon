@@ -139,15 +139,19 @@ def test_two_changes_at_once_run_one_after_the_other(
     user = admin.user(organization_id, roles=("viewer",))
     end_sessions = tenancy.KeycloakOrganizations.end_sessions
 
+    waited = False
+
     async def both() -> list[bool | BaseException]:
+        nonlocal waited
         reached, first = asyncio.Event(), True
 
         async def fail_first(self: tenancy.KeycloakOrganizations, user_id: UUID) -> None:
-            nonlocal first
+            nonlocal first, waited
             if first:
                 first = False
                 reached.set()
                 await until_a_change_waits_for_the_lock()
+                waited = True
                 raise tenancy.IdentityProviderUnavailable("the identity provider failed")
             await end_sessions(self, user_id)
 
@@ -171,6 +175,7 @@ def test_two_changes_at_once_run_one_after_the_other(
         return await asyncio.gather(set_roles("planning-admin"), second(), return_exceptions=True)
 
     failed, stood = asyncio.run(both())
+    assert waited  # both really ran at once
     assert isinstance(failed, tenancy.IdentityProviderUnavailable) and stood is True
     assert signed_in_roles(user)[0] == {"approver"}
     (event,) = role_events(tenant.id, user.id)

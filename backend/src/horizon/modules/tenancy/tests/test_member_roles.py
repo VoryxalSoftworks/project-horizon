@@ -174,7 +174,7 @@ def test_a_change_that_fails_is_undone_and_leaves_no_event(work: Work, failing: 
 
 
 def test_a_change_that_takes_too_long_is_undone_while_the_lock_is_held(
-    work: Work, monkeypatch: pytest.MonkeyPatch
+    work: Work, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     directory = Directory(A)
     monkeypatch.setattr(member_roles, "CHANGE_SECONDS", 0.05)
@@ -186,6 +186,7 @@ def test_a_change_that_takes_too_long_is_undone_while_the_lock_is_held(
     with pytest.raises(IdentityProviderUnavailable, match="too long"):
         change(work, directory, "viewer", "approver")
     assert directory.roles == {"viewer", "contributor"} and work.committed == []
+    assert [each.name for each in caplog.records if each.levelno == logging.ERROR] == ["horizon.tenancy"]
 
 
 def test_a_cancelled_change_is_undone(work: Work, monkeypatch: pytest.MonkeyPatch) -> None:
