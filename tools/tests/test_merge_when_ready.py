@@ -284,8 +284,9 @@ class Queue:
             return {"statuses": GREEN_STATUSES}
         if match := re.search(r"/commits/(\d{40})$", path):
             return {"commit": {"committer": {"date": ago(self.commit_age[int(match[1])])}}}
-        match = re.search(r"/actions/workflows/([\w.]+)/runs\?head_sha=(\d{40})&event=pull_request", path)
+        match = re.search(r"/actions/workflows/([\w.]+)/runs\?head_sha=(\d{40})&event=(\w+)", path)
         assert match, path
+        assert match[3] == ("pull_request_target" if match[1] == "workbot.yml" else "pull_request")
         return {"workflow_runs": self.runs.get((int(match[2]), match[1]), [])}
 
     def request(self, method: str, path: str, body=None):
@@ -385,6 +386,19 @@ def test_only_the_newest_run_is_restarted(queue: Queue) -> None:
     queue.runs[7, "ci.yml"] = [ci_run(1, "cancelled"), ci_run(2, None)]  # the first one was replaced
     queue.runs[7, "quickstart.yml"] = [ci_run(3, "failure", workflow="quickstart")]
     assert queue.robot() == ["restart 3"]
+
+
+def test_every_failed_workbot_run_is_restarted(queue: Queue) -> None:
+    """Each event has its own run and check: a later one that passes leaves the failed one red."""
+    queue.add(7, ci=None)
+    queue.runs[7, "workbot.yml"] = [ci_run(4, "failure", workflow="workbot"), ci_run(5, workflow="workbot"),
+                                    ci_run(6, "failure", attempt=2, workflow="workbot")]
+    assert queue.robot() == ["restart 4"]
+
+
+def test_only_a_run_started_by_hand_looks_at_one_pull_request() -> None:
+    """GitHub keeps one waiting run: one that looked at a single pull request could replace one that looks at all."""
+    assert re.findall(r"^          PR: (.+)$", WORKFLOW.read_text(encoding="utf-8"), re.M) == ["${{ inputs.pr }}"]
 
 
 def test_one_pull_request_only_limits_updates_and_restarts(queue: Queue) -> None:

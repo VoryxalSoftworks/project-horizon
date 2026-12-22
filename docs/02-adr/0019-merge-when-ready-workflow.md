@@ -34,7 +34,7 @@ The `merge-when-ready` workflow ([`tools/governance/merge_when_ready.py`](../../
 **It keeps the others moving** (amended in #367; before, a pull request behind `main` or with a passing failure waited for a person). After its merges, in the same run:
 
 - **Update.** The oldest pull request that waits only because it is behind `main` gets `main` merged into its branch, so its checks run again and it merges when they pass. One at a time: none is updated while another that can merge is up to date and being checked, for at most an hour. Drafts, `merge:hold` and forks are left alone. A branch that GitHub cannot update, because of a conflict, gives its turn to the next.
-- **Restart.** When the first attempt of `ci` or `quickstart` on a head commit fails, times out or is cancelled, its failed jobs run once more. A second failure is left for a person and holds nobody up.
+- **Restart.** When the first attempt of `ci`, `quickstart` or `workbot` on a head commit fails, times out or is cancelled, its failed jobs run once more. A second failure is left for a person and holds nobody up.
 
 People keep control: merging by hand works at any time, whatever the checks say, and the workflow carries on from the new `main`. `merge:hold` keeps one pull request out of it. The repository variable `HORIZON_MERGE_ROBOT` set to `off` stops the merges, the updates and the restarts.
 

@@ -20,8 +20,8 @@ After the merges it does what a person would otherwise do by hand (issue #367):
       branch, so its checks run again. One at a time: none while another is up to date and being checked, as
       the first merge would leave the second behind again. A fork's branch is never touched, and one that
       GitHub refuses to update (a conflict) gives its turn to the next
-    restart: a first attempt of `ci` or `quickstart` that failed or timed out has its failed jobs run again.
-      A second failure is left for a person
+    restart: a first attempt of `ci`, `quickstart` or `workbot` that failed or timed out has its failed jobs
+      run again. A second failure is left for a person
 Merging by hand stays possible at any time: the next run carries on from the new `main`.
 
 Run by .github/workflows/merge-when-ready.yml with a GitHub App token, so the merge starts `ci`,
@@ -51,7 +51,8 @@ RULESET = ROOT / ".github" / "governance" / "rulesets" / "main.json"
 OWN_WORKFLOW = ".github/workflows/merge-when-ready.yml"
 OWN_JOB = "merge"
 CI_WORKFLOW = "ci.yml"
-RESTARTED = (CI_WORKFLOW, "quickstart.yml")  # the workflows a pull request waits for
+CHECKS = (CI_WORKFLOW, "quickstart.yml")  # the workflows that test a head commit; a newer run replaces an older one
+WORKBOT = "workbot.yml"  # one run per event of the pull request, and each must be green
 CHECKING_FOR = dt.timedelta(hours=1)  # a run that takes longer, for example without a runner, holds nobody up
 HOLD_LABEL = "merge:hold"
 STATUS_PREFIX = "horizon/"  # required contexts workbot posts as commit statuses, never as check runs
@@ -128,10 +129,13 @@ def evaluate(gh: Any, pr: dict, required: Sequence[str]) -> list[str]:
     return reasons if ci_passed(gh, sha) else [*reasons, "ci has not passed"]
 
 
+def runs_of(gh: Any, sha: str, workflow: str, event: str = "pull_request") -> list[dict]:
+    """The runs of a workflow for the pull request's head commit."""
+    return gh.get(f"{gh.r}/actions/workflows/{workflow}/runs?head_sha={sha}&event={event}")["workflow_runs"]
+
+
 def newest_run(gh: Any, sha: str, workflow: str = CI_WORKFLOW) -> dict | None:
-    """The newest run of a workflow for the pull request's head commit."""
-    runs = gh.get(f"{gh.r}/actions/workflows/{workflow}/runs?head_sha={sha}&event=pull_request")["workflow_runs"]
-    return max(runs, key=lambda r: r["id"], default=None)
+    return max(runs_of(gh, sha, workflow), key=lambda r: r["id"], default=None)
 
 
 def ci_passed(gh: Any, sha: str) -> bool:
@@ -147,7 +151,7 @@ def being_checked(gh: Any, pr: dict, reasons: list[str], now: dt.datetime) -> bo
     if any(reason.startswith(BEHIND) for reason in reasons):
         return False
     sha = pr["head"]["sha"]
-    runs = [run for workflow in RESTARTED if (run := newest_run(gh, sha, workflow))]
+    runs = [run for workflow in CHECKS if (run := newest_run(gh, sha, workflow))]
     if not any(run["path"].endswith(f"/{CI_WORKFLOW}") for run in runs):  # a new commit's run is on its way
         started = [gh.get(f"{gh.r}/commits/{sha}")["commit"]["committer"]["date"]]
     else:
@@ -183,11 +187,12 @@ def restart_failed(gh: Any, rerun: Any, prs: list[dict], dry_run: bool) -> list[
     """Run the failed jobs of every first attempt once more; what was done, for the log."""
     lines = []
     for pr in prs:
-        for workflow in RESTARTED:
-            broken = newest_run(gh, pr["head"]["sha"], workflow)
-            if broken is None or broken["conclusion"] not in BROKEN or broken["run_attempt"] != 1:
+        sha = pr["head"]["sha"]
+        runs = [run for workflow in CHECKS if (run := newest_run(gh, sha, workflow))]
+        for broken in [*runs, *runs_of(gh, sha, WORKBOT, "pull_request_target")]:
+            if broken["conclusion"] not in BROKEN or broken["run_attempt"] != 1:
                 continue
-            what = f"#{pr['number']}: {workflow.removesuffix('.yml')} {broken['conclusion']}"
+            what = f"#{pr['number']}: {broken['path'].rpartition('/')[2].removesuffix('.yml')} {broken['conclusion']}"
             if dry_run:
                 lines.append(f"{what}, its failed jobs would run again")
                 continue

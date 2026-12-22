@@ -96,5 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RERUN_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          # Only a run started by hand looks at one pull request. A waiting run is replaced by a newer one, so each of
+          # the others must look at all of them.
+          PR: ${{ inputs.pr }}
         run: python tools/governance/merge_when_ready.py ${PR:+--pr "$PR"}

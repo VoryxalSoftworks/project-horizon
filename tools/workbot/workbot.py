@@ -35,6 +35,7 @@ import json
 import os
 import re
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.parse
@@ -138,6 +139,9 @@ class GitHubError(Exception):
         self.message = message
 
 
+READ_AGAIN_AFTER = (1, 3, 9)  # seconds
+
+
 class GitHub:
     """Minimal GitHub API client (urllib only)."""
 
@@ -170,6 +174,15 @@ class GitHub:
             raise GitHubError(exc.code, message) from None
 
     def get(self, path: str) -> Any:
+        """Read, and try again when GitHub itself fails (5xx), as it does now and then. Writes are not repeated:
+        one that GitHub answered with an error may have happened."""
+        for wait in READ_AGAIN_AFTER:
+            try:
+                return self.request("GET", path)
+            except GitHubError as exc:
+                if exc.status < 500:
+                    raise
+            time.sleep(wait)
         return self.request("GET", path)
 
     def post(self, path: str, body: Any) -> Any:
