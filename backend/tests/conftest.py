@@ -3,10 +3,12 @@
 import hashlib
 import os
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -142,8 +144,21 @@ def spans() -> Iterator[InMemorySpanExporter]:
     exporter.clear()
 
 
+@contextmanager
+def _first_to_set_up(tmp_path_factory: pytest.TempPathFactory, what: str) -> Iterator[bool]:
+    """Whether this process sets up ``what``, a service every process of the run shares (`pytest -n`): the first one
+    does, while the others wait, and none repeats it under another's running tests."""
+    root = tmp_path_factory.getbasetemp().parent
+    run = os.environ.get("PYTEST_XDIST_TESTRUNUID")  # unset in a run of one process
+    done = root / f"{what}-{run}.done"
+    with FileLock(root / f"{what}.lock"):
+        yield run is None or not done.exists()
+        if run is not None:
+            done.touch()
+
+
 @pytest.fixture(scope="session")
-def local_lake() -> None:
+def local_lake(tmp_path_factory: pytest.TempPathFactory) -> None:
     """The lake bucket and one user per runtime on the local stack's MinIO, as `make up` creates them. Idempotent."""
     import importlib.util
 
@@ -155,7 +170,9 @@ def local_lake() -> None:
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    with pytest.MonkeyPatch.context() as monkeypatch:
+    with _first_to_set_up(tmp_path_factory, "lake") as first, pytest.MonkeyPatch.context() as monkeypatch:
+        if not first:
+            return
         for name in list(os.environ):
             if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(name)
@@ -163,7 +180,7 @@ def local_lake() -> None:
 
 
 @pytest.fixture(scope="session")
-def local_keycloak() -> None:
+def local_keycloak(tmp_path_factory: pytest.TempPathFactory) -> None:
     """The realm and the provisioner's local secret on the local stack's Keycloak, as `make up` sets them."""
     import importlib.util
 
@@ -174,7 +191,9 @@ def local_keycloak() -> None:
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    with pytest.MonkeyPatch.context() as monkeypatch:
+    with _first_to_set_up(tmp_path_factory, "keycloak") as first, pytest.MonkeyPatch.context() as monkeypatch:
+        if not first:
+            return
         for name in list(os.environ):
             if name.upper().startswith("HORIZON_") and name != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(name)
