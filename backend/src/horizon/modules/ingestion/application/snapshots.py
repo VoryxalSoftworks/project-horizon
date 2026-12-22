@@ -12,7 +12,7 @@ from uuid import UUID
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horizon.core.canonical.contracts import FactShape
+from horizon.core.canonical.contracts import FactShape, Grain
 from horizon.core.ids import uuid7
 from horizon.core.lake import PART_ROWS, LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -142,6 +142,14 @@ async def get_snapshot(unit_of_work: UnitOfWork, context: TenantContext, snapsho
     if snapshot is None:
         raise SnapshotNotFound("no such demand snapshot")
     return snapshot
+
+
+async def latest_demand_snapshot(
+    unit_of_work: UnitOfWork, context: TenantContext, grain: Grain
+) -> DemandSnapshot | None:
+    """The newest demand snapshot of `grain`, or None before the first one."""
+    async with unit_of_work.transaction(context) as conn:
+        return await snapshot_tables.latest_snapshot(conn, snapshot_tables.DEMAND, grain)
 
 
 async def get_inventory_snapshot(

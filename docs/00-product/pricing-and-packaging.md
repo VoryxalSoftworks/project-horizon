@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft hypothesis, to be validated with design partners |
-| **Last reviewed** | 2026-12-09 |
+| **Last reviewed** | 2026-12-19 |
 | **Related** | [Vision](vision.md) · [Competitive analysis](competitive-analysis.md) · [Multi-tenancy](../01-architecture/08-multi-tenancy-and-security.md) |
 
 > All prices are **hypotheses** for discovery interviews. They are documented here because architecture depends on them: the value metric decides what the platform must meter, limit and report.
@@ -20,6 +20,13 @@
 ## 2. Value metric: active series
 
 An **active series** is a unique combination of the tenant's *forecast level* keys (for example item × location, or item × location × customer) that had demand in the last 24 months or has an open forecast. It is counted as the **monthly peak**.
+
+How the platform counts it (#113), on each UTC day D:
+- The forecast levels are the grains of the scopes' **published** forecast runs. A tenant with no published run has no forecast level yet, so it has 0 active series.
+- "Had demand" means a quantity above zero in a period from 24 months before D up to D, in the history the published run was made from.
+- "An open forecast" means a period of a published run's forecast that has not ended by D.
+- A series that both rules match, or that two scopes share, counts once. Series at two different grains are two series.
+- The monthly peak is the largest daily record of the calendar month (UTC).
 
 Why active series:
 - It tracks the customer's planning complexity and our compute cost.
@@ -65,14 +72,14 @@ These requirements feed the [metering design](../01-architecture/08-multi-tenanc
 
 | Meter | Unit | Source of truth | Granularity |
 |---|---|---|---|
-| Active series | count (monthly peak) | Forecasting run outputs in ClickHouse | Daily snapshot |
+| Active series | count (monthly peak) | Published forecast runs and their history, in ClickHouse | Daily record (UTC), append-only |
 | Planner seats | count of users with an editing role | PostgreSQL identity tables | Real time |
 | Copilot questions | count of user-initiated conversation turns | Copilot service | Per event |
 | Copilot tokens | input / output tokens | LLM gateway | Per event (cost control, not billed) |
 | Compute minutes | core-minutes per workflow | Temporal + Ray metrics | Per run (cost control, not billed) |
 | Storage | GB in lake + ClickHouse | Daily job | Daily |
 
-**Limits are soft first.** At 100 % of a limit, admins get a warning. Hard blocks apply only to copilot questions and to new connector creation, never to running the existing forecast.
+**Limits are soft first.** At 80 % and again at 100 % of a limit, admins get a warning (once each a month). Hard blocks apply only to copilot questions and to new connector creation, and only past 100 %, so a warning always comes first. Nothing ever blocks running the existing forecast.
 
 ## 6. Partners
 

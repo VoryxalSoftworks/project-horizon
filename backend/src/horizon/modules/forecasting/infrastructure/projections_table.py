@@ -1,4 +1,5 @@
-"""`forecasting.run_projections` (migration c3a9d5e7f214): the runs whose projections are loaded and checked."""
+"""`forecasting.run_projections` (migration c3a9d5e7f214): the runs whose projections are loaded and checked; and
+`forecasting.pruned_projections` (migration c4e8a1f6b392): the runs whose projections retention deleted."""
 
 from __future__ import annotations
 
@@ -19,6 +20,15 @@ run_projections = Table(
     Column("history_files", Integer, nullable=False),
     Column("history_rows", BigInteger, nullable=False),
     Column("loaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+
+pruned_projections = Table(
+    "pruned_projections",
+    _metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("run_id", Uuid, primary_key=True),
+    Column("pruned_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
 
@@ -51,3 +61,14 @@ async def record_loaded(connection: AsyncConnection, tenant_id: UUID, run_id: UU
         .on_conflict_do_nothing()
     )
     await connection.execute(statement)
+
+
+async def is_pruned(connection: AsyncConnection, run_id: UUID) -> bool:
+    query = select(pruned_projections.c.run_id).where(pruned_projections.c.run_id == run_id)
+    return (await connection.execute(query)).first() is not None
+
+
+async def record_pruned(connection: AsyncConnection, tenant_id: UUID, run_ids: list[UUID]) -> None:
+    if run_ids:
+        rows = [{"tenant_id": tenant_id, "run_id": run_id} for run_id in run_ids]
+        await connection.execute(insert(pruned_projections).values(rows).on_conflict_do_nothing())

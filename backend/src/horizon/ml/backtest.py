@@ -388,9 +388,8 @@ def _forecast_part(
 
 
 def _until(panel: Panel, cut: int) -> Panel:
-    return Panel(panel.series, panel.bucket, panel.periods[:cut], panel.quantity[:, :cut], panel.state[:, :cut])
+    return panel.until(cut)
 
 
 def _rows(panel: Panel, rows: slice) -> Panel:
-    series = panel.series.slice(rows.start, rows.stop - rows.start)
-    return Panel(series, panel.bucket, panel.periods, panel.quantity[rows], panel.state[rows])
+    return panel.rows(rows)

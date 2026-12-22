@@ -46,6 +46,7 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
+from horizon.modules.forecasting.application.calendar import explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -157,6 +158,8 @@ async def backtest_series(
     totals = _SeriesTotals(sorted(grain.keys), last_season)
     await read_history(storage, context, snapshot, builder, also=totals.add)
     panel = await asyncio.to_thread(builder.build)
+    if inputs.cleansing.respect_events:  # each origin keeps the peaks known events explain (#231)
+        panel = panel.with_explained((await explained_periods(storage, context, run_id, panel)).mask)
 
     async def origin_at(history: Panel, cut: int) -> Origin:
         """The origin without its quantiles, which are in the lake: the scores do not need them."""

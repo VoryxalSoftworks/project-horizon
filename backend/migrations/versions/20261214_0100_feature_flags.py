@@ -6,7 +6,7 @@ foreign key: a choice for a flag that was removed is ignored. A tenant table und
 writes it, the worker reads it, nobody deletes.
 
 Revision ID: 5e2b8c4a7f19
-Revises: c3a9d5e7f214
+Revises: 8d1f4b6e2a73
 Create Date: 2026-12-14 01:00:00
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5e2b8c4a7f19"
-down_revision: str | Sequence[str] | None = "c3a9d5e7f214"
+down_revision: str | Sequence[str] | None = "8d1f4b6e2a73"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

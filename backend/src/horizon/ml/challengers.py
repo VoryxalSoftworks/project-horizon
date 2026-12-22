@@ -1,12 +1,20 @@
-"""The first challengers to seasonal naive, on `statsforecast` (04-forecasting-engine §5, ADR-0008).
+"""The challengers to seasonal naive, on `statsforecast` (04-forecasting-engine §5, ADR-0008).
 
 - **ETS** (`ets`): AutoETS over the non-seasonal models, with or without a damped trend (`ZZN`). Seasonal
   naive already carries the yearly season into the per-series choice; the seasonal ETS space costs about
   17 times more per series and waits for the cluster runner (§12).
 - **TSB** (`tsb`): Teunter-Syntetos-Babai for intermittent demand. It smooths the demand size and the
   probability of a demand separately, so a series that stops selling decays towards zero.
+- **Croston** (`croston`): smooths the demand size and the interval between demands separately, and
+  forecasts their ratio.
+- **SBA** (`sba`): Croston with the Syntetos-Boylan approximation, which removes Croston's upward bias.
+- **ADIDA** (`adida`): sums the demand over blocks of the mean interval between demands, smooths the
+  sums, and spreads the result back over the periods.
 
-Both follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
+TSB, Croston, SBA and ADIDA are for intermittent and lumpy demand, but every challenger competes on every
+series: the backtest keeps the one with the lowest error.
+
+All follow `horizon.ml.backtest.Model`. A series starts at its first known period; an unknown period after it
 (missing) takes the last known value, since the models need a gapless series. A series too short for a model,
 or one it cannot fit, gets the mean of its known periods, with the quantiles of those periods, so every series
 has a forecast.
@@ -16,9 +24,10 @@ Forecasts are clipped at zero and the quantiles of a period never decrease.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Protocol
 
 import numpy as np
-from statsforecast.models import TSB, AutoETS
+from statsforecast.models import ADIDA, TSB, AutoETS, CrostonClassic, CrostonSBA
 
 from horizon.ml.baselines import Forecast
 from horizon.ml.metrics import Matrix
@@ -45,7 +54,22 @@ def tsb(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequenc
     return _per_series(history, horizon, quantiles, _tsb)
 
 
-CHALLENGERS = {"ets": ets, "tsb": tsb}
+def croston(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """Croston per series, with quantiles from its in-sample residuals as for TSB."""
+    return _per_series(history, horizon, quantiles, _croston)
+
+
+def sba(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """Croston with the Syntetos-Boylan approximation per series, quantiles as for TSB."""
+    return _per_series(history, horizon, quantiles, _sba)
+
+
+def adida(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """ADIDA per series, quantiles as for TSB. Its blocks are as long as the mean interval between demands."""
+    return _per_series(history, horizon, quantiles, _adida)
+
+
+CHALLENGERS = {"ets": ets, "tsb": tsb, "croston": croston, "sba": sba, "adida": adida}
 
 
 def _per_series(history: Matrix, horizon: int, quantiles: Sequence[float], fit: _Fit) -> Forecast:
@@ -121,9 +145,32 @@ def _level(quantile: float) -> int:
 
 
 def _tsb(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    return _with_residuals(TSB(alpha_d=TSB_ALPHA_DEMAND, alpha_p=TSB_ALPHA_PROBABILITY), values, horizon, quantiles)
+
+
+def _croston(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    return _with_residuals(CrostonClassic(), values, horizon, quantiles)
+
+
+def _sba(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    return _with_residuals(CrostonSBA(), values, horizon, quantiles)
+
+
+def _adida(values: np.ndarray, horizon: int, quantiles: Sequence[float]) -> tuple[np.ndarray, np.ndarray]:
+    return _with_residuals(ADIDA(), values, horizon, quantiles)
+
+
+class _Smoother(Protocol):
+    def forecast(self, y: np.ndarray, h: int, *, fitted: bool) -> dict[str, np.ndarray]: ...
+
+
+def _with_residuals(
+    model: _Smoother, values: np.ndarray, horizon: int, quantiles: Sequence[float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """The model's point forecast, and quantiles that add the quantiles of its in-sample one-step residuals."""
     if values.size < 2 or np.ptp(values) == 0:
         return _mean(values, horizon, quantiles)
-    fitted = TSB(alpha_d=TSB_ALPHA_DEMAND, alpha_p=TSB_ALPHA_PROBABILITY).forecast(values, h=horizon, fitted=True)
+    fitted = model.forecast(values, h=horizon, fitted=True)
     mean = np.asarray(fitted["mean"], dtype=np.float64)
     residuals = values - np.asarray(fitted["fitted"], dtype=np.float64)
     residuals = residuals[np.isfinite(residuals)]

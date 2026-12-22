@@ -77,8 +77,7 @@ class _Part:
 
 
 def _part(panel: Panel, rows: slice) -> _Part:
-    series = panel.series.slice(rows.start, rows.stop - rows.start)
-    return _Part(Panel(series, panel.bucket, panel.periods, panel.quantity[rows], panel.state[rows]), rows.start)
+    return _Part(panel.rows(rows), rows.start)
 
 
 def _forecast_part(
