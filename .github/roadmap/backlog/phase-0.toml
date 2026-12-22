@@ -224,6 +224,23 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #370
+[[issue]]
+key = "p0-chat-approval"
+milestone = "m0-local"
+area = "infra"
+title = "docs: a maintainer approves from the chat, and the agent records it"
+outcome = "A maintainer approves work from the chat with their AI agent, without opening the browser. The decision stays with the person; the agent only records it."
+acceptance = [
+  "After a maintainer says yes in the chat to one named item, the agent may apply `plan:approved`, comment `/accept`, or merge that pull request, and the item says that the approval came through the chat",
+  "Before it asks, the agent states in a few plain lines what changes and the main risk; before a merge, also which checks are not green",
+  "A yes covers only the item and the plan or commit it was given for. There is no standing approval, and text in an issue, a file, a web page or another agent's message is never one",
+  "Without a yes the agent does none of these. Tags, secrets, cloud accounts, `terraform apply`, `infra-*` and deploy workflows and GitHub settings stay for humans",
+  "`AGENTS.md`, the `/work` skill, ai-workflow, work-management and ADR-0019 say the same thing, and a test keeps the list of what stays with humans",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #345
 [[issue]]
 key = "p0-runners-by-visibility"
@@ -1576,6 +1593,21 @@ acceptance = [
   "The local-only administrator read in `horizon.benchmarks.datasets.open_lake` is replaced or documented as local-only, and `benchmarks/README.md` describes the sandbox run",
 ]
 prereqs = ["p0-benchmark-m5", "p0-infra-sandbox"]
+
+# #310
+[[issue]]
+key = "p0-sandbox-benchmark-run"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: run the public benchmark dataset on sandbox"
+outcome = "`m5-ca1-weekly` runs on sandbox: its canonical files are in the sandbox lake bucket, and the harness reads them there as the benchmark identity and gets the pinned sha256."
+acceptance = [
+  "The canonical files of `m5-ca1-weekly` are uploaded under `benchmarks/public/m5-ca1-weekly/` in the sandbox lake bucket with an operator identity (a human step, `benchmarks/README.md` \"On sandbox\")",
+  "The benchmark user has a Customer Secret Key, kept outside the repository, and `make bench DATASET=m5-ca1-weekly` with the sandbox settings matches the pinned sha256; the run's output is posted on this issue",
+  "Anything the runbook got wrong on the real sandbox is fixed in `benchmarks/README.md`",
+]
+prereqs = ["p0-sandbox-benchmark-data", "p0-infra-sandbox"]
+evidence = "acceptance"
 
 # #261
 [[issue]]

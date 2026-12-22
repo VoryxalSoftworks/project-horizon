@@ -499,7 +499,7 @@ def test_adr_accepted_and_merges_on_green() -> None:
 
 def test_docs_say_green_prs_merge() -> None:
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    rule6 = next(line for line in agents.splitlines() if line.startswith("6. "))
+    rule6 = agents.split("\n6. ", 1)[1].split("\n7. ", 1)[0]
     assert "merge-when-ready" in rule6 and "merge:hold" in rule6
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert "merge-when-ready" in contributing and "merge:hold" in contributing

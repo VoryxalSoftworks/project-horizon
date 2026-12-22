@@ -52,7 +52,7 @@ The App's token makes the updates too, so they start the checks. Restarts use th
 
 The `main` ruleset's pull request rule is aligned with this decision: no approving review, no code-owner review, no last-push approval. Squash stays the only merge method, so the App's merges pass once the ruleset is enforced.
 
-Agents still never merge by hand, approve, or apply `plan:approved`. Only the App merges.
+Agents never approve a review. They apply `plan:approved` or merge by hand only after a maintainer's yes in the chat to that item, on the terms of AGENTS.md rule 6 (amended in #370). Otherwise only the App merges.
 
 ## Alternatives considered
 
