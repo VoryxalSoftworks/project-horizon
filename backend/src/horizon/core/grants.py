@@ -15,8 +15,8 @@ What a grant cannot do:
 
 What it does not stop on its own: a principal allowed to start workflows in the namespace who copies a grant
 from a workflow's history can start that same workflow id again (the reject-duplicate policy is the honest
-starter's, not the server's) with other input, until the grant expires. Start rights in the namespace belong
-to the API's identity only, and the payload codec keeps grants out of readable history (08 §4.2).
+starter's, not the server's) with other input. The worker stops that: a grant drives only the first run chain
+that used it (horizon.core.workflows.runs).
 
 Verifying needs the key service (the MAC key never leaves it). Each worker remembers the grants it has
 verified (bounded, successes only, for `CACHE_TTL` so a disabled key takes effect), and concurrent checks of

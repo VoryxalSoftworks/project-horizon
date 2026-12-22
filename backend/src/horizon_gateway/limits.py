@@ -8,7 +8,8 @@ hold across processes, are counted in PostgreSQL (`ingestion.request_agent_uploa
   sends it later (03-integrations §3.1), so a busy gateway slows agents down instead of queueing in memory.
   Health and readiness probes are never turned away.
 - `AgentRequests` gives each agent `gateway_agent_requests_per_minute` requests, refilled continuously; over it,
-  `429 rate_limited` with `Retry-After`.
+  `429 rate_limited` with `Retry-After`. Enrolment, which has no certificate yet, is counted the same way per
+  source address (`gateway_enrolments_per_minute`).
 """
 
 from __future__ import annotations
@@ -16,8 +17,7 @@ from __future__ import annotations
 import math
 import time
 from collections import OrderedDict
-from collections.abc import Callable
-from uuid import UUID
+from collections.abc import Callable, Hashable
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -65,15 +65,16 @@ class Admission:
 
 
 class AgentRequests:
-    """A token bucket per agent: `per_minute` tokens, refilled continuously. One event loop, so no lock."""
+    """A token bucket per agent (or per source address): `per_minute` tokens, refilled continuously. One event
+    loop, so no lock."""
 
     def __init__(self, per_minute: int, *, clock: Callable[[], float] = time.monotonic) -> None:
         self.capacity = float(per_minute)
         self.rate = per_minute / 60.0
         self._clock = clock
-        self._buckets: OrderedDict[UUID, tuple[float, float]] = OrderedDict()
+        self._buckets: OrderedDict[Hashable, tuple[float, float]] = OrderedDict()
 
-    def spend(self, agent_id: UUID) -> None:
+    def spend(self, agent_id: Hashable) -> None:
         """Spend one request of the agent's, or raise `RateLimited` and spend nothing."""
         now = self._clock()
         tokens, then = self._buckets.pop(agent_id, (self.capacity, now))
@@ -85,7 +86,7 @@ class AgentRequests:
             )
         self._keep(agent_id, tokens - 1, now)
 
-    def _keep(self, agent_id: UUID, tokens: float, now: float) -> None:
+    def _keep(self, agent_id: Hashable, tokens: float, now: float) -> None:
         self._buckets[agent_id] = (tokens, now)
         while len(self._buckets) > MAX_AGENTS:
             self._buckets.popitem(last=False)

@@ -300,6 +300,62 @@ acceptance = [
 ]
 prereqs = ["p1-ingest-gateway"]
 
+# #326
+[[issue]]
+key = "p1-agent-deploy-enrolment"
+milestone = "m1-integrations"
+area = "infra"
+title = "infra: agent enrolment on the deployed gateway (agent CA key, per-path client certificate)"
+outcome = "A Bridge Agent enrols against the deployed gateway: the gateway holds the agent CA key from the secret store, and the edge lets only the enrolment path through without a client certificate."
+acceptance = [
+  "The agent CA (certificate and key) is created per environment; the key reaches only the gateway, as `HORIZON_GATEWAY_AGENT_CA_KEY` from the secret store, and the trust store of the edge and `HORIZON_GATEWAY_AGENT_CA` hold its certificate",
+  "The agent hostname's edge asks for a client certificate without requiring it on `POST /agent/v1/enrol` only; every other path still refuses a request without a verified certificate (a smoke check shows both)",
+  "`deploy.yml` smoke-checks an enrolment end to end on sandbox with a code made for a test tenant, and the agent's heartbeat with the certificate it got",
+]
+prereqs = ["p1-bridge", "p1-ingest-gateway-deploy"]
+
+# #327
+[[issue]]
+key = "p1-agent-install"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: Bridge Agent installers and service units (MSI, deb/rpm, Windows service, systemd)"
+outcome = "IT installs the Bridge Agent as a service with the platform's own installer, and it starts with the machine."
+acceptance = [
+  "`horizon-agent run` runs as a Windows service (start, stop, restart after an update) and as a systemd unit under its own account",
+  "An MSI for Windows and `.deb` / `.rpm` packages for Linux, built and signed by `agent-release`, install the binary, the service and the data folder with its access list",
+  "Uninstalling removes the service and leaves the data folder only when asked",
+]
+prereqs = ["p1-bridge"]
+
+# #328
+[[issue]]
+key = "p1-agent-buffer"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: Bridge Agent local buffer and resumable uploads"
+outcome = "An extract the agent cannot send now (gateway busy, link down) waits on local disk and is sent later, and a large file survives a broken link without starting over."
+acceptance = [
+  "An extract that gets `429`, `503` or no answer is kept in a bounded on-disk queue under the data folder and sent again with back-off, honouring `Retry-After`",
+  "Files above a size are sent in parts through multipart upload URLs, and a broken transfer resumes from the last part",
+  "The queue's size and age are bounded by settings, and the oldest extract is dropped first with a log line when the bound is hit",
+]
+prereqs = ["p1-bridge", "p1-ingest-parquet"]
+
+# #329
+[[issue]]
+key = "p1-agent-admin"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: list and revoke Bridge Agents through the API"
+outcome = "A tenant admin sees the tenant's Bridge Agents and revokes one, so a lost or retired server stops sending data at once."
+acceptance = [
+  "`GET /v1/agents` lists the tenant's agents (name, status, version, last seen, certificate expiry), paginated, for any role of the tenant",
+  "`POST /v1/agents/{id}:revoke`, tenant admins only and audited, ends the agent: its certificate and any unused enrolment code act for nobody from the next request",
+  "The API's role reads only the columns the list shows",
+]
+prereqs = ["p1-bridge"]
+
 [[issue]]
 key = "p1-sql-connector"
 milestone = "m1-integrations"
@@ -392,6 +448,21 @@ acceptance = [
   "A removal is an audit event.",
 ]
 prereqs = ["p0-demand-snapshot", "p1-forecast-run"]
+
+# #301
+[[issue]]
+key = "p1-inventory-snapshot-retention"
+milestone = "m1-integrations"
+area = "data"
+title = "data: retention of inventory snapshots and their files"
+outcome = "Inventory snapshots and their files take bounded space, as demand snapshots do since #218. Each accepted inventory batch makes a snapshot and nothing removes one, so a tenant that sends stock daily adds one every day."
+acceptance = [
+  "Per tenant and grain, the last 26 inventory snapshots and every snapshot that a run or plan references are kept (02-data-platform §6). Older ones are removed through a database function that only `worker_rt` may execute, as for demand snapshots.",
+  "A file is deleted only when no remaining inventory snapshot lists it and no commit in progress can still list it. Files that no snapshot ever listed go after the same 24 h as demand files.",
+  "A removal is an audit event.",
+  "A test removes a snapshot that shares files with a newer one, and reads the newer one whole.",
+]
+prereqs = ["p1-snapshot-retention"]
 
 
 # =========================================================================== M1.3 Planning v1

@@ -1,0 +1,157 @@
+// Package fakegateway is an in-process stand-in for the ingestion gateway, for tests: TLS, a test agent CA,
+// enrolment with one code, rotation and heartbeats, checked the way the real gateway does. Never in a release.
+package fakegateway
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Gateway is a running fake gateway.
+type Gateway struct {
+	Server   *httptest.Server
+	CABundle string // PEM file of the server's certificate, for the agent's CA bundle
+	Code     string // the one code that enrols
+	Lifetime time.Duration
+
+	caKey  *ecdsa.PrivateKey
+	caCert *x509.Certificate
+
+	mu         sync.Mutex
+	current    string // fingerprint the agent may use
+	next       string
+	Heartbeats []string // fingerprints seen
+	Versions   []string
+	Revoked    bool
+}
+
+// Start runs a fake gateway until the test ends.
+func Start(t *testing.T) *Gateway {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test agent CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(365 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, _ := x509.ParseCertificate(der)
+	g := &Gateway{Code: "the-code", Lifetime: 30 * 24 * time.Hour, caKey: key, caCert: caCert}
+	pool := x509.NewCertPool()
+	pool.AddCert(caCert)
+	g.Server = httptest.NewUnstartedServer(http.HandlerFunc(g.serve))
+	g.Server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool, MinVersion: tls.VersionTLS12}
+	g.Server.StartTLS()
+	t.Cleanup(g.Server.Close)
+	g.CABundle = filepath.Join(t.TempDir(), "gateway-ca.crt")
+	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: g.Server.Certificate().Raw})
+	if err := os.WriteFile(g.CABundle, block, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// Current is the fingerprint the fake accepts as the agent's.
+func (g *Gateway) Current() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.current
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+	var body map[string]string
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r.URL.Path == "/agent/v1/enrol" {
+		if body["code"] != g.Code || g.current != "" {
+			refuse(w)
+			return
+		}
+		g.current = g.sign(w, body["csr"])
+		return
+	}
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || g.Revoked {
+		refuse(w)
+		return
+	}
+	sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+	seen := hex.EncodeToString(sum[:])
+	switch {
+	case seen == g.current:
+	case seen == g.next && g.next != "":
+		g.current, g.next = g.next, ""
+	default:
+		refuse(w)
+		return
+	}
+	switch r.URL.Path {
+	case "/agent/v1/certificate":
+		g.next = g.sign(w, body["csr"])
+	case "/agent/v1/heartbeat":
+		g.Heartbeats = append(g.Heartbeats, seen)
+		g.Versions = append(g.Versions, body["version"])
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (g *Gateway) sign(w http.ResponseWriter, csrPEM string) string {
+	block, _ := pem.Decode([]byte(csrPEM))
+	if block == nil {
+		http.Error(w, `{"code":"invalid_csr"}`, http.StatusUnprocessableEntity)
+		return ""
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil || csr.CheckSignature() != nil {
+		http.Error(w, `{"code":"invalid_csr"}`, http.StatusUnprocessableEntity)
+		return ""
+	}
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	template := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "agent"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(g.Lifetime),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, g.caCert, csr.PublicKey, g.caKey)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return ""
+	}
+	chain := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})) +
+		string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: g.caCert.Raw}))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{"certificate": chain, "expires_at": template.NotAfter})
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
+func refuse(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"code":"agent_refused","detail":"not recognised"}`))
+}

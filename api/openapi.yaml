@@ -4,6 +4,34 @@ info:
   title: Horizon API
   version: 0.3.0
 paths:
+  /v1/agents:
+    post:
+      tags:
+      - ingestion
+      summary: Create Agent
+      description: 'A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
+
+        sends data for the whole tenant.'
+      operationId: create_agent_v1_agents_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewAgentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/uploads:
     post:
       tags:
@@ -812,6 +840,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/feature-flags:
+    get:
+      tags:
+      - tenancy
+      summary: Read Feature Flags
+      description: Every feature flag and whether it is on for the caller's tenant.
+      operationId: read_feature_flags_v1_feature_flags_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureFlagsOut'
+  /v1/feature-flags/{key}:
+    put:
+      tags:
+      - tenancy
+      summary: Update Feature Flag
+      description: 'Turn a flag on or off for the tenant. Only a tenant admin, and only for a flag that is a tenant''s choice:
+
+        `404 flag_not_found` for an unknown key, `409 flag_not_tenant_choice` for one set per environment.'
+      operationId: update_feature_flag_v1_feature_flags__key__put
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 101
+          description: The flag's key, `<module>.<name>`
+          title: Key
+        description: The flag's key, `<module>.<name>`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlagChoice'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlagOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /healthz:
     get:
       summary: Healthz
@@ -855,6 +936,19 @@ paths:
                 title: Response Version Version Get
 components:
   schemas:
+    AgentIn:
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+          description: The tenant's own name for the agent, such as the plant or server it runs on
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: AgentIn
     AuditEventOut:
       properties:
         id:
@@ -1374,6 +1468,19 @@ components:
       - kind
       - format
       title: ExportRequest
+    FeatureFlagsOut:
+      properties:
+        flags:
+          items:
+            $ref: '#/components/schemas/FlagOut'
+          type: array
+          title: Flags
+          description: Every flag, in key order
+      additionalProperties: false
+      type: object
+      required:
+      - flags
+      title: FeatureFlagsOut
     FindingOut:
       properties:
         rule:
@@ -1409,6 +1516,32 @@ components:
       - first_rows
       title: FindingOut
       description: 'A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.'
+    FlagChoice:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+          description: Whether the flag is on for the tenant
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      title: FlagChoice
+    FlagOut:
+      properties:
+        key:
+          type: string
+          title: Key
+          description: '`<module>.<name>`'
+        enabled:
+          type: boolean
+          title: Enabled
+      additionalProperties: false
+      type: object
+      required:
+      - key
+      - enabled
+      title: FlagOut
     GrainIn:
       properties:
         keys:
@@ -1681,6 +1814,36 @@ components:
       - days
       - warnings
       title: MeterOut
+    NewAgentOut:
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          title: Status
+        enrolment_code:
+          type: string
+          title: Enrolment Code
+          description: Give it to `horizon-agent enrol`. Shown once; it works once
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+          description: The code stops working after this
+      additionalProperties: false
+      type: object
+      required:
+      - agent_id
+      - name
+      - status
+      - enrolment_code
+      - expires_at
+      title: NewAgentOut
     OptionsIn:
       properties:
         date_format:

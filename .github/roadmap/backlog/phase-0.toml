@@ -1589,3 +1589,32 @@ acceptance = [
   "`pnpm -r run test` passes, shown by the pull request's own `web` job",
 ]
 prereqs = []
+
+# #287
+[[issue]]
+key = "p0-grant-claim-at-start"
+milestone = "m0-core"
+area = "security"
+title = "security: bind a grant to its run chain when the API starts the workflow"
+outcome = "A tenant grant is bound to its run chain as soon as the API starts the workflow, not only when its first activity runs. Until that activity runs, no chain owns the grant, and a copy started in that window from the honest run's history would own it. Found in the review of #184."
+acceptance = [
+  "`start_tenant_workflow` records the started run's `first_execution_run_id` for the grant in `platform.grant_runs` right after the start, in the starter's tenant context; `api_rt` gets only the privileges it needs",
+  "A copy started after the honest start returns fails closed with a non-retryable `TenantGrantRejected`, even before the honest run's first activity; an integration test on the Temporal dev server proves it with a workflow that waits before its first activity",
+  "If the record fails after the start (database down), the start still succeeds and the first activity records the chain as today; a test shows it",
+  "08 §4.1 and `horizon.core.workflows.runs` no longer describe the window",
+]
+prereqs = ["p0-grant-single-run"]
+
+# #288
+[[issue]]
+key = "p0-grant-runs-purge"
+milestone = "m0-core"
+area = "platform"
+title = "platform: purge the records of expired tenant grants"
+outcome = "Records of expired tenant grants are deleted. `platform.grant_runs` keeps one row per grant that ran an activity; a row is useless once its `expires_at` has passed, but nothing deletes it, so the table grows with every workflow ever started."
+acceptance = [
+  "Rows whose `expires_at` has passed are deleted in bounded batches, for every tenant, in each tenant's context (forced RLS), with the same mechanism as the purge of expired idempotency keys",
+  "A row is never deleted before its grant has expired; a test shows an expired row is deleted and a live one is kept",
+  "The privileges the purge needs are recorded in `backend/migrations/privileges.toml`",
+]
+prereqs = ["p0-grant-single-run", "p0-idempotency-purge"]

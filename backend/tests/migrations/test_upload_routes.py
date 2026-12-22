@@ -32,6 +32,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
 from horizon.modules.ingestion import api as ingestion
 
@@ -91,7 +92,7 @@ def with_api(scenario: Callable[[Api], Awaitable[Any]]) -> Any:  # noqa: ANN401
                     task_queue=ingestion.INGEST_TASK_QUEUE,
                     workflows=list(ingestion.WORKFLOWS),
                     activities=list(activities),
-                    interceptors=[TenantGrantInterceptor(grants())],
+                    interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
                 ),
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as http,
             ):

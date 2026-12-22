@@ -1,0 +1,182 @@
+// Package gateway talks to Horizon's ingestion gateway: outbound HTTPS only, with the agent's client certificate.
+//
+// The agent never listens on a port. Every request it makes goes to the gateway, or, for a file's bytes, to the
+// write-once upload URL the gateway answered. Both honour HTTPS_PROXY / NO_PROXY, and the gateway's server
+// certificate is checked against the system's roots or the configured CA bundle.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/VoryxalSoftworks/project-horizon/apps/bridge-agent/internal/identity"
+)
+
+const maxAnswer = 1 << 20 // an answer of the gateway is small JSON
+
+// Problem is an error the gateway answered (RFC 9457): its status, code and detail.
+type Problem struct {
+	Status     int
+	Code       string `json:"code"`
+	Detail     string `json:"detail"`
+	RetryAfter time.Duration
+}
+
+func (p *Problem) Error() string {
+	return fmt.Sprintf("gateway answered %d %s: %s", p.Status, p.Code, p.Detail)
+}
+
+// Refused says whether the gateway does not recognise the agent (a wrong code, or a revoked certificate).
+func Refused(err error) bool {
+	var p *Problem
+	return errors.As(err, &p) && p.Code == "agent_refused"
+}
+
+// Client is a connection to one gateway. Its identity can be replaced while it is used (rotation).
+type Client struct {
+	base *url.URL
+	http *http.Client
+	lake *http.Client
+
+	mu       sync.RWMutex
+	identity *identity.Identity
+}
+
+// New makes a client for the gateway at base. caBundle, when not empty, is a PEM file of the CAs that sign the
+// gateway's certificate. id may be nil before enrolment.
+func New(base, caBundle string, id *identity.Identity) (*Client, error) {
+	u, err := url.Parse(strings.TrimRight(base, "/"))
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("the gateway is an https:// URL, not %q", base)
+	}
+	roots, err := rootsFrom(caBundle)
+	if err != nil {
+		return nil, err
+	}
+	c := &Client{base: u, identity: id}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		TLSHandshakeTimeout: 15 * time.Second,
+		TLSClientConfig: &tls.Config{
+			MinVersion:           tls.VersionTLS12,
+			RootCAs:              roots,
+			GetClientCertificate: c.clientCertificate,
+		},
+	}
+	c.http = &http.Client{Transport: transport, Timeout: 60 * time.Second}
+	c.lake = &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}},
+		Timeout:   30 * time.Minute, // a large file on a slow link
+	}
+	return c, nil
+}
+
+func rootsFrom(bundle string) (*x509.CertPool, error) {
+	if bundle == "" {
+		return nil, nil // the system's roots
+	}
+	data, err := os.ReadFile(bundle) // #nosec G304 -- a path the operator configured
+	if err != nil {
+		return nil, fmt.Errorf("read the CA bundle: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, errors.New("the CA bundle holds no certificate")
+	}
+	return pool, nil
+}
+
+// SetIdentity makes the client use another certificate from its next connection on.
+func (c *Client) SetIdentity(id *identity.Identity) {
+	c.mu.Lock()
+	c.identity = id
+	c.mu.Unlock()
+	if t, ok := c.http.Transport.(*http.Transport); ok {
+		t.CloseIdleConnections() // a kept-alive connection would go on with the old certificate
+	}
+}
+
+func (c *Client) clientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.identity == nil {
+		return &tls.Certificate{}, nil // enrolment: no certificate yet
+	}
+	cert := c.identity.TLS()
+	return &cert, nil
+}
+
+type certificateOut struct {
+	Certificate string    `json:"certificate"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// Enrol spends a one-time code for the first certificate of the key the CSR is for. Returns the PEM chain.
+func (c *Client) Enrol(ctx context.Context, code, csr string) (string, error) {
+	var out certificateOut
+	err := c.call(ctx, http.MethodPost, "/agent/v1/enrol", map[string]string{"code": code, "csr": csr}, &out)
+	return out.Certificate, err
+}
+
+// Rotate asks for the next certificate, for the key the CSR is for. The current one works until the next is used.
+func (c *Client) Rotate(ctx context.Context, csr string) (string, error) {
+	var out certificateOut
+	err := c.call(ctx, http.MethodPost, "/agent/v1/certificate", map[string]string{"csr": csr}, &out)
+	return out.Certificate, err
+}
+
+// Heartbeat says the agent is alive, at this version.
+func (c *Client) Heartbeat(ctx context.Context, version string) error {
+	return c.call(ctx, http.MethodPost, "/agent/v1/heartbeat", map[string]string{"version": version}, nil)
+}
+
+func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode >= 300 {
+		problem := &Problem{Status: res.StatusCode}
+		_ = json.Unmarshal(data, problem)
+		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil {
+			problem.RetryAfter = time.Duration(seconds) * time.Second
+		}
+		return problem
+	}
+	if out == nil || len(data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
