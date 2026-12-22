@@ -24,6 +24,8 @@ export interface AppShellProps {
   organization: string;
   /** Undefined when there is no session to end (the development identity). */
   onSignOut: (() => void) | undefined;
+  /** Undefined for a user of one organization. */
+  onSwitchOrganization: (() => void) | undefined;
   children: ReactNode;
 }
 
@@ -56,6 +58,7 @@ export function AppShell({
   userName,
   organization,
   onSignOut,
+  onSwitchOrganization,
   children,
 }: AppShellProps) {
   const intl = useIntl();
@@ -92,6 +95,11 @@ export function AppShell({
               </span>
             )}
           </p>
+          {onSwitchOrganization !== undefined && (
+            <Button size="sm" variant="secondary" onClick={onSwitchOrganization}>
+              {intl.formatMessage({ id: "shell.switchOrganization" })}
+            </Button>
+          )}
           <label htmlFor={languageId} className="sr-only">
             {intl.formatMessage({ id: "shell.language" })}
           </label>

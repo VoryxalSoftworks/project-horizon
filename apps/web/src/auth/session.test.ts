@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AUTHORIZE, ISSUER, LOGOUT, fakeProvider, type FakeProvider } from "../test/provider";
+import {
+  AUTHORIZE,
+  ISSUER,
+  LOGOUT,
+  fakeProvider,
+  organizationsIn,
+  type FakeProvider,
+} from "../test/provider";
 import { Session, SignInError, type SessionEnd } from "./session";
 
 const PAGE = "/forecast-runs?status=published#top";
@@ -18,6 +25,10 @@ function newSession(issuer = ISSUER): Session {
   });
   sessions.push(session);
   return session;
+}
+
+function lastScope(): string | null {
+  return new URL(opened.at(-1) ?? "").searchParams.get("scope");
 }
 
 /** Signs in: the redirect to Keycloak, then the callback in the page Keycloak opens. */
@@ -71,16 +82,16 @@ describe("sign-in", () => {
       client_id: "horizon-web",
       response_type: "code",
       redirect_uri: `${window.location.origin}/callback`,
-      scope: "openid profile organization",
+      scope: "openid profile organization:*",
       code_challenge_method: "S256",
     });
     expect(asked.state).toBeTruthy();
     expect(asked.nonce).toBeTruthy();
 
     const session = newSession();
-    const { returnTo } = await session.complete(provider.follow(url.href));
+    const completed = await session.complete(provider.follow(url.href));
 
-    expect(returnTo).toBe(PAGE);
+    expect(completed).toEqual({ returnTo: PAGE, leaving: false });
     expect(session.signedIn).toBe(true);
     const form = Object.fromEntries(provider.tokenRequests[0] ?? []);
     expect(form).toMatchObject({
@@ -135,20 +146,6 @@ describe("sign-in", () => {
     await expect(newSession().complete(callback)).rejects.toMatchObject({ reason: "refused" });
   });
 
-  it("lets go of the organization when a sign-in in it is refused", async () => {
-    await signedIn();
-    await newSession().signIn({ returnTo: PAGE });
-    const callback = provider.follow(opened.at(-1) ?? "");
-    callback.searchParams.delete("code");
-    callback.searchParams.set("error", "invalid_scope");
-    await expect(newSession().complete(callback)).rejects.toMatchObject({ returnTo: PAGE });
-
-    await newSession().signIn({ returnTo: PAGE });
-    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
-      "openid profile organization",
-    );
-  });
-
   it("says when Keycloak can't be reached", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
     await expect(newSession().signIn({ returnTo: PAGE })).rejects.toMatchObject({
@@ -163,20 +160,154 @@ describe("sign-in", () => {
       reason: "not_configured",
     });
   });
+});
 
-  it("asks for the organization used last, and for a new choice when told to", async () => {
-    await signedIn();
+describe("a user of several organizations", () => {
+  /** Follows the last redirect in a new page load. */
+  async function follow(): Promise<{ session: Session; leaving: boolean }> {
+    const session = newSession();
+    const { leaving } = await session.complete(provider.follow(opened.at(-1) ?? ""));
+    return { session, leaving };
+  }
+
+  /** A page load: every organization is asked for, then one of them. */
+  async function load(): Promise<Session> {
     await newSession().signIn({ returnTo: PAGE });
-    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
-      "openid profile organization:acme",
-    );
+    expect((await follow()).leaving).toBe(true);
+    return (await follow()).session;
+  }
 
-    await newSession().signIn({ returnTo: PAGE, chooseOrganization: true });
-    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
+  beforeEach(() => {
+    provider.organizations = ["acme", "beta"];
+    provider.choice = "beta";
+  });
+
+  it("a sign-in that names several organizations is not used, and asks for one of them", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+    const { session, leaving } = await follow();
+
+    expect(leaving).toBe(true);
+    expect(session.signedIn).toBe(false);
+    expect(lastScope()).toBe("openid profile organization"); // Keycloak's selection page
+
+    const next = newSession();
+    expect(await next.complete(provider.follow(opened.at(-1) ?? ""))).toEqual({
+      returnTo: PAGE,
+      leaving: false,
+    });
+    expect(next.signedIn).toBe(true);
+    expect(next.severalOrganizations).toBe(true);
+    await call(next);
+    expect(provider.apiRequests.map(organizationsIn)).toEqual([["beta"]]);
+  });
+
+  it("a user of one organization is not one of them", async () => {
+    provider.organizations = ["acme"];
+    expect((await signedIn()).severalOrganizations).toBe(false);
+  });
+
+  it("a reload asks for the organization used last", async () => {
+    await load();
+    await newSession().signIn({ returnTo: PAGE });
+    await follow();
+    expect(lastScope()).toBe("openid profile organization:beta");
+    expect((await follow()).session.severalOrganizations).toBe(true);
+  });
+
+  it("lets the user choose when they left the organization used last", async () => {
+    await load();
+    provider.organizations = ["acme", "gamma"];
+    await newSession().signIn({ returnTo: PAGE });
+    await follow();
+    expect(lastScope()).toBe("openid profile organization");
+  });
+
+  it("switching forgets the tokens, and asks for the choice", async () => {
+    const session = await load();
+    const leaving = session.switchOrganization("/forecast-runs");
+    expect(session.signedIn).toBe(false); // at once, before Keycloak is asked
+    await leaving;
+    expect(lastScope()).toBe("openid profile organization");
+
+    provider.choice = "acme";
+    const { session: next } = await follow();
+    await call(next);
+    expect(provider.apiRequests.map(organizationsIn)).toEqual([["acme"]]);
+    expect(next.severalOrganizations).toBe(true);
+  });
+
+  it("asks for the choice again when Keycloak's session had ended, once", async () => {
+    const session = await load();
+    await session.switchOrganization(PAGE);
+    provider.asksPassword = true; // so this token names no organization
+    expect(await follow()).toMatchObject({ leaving: true });
+    expect(lastScope()).toBe("openid profile organization");
+
+    provider.choice = "acme";
+    const { session: next, leaving } = await follow();
+    expect(leaving).toBe(false);
+    await call(next);
+    expect(provider.apiRequests.map(organizationsIn)).toEqual([["acme"]]);
+  });
+
+  it("does not ask for the choice for ever", async () => {
+    const session = await load();
+    await session.switchOrganization(PAGE);
+    provider.organizations = [];
+    expect((await follow()).leaving).toBe(true);
+    expect((await follow()).leaving).toBe(false);
+  });
+
+  it("lets the user choose, once, when the organization used last can't be signed in to", async () => {
+    await load();
+    provider.unnamed = "beta";
+    await newSession().signIn({ returnTo: PAGE });
+    const asked: (string | null)[] = [];
+    let leaving = true;
+    while (leaving && asked.length < 10) {
+      asked.push(lastScope());
+      ({ leaving } = await follow());
+    }
+    expect(asked).toEqual([
+      "openid profile organization:*",
+      "openid profile organization:beta",
+      "openid profile organization:*",
       "openid profile organization",
-    );
-    const { chosen } = await newSession().complete(provider.follow(opened.at(-1) ?? ""));
-    expect(chosen).toBe(true);
+    ]);
+  });
+
+  it("starts over when the user left the organization meanwhile", async () => {
+    await load();
+    await newSession().signIn({ returnTo: PAGE });
+    await follow();
+    provider.organizations = ["acme"];
+    expect((await follow()).leaving).toBe(true); // organization:beta named none
+    expect(lastScope()).toBe("openid profile organization:*");
+    expect((await follow()).session.severalOrganizations).toBe(false);
+  });
+
+  it("goes back to the organization in use when the user leaves the choice open", async () => {
+    const session = await load();
+    await session.switchOrganization("/");
+    await newSession().signIn({ returnTo: PAGE }); // Back: the page loads again
+    await follow();
+    expect(lastScope()).toBe("openid profile organization:beta");
+  });
+
+  it("a switch is not undone by a refresh that was on its way", async () => {
+    const session = await load();
+    let answer: (response: Response) => void = () => undefined;
+    provider.tokenAnswers = [() => new Promise<Response>((resolve) => (answer = resolve))];
+    vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
+    const pending = expect(call(session)).rejects.toBeInstanceOf(SignInError);
+    await vi.waitFor(() => {
+      expect(provider.tokenRequests).toHaveLength(3);
+    });
+    await session.switchOrganization("/");
+    answer(Response.json({ access_token: "late", token_type: "Bearer", expires_in: 270 }));
+    await pending;
+    expect(session.signedIn).toBe(false);
+    expect(provider.apiRequests).toEqual([]);
   });
 });
 

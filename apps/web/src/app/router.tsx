@@ -37,16 +37,28 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/forecast-runs", labelId: "review.navLabel" },
 ];
 
+/**
+ * The screen of a route without the record it shows, which belongs to one organization: `/forecast-runs` for
+ * `/forecast-runs/$runId`.
+ */
+function screenOf(fullPath: string): string {
+  return fullPath.replace(/\/\$.*$/, "") || "/";
+}
+
 function Root() {
   const { choice, setChoice } = useTheme();
   const { locale, setLocale } = useLocale();
   const intl = useIntl();
-  const { me, signOut } = useAccount();
+  const { me, signOut, switchOrganization } = useAccount();
   const can = useCan();
   const isOpen = (openTo: OpenTo | undefined) =>
     openTo !== undefined && (openTo === "everyone" || can(openTo));
   // Checked here, above the screen: one the user may not open never mounts, so it asks the API nothing.
   const openTo = useMatches({ select: (matches) => matches.at(-1)?.staticData.openTo });
+  const screen = useMatches({
+    select: (matches) =>
+      screenOf((matches.at(-1) as { fullPath: string } | undefined)?.fullPath ?? "/"),
+  });
   const routes: Record<string, AnyRoute | undefined> = useRouter().routesByPath;
   const items: NavItem[] = navigation
     .filter(({ to }) => isOpen(routes[to]?.options.staticData?.openTo))
@@ -61,6 +73,12 @@ function Root() {
       userName={me.display_name}
       organization={me.tenant.name}
       onSignOut={signOut}
+      onSwitchOrganization={
+        switchOrganization &&
+        (() => {
+          switchOrganization(screen);
+        })
+      }
     >
       {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
     </AppShell>

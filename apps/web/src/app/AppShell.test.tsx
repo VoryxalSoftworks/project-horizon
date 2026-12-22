@@ -5,7 +5,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { axeViolations } from "../test/axe";
@@ -19,8 +19,13 @@ const navigation = [
 
 const onLocaleChange = vi.fn();
 const onSignOut = vi.fn();
+const onSwitchOrganization = vi.fn();
 
-async function renderShell(path = "/", signOut: (() => void) | undefined = onSignOut) {
+async function renderShell(
+  path = "/",
+  signOut: (() => void) | undefined = onSignOut,
+  switchOrganization?: () => void,
+) {
   const root = createRootRoute({
     component: () => (
       <AppShell
@@ -32,6 +37,7 @@ async function renderShell(path = "/", signOut: (() => void) | undefined = onSig
         userName="Ana Souza"
         organization="Acme Foods"
         onSignOut={signOut}
+        onSwitchOrganization={switchOrganization}
       >
         <h1>Página</h1>
       </AppShell>
@@ -99,6 +105,19 @@ describe("AppShell", () => {
     expect(banner).toHaveTextContent(`${ptBR["shell.signedInAs"]} Ana Souza`);
     fireEvent.click(screen.getByRole("button", { name: ptBR["auth.signOut"] }));
     expect(onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it("offers to switch organization only when the user has several", async () => {
+    await renderShell("/", onSignOut, onSwitchOrganization);
+    fireEvent.click(screen.getByRole("button", { name: ptBR["shell.switchOrganization"] }));
+    expect(onSwitchOrganization).toHaveBeenCalledOnce();
+    expect(await axeViolations()).toEqual([]);
+
+    cleanup();
+    await renderShell();
+    expect(
+      screen.queryByRole("button", { name: ptBR["shell.switchOrganization"] }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers the theme choice", async () => {

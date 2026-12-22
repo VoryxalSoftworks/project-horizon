@@ -5,6 +5,7 @@
   "shell.apiVersion": "Versão da API {version}",
   "shell.language": "Idioma",
   "shell.signedInAs": "Conectado como",
+  "shell.switchOrganization": "Trocar de organização",
   "auth.signingIn": "Entrando…",
   "auth.signIn": "Entrar",
   "auth.signOut": "Sair",
