@@ -186,6 +186,14 @@ jobs:
         options: >-
           --health-cmd "temporal operator cluster health --address 127.0.0.1:7233"
           --health-interval 5s --health-timeout 5s --health-retries 30
+      mailpit:
+        # The realm's SMTP default is `mailpit:1025`: Keycloak reaches it by this service's name; the tests read the
+        # mail through its API.
+        image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+        ports: ["1025:1025", "8025:8025"]
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s --health-timeout 3s --health-retries 20
       keycloak:
         # Its embedded dev database, not PostgreSQL: service containers start before any step, so PostgreSQL has
         # no `keycloak` database yet. No volume either (the checkout comes later): the tests import the realm file
