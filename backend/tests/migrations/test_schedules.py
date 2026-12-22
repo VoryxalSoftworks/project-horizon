@@ -22,7 +22,7 @@ from test_upload_routes import VIEWER, Api, HeaderIdentity
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.recurrence import Recurrence
-from horizon.core.schedules import LEASE, put_due, run_due
+from horizon.core.schedules import LEASE, SCAN_FACTOR, put_due, run_due
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -425,6 +425,11 @@ def test_a_kind_without_a_starter_is_left_for_one_that_has_it(migrated: str, ten
 
 
 def test_replicas_take_disjoint_rows_and_a_backlog_is_drained(migrated: str, tenants: list[TenantContext]) -> None:
+    # A tick locks up to limit * SCAN_FACTOR rows while it leases, more than it takes, so a tick that starts meanwhile
+    # may find none free. With twice as many due, both fill up, however they overlap.
+    limit = 20
+    backlog = 2 * limit * SCAN_FACTOR
+
     async def scenario(s: Scheduling) -> None:
         taken: list[str] = []
 
@@ -433,20 +438,52 @@ def test_replicas_take_disjoint_rows_and_a_backlog_is_drained(migrated: str, ten
             taken.append(item)
             return None
 
-        others = [await new_tenant(s.tenants, f"tenant-{number}") for number in range(10)]
-        async with s.api_work.engine.begin() as connection:
-            for number in range(60):
-                await put_due(connection, others[number % 10].tenant_id, "test-kind", f"item-{number}", NOW)
+        items = await a_backlog(s, backlog)
         first = await asyncio.gather(
-            *(run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=20, per_tenant=5) for _ in range(2))
+            *(run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=limit, per_tenant=5) for _ in range(2))
         )
-        rest = await run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=100, per_tenant=100)
+        rest = await run_due(s.api_work.engine, {"test-kind": slow}, now=NOW, limit=backlog, per_tenant=backlog)
 
-        # A tick locks more rows than it takes, so one that starts meanwhile may find none and is then not full.
-        assert any(tick.full for tick in first) and not rest.full
-        assert sorted(taken) == sorted(f"item-{number}" for number in range(60))  # each once, none left
+        assert all(tick.full for tick in first) and not rest.full
+        assert sorted(taken) == sorted(items)  # each once, none left
 
     scheduling(tenants, scenario, published=False)
+
+
+def test_a_replica_passes_over_the_rows_another_is_leasing(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(s: Scheduling) -> None:
+        taken: list[str] = []
+
+        async def record(context: TenantContext, item: str, due_at: datetime, now: datetime) -> datetime | None:
+            taken.append(item)
+            return None
+
+        items = await a_backlog(s, 30)
+        async with s.api_work.engine.connect() as other:  # a replica in the middle of its lease
+            locked = await other.execute(
+                text("SELECT item_id FROM core.due_work WHERE kind = 'test-kind' LIMIT 10 FOR UPDATE")
+            )
+            held = set(locked.scalars())
+            async with asyncio.timeout(10):  # it does not wait for the other
+                tick = await run_due(s.api_work.engine, {"test-kind": record}, now=NOW, limit=30, per_tenant=30)
+            assert len(held) == 10 and tick.started == 20
+            assert sorted(taken) == sorted(set(items) - held)
+            await other.rollback()
+        await run_due(s.api_work.engine, {"test-kind": record}, now=NOW, limit=30, per_tenant=30)
+
+        assert sorted(taken) == sorted(items)  # the rows let go are taken next, each once
+
+    scheduling(tenants, scenario, published=False)
+
+
+async def a_backlog(s: Scheduling, rows: int) -> list[str]:
+    """`rows` items due at once, shared out among ten tenants."""
+    owners = [await new_tenant(s.tenants, f"tenant-{number}") for number in range(10)]
+    items = [f"item-{number}" for number in range(rows)]
+    async with s.api_work.engine.begin() as connection:
+        for number, item in enumerate(items):
+            await put_due(connection, owners[number % 10].tenant_id, "test-kind", item, NOW)
+    return items
 
 
 def with_limit(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
