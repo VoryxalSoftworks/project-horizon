@@ -4,7 +4,8 @@
   bucket policy, so anonymous requests are refused.
 - The lifecycle of infra/lake/retention.json on the `horizon-class` tag, as far as MinIO takes it (`lifecycle`).
 - One user per runtime with its infra/lake/policies/<runtime>.json, so each process reaches only its
-  prefixes (08-multi-tenancy-and-security §4.3). Credentials: horizon.core.settings.local_lake_credentials.
+  prefixes (08-multi-tenancy-and-security §4.3), and `horizon-benchmark` for the benchmark harness, which reads
+  only benchmarks/public/. Credentials: horizon.core.settings.local_lake_credentials.
 
 Idempotent. Only for a store on this machine: it refuses any other endpoint.
 
@@ -27,7 +28,14 @@ from minio.minioadmin import MinioAdmin
 
 from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
 from horizon.core.lake import CLASS_TAG
-from horizon.core.settings import LOCAL_LAKE_USERS, Settings, load_settings, local_lake_credentials
+from horizon.core.settings import (
+    LOCAL_BENCHMARK_LAKE_USER,
+    LOCAL_LAKE_USERS,
+    Settings,
+    load_settings,
+    local_lake_credentials,
+    local_lake_user_credentials,
+)
 
 LAKE = Path(__file__).resolve().parents[1] / "infra/lake"
 RUNTIMES = {"api": API, "worker": WORKER, "gateway": INGEST}  # policy file → PostgreSQL role of the same process
@@ -109,9 +117,10 @@ def bootstrap(settings: Settings) -> None:
     admin = MinioAdmin(
         endpoint=endpoint.netloc, credentials=StaticProvider(root_user, root_secret), secure=endpoint.scheme == "https"
     )
-    for runtime, role in RUNTIMES.items():
+    users = {runtime: local_lake_credentials(role) for runtime, role in RUNTIMES.items()}
+    users["benchmark"] = local_lake_user_credentials(LOCAL_BENCHMARK_LAKE_USER)
+    for runtime, credentials in users.items():
         name = f"horizon-lake-{runtime}"
-        credentials = local_lake_credentials(role)
         assert credentials is not None
         user, secret = credentials
         admin.policy_add(name, policy=policy(runtime, bucket))
@@ -126,7 +135,8 @@ def bootstrap(settings: Settings) -> None:
 def main() -> int:
     settings = load_settings(local_database_role=ADMIN)
     bootstrap(settings)
-    print(f"lake ready: bucket {settings.s3_bucket}, users {', '.join(sorted(LOCAL_LAKE_USERS.values()))}")
+    users = sorted([*LOCAL_LAKE_USERS.values(), LOCAL_BENCHMARK_LAKE_USER])
+    print(f"lake ready: bucket {settings.s3_bucket}, users {', '.join(users)}")
     return 0
 
 

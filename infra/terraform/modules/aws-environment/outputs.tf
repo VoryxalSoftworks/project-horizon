@@ -11,7 +11,7 @@ output "lake_bucket" {
 }
 
 output "lake_policy_arns" {
-  description = "The lake policy of each runtime, for its workload role."
+  description = "The lake policy of each runtime, for its workload role, and of the benchmark identity."
   value       = { for runtime, policy in aws_iam_policy.lake_runtime : runtime => policy.arn }
 }
 
