@@ -18,8 +18,9 @@ from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Database
-from horizon.core.http.roles import TENANT_ADMIN, require_roles
+from horizon.core.permissions import Permission
 from horizon.modules.audit.application.log import list_events
 from horizon.modules.audit.domain.event import Actor, Event
 from horizon.modules.audit.infrastructure.events_table import EventFilter
@@ -68,7 +69,7 @@ Text = Annotated[str | None, Query(min_length=1, max_length=255, pattern=r"^[^\x
 EARLIEST, LATEST = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
 
 
-@router.get("/audit-events", dependencies=[Depends(require_roles(TENANT_ADMIN, action="read the audit log"))])
+@router.get("/audit-events", dependencies=[Depends(require_permission(Permission.AUDIT_READ))])
 @raises()
 async def read_audit_events(
     identity: Identity,

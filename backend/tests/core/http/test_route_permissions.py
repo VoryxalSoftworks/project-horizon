@@ -1,11 +1,8 @@
-"""Role checks of /v1 routes (08 §3): the roles the API knows are the realm's, and a route allows only the
-roles it names."""
+"""Permission checks of /v1 routes (08 §3): a route lets through only callers whose roles grant its permission."""
 
 from __future__ import annotations
 
-import json
 import uuid
-from pathlib import Path
 
 import pytest
 from fastapi import Depends
@@ -15,22 +12,19 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import RequestIdentity
-from horizon.core.http.roles import ROLES, TENANT_ADMIN, VIEWER, require_any_role, require_roles
+from horizon.core.http.permissions import declared_permission, require_permission
+from horizon.core.permissions import APPROVER, TENANT_ADMIN, VIEWER, Permission
 from horizon.core.tenancy import TenantContext
 
-REALM = Path(__file__).parents[4] / "infra" / "keycloak" / "horizon-realm.json"
+
+def test_a_check_names_a_permission() -> None:
+    with pytest.raises(ValueError, match="needs a Permission"):
+        require_permission("users.manage")  # type: ignore[arg-type]
 
 
-def test_the_roles_are_the_realms() -> None:
-    realm = json.loads(REALM.read_text(encoding="utf-8"))
-    assert {role["name"] for role in realm["roles"]["client"]["horizon-api"]} == ROLES
-
-
-def test_a_check_names_only_roles_of_the_realm() -> None:
-    with pytest.raises(ValueError, match="roles of the realm"):
-        require_roles("superuser", action="do anything")
-    with pytest.raises(ValueError, match="roles of the realm"):
-        require_roles(action="do anything")
+def test_a_check_declares_its_permission() -> None:
+    assert declared_permission(require_permission(Permission.AUDIT_READ)) is Permission.AUDIT_READ
+    assert declared_permission(lambda: None) is None
 
 
 class Roles:
@@ -50,12 +44,12 @@ def client() -> TestClient:
     app.add_middleware(Roles)
     router = api_router()
 
-    @router.get("/admin-only", dependencies=[Depends(require_roles(TENANT_ADMIN, action="manage things"))])
-    async def admin_only() -> dict[str, str]:
+    @router.get("/members", dependencies=[Depends(require_permission(Permission.USERS_MANAGE))])
+    async def members() -> dict[str, str]:
         return {"ok": "yes"}
 
-    @router.get("/members", dependencies=[Depends(require_any_role(action="read things"))])
-    async def members() -> dict[str, str]:
+    @router.get("/data", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+    async def data() -> dict[str, str]:
         return {"ok": "yes"}
 
     app.include_router(router)
@@ -65,19 +59,24 @@ def client() -> TestClient:
 @pytest.mark.parametrize(
     ("path", "roles", "status"),
     [
-        ("/v1/admin-only", "tenant-admin", 200),
-        ("/v1/admin-only", f"{VIEWER},{TENANT_ADMIN}", 200),
-        ("/v1/admin-only", VIEWER, 403),
-        ("/v1/admin-only", "", 403),
-        ("/v1/members", VIEWER, 200),
-        ("/v1/members", "", 403),
-        ("/v1/members", "not-a-role", 403),
+        ("/v1/members", TENANT_ADMIN, 200),
+        ("/v1/members", f"{VIEWER},{TENANT_ADMIN}", 200),
+        ("/v1/members", f"{VIEWER},{APPROVER}", 403),
+        ("/v1/data", VIEWER, 200),
+        ("/v1/data", APPROVER, 200),
+        ("/v1/data", "not-a-role", 403),
     ],
 )
-def test_a_route_allows_only_the_roles_it_names(path: str, roles: str, status: int) -> None:
+def test_a_caller_without_the_permission_is_forbidden(path: str, roles: str, status: int) -> None:
     response = client().get(path, headers={"x-roles": roles})
     assert response.status_code == status
     if status == 403:
         problem = response.json()
         assert problem["code"] == "forbidden" and response.headers["content-type"] == "application/problem+json"
         assert TENANT_ADMIN not in problem.get("detail", "")  # says what is refused, never who may
+
+
+@pytest.mark.parametrize("path", ["/v1/members", "/v1/data"])
+def test_a_token_with_no_role_may_call_nothing(path: str) -> None:
+    response = client().get(path, headers={"x-roles": ""})
+    assert (response.status_code, response.json()["code"]) == (403, "forbidden")
