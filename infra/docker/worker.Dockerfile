@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Image for the `worker` runtime role: the API's dependencies plus the `ml` group (numpy, polars, statsforecast,
-# xlsxwriter), which the forecast, compute, export and projection queues import. One process per task queue:
+# LightGBM, xlsxwriter), which the forecast, compute, export and projection queues import. One process per task queue:
 #   python -m horizon.entrypoints.worker --task-queue <queue>
 # Dependencies come only from backend/uv.lock (--locked fails if it is out of date).
 FROM python:3.12-slim AS build
@@ -23,6 +23,8 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     NUMBA_CACHE_DIR=/tmp/numba \
     HORIZON_COMMIT=${HORIZON_COMMIT}
+# LightGBM's wheel loads the system's OpenMP library, which the slim image does not have.
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home horizon
 COPY --from=build /opt/venv /opt/venv
 USER 10001
