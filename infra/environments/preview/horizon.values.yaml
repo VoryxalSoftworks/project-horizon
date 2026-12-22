@@ -1,0 +1,8 @@
+# preview: the throwaway kind cluster of the CI preview job (11-infrastructure §4).
+global:
+  environment: preview
+# The local stack's synthetic credentials, which `preview` gets like `local` and `ci` (horizon.core.settings),
+# with the service addresses of infra/environments/preview/workflow.yaml.
+migrations:
+  envFrom:
+    - configMapRef: { name: horizon-services }

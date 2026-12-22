@@ -1,0 +1,17 @@
+# One container per task queue, as deployed: upload, forecast run, compute, projection load and export.
+worker:
+  image:
+    repository: horizon-worker
+    tag: ci
+    pullPolicy: Never
+  envFrom:
+    - configMapRef: { name: horizon-services }
+  queues:
+    - { name: horizon-ingest }
+    - { name: horizon-forecast }
+    - { name: horizon-forecast-compute }
+    - { name: horizon-projection-load }
+    - { name: horizon-forecast-export }
+  defaultResources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }

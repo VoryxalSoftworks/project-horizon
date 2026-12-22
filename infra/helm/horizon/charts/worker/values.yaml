@@ -1,0 +1,29 @@
+# Defaults of the `worker` role; per-environment overrides live in infra/environments/<env>/worker.values.yaml,
+# under `worker:`. `global` (the environment, pull secrets) comes from the `horizon` chart.
+image:
+  repository: ghcr.io/voryxalsoftworks/horizon-worker
+  # Deployments pin the image by digest; the tag is only for humans.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+# Settings from ConfigMaps or Secrets (HORIZON_* variables): the worker's own, never the migration Secret.
+envFrom: []
+replicaCount: 1
+# One container per task queue (python -m horizon.entrypoints.worker --task-queue <name>), each with its own
+# resources. A queue missing here has no workers in that environment.
+queues:
+  - { name: horizon-default }
+defaultResources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }
+# Running activities get this long after SIGTERM (HORIZON_WORKER_SHUTDOWN_SECONDS); the pod's grace period is
+# longer, so a rollout never kills one mid-run.
+shutdownSeconds: 30
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }

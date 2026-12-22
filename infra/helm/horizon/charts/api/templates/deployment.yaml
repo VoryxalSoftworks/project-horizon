@@ -1,29 +1,29 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "horizon-api.name" . }}
-  labels: {{- include "horizon-api.labels" . | nindent 4 }}
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchLabels: {{- include "horizon.role.selector" . | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "horizon-api.labels" . | nindent 8 }}
+      labels: {{- include "horizon.role.labels" . | nindent 8 }}
     spec:
-      {{- with .Values.imagePullSecrets }}
+      {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      automountServiceAccountToken: false  # no role calls the Kubernetes API
       containers:
         - name: api
-          image: {{ include "horizon-api.image" . }}
+          image: {{ include "horizon.role.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - name: HORIZON_ENVIRONMENT
-              value: {{ .Values.environment | quote }}
-            {{- $local := has .Values.environment (list "local" "ci" "preview") }}
+              value: {{ include "horizon.role.environment" . | quote }}
+            {{- $local := has (include "horizon.role.environment" .) (list "local" "ci" "preview") }}
             {{- $limits := .Values.limits | default dict }}
             {{- range $name := list "series_per_run" "run_concurrency" "tenants" "upload_mb" }}
             {{- $value := index $limits $name }}

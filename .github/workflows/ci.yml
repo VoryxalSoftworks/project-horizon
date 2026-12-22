@@ -379,10 +379,14 @@ jobs:
       - name: helm lint and render
         run: |
           for env in preview sandbox dev staging production; do
-            helm lint infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml"
-            helm template horizon-api infra/helm/horizon-api -f "infra/environments/$env/api.values.yaml" >/dev/null
+            files=()
+            for name in horizon api worker web; do files+=(-f "infra/environments/$env/$name.values.yaml"); done
+            digests=()
+            [ "$env" = preview ] || for role in api worker web; do digests+=(--set "$role.image.digest=sha256:$(printf '0%.0s' {1..64})"); done
+            helm lint --strict infra/helm/horizon "${files[@]}" "${digests[@]}"
+            helm template horizon infra/helm/horizon "${files[@]}" "${digests[@]}" >/dev/null
           done
-      - name: chart renders every environment's limits
+      - name: chart renders every role, limit and migration Job
         env:
           HORIZON_REQUIRE_HELM: "1"
         run: |
@@ -412,6 +416,13 @@ jobs:
       contains(fromJSON('["success", "skipped"]'), needs.backend.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.infra.result) }}
     runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy every role
+    # with the real Helm chart (infra/helm/horizon, its migration Job first) to a throwaway Kubernetes cluster,
+    # run the same smoke checks the cloud deployments run, then the forecasting workflow through the deployed API
+    # with a signed-in user (#152). The backing services are the local stack's containers, joined to the cluster's
+    # network (infra/scripts/preview-workflow.sh).
+    needs: [backend, infra]
+    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -432,20 +443,24 @@ jobs:
             http://127.0.0.1:8001/agent/v1/heartbeat)
           test "$code" = 401 || { docker logs gateway; exit 1; }
           docker rm -f gateway
+      - run: docker build -f infra/docker/web.Dockerfile --build-arg HORIZON_COMMIT=${{ github.sha }} -t horizon-web:ci .
       - uses: helm/kind-action@v1
         with:
           cluster_name: preview
-      - run: kind load docker-image horizon-api:ci horizon-worker:ci --name preview
+      - run: kind load docker-image horizon-api:ci horizon-worker:ci horizon-web:ci --name preview
       - run: bash infra/scripts/preview-workflow.sh services
       - uses: azure/setup-helm@v4  # hosted images ship helm; a self-hosted runner may not
       - run: |
           kubectl create namespace horizon --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n horizon apply -f infra/environments/preview/workflow.yaml
       - run: |
-          helm upgrade --install horizon-api infra/helm/horizon-api \
-            --namespace horizon \
-            -f infra/environments/preview/api.values.yaml --wait --timeout 3m
-      - run: bash infra/scripts/smoke.sh horizon horizon-api preview ${{ github.sha }}
+          helm upgrade --install horizon infra/helm/horizon --namespace horizon \
+            -f infra/environments/preview/horizon.values.yaml \
+            -f infra/environments/preview/api.values.yaml \
+            -f infra/environments/preview/worker.values.yaml \
+            -f infra/environments/preview/web.values.yaml \
+            --atomic --wait --timeout 6m
+      - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
       - if: failure()
         run: bash infra/scripts/preview-workflow.sh logs horizon

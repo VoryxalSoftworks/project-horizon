@@ -1,0 +1,26 @@
+# Defaults of the release. Per environment, infra/environments/<env>/horizon.values.yaml sets `global` and
+# `migrations`, and api.values.yaml, worker.values.yaml and web.values.yaml set each role under its key.
+global:
+  environment: local
+  imagePullSecrets: []
+# Schema migrations: a hook Job before every install and upgrade, with the api image (the same build), as the
+# migration role (08-multi-tenancy-and-security §4.3): `horizon_owner` and the ClickHouse DDL administrator,
+# from `envFrom`, a Secret that no runtime pod mounts. A failed migration fails the upgrade before any pod
+# changes; expand/contract keeps the running pods working with a migration applied.
+migrations:
+  enabled: true
+  envFrom: []
+  timeoutSeconds: 300  # well inside the deploy's `helm upgrade --timeout`, which also covers the rollout
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+# Each role's defaults are in charts/<role>/values.yaml. The api image is repeated here because the migration
+# Job runs it, and a parent chart cannot read its subcharts' defaults.
+api:
+  image:
+    repository: ghcr.io/voryxalsoftworks/horizon-api
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+worker: {}
+web: {}
