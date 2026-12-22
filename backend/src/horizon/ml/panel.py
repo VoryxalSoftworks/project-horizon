@@ -63,6 +63,9 @@ class Panel:
     # (series, periods): what the inventory balances say, in the codes of `horizon.ml.stockouts`; None without them.
     # Only the backtest reads it: each origin finds its stockouts with the periods before it.
     stock: npt.NDArray[np.int8] | None = None
+    # (series, periods): after the end of the item's sales, so a period without stock there is no stockout. None when
+    # nothing says so. It goes with `stock`.
+    not_sold: npt.NDArray[np.bool_] | None = None
 
     def with_explained(self, explained: npt.NDArray[np.bool_] | None) -> Panel:
         if explained is not None and explained.shape != self.quantity.shape:
@@ -79,13 +82,20 @@ class Panel:
             raise ValueError("the stock must have the panel's shape")
         return replace(self, stock=stock)
 
+    def with_not_sold(self, not_sold: npt.NDArray[np.bool_] | None) -> Panel:
+        if not_sold is not None and not_sold.shape != self.quantity.shape:
+            raise ValueError("the periods after the end of sales must have the panel's shape")
+        return replace(self, not_sold=not_sold)
+
     def rows(self, rows: slice) -> Panel:
         """The series of `rows`, with everything that goes with them."""
         series = self.series.slice(rows.start, rows.stop - rows.start)
         explained = None if self.explained is None else self.explained[rows]
         ahead = None if self.ahead is None else self.ahead.rows(rows)
         stock = None if self.stock is None else self.stock[rows]
-        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained, ahead, stock)
+        not_sold = None if self.not_sold is None else self.not_sold[rows]
+        quantity, state = self.quantity[rows], self.state[rows]
+        return Panel(series, self.bucket, self.periods, quantity, state, explained, ahead, stock, not_sold)
 
     def until(self, cut: int) -> Panel:
         """The first `cut` periods. The features known ahead stay whole: they are known beyond the cut."""
@@ -99,6 +109,7 @@ class Panel:
             explained,
             self.ahead,
             None if self.stock is None else self.stock[:, :cut],
+            None if self.not_sold is None else self.not_sold[:, :cut],
         )
 
 
