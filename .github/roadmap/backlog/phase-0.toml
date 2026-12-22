@@ -1249,6 +1249,20 @@ acceptance = [
 ]
 prereqs = ["p0-web-auth", "p0-tenant-choice-at-login"]
 
+# #382
+[[issue]]
+key = "p0-web-csp"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: a Content-Security-Policy for the web app"
+outcome = "A script injected into the web app cannot load code from elsewhere or send data out, so the tokens it holds in memory (#85) stay in the page. 08 §7 asks for a CSP; nginx sends none."
+acceptance = [
+  "The deployed web app answers with a Content-Security-Policy: scripts from its own origin only, no inline script, no framing by other sites, and connections only to its origin, the environment's identity provider and its object store",
+  "The allowed identity provider and object store come from the environment's chart values, not from the build",
+  "Sign-in, sign-out, the forecast charts and an export download work with the policy on; a test fails when the header is missing from a location",
+]
+prereqs = ["p0-web-auth"]
+
 [[issue]]
 key = "p0-data-ui"
 milestone = "m0-app"
@@ -1421,6 +1435,20 @@ acceptance = [
   "`deploy.yml` deploys all roles atomically and smoke-checks each",
 ]
 prereqs = ["p0-aurora", "p0-temporal", "p0-web-scaffold"]
+
+# #383
+[[issue]]
+key = "p0-lake-cors"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: the deployed lake bucket lets the web app read and upload files"
+outcome = "Exports download and files upload from the browser in a deployed environment. The browser reaches the object store directly, through pre-signed links, and a bucket refuses another origin's scripts unless a CORS rule allows it. MinIO allows every origin by default, so this does not show locally. Found in #85."
+acceptance = [
+  "The sandbox bucket allows GET and PUT from the environment's web origin only, as code; the AWS bucket module has the same rule",
+  "Where a provider's S3 API has no CORS rule, how the browser reaches the files is decided and documented",
+  "An export downloads in a browser on the sandbox",
+]
+prereqs = ["p0-web-auth", "p0-sandbox-edge"]
 
 # #357
 [[issue]]
