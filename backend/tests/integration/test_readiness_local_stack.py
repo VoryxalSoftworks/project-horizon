@@ -1,5 +1,5 @@
-"""`/readyz` against the real PostgreSQL, Valkey and MinIO of the local stack. Run `make up` first, then
-`uv run --directory backend pytest -m integration`."""
+"""`/readyz` against the real PostgreSQL, Valkey, MinIO, Keycloak and Temporal of the local stack. Run `make up`
+first, then `uv run --directory backend pytest -m integration`."""
 
 import uuid
 from collections.abc import Iterator
@@ -13,7 +13,8 @@ from horizon.core.db_roles import ADMIN
 from horizon.core.settings import load_settings, local_lake_credentials
 from horizon.entrypoints.api import create_app
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("database_roles")]  # API role
+# The API role and the realm whose keys `identity` fetches. CI starts with neither.
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("database_roles", "local_keycloak")]
 
 
 @pytest.fixture
