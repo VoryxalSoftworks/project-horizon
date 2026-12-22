@@ -1,0 +1,53 @@
+# Audit integrity
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Last reviewed** | 2026-12-21 |
+| **Related** | [Security §10](../01-architecture/08-multi-tenancy-and-security.md#10-audit-log) · [Incident response](incident-response.md) |
+
+---
+
+## 1. What is checked
+
+Each tenant's audit day is sealed into a digest, locked in the audit bucket. A check recomputes a period from `audit.events` and compares each day with its digest. A finding means the log, or the bucket, holds something it should not: treat it as a suspected tampering until shown otherwise.
+
+```bash
+python -m horizon.entrypoints.admin audit-seal --tenant <id> [--tenants-file F]
+python -m horizon.entrypoints.admin audit-check --tenant <id> [--tenants-file F] --from 2026-12-01 [--to 2026-12-17]
+```
+
+Both run as the audit worker: the `audit_rt` database role and the audit bucket's identity. `audit-check` prints one line per finding, `<tenant> <day> <kind> [<event id>]`, and exits with 1 when it finds anything. A tenant that fails is named on stderr; the others still run.
+
+The audit worker does both every day at 01:15 UTC for every enrolled tenant: it seals what is not sealed, then checks the last 35 days. Creating a tenant enrols it; `admin audit-enroll --tenant <id> [--tenants-file F]` enrols one made before. The commands above are for a missed day, or a longer period. Not deployed yet: a deployed environment needs the scheduler and a worker of the `horizon-audit` queue (`python -m horizon.entrypoints.worker --task-queue horizon-audit`) with the `audit_rt` role and the audit bucket's identity.
+
+A tenant's first day is the earlier of its first event's day and its first digest's day.
+
+## 2. Findings
+
+| Kind | Meaning | First steps |
+|---|---|---|
+| `changed` | The event is in the log and in the digest, with another hash: a column was updated | Compare the row with backups of the day. Find who held `horizon_owner` or an administrator account then. |
+| `missing` | The digest has the event; the log does not: it was deleted | As above. Check whether a partition was dropped early. |
+| `added` | The log has an event the digest does not: it was inserted into a sealed day | An event whose transaction committed more than an hour after its time lands here too: check its time against the seal's. Otherwise, as above. |
+| `chain` | The digest does not follow the previous day's, does not match its own events, or the object is not a digest of that tenant and day | The digest object itself is wrong: check the bucket's access logs. `audit-seal` refuses to seal after such a day. |
+| `no-digest` | A day that should be sealed has none | The seal did not run, or failed: run `audit-seal`, which seals, in order, every day after the newest digest. A late seal records the log as it is then: it cannot show a change made before it, so record the delay in the incident. A missing day *before* the newest digest cannot be sealed: only a removed digest leaves one, which is an incident (on OCI, possible only before the retention rule is locked). |
+| `rewritten` | The digest's key was written again after the seal | The locked first version is the one compared. Find who wrote the second version with the audit worker's credentials, and rotate them. |
+
+Every finding other than a `no-digest` fixed by a late seal is a security incident ([SEV1 or SEV2](incident-response.md#1-severity-levels)). Never alter `audit.events` to clear a finding: record the cause in the incident.
+
+## 3. What cannot be done
+
+- A locked digest cannot be deleted, overwritten or have its retention shortened, by anyone, until it expires. That is the point: there is no procedure to "fix" a digest.
+- A day is never sealed again. A digest written by mistake stays, and the incident explains it.
+
+## 4. Alerts
+
+The rules are in `infra/observability/alerts/audit.yaml`. Loading them into an environment's Prometheus is part of deploying its observability stack.
+
+| Alert | Severity | Meaning | First steps |
+|---|---|---|---|
+| `AuditSealMissing` | SEV2 | One tenant has had no successful seal for 30 hours: a closed day has no digest | Find the tenant's `daily-audit` workflow in Temporal. `audit_seal_blocked` means its newest digest is not a digest: go to §2, `chain`. Otherwise fix the cause and run `audit-seal`. |
+| `AuditCheckMissing` | SEV2 | One tenant's log has not been checked for 30 hours | As above, then run `audit-check` for the last 35 days. |
+| `AuditRunsAbsent` | SEV2 | No tenant at all was sealed for 30 hours | Check that the scheduler and the audit worker run, and `horizon.scheduler.lag`. |
+| `AuditMismatch` | SEV1 | A daily check found something, of the `kind` named | The audit worker's log line `audit check found a mismatch` names the tenant, the day and the event. Go to §2. It fires again every day until the day leaves the 35 checked. |

@@ -38,9 +38,8 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
-def admin() -> Iterator[Admin]:
+def admin(local_keycloak: None) -> Iterator[Admin]:
     keycloak = Admin()
-    keycloak.ensure_realm()
     yield keycloak
     keycloak.close()
 
