@@ -229,6 +229,21 @@ acceptance = [
 ]
 prereqs = ["p1-backtesting", "p1-calendar"]
 
+# #365
+[[issue]]
+key = "p1-lgbm-threads"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: the global model uses only the processors it has"
+outcome = "The global LightGBM model trains at the speed its processors allow. It always asks for four threads (`THREADS` in `horizon.ml.global_model`). With fewer processors than that, the threads spin waiting for one another and training takes several times longer. Found in #356."
+acceptance = [
+  "Training uses no more threads than the processors the process may use, its CPU quota included, as the pretrained model already does (`horizon.ml.foundation.chronos`)",
+  "The same inputs give the same forecast whatever the number of threads, or the number is part of the run's recorded configuration; a test proves which",
+  "Two trainings at once in one worker do not slow each other down beyond their share of the processors",
+  "The times measured in the issue are measured again and stated in the pull request",
+]
+prereqs = ["p1-models-ml"]
+
 [[issue]]
 key = "p1-models-foundation"
 milestone = "m1-forecasting"
