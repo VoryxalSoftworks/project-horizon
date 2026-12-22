@@ -7,13 +7,13 @@ name: merge-when-ready
 # Operator setup: docs/03-engineering/work-management.md §6.
 on:
   workflow_run:
-    workflows: [ci, workbot]
+    workflows: [ci, quickstart, CodeQL, workbot]  # each can be the last one a pull request waits for
     types: [completed]
   pull_request_target:
     types: [labeled, unlabeled, ready_for_review, reopened]
-  # Statuses posted with GITHUB_TOKEN (workbot's horizon/*) start no workflow: the sweep catches them.
+  # A safety net only, as every run costs a minute: what turns a pull request green starts a run by itself, above.
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "41 */6 * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -29,6 +29,16 @@ concurrency:
 
 jobs:
   merge:
+    # A skipped job costs nothing. After another workflow it runs only if that one can have turned a pull request green:
+    # checks that passed on one, and workbot unless what it handled cannot (its run-name starts with the event). A new
+    # commit can: short checks may end before workbot posts its statuses.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'push' &&
+      !startsWith(github.event.workflow_run.display_title, 'pull_request_target closed:') &&
+      !startsWith(github.event.workflow_run.display_title, 'issues opened:') &&
+      !startsWith(github.event.workflow_run.display_title, 'issues assigned:') &&
+      !startsWith(github.event.workflow_run.display_title, 'issues unassigned:')
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
