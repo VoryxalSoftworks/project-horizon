@@ -328,7 +328,7 @@ def test_ci_integration_reports_coverage() -> None:
     assert parts.group(1) == ", ".join(str(n) for n in range(1, int(total.group(1)) + 1)), "every part runs"
 
     # The unit tests run once, in `backend`, and their data joins the report (#338).
-    assert re.search(r"uv run pytest --cov --cov-report=(?:\s|$)", ci_job("backend"))
+    assert re.search(r"uv run pytest .*--cov --cov-report=(?:\s|$)", ci_job("backend"))
     assert "COVERAGE_FILE: .coverage.unit" in ci_job("backend")
     assert len(re.findall(r"uv run (?:--no-sync )?pytest\b", read(CI))) == 2, "no other job runs the backend tests"
     assert tomllib.loads(read("backend/pyproject.toml"))["tool"]["coverage"]["run"]["relative_files"] is True

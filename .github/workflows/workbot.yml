@@ -1,4 +1,6 @@
 name: workbot
+# merge-when-ready reads the start of this name to tell what cannot have turned a pull request green.
+run-name: "${{ github.event_name }} ${{ github.event.action }}: ${{ github.event.issue.title || github.event.pull_request.title }}"
 
 # Claims, progress updates, status labels, dependency gates and completion evidence.
 # Runs default-branch code only: pull_request_target never checks out PR code.

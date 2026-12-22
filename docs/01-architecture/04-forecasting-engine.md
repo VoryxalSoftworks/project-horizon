@@ -105,7 +105,14 @@ A run may be given an inventory snapshot as well as the demand one (`horizon.ml.
 - **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored; the comparison is strict. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
 - **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
 
-The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`. Backtests still use only the stockouts that the tenant's file marks ([#266](https://github.com/VoryxalSoftworks/project-horizon/issues/266)).
+The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`.
+
+**In backtests** (`forecasting.api.backtest_series` with an inventory snapshot) they are found twice, for two uses:
+
+- **What a model learns from.** Every origin finds them again from the recorded demand and the balances before it, then classifies and cleanses. Nothing found with later data is reused.
+- **What is scored.** A period after the origin that inventory says was limited by a stockout is not scored, chosen by or calibrated on. This needs the balances of that period, so no model sees it. For the rolling origins it is found in the history before the holdout.
+
+Forecast runs do not pass an inventory snapshot yet, and the final forecast trains only with the stockouts that the tenant's file marks ([#353](https://github.com/VoryxalSoftworks/project-horizon/issues/353)). A long stockout is not found: its zeros lower the expected demand that sales are compared with ([#354](https://github.com/VoryxalSoftworks/project-horizon/issues/354)).
 
 ## 5. Model zoo
 
@@ -232,7 +239,7 @@ Leakage is prevented by construction: features are computed by `mlforecast` with
 
 - **Windows:** default 4 rolling origins, spaced by one horizon-step block (for example 4 × 13 weeks for weekly buckets). They are used for **model selection and interval calibration only**. Each forecasts as many periods as the holdout has, and the last of these windows ends where the holdout starts, so no origin touches the holdout.
 - **Untouched holdout:** a final window (default the last 13 weeks) is held back. It is scored once, after the model choice and calibration are frozen, and is the number reported to planners and used in exit criteria. Nothing is tuned on it. The code keeps the order: the choice is computed from a history that does not contain the holdout, and is stored before the holdout is forecast.
-- **What is scored:** the recorded demand, not the cleansed one. Scoring against corrected demand would hide the errors that the corrections remove, and correcting the test periods would need data from after the origin. Periods that are missing or limited by a stockout are not scored, since their true demand is unknown; they are counted.
+- **What is scored:** the recorded demand, not the cleansed one. Scoring against corrected demand would hide the errors that the corrections remove, and correcting the test periods would need data from after the origin. Periods that are missing or limited by a stockout, marked by the tenant or found from inventory (§4.2), are not scored, since their true demand is unknown; they are counted.
 - **Horizon:** evaluated at the lags that matter to the business (for example weeks 1 to 4 and 5 to 13). The holdout is as long as the longest lag reported, so weeks 14 to 26 need a holdout of 26 weeks. Each tenant sets a **decision lag** (often the lead time) that drives selection.
 - **Metrics:**
   - Point: **WAPE** (primary, volume-weighted), **bias** (sum of errors / sum of actuals), **MASE / RMSSE** (scale-free, for comparing across series).

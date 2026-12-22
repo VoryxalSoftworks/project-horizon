@@ -1,4 +1,5 @@
-"""A backtest of a demand snapshot, stored per run (issue #25), on a migrated throwaway database and the local
+"""A backtest of a demand snapshot, stored per run (issue #25), with the stockouts that an inventory snapshot finds
+(issue #266), on a migrated throwaway database and the local
 stack. Run `make up` first, then `pytest -m integration`."""
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ import pyarrow as pa
 import pytest
 from test_demand_snapshots import committed
 from test_ingestion import new_tenant
-from test_series_profiles import run
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
+from test_series_profiles import run, same
 
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -38,12 +41,13 @@ def week(number: int) -> date:
     return FIRST + timedelta(days=7 * number)
 
 
-def history(holdout: int = 10, until: int = WEEKS) -> bytes:
+def history(holdout: int = 10, until: int = WEEKS, low: Sequence[int] = ()) -> bytes:
     """A is 14 in one week of four, the last before every origin, so its mean beats its last value.
-    B sells every third week; C starts in week 20."""
+    B sells every third week; C starts in week 20. In the weeks of `low` A sells 2."""
     rows = ["sku,week,qty"]
     for number in range(until):
-        rows.append(f"A,{week(number)},{holdout if number >= 26 else 14 if number % 4 == 1 else 10}")
+        usual = holdout if number >= 26 else 14 if number % 4 == 1 else 10
+        rows.append(f"A,{week(number)},{2 if number in low else usual}")
         rows.append(f"B,{week(number)},{0 if number % 3 else 6}")
         if number >= 20:
             rows.append(f"C,{week(number)},7")
@@ -126,32 +130,42 @@ def test_results_are_stored_per_series_model_origin_and_lag(migrated: str, tenan
     run(tenants, scenario)
 
 
+@pytest.mark.parametrize("empty", [(), (25, 27)])
 def test_another_holdout_changes_neither_the_choice_nor_what_led_to_it(
-    migrated: str, tenants: list[TenantContext]
+    migrated: str, tenants: list[TenantContext], empty: Sequence[int]
 ) -> None:
+    """In week 25 A has no stock and sells 14, more than expected before the holdout. A holdout of 5000 raises the
+    expected demand above it, which must not reach the origin that scores the week."""
+
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
-        results = []
+        results, calibrations = [], []
+        inventory = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in empty])) if empty else None
         for body in (history(), history(holdout=5000)):
             snapshot, run_id = await committed(acme, body), uuid.uuid4()
-            await forecasting.backtest_series(
-                work, storage, acme, run_id, inputs(snapshot.id), models={"mean": mean}, choose=lowest
-            )
+            asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id if inventory else None)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
             results.append(await everything(storage, acme, run_id))
+            calibrations.append(await forecasting.read_calibration(storage, acme, run_id))
         one, two = results
         assert [a.equals(b) for a, b in zip(one, two, strict=True)] == [True, True, True, False, True, False]
-        assert one[3].drop_columns(["recorded_quantity"]).equals(two[3].drop_columns(["recorded_quantity"]))
+        outcome = ["recorded_quantity", "scored"]
+        assert one[3].drop_columns(outcome).equals(two[3].drop_columns(outcome))
+        assert same(*calibrations)
 
     run(tenants, scenario)
 
 
-@pytest.mark.parametrize("writes", range(11))
+@pytest.mark.parametrize(("writes", "low"), [*((n, ()) for n in range(11)), *((n, (19, 27)) for n in (3, 5, 9))])
 def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
-    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, writes: int
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, writes: int, low: Sequence[int]
 ) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
-        snapshot = await committed(acme, history())
+        snapshot = await committed(acme, history(low=low))
         whole, broken = uuid.uuid4(), uuid.uuid4()
         asked = inputs(snapshot.id)
+        if low:  # with stockouts found in a rolling window and in the holdout
+            inventory = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in low]))
+            asked = replace(asked, inventory_snapshot_id=inventory.id)
         await forecasting.backtest_series(work, storage, acme, whole, asked, models={"mean": mean}, choose=lowest)
 
         real_write, real_forecast, done = TenantLake.write_table, backtest.forecast_origin, []
@@ -261,6 +275,113 @@ def test_another_tenant_reads_and_backtests_nothing_of_it(migrated: str, tenants
             await forecasting.read_backtest(storage, globex, run_id, week(26), "seasonal_naive")
         with pytest.raises(ingestion.SnapshotNotFound):
             await forecasting.backtest_series(work, storage, globex, run_id, inputs(snapshot.id))
+
+    run(tenants, scenario)
+
+
+def test_inventory_stockouts_are_not_scored_and_do_not_calibrate(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=(19, 27)))
+        inventory = await committed_inventory(acme, balances(("A", week(19), 0), ("A", week(27), 0)))
+        alone, given = uuid.uuid4(), uuid.uuid4()
+        for run_id, found in ((alone, None), (given, inventory.id)):
+            asked = replace(inputs(snapshot.id), inventory_snapshot_id=found)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+
+        before, after = await everything(storage, acme, alone), await everything(storage, acme, given)
+        for table in before[:4]:
+            assert all(table["scored"].to_pylist())
+        for table, origin in zip(after[:4], CUTS, strict=True):
+            unscored = {(r["item_code"], r["period_start"]) for r in table.to_pylist() if not r["scored"]}
+            assert unscored == {18: {("A", week(19))}, 26: {("A", week(27))}}.get(origin, set())
+            assert None not in table["recorded_quantity"].to_pylist()  # what was sold is still there
+
+        periods = [{r["item_code"]: r["scored_periods"] for r in tables[4].to_pylist()} for tables in (before, after)]
+        assert periods[0]["A"] == 6 and periods[1]["A"] == 5 and periods[0]["B"] == periods[1]["B"]
+        cells = []
+        for run_id in (alone, given):
+            rows = (await forecasting.read_calibration(storage, acme, run_id)).to_pylist()
+            each = [r for r in rows if r["model"] == "mean" and r["quantile"] == 0.5]
+            cells.append([sum(r["cells"] for r in each if r["lag"] == lag) for lag in (1, 2, 3, 4)])
+        assert [one - two for one, two in zip(*cells, strict=True)] == [0, 1, 0, 0]  # week 19, two weeks after week 17
+
+        # At the next origin the week without stock is trained on as its expected demand.
+        trained = [
+            next(r["forecast"] for r in tables[2].to_pylist() if r["model"] == "mean" and r["item_code"] == "A")
+            for tables in (before, after)
+        ]
+        assert trained[1] > trained[0] and trained[1] > 10.5
+
+    run(tenants, scenario)
+
+
+def test_the_classes_of_the_scores_use_the_found_stockouts(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history())
+        empty = [("B", week(n), 0) for n in range(26) if n % 3]  # every week in which B sells nothing
+        inventory = await committed_inventory(acme, balances(*empty))
+        classes = []
+        for found in (None, inventory.id):
+            run_id, asked = uuid.uuid4(), replace(inputs(snapshot.id), inventory_snapshot_id=found)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked)
+            rows = (await forecasting.read_selection(storage, acme, run_id)).to_pylist()
+            classes.append({r["item_code"]: r["demand_class"] for r in rows}["B"])
+        assert classes[0] == "intermittent" and classes[1] != "intermittent"
+
+    run(tenants, scenario)
+
+
+def test_later_balances_change_no_earlier_origin(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=(19, 23, 27)))
+        known = await committed_inventory(acme, balances(("A", week(19), 0)))
+        later = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in (23, 27, WEEKS)]))
+        assert later.rows > known.rows
+        results = []
+        for inventory in (known, later):
+            run_id, asked = uuid.uuid4(), replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+            results.append(await everything(storage, acme, run_id))
+        one, two = results
+        assert [same(a, b) for a, b in zip(one[:4], two[:4], strict=True)] == [True, True, False, False]
+        # Week 23 is after the third origin: it is no longer scored there, and the forecasts are the same.
+        assert same(one[2].drop_columns(["scored"]), two[2].drop_columns(["scored"]))
+        assert not one[3]["forecast"].equals(two[3]["forecast"])  # it is before the holdout's
+
+    run(tenants, scenario)
+
+
+def test_without_inventory_results_are_unchanged(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history(low=(19,)))
+        elsewhere = await committed_inventory(acme, balances(("Z", week(19), 0)))  # an item with no demand here
+        alone, other = uuid.uuid4(), uuid.uuid4()
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=elsewhere.id)
+        await forecasting.backtest_series(work, storage, acme, alone, inputs(snapshot.id), models={"mean": mean})
+        await forecasting.backtest_series(work, storage, acme, other, asked, models={"mean": mean})
+        for one, two in zip(
+            await everything(storage, acme, alone), await everything(storage, acme, other), strict=True
+        ):
+            assert same(one, two)
+        calibrations = [await forecasting.read_calibration(storage, acme, run_id) for run_id in (alone, other)]
+        assert same(*calibrations)
+
+        # A run without inventory has the inputs it had before inventory could be given.
+        assert b"inventory" not in inputs(snapshot.id).as_json(["mean"], lowest)
+        with pytest.raises(forecasting.RunInputsChanged):
+            await forecasting.backtest_series(work, storage, acme, alone, asked, models={"mean": mean})
+
+    run(tenants, scenario)
+
+
+def test_the_inventory_of_another_tenant_is_refused(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        globex = await new_tenant(tenants, "globex")
+        snapshot = await committed(acme, history())
+        theirs = await committed_inventory(globex, balances(("A", week(19), 0)))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=theirs.id)
+        with pytest.raises(ingestion.SnapshotNotFound):
+            await forecasting.backtest_series(work, storage, acme, uuid.uuid4(), asked)
 
     run(tenants, scenario)
 

@@ -47,14 +47,22 @@ from horizon.modules.ingestion import api as ingestion
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 ACTOR = audit.Actor.system("t-test:forecast-run:test")
-RUN_SETTINGS = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
+EVERY_MODEL = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
+# One challenger where a test is not about the models: every model makes a run take three times as long.
+RUN_SETTINGS = replace(EVERY_MODEL, challengers=("ets",))
 HORIZON = 6
 COMPUTE = "-compute"
 AS_OF = week(WEEKS)
 
 
-def manifest(snapshot_id: uuid.UUID, *, as_of: date = AS_OF, scope: str = "default") -> forecasting.RunManifest:
-    return forecasting.RunManifest(scope, snapshot_id, as_of, HORIZON, RUN_SETTINGS.configuration())
+def manifest(
+    snapshot_id: uuid.UUID,
+    *,
+    as_of: date = AS_OF,
+    scope: str = "default",
+    settings: forecasting.RunSettings = RUN_SETTINGS,
+) -> forecasting.RunManifest:
+    return forecasting.RunManifest(scope, snapshot_id, as_of, HORIZON, settings.configuration())
 
 
 async def produced(
@@ -116,8 +124,9 @@ def test_a_run_is_recorded_with_its_manifest(migrated: str, tenants: list[Tenant
 
 def test_the_same_manifest_gives_the_same_results(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
-        one, _ = await produced(work, storage, acme, manifest(snapshot.id))
-        two, _ = await produced(work, storage, acme, manifest(snapshot.id))
+        plan = manifest(snapshot.id, settings=EVERY_MODEL)
+        one, _ = await produced(work, storage, acme, plan)
+        two, _ = await produced(work, storage, acme, plan)
 
         first = await forecasting.read_forecast(storage, acme, one)
         assert first.equals(await forecasting.read_forecast(storage, acme, two))
