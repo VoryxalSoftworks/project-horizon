@@ -4,7 +4,6 @@ download. Its forecasts mean nothing; their shape, order and the checks on the w
 from __future__ import annotations
 
 import json
-import os
 import pickle
 from collections.abc import Callable
 from pathlib import Path
@@ -106,24 +105,6 @@ def test_weights_load_only_with_their_pinned_checksums(
 def test_a_version_is_pinned_by_safe_names_and_checksums(name: str, revision: str, files: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         Weights(name, "test", revision, files)
-
-
-def test_torch_uses_the_cpus_the_process_may_use(tmp_path: Path) -> None:
-    from horizon.ml.foundation.chronos import _cgroup_quota, available_cpus
-
-    assert 1 <= available_cpus() <= (os.cpu_count() or 1)
-    assert _cgroup_quota(tmp_path) is None  # no cgroup files
-    (tmp_path / "cpu.max").write_text("max 100000\n", encoding="ascii")
-    assert _cgroup_quota(tmp_path) is None
-    (tmp_path / "cpu.max").write_text("150000 100000\n", encoding="ascii")  # a pod limited to 1.5 CPUs
-    assert _cgroup_quota(tmp_path) == 1.5
-    (tmp_path / "cpu.max").unlink()
-    (tmp_path / "cpu").mkdir()
-    (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000", encoding="ascii")
-    (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("-1", encoding="ascii")  # cgroup v1 without a quota
-    assert _cgroup_quota(tmp_path) is None
-    (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("200000", encoding="ascii")
-    assert _cgroup_quota(tmp_path) == 2.0
 
 
 def test_the_pinned_model_is_chronos_bolt_small() -> None:

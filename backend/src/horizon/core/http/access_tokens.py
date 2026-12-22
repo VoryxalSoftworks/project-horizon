@@ -26,6 +26,9 @@ for its 5 minutes. Accepted tokens are therefore remembered (by their SHA-256, n
 `REMEMBER` and never past their `exp`, up to `REMEMBERED` tokens; a change of the key set forgets them all.
 Refused tokens are not remembered.
 
+The token's `name` is there only when the web app asked for it (the `profile` scope). It is personal data: used to
+show the user their own name (`GET /v1/me`), never logged, and never a reason to refuse a token.
+
 Every refusal is `401 unauthenticated` with `WWW-Authenticate: Bearer error="invalid_token"`. Why it was
 refused goes to the request's span (`auth.reason`), never to the response, and the token is never logged.
 """
@@ -39,7 +42,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -57,6 +60,7 @@ MAX_KEY_AGE = 600.0  # seconds before cached keys are refreshed in the backgroun
 REMEMBER = 60.0  # seconds an accepted token is remembered, at most (and never past its exp)
 REMEMBERED = 20_000  # accepted tokens remembered per process (about 300 B each)
 WARN_EVERY = 60.0  # seconds between warnings about failed JWKS fetches
+MAX_NAME = 255  # characters; a longer display name is ignored
 MAX_TOKEN = 8 * 1024  # bytes; a Keycloak access token is about 1.5 KiB
 TENANT_CLAIM = "tenant_organizations"
 INVALID_TOKEN = 'Bearer error="invalid_token"'  # noqa: S105 - an RFC 6750 challenge, not a secret
@@ -71,6 +75,7 @@ class Caller:
     tenant: TenantContext
     user_id: str
     roles: frozenset[str]
+    display_name: str | None = field(default=None, repr=False)  # personal data: kept out of logs and traces
 
 
 class _Rejected(Exception):
@@ -157,7 +162,7 @@ class AccessTokenVerifier:
             raise _Rejected("invalid") from None
         if claims.get("typ") != "Bearer":
             raise _Rejected("not_an_access_token")
-        caller = Caller(_tenant(claims), _subject(claims), self._roles(claims))
+        caller = Caller(_tenant(claims), _subject(claims), self._roles(claims), _display_name(claims))
         self._remember(digest, caller, float(claims["exp"]))
         return caller
 
@@ -263,6 +268,15 @@ def _subject(claims: Mapping[str, Any]) -> str:
     if not isinstance(subject, str) or not subject or len(subject) > 255:
         raise _Rejected("subject")
     return subject
+
+
+def _display_name(claims: Mapping[str, Any]) -> str | None:
+    """The user's name; None when the token carries none, or something that is not a name."""
+    name = claims.get("name")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    return name if 0 < len(name) <= MAX_NAME else None
 
 
 def _tenant(claims: Mapping[str, Any]) -> TenantContext:

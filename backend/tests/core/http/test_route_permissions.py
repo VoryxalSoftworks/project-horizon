@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import RequestIdentity
-from horizon.core.http.permissions import declared_permission, require_permission
+from horizon.core.http.permissions import declared_permission, is_open, no_permission_needed, require_permission
 from horizon.core.permissions import APPROVER, TENANT_ADMIN, VIEWER, Permission
 from horizon.core.tenancy import TenantContext
 
@@ -25,6 +25,14 @@ def test_a_check_names_a_permission() -> None:
 def test_a_check_declares_its_permission() -> None:
     assert declared_permission(require_permission(Permission.AUDIT_READ)) is Permission.AUDIT_READ
     assert declared_permission(lambda: None) is None
+
+
+def test_a_route_open_to_every_signed_in_user_says_why() -> None:
+    declaration = no_permission_needed("it describes only the caller")
+    assert is_open(declaration) and declared_permission(declaration) is None
+    assert not is_open(require_permission(Permission.AUDIT_READ))
+    with pytest.raises(ValueError, match="needs a reason"):
+        no_permission_needed(" ")
 
 
 class Roles:
@@ -52,6 +60,10 @@ def client() -> TestClient:
     async def data() -> dict[str, str]:
         return {"ok": "yes"}
 
+    @router.get("/open", dependencies=[Depends(no_permission_needed("a test"))])
+    async def open_to_all() -> dict[str, str]:
+        return {"ok": "yes"}
+
     app.include_router(router)
     return TestClient(app)
 
@@ -77,6 +89,11 @@ def test_a_caller_without_the_permission_is_forbidden(path: str, roles: str, sta
 
 
 @pytest.mark.parametrize("path", ["/v1/members", "/v1/data"])
-def test_a_token_with_no_role_may_call_nothing(path: str) -> None:
+def test_a_token_with_no_role_may_call_nothing_that_needs_a_permission(path: str) -> None:
     response = client().get(path, headers={"x-roles": ""})
     assert (response.status_code, response.json()["code"]) == (403, "forbidden")
+
+
+@pytest.mark.parametrize("roles", ["", "not-a-role", VIEWER])
+def test_an_open_route_answers_every_signed_in_user(roles: str) -> None:
+    assert client().get("/v1/open", headers={"x-roles": roles}).status_code == 200

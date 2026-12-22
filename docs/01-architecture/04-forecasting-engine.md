@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -85,7 +85,7 @@ Cleansing changes the **training target**, never the stored history. Both raw an
 Outliers and stockouts both need the demand that a period would normally have (`horizon.ml.cleansing`):
 
 1. Work on the **square root** of demand. Its spread grows with its size, and on the plain scale the ordinary peaks of an erratic series would be capped, about 9 % of its volume.
-2. **Smooth and erratic series:** a centred running median, plus the median of the same season over the years once the series spans two of them. A peak that returns every year is then mostly expected, not an outlier. Over a gap as long as the window, such as a long stockout, the median is on a line between the levels around it, or stays at the last one. **Intermittent and lumpy series:** the median of their own non-zero demand.
+2. **Smooth and erratic series:** a centred running median, plus the median of the same season over the years once the series spans two of them. A peak that returns every year is then mostly expected, not an outlier. The season is measured around a running median over a whole season (53 weeks, 13 months; 29 days for daily series), read only where the window is at least 90 % as full as the fullest one of the series: a shorter or emptier window keeps part of the season, which a long gap would then be filled with. Over a gap as long as the window, such as a long stockout, the median is on a line between the levels around it, or stays at the last one. **Intermittent and lumpy series:** the median of their own non-zero demand.
 3. **Outlier limit:** expected ± k × MAD (k = 4 by default). The spread is at least 12.5 % of the expected root, so with the default nothing between 25 % and 225 % of the expected demand is capped. Zeros and returns are never outliers, and a series with fewer than 8 periods with demand is not checked.
 4. **A new level is not an outlier.** Three or more periods with demand in a row beyond the limit, on one side, are kept. Medians cannot follow a new level in the latest periods yet, and those matter most to a forecast. One or two such periods at the end of the history cannot be told from an error and are capped until a third one arrives.
 5. **Stockout estimate:** the expected demand, scaled so that over the observed periods it adds up to the demand.
@@ -118,7 +118,6 @@ Forecast runs do not pass an inventory snapshot yet, and the final forecast trai
 
 - A discontinued item, with no stock and no sales until the end of its history, looks like a long stockout: its history is filled with its old level. The time before an item's first delivery is filled the same way when the history has zeros and empty balances there ([#361](https://github.com/VoryxalSoftworks/project-horizon/issues/361)).
 - With balances rarer than the demand periods, such as monthly stock for weekly demand, most of a long stockout is still missed: its weeks without a balance stay observed zeros ([#363](https://github.com/VoryxalSoftworks/project-horizon/issues/363)).
-- In a series with two or more years of history the estimate over a long gap can be too high, most of all in a seasonal one at the end of its history, whoever found the stockout ([#362](https://github.com/VoryxalSoftworks/project-horizon/issues/362)).
 
 ## 5. Model zoo
 
@@ -204,7 +203,7 @@ The benchmark puts a period before a series' first sale outside the classificati
   - the run's calendar features of the series' location (below) in each period, the forecast periods included: they are known ahead, and only events known at the as-of date are in them (`horizon.ml.calendar.ahead`).
 - **Target:** the cleansed history divided by each series' scale, the mean of its known demand over the last season (over all of it when that is zero), so large and small series share one model. Forecasts are recursive: later lags are the model's own forecasts, each quantile's model its own, so the interval widens with the lead time and calibration (§9) sets it per lag.
 - **Where it runs:** the parts of the series are cleansed through the runner as for every model; the global model then trains once on all of them, in the worker's process (`backtest.GlobalModel`). Statistical models keep running part by part.
-- **Bounded cost and the same result on a retry:** at most 2 million training rows (the latest periods of every series, then a fixed sample), 4 threads, `deterministic` LightGBM and a fixed seed. A change of the series' order changes the rows LightGBM samples, so the result is the same for the same inputs, not for the same series in another order.
+- **Bounded cost and the same result on a retry:** at most 2 million training rows (the latest periods of every series, then a fixed sample), `deterministic` LightGBM and a fixed seed. It trains on as many threads as the process has CPUs (its cgroup quota in a pod), at most 4, and the number of threads does not change the forecast. Trainings at once in one process take turns when they do not fit in its CPUs (`horizon.ml.cpus`). A change of the series' order changes the rows LightGBM samples, so the result is the same for the same inputs, not for the same series in another order.
 - Not yet: item and location attributes, prices and other drivers, log or Tweedie targets, and a stored model (it is trained at each origin and not kept).
 - **Benchmark** (`synthetic-default`, 20,000 weekly series, 143 weeks of history, 13 forecast, without a calendar: the dataset has no events): **40 s** to train and forecast on four threads, against 71 s for ETS and 1.1 s for TSB. WAPE **0.67** against 0.81 (ETS), 0.80 (TSB) and 0.95 (seasonal naive); pinball loss 0.23 against 0.26, 0.24 and 0.32; coverage of the 80 % interval 0.85 before calibration. Its bias is **−0.34**: the median of intermittent demand is below its mean, so the point forecast sells less than the mean. The per-series choice weighs that through its absolute error; a mean point forecast (a Tweedie or L2 objective next to the quantiles) is the fix when bias matters to the tenant.
 
