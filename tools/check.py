@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 AGENT = ROOT / "apps" / "bridge-agent"
 TAIL = 30  # lines of output shown for a failing check
+# The unit tests in one process per processor, four at most: each one takes about half a gigabyte.
+PARALLEL = ["-n", "logical", "--maxprocesses", "4", "--dist", "loadfile"]
 
 
 def has_web_packages(root: Path = ROOT) -> bool:
@@ -45,7 +47,7 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
         ("format", ["uv", "run", "ruff", "format", "--check", "-q", "."], BACKEND, always),
         ("mypy", ["uv", "run", "mypy", "--no-error-summary", "src"], BACKEND, always),
         ("import-linter", ["uv", "run", "lint-imports", "--no-cache"], BACKEND, always),
-        ("pytest", ["uv", "run", "pytest", "-q", "-x", "--no-header"], BACKEND, always),
+        ("pytest", ["uv", "run", "pytest", "-q", "-x", "--no-header", *PARALLEL], BACKEND, always),
     ],
     "tools": [
         ("tools", ["uv", "run", "--project", "backend", "python", "-m", "pytest", "-q", "-x", "--no-header",

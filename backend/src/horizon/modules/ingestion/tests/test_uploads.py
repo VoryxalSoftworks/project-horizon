@@ -40,7 +40,8 @@ def test_a_good_name_is_kept_trimmed() -> None:
         (b"a,b\n1,2\n", FileFormat.CSV),
         ("código;qtd\n".encode("cp1252"), FileFormat.CSV),
         ("código".encode()[:-1], FileFormat.CSV),  # a UTF-8 character cut at the sniff boundary
-        (workbook([["a"]])[:64], FileFormat.XLSX),
+        # Named: the bytes hold the time, and tests in several processes (`pytest -n`) need the same names in each.
+        pytest.param(workbook([["a"]])[:64], FileFormat.XLSX, id="xlsx"),
         (b"%PDF-1.7\n\x00\x01", None),
         (b"\x00\x00\x00", None),
         (b"", None),
