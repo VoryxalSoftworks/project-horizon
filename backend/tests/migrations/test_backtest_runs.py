@@ -277,7 +277,7 @@ def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
             acme,
             run_id,
             inputs(snapshot.id),
-            models={name: forecasting.CHALLENGERS[name] for name in ("ets", "tsb")},  # lgbm: test_global_model_runs
+            models={n: model for n, model in forecasting.CHALLENGERS.items() if n != "lgbm"},  # test_global_model_runs
             choose=forecasting.choose_lowest_error,
         )
         names = (

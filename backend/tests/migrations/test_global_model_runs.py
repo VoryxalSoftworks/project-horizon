@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 import numpy as np
@@ -39,6 +40,10 @@ def history() -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
+# The other challengers are in test_backtest_runs; fewer models keep this run short.
+MODELS = ("ets", "tsb", "lgbm")
+
+
 def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolling_origins(
     migrated: str, tenants: list[TenantContext]
 ) -> None:
@@ -48,7 +53,11 @@ def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolli
         for number in PROMOTED:  # all known before the as-of date, the forecast's weeks too
             await record(acme, EventKind.PROMOTION, f"Promotion {number}", number, recorded_on=week(0))
         plan = forecasting.RunManifest(
-            "default", snapshot.id, manifest(snapshot.id).as_of, HORIZON, RUN_SETTINGS.configuration()
+            "default",
+            snapshot.id,
+            manifest(snapshot.id).as_of,
+            HORIZON,
+            replace(RUN_SETTINGS, challengers=MODELS).configuration(),
         )
         async with runtime(WORKER) as (work, storage):
             run_id = uuid.uuid4()
@@ -67,7 +76,7 @@ def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolli
 
     assert [table.num_rows for table in origins] == [ITEMS * RUN_SETTINGS.backtest.horizon] * len(CUTS)
     models = set(calibration.column("model").to_pylist())
-    assert models == {"seasonal_naive", "ets", "tsb", "lgbm"}
+    assert models == {"seasonal_naive", *MODELS}
     assert calibration.num_rows == len(models) * 5 * RUN_SETTINGS.backtest.horizon * 3  # classes × lags × quantiles
     assert any(row["shift"] != 0 for row in calibration.to_pylist())
 
