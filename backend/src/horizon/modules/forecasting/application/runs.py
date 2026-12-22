@@ -134,6 +134,7 @@ class RunSettings:
                     outliers=bool(raw_cleansing["outliers"]),
                     outlier_k=_float(raw_cleansing["outlier_k"]),
                     stockouts=bool(raw_cleansing["stockouts"]),
+                    respect_events=bool(raw_cleansing["respect_events"]),
                 ),
                 challengers=tuple(str(m) for m in _list(configuration["models"]) if m != backtest.BENCHMARK),
             )
@@ -249,11 +250,11 @@ async def compute_run(
     run = await _running(unit_of_work, context, run_id)
     manifest = RunManifest(run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration)
     settings = RunSettings.from_configuration(run.configuration)
-    names = await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
     calendar_inputs = CalendarInputs(
         run.snapshot_id, run.as_of, settings.window, run.horizon, known_by(run.as_of, run.created_at)
     )
-    names += await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)
+    names = await calendar_step(unit_of_work, storage, context, run_id, calendar_inputs)  # cleansing reads it
+    names += await profile_series(unit_of_work, storage, context, run_id, settings.profiling(manifest))
     names += await backtest_series(
         unit_of_work,
         storage,
