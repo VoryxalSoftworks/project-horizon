@@ -338,6 +338,12 @@ class Measured:
         return [getattr(point, "value", getattr(point, "sum", 0)) for m in found for point in m.data.data_points]
 
 
+async def next_look() -> None:
+    """Wait until a new second. A grant is named by its workflow id and the second it was issued, and drives one run
+    (`horizon.core.workflows.runs`). The scheduler looks every 30 s: only a test starts this fixed id twice in one."""
+    await asyncio.sleep(1.05)
+
+
 def dispatcher(client: Client, queue: str, worker: UnitOfWork, consumers: list[Consumer], **options: Any) -> Worker:  # noqa: ANN401
     return Worker(
         client,
@@ -398,6 +404,7 @@ def test_a_dispatcher_delivers_in_order_retries_parks_a_refused_event_and_spares
             assert (acme_done.delivered, acme_done.parked) == (3, 0)
             refusing.refuse = False  # globex's next event goes through: the parked one stays parked
             [later] = await emit(worker, globex)
+            await next_look()
             await start(globex, dispatch.ITEM, now, now)  # the same id runs again once the last run closed
             assert (await result(client, ids[globex.tenant_id])).delivered == 1
         assert sorted(set(order), key=order.index) == acme_events  # oldest first, the failing one retried in place
@@ -437,6 +444,7 @@ def test_an_outage_holds_the_tenant_s_events_in_place_until_the_limit(
             await start(acme, dispatch.ITEM, now, now)
             assert await result(client, wid) == dispatch.Dispatched(0, 0, 0)  # stopped: nothing parked or skipped
             assert await state(worker, acme) == {first: (False, None), second: (False, None)}
+            await next_look()
             await start(acme, dispatch.ITEM, now, now)  # the second failed run reaches the limit
             assert await result(client, wid) == dispatch.Dispatched(1, 1, 0)
         assert await state(worker, acme) == {first: (False, "ConnectionError"), second: (True, None)}
