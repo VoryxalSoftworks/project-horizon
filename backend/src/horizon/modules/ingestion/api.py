@@ -110,6 +110,7 @@ from horizon.modules.ingestion.domain.uploads import (
     BatchStatus,
     FileFormat,
     Rejection,
+    Run,
     Upload,
     UploadStatus,
 )
@@ -141,7 +142,14 @@ class WorkerResources(Protocol):
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
     activities = IngestionActivities(resources.unit_of_work, resources.storage)
-    return (activities.inspect, activities.stage, activities.validate, activities.commit, activities.profile)
+    return (
+        activities.inspect,
+        activities.stage,
+        activities.validate,
+        activities.commit,
+        activities.profile,
+        activities.retain,
+    )
 
 
 __all__ = [
@@ -190,6 +198,7 @@ __all__ = [
     "ReadinessStats",
     "Rejection",
     "ReportNotFound",
+    "Run",
     "SavedMapping",
     "SeriesCounts",
     "Severity",

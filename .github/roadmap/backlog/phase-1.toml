@@ -449,6 +449,21 @@ acceptance = [
 ]
 prereqs = ["p0-demand-snapshot", "p1-forecast-run"]
 
+# #301
+[[issue]]
+key = "p1-inventory-snapshot-retention"
+milestone = "m1-integrations"
+area = "data"
+title = "data: retention of inventory snapshots and their files"
+outcome = "Inventory snapshots and their files take bounded space, as demand snapshots do since #218. Each accepted inventory batch makes a snapshot and nothing removes one, so a tenant that sends stock daily adds one every day."
+acceptance = [
+  "Per tenant and grain, the last 26 inventory snapshots and every snapshot that a run or plan references are kept (02-data-platform §6). Older ones are removed through a database function that only `worker_rt` may execute, as for demand snapshots.",
+  "A file is deleted only when no remaining inventory snapshot lists it and no commit in progress can still list it. Files that no snapshot ever listed go after the same 24 h as demand files.",
+  "A removal is an audit event.",
+  "A test removes a snapshot that shares files with a newer one, and reads the newer one whole.",
+]
+prereqs = ["p1-snapshot-retention"]
+
 
 # =========================================================================== M1.3 Planning v1
 
