@@ -140,6 +140,8 @@ The agent stops, labels the issue `needs:human`, and posts one comment with the 
 
 The operator answers and removes the label. The agent continues from that answer.
 
+`needs:human` asks for a person's decision, not for work without AI: the person can hand the problem to their agent and decide on what it finds. On a pull request that conflicts or whose checks failed twice, `merge-when-ready` sets the label itself, with a request ready to paste into an agent, and removes it once the problem is gone ([ADR-0019](../02-adr/0019-merge-when-ready-workflow.md)).
+
 ## 8. Autonomous mode (optional)
 
 [`.github/workflows/ai-review.yml`](../../.github/workflows/ai-review.yml) runs Claude in GitHub Actions under the workflow's bot identity. It does nothing until a maintainer adds the `ANTHROPIC_API_KEY` repository secret.
