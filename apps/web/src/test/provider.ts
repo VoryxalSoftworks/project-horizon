@@ -22,13 +22,25 @@ function jwt(claims: Record<string, unknown>): string {
   return [base64url(header), base64url(claims), "signature"].join(".");
 }
 
+/** The organizations named by the access token a request carries; none without a token. */
+export function organizationsIn(request: Request): string[] {
+  const payload = request.headers.get("authorization")?.split(".")[1];
+  if (payload === undefined) return [];
+  const claims = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/"))) as {
+    tenant_organizations: Record<string, unknown>;
+  };
+  return Object.keys(claims.tenant_organizations);
+}
+
 export interface FakeProvider {
   /** The API's answer to a request, which carries the access token it was sent with. */
   api: (request: Request) => Response | Promise<Response>;
   /** Replaces the token endpoint's next answers, oldest first. */
   tokenAnswers: (() => Response | Promise<Response>)[];
-  /** The organizations the next tokens name. */
+  /** The organizations the user belongs to. */
   organizations: string[];
+  /** The one the user picks on Keycloak's selection page, shown for the scope `organization` to a user of several. */
+  choice: string | undefined;
   /** The nonce of the sign-in in progress; `follow` sets it. */
   nonce: string | undefined;
   /** Forms sent to the token endpoint. */
@@ -44,10 +56,24 @@ export interface FakeProvider {
 /** Stubs `fetch` with the provider, and with the API for every other address. */
 export function fakeProvider(): FakeProvider {
   let serial = 0;
+  let named: string[] = []; // what the tokens of this sign-in name; a refresh keeps it
+
+  /** The organizations a token names for the `organization` scope asked for, as the realm's mapper does. */
+  function namedBy(scope: string): string[] {
+    const asked = /(?:^| )organization(?::(\S+))?(?: |$)/.exec(scope);
+    if (asked === null) return [];
+    if (asked[1] === "*") return provider.organizations;
+    const one =
+      asked[1] ??
+      (provider.organizations.length === 1 ? provider.organizations[0] : provider.choice);
+    return provider.organizations.filter((alias) => alias === one);
+  }
+
   const provider: FakeProvider = {
     api: () => Response.json({}),
     tokenAnswers: [],
     organizations: ["acme"],
+    choice: undefined,
     nonce: undefined,
     tokenRequests: [],
     apiRequests: [],
@@ -55,6 +81,7 @@ export function fakeProvider(): FakeProvider {
     follow(authorizationUrl) {
       const { searchParams } = new URL(authorizationUrl);
       provider.nonce = searchParams.get("nonce") ?? undefined;
+      named = namedBy(searchParams.get("scope") ?? "");
       const callback = new URL(searchParams.get("redirect_uri") ?? "");
       callback.searchParams.set("state", searchParams.get("state") ?? "");
       callback.searchParams.set("iss", ISSUER);
@@ -68,9 +95,7 @@ export function fakeProvider(): FakeProvider {
     const now = Math.floor(Date.now() / 1000);
     const access = jwt({
       n: serial,
-      tenant_organizations: Object.fromEntries(
-        provider.organizations.map((alias) => [alias, { tenant_id: ["t"] }]),
-      ),
+      tenant_organizations: Object.fromEntries(named.map((alias) => [alias, { tenant_id: ["t"] }])),
     });
     const refresh = `refresh-${String(serial)}`;
     const id = jwt({

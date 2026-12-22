@@ -208,6 +208,23 @@ def test_signing_in_again_switches_tenant_without_a_password(admin: Admin) -> No
     assert tenant_of(back.tokens["access_token"]) == first
 
 
+def test_asking_for_every_organization_names_them_at_the_first_sign_in(admin: Admin) -> None:
+    """The web app's first request: a user of one gets a usable token, a user of several learns there is a choice."""
+    one = admin.tenant_user()
+    two, aliases = member_of_two(admin)
+
+    with Browser() as browser:
+        single = browser.sign_in(one, scope="openid organization:*")
+    with Browser() as browser:
+        several = browser.sign_in(two, scope="openid organization:*")
+
+    assert single.asked_password and single.tokens is not None
+    assert tenant_of(single.tokens["access_token"]) == one.tenant_id
+    assert several.asked_password and several.offered == () and several.tokens is not None
+    assert sorted(claims(several.tokens["access_token"])["tenant_organizations"]) == sorted(aliases.values())
+    assert tenant_of(several.tokens["access_token"]) is None
+
+
 def test_a_refresh_keeps_the_chosen_tenant(admin: Admin) -> None:
     user, aliases = member_of_two(admin)
     _, second = list(aliases)

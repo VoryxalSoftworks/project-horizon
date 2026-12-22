@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../test/axe";
 import { ptBR, withIntl } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
-import { ISSUER, fakeProvider, type FakeProvider } from "../test/provider";
+import { ISSUER, fakeProvider, organizationsIn, type FakeProvider } from "../test/provider";
 import { AuthProvider, useAccount, type AuthProviderProps } from "./AuthProvider";
 import { currentPage } from "./currentPage";
-import { Session } from "./session";
+import { Session, SignInError } from "./session";
 
 let provider: FakeProvider;
 let opened: string[];
@@ -26,11 +26,20 @@ function load() {
 }
 
 function App() {
-  const { me, signOut } = useAccount();
+  const { me, signOut, switchOrganization } = useAccount();
   return (
     <>
       <p>{`${me.tenant.name}: ${me.display_name ?? "-"}`}</p>
       {signOut !== undefined && <button onClick={signOut}>out</button>}
+      {switchOrganization !== undefined && (
+        <button
+          onClick={() => {
+            switchOrganization("/forecast-runs");
+          }}
+        >
+          switch
+        </button>
+      )}
     </>
   );
 }
@@ -101,32 +110,22 @@ describe("AuthProvider", () => {
     expect(provider.tokenRequests).toHaveLength(1); // also under StrictMode, which runs effects twice
   });
 
-  it("asks a user of several organizations to choose, once", async () => {
-    provider.organizations = [];
-    provider.api = problem(401, "unauthenticated");
-    await signIn("/forecast-runs");
-    const again = await redirected(2);
-    expect(again.searchParams.get("scope")).toBe("openid profile organization");
-
-    provider.organizations = ["beta"];
-    provider.api = apiFor(meFixture({ tenant: { id: "t", name: "Beta" } }));
-    const callback = provider.follow(again.href);
-    open(callback.pathname + callback.search);
-    expect(await screen.findByText("Beta: Ana Souza")).toBeInTheDocument();
-    expect(here()).toBe("/forecast-runs");
+  it("a user of one organization signs in once and gets no switch", async () => {
+    await signIn();
+    expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();
+    expect(opened).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "switch" })).not.toBeInTheDocument();
   });
 
   it("does not loop when the account has no organization", async () => {
     provider.organizations = [];
     provider.api = problem(401, "unauthenticated");
     await signIn();
-    const callback = provider.follow((await redirected(2)).href);
-    open(callback.pathname + callback.search);
 
     expect(
       await screen.findByRole("heading", { name: ptBR["auth.noOrganization.title"] }),
     ).toBeInTheDocument();
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: ptBR["auth.signOut"] }));
     await vi.waitFor(() => {
       expect(posted).toHaveLength(1);
@@ -233,6 +232,96 @@ describe("AuthProvider", () => {
     open(callback.pathname + callback.search);
     await screen.findByText("Acme Foods: Ana Souza");
     expect(here()).toBe("/");
+  });
+});
+
+describe("a user of several organizations", () => {
+  const tenants: Record<string, string> = { acme: "Acme Foods", beta: "Beta Drinks" };
+
+  /** Follows the last redirect: the page Keycloak opens next. */
+  function follow() {
+    const callback = provider.follow(opened.at(-1) ?? "");
+    return open(callback.pathname + callback.search);
+  }
+
+  /** Opens `path`: Keycloak is asked who the user is, then for one organization. */
+  async function enter(path = "/") {
+    const before = opened.length;
+    const page = await signIn(path);
+    await redirected(before + 2);
+    page.unmount();
+    return follow();
+  }
+
+  beforeEach(() => {
+    provider.organizations = ["acme", "beta"];
+    provider.choice = "acme";
+    provider.api = (request) => {
+      const named = organizationsIn(request);
+      const name = named.length === 1 ? tenants[named[0] ?? ""] : undefined;
+      if (name === undefined) return problem(401, "unauthenticated")();
+      return apiFor(meFixture({ tenant: { id: "t", name } }))(request);
+    };
+  });
+
+  it("a user of several organizations signs in to one of them and can switch", async () => {
+    await enter("/forecast-runs");
+    expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "switch" })).toBeInTheDocument();
+    expect(here()).toBe("/forecast-runs");
+    expect(opened).toHaveLength(2);
+    // The token that names both organizations never reaches the API.
+    expect(provider.apiRequests.map(organizationsIn)).toEqual([["acme"]]);
+  });
+
+  it("keeps the switch after a reload, in the organization last used", async () => {
+    (await enter()).unmount();
+    provider.choice = "beta"; // not asked
+    await enter();
+    expect(await screen.findByText("Acme Foods: Ana Souza")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "switch" })).toBeInTheDocument();
+  });
+
+  it("switching asks Keycloak for the choice, with nothing of the app on screen and no token kept", async () => {
+    const page = await enter("/forecast-runs/42?series=a");
+    fireEvent.click(await screen.findByRole("button", { name: "switch" }));
+    expect(screen.queryByText("Acme Foods: Ana Souza")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(ptBR["auth.signingIn"]);
+    expect(session.signedIn).toBe(false);
+    expect((await redirected(3)).searchParams.get("scope")).toBe("openid profile organization");
+
+    page.unmount();
+    provider.choice = "beta";
+    follow();
+    expect(await screen.findByText("Beta Drinks: Ana Souza")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "switch" })).toBeInTheDocument();
+    expect(here()).toBe("/forecast-runs");
+  });
+
+  it("offers to try again when Keycloak can't be reached for the switch", async () => {
+    await enter("/forecast-runs/42");
+    const button = await screen.findByRole("button", { name: "switch" });
+    vi.spyOn(session, "switchOrganization").mockRejectedValue(new SignInError("unreachable"));
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["auth.tryAgain"] }));
+    expect(here()).toBe("/forecast-runs");
+  });
+
+  it("a page restored by Back is loaded again", async () => {
+    await enter();
+    fireEvent.click(await screen.findByRole("button", { name: "switch" }));
+    await redirected(3);
+    // The browser shows the page it left as it was: "signing in", with nothing under way.
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect((await redirected(4)).searchParams.get("scope")).toBe("openid profile organization:*");
+  });
+
+  it("a restored page that was not signing in is left as it was", async () => {
+    open("/signed-out");
+    await screen.findByRole("heading", { name: ptBR["auth.signedOut.title"] });
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(screen.getByRole("heading", { name: ptBR["auth.signedOut.title"] })).toBeInTheDocument();
+    expect(opened).toEqual([]);
   });
 });
 

@@ -7,6 +7,8 @@
  *   when its callback arrives, and the alias of the organization last used, which is not a credential.
  * - A refresh token works once, so every caller shares one refresh. It runs when a call needs it, never on a timer:
  *   an idle user's Keycloak session goes idle too.
+ * - A page load asks Keycloak for all of the user's organizations. One: that token is the session's. Several: the
+ *   API refuses such a token, so it is dropped and one organization is asked for, inside the Keycloak session.
  */
 import * as oauth from "oauth4webapi";
 
@@ -33,14 +35,19 @@ interface Tokens {
   id: string | undefined;
 }
 
+/**
+ * What a sign-in asks Keycloak for: `every` organization of the user, the one this tab used last, or, on
+ * Keycloak's selection page, the user's choice.
+ */
+type Ask = "every" | "last-used" | "choose";
+
 /** A sign-in that went to Keycloak and has not come back. */
 interface Pending {
   state: string;
   nonce: string;
   verifier: string;
   returnTo: string;
-  /** Keycloak was asked to let the user choose their organization again. */
-  chosen: boolean;
+  ask: Ask;
 }
 
 /** Why a session ended: Keycloak or the API no longer accepts it, or the user signed out. */
@@ -85,18 +92,17 @@ function http(insecure: boolean) {
   return { [oauth.allowInsecureRequests]: insecure };
 }
 
-/** The one organization an access token names. Only a hint for the next sign-in: the API verifies the token. */
-function organizationOf(accessToken: string): string | undefined {
+/** The organizations an access token names. Only a hint for the next sign-in: the API verifies the token. */
+function organizationsOf(accessToken: string): string[] {
   try {
     const payload = (accessToken.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/");
     const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
     const claims = JSON.parse(new TextDecoder().decode(bytes)) as {
       tenant_organizations?: Record<string, unknown>;
     };
-    const aliases = Object.keys(claims.tenant_organizations ?? {});
-    return aliases.length === 1 ? aliases[0] : undefined;
+    return Object.keys(claims.tenant_organizations ?? {});
   } catch {
-    return undefined;
+    return [];
   }
 }
 
@@ -128,6 +134,7 @@ function withToken(request: Request, token: string): Request {
 
 export class Session {
   #tokens: Tokens | undefined;
+  #several = false;
   #refreshing: Promise<string> | undefined;
   #provider: { server: oauth.AuthorizationServer; insecure: boolean } | undefined;
   readonly #listeners = new Set<(end: SessionEnd) => void>();
@@ -149,6 +156,11 @@ export class Session {
     return this.#tokens !== undefined;
   }
 
+  /** Whether the user belonged to more than one organization when this page loaded. */
+  get severalOrganizations(): boolean {
+    return this.#several;
+  }
+
   /** Calls `listener` when a session that was open ends; returns how to stop. */
   onEnd(listener: (end: SessionEnd) => void): () => void {
     this.#listeners.add(listener);
@@ -161,17 +173,21 @@ export class Session {
     this.#channel.close();
   }
 
+  /** Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. */
+  async signIn({ returnTo }: { returnTo: string }): Promise<void> {
+    await this.#leave(returnTo, "every");
+  }
+
   /**
-   * Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. Keycloak uses the
-   * organization of the last sign-in of this tab, unless `chooseOrganization` asks it to let the user choose.
+   * Forgets the tokens, then leaves for Keycloak's selection page, which asks for no password within its session.
+   * The organization in use stays the one used last until another is chosen.
    */
-  async signIn({
-    returnTo,
-    chooseOrganization = false,
-  }: {
-    returnTo: string;
-    chooseOrganization?: boolean;
-  }): Promise<void> {
+  async switchOrganization(returnTo: string): Promise<void> {
+    this.#tokens = undefined;
+    await this.#leave(returnTo, "choose");
+  }
+
+  async #leave(returnTo: string, ask: Ask): Promise<void> {
     try {
       const { server } = await this.#discover();
       const pending: Pending = {
@@ -179,10 +195,10 @@ export class Session {
         nonce: oauth.generateRandomNonce(),
         verifier: oauth.generateRandomCodeVerifier(),
         returnTo,
-        chosen: chooseOrganization,
+        ask,
       };
-      if (chooseOrganization) sessionStorage.removeItem(ORGANIZATION_KEY);
-      const organization = sessionStorage.getItem(ORGANIZATION_KEY);
+      const lastUsed = ask === "last-used" ? sessionStorage.getItem(ORGANIZATION_KEY) : null;
+      const organization = ask === "every" ? "*" : lastUsed;
       const url = new URL(server.authorization_endpoint ?? "");
       url.search = new URLSearchParams({
         client_id: CLIENT.client_id,
@@ -202,8 +218,11 @@ export class Session {
     }
   }
 
-  /** Finishes the sign-in whose callback opened as `url`. A sign-in can be finished once. */
-  async complete(url: URL): Promise<{ returnTo: string; chosen: boolean }> {
+  /**
+   * Finishes the sign-in whose callback opened as `url`. A sign-in can be finished once. `leaving`: the user has
+   * several organizations, and the app is on its way to Keycloak again for one of them.
+   */
+  async complete(url: URL): Promise<{ returnTo: string; leaving: boolean }> {
     const stored = sessionStorage.getItem(PENDING_KEY);
     sessionStorage.removeItem(PENDING_KEY);
     if (stored === null) throw new SignInError("refused");
@@ -220,19 +239,26 @@ export class Session {
         pending.verifier,
         http(insecure),
       );
-      this.#keep(
-        await oauth.processAuthorizationCodeResponse(server, CLIENT, response, {
-          expectedNonce: pending.nonce,
-          requireIdToken: true,
-        }),
-      );
+      const answer = await oauth.processAuthorizationCodeResponse(server, CLIENT, response, {
+        expectedNonce: pending.nonce,
+        requireIdToken: true,
+      });
+      const organizations = organizationsOf(answer.access_token);
+      if (pending.ask === "every" && organizations.length > 1) {
+        const lastUsed = sessionStorage.getItem(ORGANIZATION_KEY);
+        const known = lastUsed !== null && organizations.includes(lastUsed);
+        await this.#leave(pending.returnTo, known ? "last-used" : "choose");
+        return { returnTo: pending.returnTo, leaving: true };
+      }
+      this.#several = pending.ask !== "every";
+      this.#keep(answer);
     } catch (error) {
       const failed = failure(error);
       // The organization of the last sign-in may be the reason: it can be renamed, or not be this user's.
       if (failed.reason === "refused") sessionStorage.removeItem(ORGANIZATION_KEY);
       throw new SignInError(failed.reason, { cause: error }, pending.returnTo);
     }
-    return { returnTo: pending.returnTo, chosen: pending.chosen };
+    return { returnTo: pending.returnTo, leaving: false };
   }
 
   /**
@@ -331,8 +357,9 @@ export class Session {
       id: answer.id_token ?? this.#tokens?.id,
     };
     this.#tokens = tokens;
-    const organization = organizationOf(tokens.access);
-    if (organization !== undefined) sessionStorage.setItem(ORGANIZATION_KEY, organization);
+    const [organization, ...others] = organizationsOf(tokens.access);
+    if (organization !== undefined && others.length === 0)
+      sessionStorage.setItem(ORGANIZATION_KEY, organization);
     return tokens;
   }
 
