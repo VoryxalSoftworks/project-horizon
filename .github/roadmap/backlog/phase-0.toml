@@ -276,6 +276,24 @@ acceptance = [
 prereqs = []
 evidence = "acceptance"
 
+# #367
+[[issue]]
+key = "p0-merge-queue"
+milestone = "m0-local"
+area = "infra"
+title = "infra: ready pull requests update, retry and merge by themselves"
+outcome = "A pull request that is ready reaches `main` without anyone updating its branch or restarting its checks. People keep full control: merging by hand still works at any moment, and nothing here blocks it."
+acceptance = [
+  "When a pull request waits only because it is behind `main`, `merge-when-ready` updates its branch, so its checks run again and it merges by itself. One at a time, the oldest first: the next is updated only when no other is up to date and still being checked",
+  "A pull request with a conflict, a draft, one labelled `merge:hold` and one from a fork are never updated, and none of them holds up the others",
+  "When the newest `ci` or `quickstart` run of an open pull request's head commit fails or times out, its failed jobs are restarted once. A second failure is left for a person, and does not hold up the others",
+  "Merging by hand stays possible at any time, whatever the checks say. After one, the robot carries on from the new `main`",
+  "Setting the repository variable `HORIZON_MERGE_ROBOT` to `off` stops the updates, the restarts and the merges, and the docs say so",
+  "ADR-0019 and work-management §6 describe the behaviour, and the rules are unit-tested",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #347
 [[issue]]
 key = "p0-bridge-agent-lint"

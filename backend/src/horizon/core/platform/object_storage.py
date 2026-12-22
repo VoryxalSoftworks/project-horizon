@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import io
@@ -82,6 +83,24 @@ class PresignedGet:
     expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class ObjectVersion:
+    version_id: str
+    last_modified: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Retention:
+    """An object version's Object Lock: `COMPLIANCE` cannot be shortened or removed by anyone until `until`."""
+
+    mode: str
+    until: datetime
+
+
+class ObjectAlreadyExists(Exception):
+    """A write-once put found an object at the key already."""
+
+
 class ObjectStorageError(Exception):
     """The store could not serve the object: unreachable, timed out, refused, or the object changed while it was
     read. No boto3 or botocore type is raised by `get` or `download`, only this class and its subclasses.
@@ -121,7 +140,9 @@ def _contract_errors(bucket: str) -> Iterator[None]:
 class ObjectStorage:
     """The configured bucket on an S3-API object store (MinIO locally, S3 or OCI Object Storage deployed)."""
 
-    def __init__(self, client: S3Client, bucket: str, *, object_tags: bool = True) -> None:
+    def __init__(
+        self, client: S3Client, bucket: str, *, object_tags: bool = True, object_retention: bool = True
+    ) -> None:
         self._client = client
         self.bucket = bucket
         self._object_tags = object_tags  # off where the store's S3 API has no object tags (OCI)
@@ -130,6 +151,7 @@ class ObjectStorage:
         pool = getattr(getattr(client, "meta", None), "config", None)
         connections = getattr(pool, "max_pool_connections", None) or 10  # botocore's default
         self._downloads = threading.BoundedSemaphore(max(1, connections // _PARALLEL))
+        self._object_retention = object_retention  # off where it has no per-object Object Lock (OCI)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ObjectStorage:
@@ -148,7 +170,12 @@ class ObjectStorage:
             # the size, type and write-once conditions of `presign_put` would not hold.
             signature_version="s3v4",
         )
-        return cls(_client(settings, config), _bucket(settings), object_tags=settings.object_tags)
+        return cls(
+            _client(settings, config),
+            _bucket(settings),
+            object_tags=settings.object_tags,
+            object_retention=settings.object_retention,
+        )
 
     @classmethod
     def for_probe(cls, settings: Settings) -> ObjectStorage:
@@ -180,6 +207,75 @@ class ObjectStorage:
         if self._object_tags:
             extra["Tagging"] = urlencode(tags)
         await asyncio.to_thread(self._client.upload_fileobj, body, self.bucket, key, ExtraArgs=extra, Config=_TRANSFER)
+
+    async def put_locked(self, key: str, body: bytes, *, content_type: str, retain_until: datetime) -> None:
+        """Write `body` once, locked in compliance mode until `retain_until`: nobody, not even the bucket's owner,
+        can delete or shorten it before then. Raises `ObjectAlreadyExists` when the key holds an object already.
+
+        The bucket must have Object Lock enabled. Where the store has no per-object retention (OCI), the bucket's
+        locked retention rule does the same, and only the write-once condition is sent.
+        """
+        params: dict[str, object] = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "Body": body,
+            "ContentType": content_type,
+            "IfNoneMatch": "*",
+            # A put with Object Lock headers must carry its checksum; MD5 is the one every S3 API takes.
+            "ContentMD5": base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode(),
+        }
+        if self._object_retention:
+            params |= {"ObjectLockMode": "COMPLIANCE", "ObjectLockRetainUntilDate": retain_until}
+        try:
+            await asyncio.to_thread(self._client.put_object, **params)  # type: ignore[arg-type]
+        except ClientError as exc:
+            # 412: the key holds an object; 409: another write-once put of the key is in flight (S3).
+            if str(exc.response.get("Error", {}).get("Code")) in {
+                "PreconditionFailed",
+                "412",
+                "ConditionalRequestConflict",
+                "409",
+            }:
+                raise ObjectAlreadyExists(f"an object is already at the key in bucket {self.bucket}") from None
+            raise
+
+    async def versions(self, key: str) -> list[ObjectVersion]:
+        """Every version of the object at `key`, the oldest first; delete markers are not versions."""
+        found: list[ObjectVersion] = []
+        paginator = self._client.get_paginator("list_object_versions")
+        pages = await asyncio.to_thread(lambda: list(paginator.paginate(Bucket=self.bucket, Prefix=key)))
+        for page in pages:
+            for item in page.get("Versions", []):
+                if item["Key"] == key:
+                    found.append(ObjectVersion(item["VersionId"], item["LastModified"]))
+        return sorted(found, key=lambda version: version.last_modified)
+
+    async def get_version(self, key: str, version_id: str) -> bytes:
+        """One version's bytes. Raises `ObjectNotFound` when there is no such version."""
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object, Bucket=self.bucket, Key=key, VersionId=version_id
+            )
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) in _MISSING_OBJECT_CODES | {"NoSuchVersion"}:
+                raise ObjectNotFound(f"no such object in bucket {self.bucket}") from None
+            raise
+        return await asyncio.to_thread(response["Body"].read)
+
+    async def retention(self, key: str, version_id: str) -> Retention | None:
+        """The version's Object Lock retention, or None when it has none."""
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object_retention, Bucket=self.bucket, Key=key, VersionId=version_id
+            )
+        except ClientError as exc:
+            if str(exc.response.get("Error", {}).get("Code")) == "NoSuchObjectLockConfiguration":
+                return None
+            raise
+        lock = response.get("Retention", {})
+        if "Mode" not in lock or "RetainUntilDate" not in lock:
+            return None
+        return Retention(lock["Mode"], lock["RetainUntilDate"])
 
     def presign_put(
         self, key: str, *, content_type: str, content_length: int, tags: Mapping[str, str], expires: timedelta
@@ -229,6 +325,12 @@ class ObjectStorage:
         with _contract_errors(self.bucket):
             await asyncio.to_thread(self._client.download_fileobj, self.bucket, key, buffer, Config=_TRANSFER)
         return buffer.getbuffer()  # the downloaded bytes themselves: no second copy
+
+    async def first_key(self, prefix: str) -> str | None:
+        """The first key under `prefix` in the store's order (UTF-8 bytes), or None when there is none."""
+        listing = await asyncio.to_thread(self._client.list_objects_v2, Bucket=self.bucket, Prefix=prefix, MaxKeys=1)
+        contents = listing.get("Contents", [])
+        return contents[0]["Key"] if contents else None
 
     async def download(self, key: str, path: Path) -> str:
         """Write the object to `path` and return its SHA-256 (hex), computed as the bytes are written.
