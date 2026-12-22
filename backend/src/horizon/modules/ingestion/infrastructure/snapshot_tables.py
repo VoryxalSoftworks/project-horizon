@@ -86,6 +86,11 @@ class SnapshotStore[S: Snapshot]:
         assert self.contract.fact is not None
         return self.contract.fact
 
+    @property
+    def noun(self) -> str:
+        """One of its snapshots in the audit log: `demand_snapshot` or `inventory_snapshot`."""
+        return self.snapshots.name.removesuffix("s")
+
 
 DEMAND = SnapshotStore(DEMAND_HISTORY, _snapshots("demand_snapshots"), _files("demand_snapshot_files"), DemandSnapshot)
 INVENTORY = SnapshotStore(
@@ -203,28 +208,29 @@ def _grain_json(grain: Grain) -> dict[str, object]:
     return {"keys": sorted(grain.keys), "bucket": grain.bucket}
 
 
-# ---- retention (02-data-platform §6, migration 20261216_1200_snapshot_retention) ------------------------------ #
+# ---- retention (02-data-platform §6, migrations 20261216_1200_snapshot_retention and
+# 20261222_1500_inventory_snapshot_retention) ------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True, slots=True)
 class RemovedSnapshot:
-    """A demand snapshot the retention removed, and its files that no remaining snapshot lists."""
+    """A snapshot the retention removed, and its files that no remaining snapshot lists."""
 
     snapshot_id: UUID
     version: int
     keys: tuple[str, ...]
 
 
-async def remove_old_demand_snapshots(
-    conn: AsyncConnection, grain: Grain, *, keep: int, max_removed: int
+async def remove_old_snapshots[S: Snapshot](
+    conn: AsyncConnection, store: SnapshotStore[S], grain: Grain, *, keep: int, max_removed: int
 ) -> list[RemovedSnapshot]:
-    """Remove the grain's versions older than the newest `keep` that no run references, at most `max_removed`,
-    through the database's own function (the runtime roles cannot delete snapshot rows). Call it under
-    `lock_grain`."""
+    """Remove the grain's versions older than the newest `keep` that nothing references, at most `max_removed`,
+    through the store's own database function (the runtime roles cannot delete snapshot rows). The function takes
+    the lock of `lock_grain` itself."""
     found = await conn.execute(
         text(
-            "SELECT snapshot_id, version, object_keys "
-            "FROM ingestion.remove_demand_snapshots(CAST(:grain AS jsonb), :keep, :max_removed)"
+            "SELECT snapshot_id, version, object_keys "  # noqa: S608 - a table of STORES, not input
+            f"FROM ingestion.remove_{store.snapshots.name}(CAST(:grain AS jsonb), :keep, :max_removed)"
         ),
         {"grain": json.dumps(_grain_json(grain)), "keep": keep, "max_removed": max_removed},
     )

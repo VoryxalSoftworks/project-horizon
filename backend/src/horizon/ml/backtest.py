@@ -7,6 +7,10 @@ works on `before_holdout`, a panel that does not contain the holdout.
 At every origin the history up to it is classified and cleansed anew, so nothing later reaches a model. Errors
 are measured against the recorded demand. A period that is missing or limited by a stockout is not scored, since
 its true demand is unknown.
+
+A panel with `stock` also has the stockouts that inventory finds (#266), found twice. What a model learns from comes
+from the demand and the balances before its origin. Which outcomes are scored comes from all the periods of the panel
+(`judged`), and no model gets to see that.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from horizon.ml.classification import CLASSES, Classification, classify
 from horizon.ml.cleansing import CleansingSettings, Mask, cleanse, training_target
 from horizon.ml.metrics import Matrix, naive_scale
 from horizon.ml.panel import OBSERVED, SEASON_LENGTH, AheadFeatures, Panel, blocks
+from horizon.ml.stockouts import mark_stockouts
 
 METHOD = "rolling-origin-1"  # changes with any change to the numbers this module gives
 BENCHMARK = "seasonal_naive"
@@ -214,8 +219,12 @@ def forecast_origin(
     models: Mapping[str, AnyModel],
     cleansing: CleansingSettings,
     runner: Runner = map,
+    judged: Panel | None = None,
 ) -> Origin:
-    """Forecast the `horizon` periods after the first `cut` of `panel` with every model."""
+    """Forecast the `horizon` periods after the first `cut` of `panel` with every model.
+
+    `judged` is `panel` with the stockouts found over all of its periods (`mark_stockouts`), and says only which
+    outcomes are scored. It is computed when not given; a caller with several origins computes it once."""
     if not 1 <= cut <= len(panel.periods) - settings.horizon:
         raise ValueError(f"an origin after {cut} periods leaves no {settings.horizon} periods to compare with")
     local = {name: model for name, model in models.items() if not isinstance(model, GlobalModel)}
@@ -225,9 +234,9 @@ def forecast_origin(
         _forecast_part, cut=cut, settings=settings, models=local, cleansing=cleansing, keep_history=bool(trained)
     )
     done = list(runner(function, (_rows(panel, part) for part in parts)))
-    series = np.concatenate([part.origin.series + rows.start for part, rows in zip(done, parts, strict=True)])
-    point = np.concatenate([part.origin.point for part in done], axis=1)
-    spread = np.concatenate([part.origin.quantiles for part in done], axis=1)
+    series = np.concatenate([part.series + rows.start for part, rows in zip(done, parts, strict=True)])
+    point = np.concatenate([part.point for part in done], axis=1)
+    spread = np.concatenate([part.quantiles for part in done], axis=1)
     found = {name: (point[k], spread[k]) for k, name in enumerate(local)}
     if trained:
         history = np.concatenate([part.history for part in done])
@@ -246,6 +255,9 @@ def forecast_origin(
                 len(settings.quantiles),
             )
             found[name] = (made.point, made.quantiles)
+    if judged is None:
+        judged = panel if panel.stock is None else mark_stockouts(panel, cleansing)[0]
+    recorded, scored = outcomes(judged, cut, settings.horizon, series)
     shape = (0, len(series), settings.horizon)
     return Origin(
         cut,
@@ -253,9 +265,9 @@ def forecast_origin(
         series,
         np.stack([found[name][0] for name in models]) if models else np.empty(shape),
         np.stack([found[name][1] for name in models]) if models else np.empty((*shape, len(settings.quantiles))),
-        np.concatenate([part.origin.recorded for part in done]),
-        np.concatenate([part.origin.scored for part in done]),
-        np.concatenate([part.origin.scale for part in done]),
+        recorded,
+        scored,
+        np.concatenate([part.scale for part in done]),
     )
 
 
@@ -287,7 +299,8 @@ def value_class_a(value: Vector) -> Mask:
 
 
 def scopes_of(known: Panel, value: Vector) -> Scopes:
-    """`known` is the history before the holdout, `value` what each series was worth in its last season."""
+    """`known` is the history before the holdout with its stockouts marked, `value` what each series was worth in its
+    last season."""
     classes: Classification = classify(known)
     return Scopes(classes.code, value_class_a(value))
 
@@ -440,7 +453,13 @@ def _with_chosen(origin: Origin, choice: Indices) -> Origin:
 
 @dataclass(frozen=True, slots=True)
 class _Done:
-    origin: Origin  # of the part's local models
+    """What a part of the series gives: its rows with a known period before the origin, and their forecasts by the
+    models that are not global."""
+
+    series: Indices  # rows of the part
+    point: npt.NDArray[np.float64]  # (model, series, lag)
+    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile)
+    scale: Vector  # (series,): as in `Origin`
     history: Matrix  # (series, cut): the cleansed target, kept for a global model; empty otherwise
     demand_class: npt.NDArray[np.int8]  # (series,)
 
@@ -454,8 +473,7 @@ def _forecast_part(
     cleansing: CleansingSettings,
     keep_history: bool = False,
 ) -> _Done:
-    known = _until(part, cut)
-    classes = classify(known)
+    known, classes, _ = mark_stockouts(_until(part, cut), cleansing)
     target = training_target(known, cleanse(known, classes, cleansing))
     series = known_series(part, cut)
     history = target[series]
@@ -470,21 +488,16 @@ def _forecast_part(
         )
         for name, model in models.items()
     ]
-    recorded, scored = outcomes(part, cut, settings.horizon, series)
-    origin = Origin(
-        cut,
-        tuple(models),
+    return _Done(
         series,
         np.stack([made.point for made in forecasts]) if forecasts else np.empty((0, *shape)),
         np.stack([made.quantiles for made in forecasts])
         if forecasts
         else np.empty((0, *shape, len(settings.quantiles))),
-        recorded,
-        scored,
         naive_scale(history, season),
+        history if keep_history else np.empty((0, cut)),
+        classes.code[series],
     )
-    kept = history if keep_history else np.empty((0, cut))
-    return _Done(origin, kept, classes.code[series])
 
 
 def checked(name: str, made: Forecast, shape: tuple[int, int], quantiles: int) -> Forecast:

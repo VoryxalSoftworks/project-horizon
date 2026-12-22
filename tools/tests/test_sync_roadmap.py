@@ -34,3 +34,8 @@ def test_links_name_the_repository() -> None:
     assert sync_roadmap.BLOB == f"https://github.com/{REPO}/blob/main"
     assert f"[M0.1 Local foundation](https://github.com/{REPO}/milestone/5)" in body
     assert f"(https://github.com/{REPO}/blob/main/.github/roadmap)" in body
+
+
+def test_the_roadmap_is_valid() -> None:
+    """An invalid one stops the roadmap report on every merge, so a pull request must not bring it in (issue #356)."""
+    sync_roadmap.validate(*sync_roadmap.load())
