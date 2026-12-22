@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any
 
 import asyncpg
@@ -285,5 +286,49 @@ def test_master_data_history_is_tenant_isolated(migrated: str, tenants: list[Ten
                         await connection.execute(statement)
             finally:
                 await connection.close()
+
+    asyncio.run(scenario())
+
+
+SOLD_UNTIL = ingestion.ColumnMapping(dataset="items", columns={**ITEMS.columns, "end_date": "last"})
+
+
+def test_the_items_that_are_no_longer_sold(migrated: str, tenants: list[TenantContext]) -> None:
+    rows = [
+        "GONE,active,2026-01-01",
+        "LEFT,active,",
+        "NOW,active,",
+        "PAST,active,2026-03-10",
+        "STOPPED,discontinued,",
+        "STOPPED ON,discontinued,2026-02-01",
+        "STOPS LATER,discontinued,2026-12-31",
+        "TODAY,active,2026-06-01",
+    ]
+
+    def body(lines: list[str]) -> bytes:
+        parts = [line.split(",") for line in lines]
+        text_rows = [f"{code},{code},UN,{status},{last}" for code, status, last in parts]
+        return ("\n".join(["sku,name,unit,status,last", *text_rows]) + "\n").encode()
+
+    async def load(context: TenantContext, lines: list[str]) -> None:
+        await commit(context, (await validated(context, body(lines), SOLD_UNTIL)).id)
+
+    async def sold_until(context: TenantContext) -> dict[str, date | None]:
+        async with runtime(WORKER) as (work, _):
+            table = await catalog.read_items_no_longer_sold(work, context, date(2026, 6, 1))
+        return dict(zip(table["item_code"].to_pylist(), table["last_day_sold"].to_pylist(), strict=True))
+
+    async def scenario() -> None:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        await load(acme, rows)
+        await load(acme, rows[2:])  # GONE and LEFT are missing from the last full load
+        assert await sold_until(acme) == {
+            "GONE": date(2026, 1, 1),
+            "LEFT": None,
+            "PAST": date(2026, 3, 10),
+            "STOPPED": None,
+            "STOPPED ON": date(2026, 2, 1),
+        }
+        assert await sold_until(globex) == {}
 
     asyncio.run(scenario())
