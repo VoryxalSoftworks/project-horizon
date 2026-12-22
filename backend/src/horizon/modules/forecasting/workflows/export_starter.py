@@ -12,6 +12,7 @@ from horizon.core.grants import TenantGrants
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.workflows.export import (
     EXPORT_BUDGET,
     EXPORT_KIND,
@@ -26,6 +27,7 @@ _UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED)
 async def start_export(
     client: Client,
     grants: TenantGrants,
+    runs: StartedRuns,
     context: TenantContext,
     export_id: UUID,
     *,
@@ -36,6 +38,7 @@ async def start_export(
         await start_tenant_workflow(
             client,
             grants,
+            runs,
             context,
             ForecastExportWorkflow.run,
             lambda grant: ExportInput(grant=grant, export_id=str(export_id)),

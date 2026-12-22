@@ -70,6 +70,7 @@ with workflow.unsafe.imports_passed_through():
         workflow_id,
     )
     from horizon.core.workflows.interceptor import REJECTED
+    from horizon.core.workflows.runs import StartedRuns
 
 logger = logging.getLogger("horizon.outbox")
 
@@ -416,6 +417,7 @@ type Starter = Callable[[TenantContext, str, datetime, datetime], Awaitable[date
 
 def dispatch_starter(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> Starter:
     """The scheduler's starter of the kind (`horizon.core.schedules.Starter`); `unit_of_work` is the API's."""
+    runs = StartedRuns.in_postgres(unit_of_work)
 
     async def start(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del due_at
@@ -427,26 +429,27 @@ def dispatch_starter(unit_of_work: UnitOfWork, client: Client, grants: TenantGra
         oldest_delivered: datetime | None = row[1]
         if oldest_pending is not None:
             _lag().record(max(0.0, (now - oldest_pending).total_seconds()))
-            await _start(client, grants, context)
+            await _start(client, grants, runs, context)
             return now + LOOK
         if oldest_delivered is not None:
             purge_at = oldest_delivered + RETENTION
             if purge_at > now:
                 return purge_at
-            await _start(client, grants, context)
+            await _start(client, grants, runs, context)
             return now + LOOK
         return None
 
     return start
 
 
-async def _start(client: Client, grants: TenantGrants, context: TenantContext) -> None:
+async def _start(client: Client, grants: TenantGrants, runs: StartedRuns, context: TenantContext) -> None:
     if await _running(client, context):
         return  # no grant for a start Temporal would refuse: a look a minute would cost a key-service call each
     try:
         await start_tenant_workflow(
             client,
             grants,
+            runs,
             context,
             OutboxDispatchWorkflow.run,
             lambda grant: DispatchInput(grant=grant),

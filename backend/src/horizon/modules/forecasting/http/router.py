@@ -82,7 +82,7 @@ router = api_router(tags=["forecasting"])
 
 def _starter(workflows: Workflows) -> service.StartExport:
     async def start(context: TenantContext, export_id: UUID) -> None:
-        await start_export(workflows.client, workflows.grants, context, export_id)
+        await start_export(workflows.client, workflows.grants, workflows.runs, context, export_id)
 
     return start
 
@@ -92,7 +92,9 @@ Starter = Annotated[service.StartExport, Depends(_starter)]
 
 def _run_starter(workflows: Workflows) -> run_requests.StartRun:
     async def start(context: TenantContext, request: RunRequest, run_id: UUID) -> UUID:
-        return await start_forecast_run(workflows.client, workflows.grants, context, request, run_id=run_id)
+        return await start_forecast_run(
+            workflows.client, workflows.grants, workflows.runs, context, request, run_id=run_id
+        )
 
     return start
 

@@ -121,7 +121,7 @@ async def sent(gateway: Gateway, certificate: x509.Certificate, body: bytes) -> 
 
 
 def test_an_agents_file_goes_from_upload_to_a_committed_batch(
-    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA
+    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def scenario(gateway: Gateway) -> tuple[dict[str, Any], dict[str, Any], list[audit.Event], str]:
         acme = await new_tenant(tenants, "acme")
@@ -148,6 +148,7 @@ def test_an_agents_file_goes_from_upload_to_a_committed_batch(
 
     upload, batch, events, agent_id = with_gateway(agent_ca, scenario)
 
+    assert "the started run was not recorded" not in caplog.text  # the gateway's role may record its starts
     assert upload["status"] == "inspected" and upload["rejection"] is None
     assert batch["status"] == "committed" and batch["rows"] == sd2.count(b"\n") - 1 and batch["problems"] == 0
     by_agent = {(e.action, e.actor_type.value) for e in events if e.actor_id == agent_id}

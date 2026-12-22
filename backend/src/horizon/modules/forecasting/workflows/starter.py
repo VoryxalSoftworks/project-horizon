@@ -17,6 +17,7 @@ from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.ids import uuid7
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
 from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
@@ -34,6 +35,7 @@ _UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED)
 async def start_forecast_run(
     client: Client,
     grants: TenantGrants,
+    runs: StartedRuns,
     context: TenantContext,
     manifest: RunManifest | RunRequest,
     *,
@@ -54,6 +56,7 @@ async def start_forecast_run(
         await start_tenant_workflow(
             client,
             grants,
+            runs,
             context,
             RUN_KIND,
             lambda grant: RunInput(grant=grant, run_id=str(run_id), compute_queue=compute_queue, **fields),

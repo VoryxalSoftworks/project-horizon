@@ -12,6 +12,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
 from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import (
@@ -26,7 +27,7 @@ from horizon.modules.forecasting.workflows.run_input import PROJECTION_TASK_QUEU
 
 
 async def start_due_retention(
-    client: Client, grants: TenantGrants, context: TenantContext, due_at: datetime, now: datetime
+    client: Client, grants: TenantGrants, runs: StartedRuns, context: TenantContext, due_at: datetime, now: datetime
 ) -> datetime:
     """The scheduler's starter for a `projection-retention` row: prune as of `due_at`, and say when the next pass
     is due. Starting a week again starts nothing: its workflow goes on, or has finished."""
@@ -34,6 +35,7 @@ async def start_due_retention(
         await start_tenant_workflow(
             client,
             grants,
+            runs,
             context,
             ProjectionRetentionWorkflow.run,
             lambda grant: RetentionInput(grant=grant, now=due_at.isoformat()),
@@ -48,7 +50,7 @@ async def start_due_retention(
 
 
 async def start_redrive(
-    client: Client, grants: TenantGrants, context: TenantContext, run_id: UUID, *, now: datetime
+    client: Client, grants: TenantGrants, runs: StartedRuns, context: TenantContext, run_id: UUID, *, now: datetime
 ) -> str:
     """Start the re-drive of the run's load; returns the workflow's id. Each re-drive is a workflow of its own
     (`<run>.<time>`), so a run can be re-driven again after one failed; two at once are safe, the load being
@@ -56,6 +58,7 @@ async def start_redrive(
     handle = await start_tenant_workflow(
         client,
         grants,
+        runs,
         context,
         ProjectionRedriveWorkflow.run,
         lambda grant: ProjectInput(grant=grant, run_id=str(run_id)),

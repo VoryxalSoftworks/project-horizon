@@ -6,8 +6,10 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,7 +19,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from temporalio.api.common.v1 import Payload
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.contrib.opentelemetry import TracingInterceptor
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import ExecuteActivityInput
 
@@ -27,7 +29,7 @@ from horizon.core.platform.local_keys import LocalKeyService
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant
 from horizon.core.workflows.conventions import TENANT_ID, TenantScoped, start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import REJECTED, RUN_CHAIN, TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns, grant_key
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
 
 CONTEXT = TenantContext(uuid.uuid4())
@@ -55,17 +57,22 @@ def test_an_input_carries_a_grant_not_a_tenant_id() -> None:
 class _RecordingClient:
     calls: list[dict[str, Any]] = field(default_factory=list)
 
-    async def start_workflow(self, run: object, arg: object, **kwargs: Any) -> str:
+    async def start_workflow(self, run: object, arg: object, **kwargs: Any) -> SimpleNamespace:
         self.calls.append({"run": run, "arg": arg, **kwargs})
-        return "handle"
+        return SimpleNamespace(first_execution_run_id="first-run")
 
 
-def start(build: Any) -> dict[str, Any]:  # noqa: ANN401 - the test's own builder
+async def _unrecorded(_context: TenantContext, _grant: TenantGrant, _digest: bytes, _chain: str) -> None:
+    return None
+
+
+def start(build: Any, runs: StartedRuns | None = None) -> dict[str, Any]:  # noqa: ANN401 - the test's own builder
     client = _RecordingClient()
-    asyncio.run(
+    handle = asyncio.run(
         start_tenant_workflow(
             client,  # type: ignore[arg-type]
             GRANTS,
+            runs or StartedRuns(_unrecorded),
             CONTEXT,
             SampleWorkflow.run,
             build,
@@ -74,6 +81,7 @@ def start(build: Any) -> dict[str, Any]:  # noqa: ANN401 - the test's own builde
             task_queue="q",
         )
     )
+    assert handle.first_execution_run_id == "first-run"
     (call,) = client.calls
     return call
 
@@ -99,6 +107,63 @@ def test_the_input_must_carry_the_issued_grant() -> None:
     other = asyncio.run(GRANTS.issue(CONTEXT, f"t-{TENANT}:sample:other"))
     with pytest.raises(ValueError, match="grant"):
         start(lambda _grant: SampleInput(grant=other, subject="world"))
+
+
+def test_a_start_records_the_run_it_started() -> None:
+    recorded: list[tuple[TenantContext, bytes, str]] = []
+
+    async def insert(context: TenantContext, _grant: TenantGrant, digest: bytes, chain: str) -> None:
+        recorded.append((context, digest, chain))
+
+    call = start(lambda grant: SampleInput(grant=grant, subject="world"), StartedRuns(insert))
+
+    assert recorded == [(CONTEXT, grant_key(call["arg"].grant), "first-run")]
+
+
+def test_a_refused_start_records_nothing() -> None:
+    class Refusing:
+        async def start_workflow(self, *_: object, **__: object) -> None:
+            raise WorkflowAlreadyStartedError("id", "sample")
+
+    async def insert(*_: object) -> None:
+        raise AssertionError("recorded a run that did not start")
+
+    with pytest.raises(WorkflowAlreadyStartedError):
+        asyncio.run(
+            start_tenant_workflow(
+                Refusing(),  # type: ignore[arg-type]
+                GRANTS,
+                StartedRuns(insert),
+                CONTEXT,
+                SampleWorkflow.run,
+                lambda grant: SampleInput(grant=grant, subject="world"),
+                kind="sample",
+                key="run-1",
+                task_queue="q",
+            )
+        )
+
+
+def test_a_record_that_fails_leaves_the_start_and_names_no_tenant(caplog: pytest.LogCaptureFixture) -> None:
+    async def insert(*_: object) -> None:
+        raise ConnectionError(f"no database for {TENANT}")
+
+    with caplog.at_level(logging.WARNING):
+        start(lambda grant: SampleInput(grant=grant, subject="world"), StartedRuns(insert))
+
+    (record,) = [r for r in caplog.records if r.name == "horizon.workflows.grants"]
+    assert record.error == "ConnectionError"  # type: ignore[attr-defined]
+    assert TENANT not in str(record.__dict__)
+
+
+def test_a_record_that_hangs_does_not_hold_the_start() -> None:
+    async def insert(*_: object) -> None:
+        await asyncio.Event().wait()
+
+    began = time.monotonic()
+    start(lambda grant: SampleInput(grant=grant, subject="world"), StartedRuns(insert, timeout=timedelta(seconds=0.05)))
+
+    assert time.monotonic() - began < 5
 
 
 # The interceptor, run the way the worker runs it: inside an activity context, around the activity.

@@ -15,7 +15,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -30,7 +30,6 @@ from horizon.core.http.identity import RequestIdentity
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
@@ -348,7 +347,7 @@ def test_without_temporal_starting_work_is_unavailable_and_reading_still_works(
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(api, acme, sd2)
         unreachable = await connect(load_settings().model_copy(update={"temporal_address": "127.0.0.1:1"}), lazy=True)
-        api.app.state.tenant_workflows = TenantWorkflows(unreachable, grants())  # Temporal is down
+        api.app.state.tenant_workflows = replace(api.app.state.tenant_workflows, client=unreachable)  # Temporal is down
         fresh = await api.http.post(
             "/v1/uploads", json={"filename": "b.csv", "content_type": CSV, "size": 10}, headers=api.caller(acme)
         )  # awaiting its file, so completing it starts the inspection

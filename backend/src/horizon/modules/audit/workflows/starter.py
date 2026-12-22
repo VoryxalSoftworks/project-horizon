@@ -11,6 +11,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit.domain.schedule import AUDIT_ITEM, AUDIT_KIND, next_daily_audit
 from horizon.modules.audit.workflows.daily_audit import (
     AUDIT_BUDGET,
@@ -23,6 +24,7 @@ from horizon.modules.audit.workflows.daily_audit import (
 async def start_due_audit(
     client: Client,
     grants: TenantGrants,
+    runs: StartedRuns,
     context: TenantContext,
     item_id: str,
     due_at: datetime,
@@ -38,6 +40,7 @@ async def start_due_audit(
         await start_tenant_workflow(
             client,
             grants,
+            runs,
             context,
             DailyAuditWorkflow.run,
             lambda grant: AuditInput(grant=grant),

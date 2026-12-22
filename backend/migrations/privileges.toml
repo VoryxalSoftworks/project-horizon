@@ -61,6 +61,7 @@
 "catalog.customers_history" = ["SELECT"]
 "catalog.channels_history" = ["SELECT"]
 "platform.idempotency_keys" = ["INSERT", "SELECT", "UPDATE"]
+"platform.grant_runs" = ["INSERT"]
 "tenancy.tenants" = ["INSERT", "SELECT"]
 "tenancy.feature_flags" = ["INSERT", "SELECT", "UPDATE"]
 
@@ -125,6 +126,7 @@
 "ingestion.inventory_snapshots(tenant_id)" = ["SELECT"]
 "ingestion.inventory_snapshots(id)" = ["SELECT"]
 "ingestion.inventory_snapshots(batch_id)" = ["SELECT"]
+"platform.grant_runs" = ["INSERT"]
 
 [audit_rt]
 "audit.events" = ["SELECT"]

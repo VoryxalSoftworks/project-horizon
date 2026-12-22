@@ -61,7 +61,7 @@ Session = Annotated[AgentSession, Depends(_session)]
 
 
 def _starter(workflows: Workflows) -> ingestion.TemporalStarter:
-    return ingestion.TemporalStarter(workflows.client, workflows.grants)
+    return ingestion.TemporalStarter(workflows.client, workflows.grants, workflows.runs)
 
 
 Starter = Annotated[ingestion.TemporalStarter, Depends(_starter)]

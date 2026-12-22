@@ -1,18 +1,19 @@
-"""Each tenant grant drives one workflow run chain: the first chain that runs an activity with it (08 §4.1).
+"""Each tenant grant drives one workflow run chain: the one its starter started (08 §4.1).
 
 A grant names one workflow id, but Temporal lets a principal with start rights start that id again (reuse
 policy `ALLOW_DUPLICATE`, `TERMINATE_EXISTING`, or once the old run left retention). A copy of a grant from a
-workflow's history would then drive the new run, with other input, until the grant expires. So the first
-activity that runs with a grant records, atomically, the chain it ran in: `platform.grant_runs`, keyed by the
-grant. Every later activity must run in that chain; another chain fails closed.
+workflow's history would then drive the new run, with other input, until the grant expires. So the starter
+records the chain it started in `platform.grant_runs`, keyed by the grant, before `start_tenant_workflow`
+returns (`StartedRuns`). Every activity must run in that chain; another chain fails closed (`GrantRuns`).
 
 The chain is Temporal's `first_execution_run_id`: continue-as-new, a workflow retry and a cron run keep it,
 and a new start gets a new one. The worker's workflow interceptor puts it in each activity's header from
 `workflow.info()`, which a workflow's input cannot change (interceptor.py).
 
-Until the first activity runs, no chain owns the grant: a copy started again in that window, from the honest
-run's history, would own it, and the honest run would fail closed. The window lasts until the first activity
-(a workflow's first step), and the payload codec keeps grants out of readable history (08 §4.2).
+The starter's record never fails a start: the workflow runs already. If it cannot be written within
+`RECORD_TIMEOUT` (the database is down), or an activity runs before it commits, the first activity that runs
+with the grant records its own chain, atomically. The first record stays, whoever wrote it. The payload codec
+keeps grants out of readable history (08 §4.2).
 
 A grant's key is its signed message, which names the workflow id and the second it was issued: two grants for
 one id issued in one second share a key, and only the first chain runs. An honest start does not make that
@@ -30,9 +31,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -43,6 +45,12 @@ from horizon.core.unit_of_work import UnitOfWork
 # What records a grant's chain: (context, grant, digest, chain) → the chain that owns the grant, which is
 # `chain` when this call recorded it first.
 Record = Callable[[TenantContext, TenantGrant, bytes, str], Awaitable[str]]
+# What inserts a started run's chain, unless the grant has one: (context, grant, digest, chain).
+Insert = Callable[[TenantContext, TenantGrant, bytes, str], Awaitable[None]]
+
+RECORD_TIMEOUT = timedelta(seconds=2)  # how long a start waits for its record
+
+logger = logging.getLogger("horizon.workflows.grants")
 
 _CLAIM = text(
     """
@@ -55,6 +63,25 @@ _CLAIM = text(
 # A separate statement: under READ COMMITTED it sees the row a concurrent claim committed while this one waited.
 _OWNER = text("SELECT first_run_id FROM platform.grant_runs WHERE tenant_id = :tenant_id AND grant_digest = :digest")
 
+# The starter's record. It names no conflict target and returns nothing: either would need SELECT, and the
+# starters' roles (`api_rt`, `ingest_rt`) hold INSERT only.
+_START = text(
+    """
+    INSERT INTO platform.grant_runs (tenant_id, grant_digest, first_run_id, expires_at)
+    VALUES (:tenant_id, :digest, :chain, :expires_at)
+    ON CONFLICT DO NOTHING
+    """
+)
+
+
+def _row(context: TenantContext, grant: TenantGrant, digest: bytes, chain: str) -> dict[str, object]:
+    return {
+        "tenant_id": context.tenant_id,
+        "digest": digest,
+        "chain": chain,
+        "expires_at": datetime.fromtimestamp(grant.expires_at, UTC),
+    }
+
 
 def grant_key(grant: TenantGrant) -> bytes:
     """A grant's key in the record: a digest of the signed message. Not of the MAC's text, so another encoding
@@ -62,7 +89,37 @@ def grant_key(grant: TenantGrant) -> bytes:
     return hashlib.sha256(grant.message()).digest()
 
 
+class StartedRuns:
+    """The starter's side: records the chain of each run it started."""
+
+    def __init__(self, insert: Insert, *, timeout: timedelta = RECORD_TIMEOUT) -> None:
+        self._insert = insert
+        self._timeout = timeout
+
+    @classmethod
+    def in_postgres(cls, unit_of_work: UnitOfWork) -> StartedRuns:
+        async def insert(context: TenantContext, grant: TenantGrant, digest: bytes, chain: str) -> None:
+            async with unit_of_work.transaction(context) as connection:
+                await connection.execute(_START, _row(context, grant, digest, chain))
+
+        return cls(insert)
+
+    async def record(self, context: TenantContext, grant: TenantGrant, chain: str | None) -> None:
+        """Record that `grant`, issued for `context`, drives the run chain `chain` just started. Never raises for
+        a failed record: the run has started, and its first activity records the chain instead."""
+        try:
+            if chain is None:
+                raise ValueError("the start returned no run id")
+            async with asyncio.timeout(self._timeout.total_seconds()):
+                await self._insert(context, grant, grant_key(grant), chain)
+        except Exception as exc:
+            # The error's type only: its message could name the tenant.
+            logger.warning("the started run was not recorded", extra={"error": type(exc).__name__})
+
+
 class GrantRuns:
+    """The worker's side: checks each activity's chain."""
+
     def __init__(self, record: Record, *, cache_size: int = CACHE_SIZE) -> None:
         self._record = record
         self._cache_size = cache_size
@@ -72,12 +129,7 @@ class GrantRuns:
     @classmethod
     def in_postgres(cls, unit_of_work: UnitOfWork) -> GrantRuns:
         async def record(context: TenantContext, grant: TenantGrant, digest: bytes, chain: str) -> str:
-            params = {
-                "tenant_id": context.tenant_id,
-                "digest": digest,
-                "chain": chain,
-                "expires_at": datetime.fromtimestamp(grant.expires_at, UTC),
-            }
+            params = _row(context, grant, digest, chain)
             async with unit_of_work.transaction(context) as connection:
                 owner = (await connection.execute(_CLAIM, params)).scalar_one_or_none()
                 if owner is None:

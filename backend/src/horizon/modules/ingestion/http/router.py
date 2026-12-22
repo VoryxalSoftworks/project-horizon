@@ -62,7 +62,7 @@ Dataset = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 def _starter(workflows: Workflows) -> TemporalStarter:
-    return TemporalStarter(workflows.client, workflows.grants)
+    return TemporalStarter(workflows.client, workflows.grants, workflows.runs)
 
 
 Starter = Annotated[TemporalStarter, Depends(_starter)]
