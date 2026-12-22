@@ -173,6 +173,18 @@ def test_heavy_jobs_run_unless_told_not_to(name: str) -> None:
         assert condition(job) == start + " }}"
 
 
+def test_a_push_to_main_runs_every_job() -> None:
+    """Workbot takes a green run on main as proof of an issue's code (issue #349), so nothing may narrow that run.
+
+    Together with test_ci_scope.py: on a push `changes` answers `true` for every job, and no `if` asks for the event.
+    """
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "\non:\n  pull_request:\n  push:\n    branches: [main]\n  merge_group:\n\n" in text, "no path filters"
+    for name, job in ci_jobs().items():
+        assert "github." not in condition(job), f"{name} depends on the event"
+        assert "continue-on-error" not in job, f"{name} can fail in a green run"
+
+
 def test_changes_passes_on_every_answer() -> None:
     job = ci_jobs()["changes"]
     outputs = dict(re.findall(r"^      ([\w-]+): \$\{\{ steps\.scope\.outputs\.([\w-]+) \}\}$", job, re.MULTILINE))
