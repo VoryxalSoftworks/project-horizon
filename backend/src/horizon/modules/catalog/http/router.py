@@ -65,7 +65,9 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     version_out: type[schemas.VersionOut],
 ) -> None:
     """The routes of one dataset, under `/{dataset}`."""
-    path, one, singular = f"/{dataset}", f"/{dataset}/{{entity_id}}", dataset.removesuffix("s")
+    singular = dataset.removesuffix("s")
+    path, one = f"/{dataset}", f"/{dataset}/{{{singular}_id}}"
+    entity = Path(alias=f"{singular}_id")
 
     @router.post(
         path, status_code=201, response_model=schemas.CreatedOut, name=f"create_{singular}", dependencies=[WRITE]
@@ -116,7 +118,11 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     )
     @raises(EntityNotFound)
     async def read_entity(
-        entity_id: UUID, identity: Identity, database: Database, response: Response, as_of: AsOf = None
+        entity_id: Annotated[UUID, entity],
+        identity: Identity,
+        database: Database,
+        response: Response,
+        as_of: AsOf = None,
     ) -> schemas.EntityOut:
         """One, now or as of a time. The `ETag`, for a change, comes only with the current one."""
         record = await entities.get_entity(database, identity.tenant, dataset, entity_id, as_of=as_of)
@@ -130,7 +136,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     @audited("master_data.updated")
     @raises(EntityNotFound, InvalidDataset, InvalidAttributes, MasterDataRejected)
     async def replace_entity(
-        entity_id: UUID,
+        entity_id: Annotated[UUID, entity],
         body: values,  # type: ignore[valid-type]  # a class, given by the caller
         expected: IfMatch,
         identity: Identity,
@@ -154,7 +160,9 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     @router.delete(one, status_code=204, response_class=Response, name=f"deactivate_{singular}", dependencies=[WRITE])
     @audited("master_data.deactivated")
     @raises(EntityNotFound, MasterDataRejected)
-    async def deactivate_entity(entity_id: UUID, identity: Identity, actor: Caller, database: Database) -> Response:
+    async def deactivate_entity(
+        entity_id: Annotated[UUID, entity], identity: Identity, actor: Caller, database: Database
+    ) -> Response:
         """Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
         it active again."""
         await entities.deactivate_entity(database, identity.tenant, dataset, entity_id, actor=actor)
@@ -168,7 +176,7 @@ def _entity_routes[In: schemas.EntityValues, Values: schemas.EntityValues](
     )
     @raises(EntityNotFound)
     async def list_versions(
-        entity_id: UUID, identity: Identity, database: Database, page: Page
+        entity_id: Annotated[UUID, entity], identity: Identity, database: Database, page: Page
     ) -> CursorPage[schemas.VersionOut]:
         """Every version it had, the newest first, with the time each was valid."""
         found, cursor = await entities.list_entity_versions(database, identity.tenant, dataset, entity_id, page)

@@ -2345,21 +2345,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/items/{entity_id}:
+  /v1/items/{item_id}:
     get:
       tags:
       - catalog
       summary: Read Item
       description: One, now or as of a time. The `ETag`, for a change, comes only with the current one.
-      operationId: read_item_v1_items__entity_id__get
+      operationId: read_item_v1_items__item_id__get
       parameters:
-      - name: entity_id
+      - name: item_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Item Id
       - name: as_of
         in: query
         required: false
@@ -2494,15 +2494,15 @@ paths:
       - catalog
       summary: Replace Item
       description: Replace every value but the code, and make it active. The values before stay in its versions.
-      operationId: replace_item_v1_items__entity_id__put
+      operationId: replace_item_v1_items__item_id__put
       parameters:
-      - name: entity_id
+      - name: item_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Item Id
       - name: If-Match
         in: header
         required: false
@@ -2685,15 +2685,15 @@ paths:
       description: 'Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
 
         it active again.'
-      operationId: deactivate_item_v1_items__entity_id__delete
+      operationId: deactivate_item_v1_items__item_id__delete
       parameters:
-      - name: entity_id
+      - name: item_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Item Id
       responses:
         '204':
           description: Successful Response
@@ -2816,21 +2816,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/items/{entity_id}/versions:
+  /v1/items/{item_id}/versions:
     get:
       tags:
       - catalog
       summary: List Item Versions
       description: Every version it had, the newest first, with the time each was valid.
-      operationId: list_item_versions_v1_items__entity_id__versions_get
+      operationId: list_item_versions_v1_items__item_id__versions_get
       parameters:
-      - name: entity_id
+      - name: item_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Item Id
       - name: limit
         in: query
         required: false
@@ -3298,21 +3298,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/locations/{entity_id}:
+  /v1/locations/{location_id}:
     get:
       tags:
       - catalog
       summary: Read Location
       description: One, now or as of a time. The `ETag`, for a change, comes only with the current one.
-      operationId: read_location_v1_locations__entity_id__get
+      operationId: read_location_v1_locations__location_id__get
       parameters:
-      - name: entity_id
+      - name: location_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Location Id
       - name: as_of
         in: query
         required: false
@@ -3447,15 +3447,15 @@ paths:
       - catalog
       summary: Replace Location
       description: Replace every value but the code, and make it active. The values before stay in its versions.
-      operationId: replace_location_v1_locations__entity_id__put
+      operationId: replace_location_v1_locations__location_id__put
       parameters:
-      - name: entity_id
+      - name: location_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Location Id
       - name: If-Match
         in: header
         required: false
@@ -3638,15 +3638,15 @@ paths:
       description: 'Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
 
         it active again.'
-      operationId: deactivate_location_v1_locations__entity_id__delete
+      operationId: deactivate_location_v1_locations__location_id__delete
       parameters:
-      - name: entity_id
+      - name: location_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Location Id
       responses:
         '204':
           description: Successful Response
@@ -3769,21 +3769,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/locations/{entity_id}/versions:
+  /v1/locations/{location_id}/versions:
     get:
       tags:
       - catalog
       summary: List Location Versions
       description: Every version it had, the newest first, with the time each was valid.
-      operationId: list_location_versions_v1_locations__entity_id__versions_get
+      operationId: list_location_versions_v1_locations__location_id__versions_get
       parameters:
-      - name: entity_id
+      - name: location_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Location Id
       - name: limit
         in: query
         required: false
@@ -4251,21 +4251,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/customers/{entity_id}:
+  /v1/customers/{customer_id}:
     get:
       tags:
       - catalog
       summary: Read Customer
       description: One, now or as of a time. The `ETag`, for a change, comes only with the current one.
-      operationId: read_customer_v1_customers__entity_id__get
+      operationId: read_customer_v1_customers__customer_id__get
       parameters:
-      - name: entity_id
+      - name: customer_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Customer Id
       - name: as_of
         in: query
         required: false
@@ -4400,15 +4400,15 @@ paths:
       - catalog
       summary: Replace Customer
       description: Replace every value but the code, and make it active. The values before stay in its versions.
-      operationId: replace_customer_v1_customers__entity_id__put
+      operationId: replace_customer_v1_customers__customer_id__put
       parameters:
-      - name: entity_id
+      - name: customer_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Customer Id
       - name: If-Match
         in: header
         required: false
@@ -4591,15 +4591,15 @@ paths:
       description: 'Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
 
         it active again.'
-      operationId: deactivate_customer_v1_customers__entity_id__delete
+      operationId: deactivate_customer_v1_customers__customer_id__delete
       parameters:
-      - name: entity_id
+      - name: customer_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Customer Id
       responses:
         '204':
           description: Successful Response
@@ -4722,21 +4722,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/customers/{entity_id}/versions:
+  /v1/customers/{customer_id}/versions:
     get:
       tags:
       - catalog
       summary: List Customer Versions
       description: Every version it had, the newest first, with the time each was valid.
-      operationId: list_customer_versions_v1_customers__entity_id__versions_get
+      operationId: list_customer_versions_v1_customers__customer_id__versions_get
       parameters:
-      - name: entity_id
+      - name: customer_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Customer Id
       - name: limit
         in: query
         required: false
@@ -5204,21 +5204,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/channels/{entity_id}:
+  /v1/channels/{channel_id}:
     get:
       tags:
       - catalog
       summary: Read Channel
       description: One, now or as of a time. The `ETag`, for a change, comes only with the current one.
-      operationId: read_channel_v1_channels__entity_id__get
+      operationId: read_channel_v1_channels__channel_id__get
       parameters:
-      - name: entity_id
+      - name: channel_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Channel Id
       - name: as_of
         in: query
         required: false
@@ -5353,15 +5353,15 @@ paths:
       - catalog
       summary: Replace Channel
       description: Replace every value but the code, and make it active. The values before stay in its versions.
-      operationId: replace_channel_v1_channels__entity_id__put
+      operationId: replace_channel_v1_channels__channel_id__put
       parameters:
-      - name: entity_id
+      - name: channel_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Channel Id
       - name: If-Match
         in: header
         required: false
@@ -5544,15 +5544,15 @@ paths:
       description: 'Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
 
         it active again.'
-      operationId: deactivate_channel_v1_channels__entity_id__delete
+      operationId: deactivate_channel_v1_channels__channel_id__delete
       parameters:
-      - name: entity_id
+      - name: channel_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Channel Id
       responses:
         '204':
           description: Successful Response
@@ -5675,21 +5675,21 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
-  /v1/channels/{entity_id}/versions:
+  /v1/channels/{channel_id}/versions:
     get:
       tags:
       - catalog
       summary: List Channel Versions
       description: Every version it had, the newest first, with the time each was valid.
-      operationId: list_channel_versions_v1_channels__entity_id__versions_get
+      operationId: list_channel_versions_v1_channels__channel_id__versions_get
       parameters:
-      - name: entity_id
+      - name: channel_id
         in: path
         required: true
         schema:
           type: string
           format: uuid
-          title: Entity Id
+          title: Channel Id
       - name: limit
         in: query
         required: false

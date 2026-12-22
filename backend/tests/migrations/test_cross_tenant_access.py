@@ -89,6 +89,8 @@ FAR = datetime(2099, 1, 1, tzinfo=UTC)
 # body that names one is an attack like a path that does.
 EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends_on": "2026-08-09"}
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
+ITEM = {"description": "Anvil", "uom": "UN"}
+LOCATION = {"name": "Plant 1", "location_type": "plant"}
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/agents": {"name": "plant 1"},
     "POST /v1/events": EVENT,
@@ -100,6 +102,20 @@ BODIES: dict[str, dict[str, Any]] = {
         "backtest": {"horizon": 4, "step": 4, "decision_lag": [2, 3], "origins": 3},
     },
     "POST /v1/forecast-runs/{run_id}/exports": {"kind": "holdout", "format": "csv"},
+    "POST /v1/hierarchies/{hierarchy}/versions": {
+        "base_version": 0,
+        "levels": [{"level": 1, "name": "SKU"}, {"level": 2, "name": "Brand"}],
+        "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
+        "leaves": [],
+    },
+    "POST /v1/items": {"item_code": "A", **ITEM},
+    "POST /v1/locations": {"location_code": "L1", **LOCATION},
+    "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
+    "POST /v1/channels": {"channel_code": "CH1", "name": "Channel"},
+    "PUT /v1/items/{item_id}": ITEM,
+    "PUT /v1/locations/{location_id}": LOCATION,
+    "PUT /v1/customers/{customer_id}": {"name": "Customer"},
+    "PUT /v1/channels/{channel_id}": {"name": "Channel"},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
@@ -206,7 +222,11 @@ class World:
             options["params"] = self._filled(QUERIES[route])
         unnamed = surface.references(route) - {*options.get("json", {}), *options.get("params", {})}
         assert not unnamed, uncovered(f"route {route}", f"send acme's {', '.join(sorted(unnamed))} (BODIES, QUERIES)")
-        headers = {**surface.headers[tenant], "Idempotency-Key": hashlib.sha256(route.encode()).hexdigest()}
+        headers = {
+            **surface.headers[tenant],
+            "Idempotency-Key": hashlib.sha256(route.encode()).hexdigest(),
+            "If-Match": "*",  # any version, so a change is refused only for the row it names
+        }
         return await surface.http.request(method, path, headers=headers, **options)
 
     def _id(self, route: str, name: str) -> str:
@@ -477,6 +497,11 @@ async def fill(world: World) -> None:
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
+    # With the key and body of the sweep, so acme's own request there replays these creations.
+    for entity in ("item", "location", "customer", "channel"):
+        world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    world.ids |= {"hierarchy": "product", "version": "1"}
+    await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
 
 
 @pytest.fixture(scope="module")

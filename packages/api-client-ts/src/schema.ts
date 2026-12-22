@@ -292,7 +292,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/items/{entity_id}": {
+    "/v1/items/{item_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -303,25 +303,25 @@ export interface paths {
          * Read Item
          * @description One, now or as of a time. The `ETag`, for a change, comes only with the current one.
          */
-        get: operations["read_item_v1_items__entity_id__get"];
+        get: operations["read_item_v1_items__item_id__get"];
         /**
          * Replace Item
          * @description Replace every value but the code, and make it active. The values before stay in its versions.
          */
-        put: operations["replace_item_v1_items__entity_id__put"];
+        put: operations["replace_item_v1_items__item_id__put"];
         post?: never;
         /**
          * Deactivate Item
          * @description Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
          *     it active again.
          */
-        delete: operations["deactivate_item_v1_items__entity_id__delete"];
+        delete: operations["deactivate_item_v1_items__item_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/items/{entity_id}/versions": {
+    "/v1/items/{item_id}/versions": {
         parameters: {
             query?: never;
             header?: never;
@@ -332,7 +332,7 @@ export interface paths {
          * List Item Versions
          * @description Every version it had, the newest first, with the time each was valid.
          */
-        get: operations["list_item_versions_v1_items__entity_id__versions_get"];
+        get: operations["list_item_versions_v1_items__item_id__versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -365,7 +365,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/locations/{entity_id}": {
+    "/v1/locations/{location_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -376,25 +376,25 @@ export interface paths {
          * Read Location
          * @description One, now or as of a time. The `ETag`, for a change, comes only with the current one.
          */
-        get: operations["read_location_v1_locations__entity_id__get"];
+        get: operations["read_location_v1_locations__location_id__get"];
         /**
          * Replace Location
          * @description Replace every value but the code, and make it active. The values before stay in its versions.
          */
-        put: operations["replace_location_v1_locations__entity_id__put"];
+        put: operations["replace_location_v1_locations__location_id__put"];
         post?: never;
         /**
          * Deactivate Location
          * @description Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
          *     it active again.
          */
-        delete: operations["deactivate_location_v1_locations__entity_id__delete"];
+        delete: operations["deactivate_location_v1_locations__location_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/locations/{entity_id}/versions": {
+    "/v1/locations/{location_id}/versions": {
         parameters: {
             query?: never;
             header?: never;
@@ -405,7 +405,7 @@ export interface paths {
          * List Location Versions
          * @description Every version it had, the newest first, with the time each was valid.
          */
-        get: operations["list_location_versions_v1_locations__entity_id__versions_get"];
+        get: operations["list_location_versions_v1_locations__location_id__versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -438,7 +438,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/customers/{entity_id}": {
+    "/v1/customers/{customer_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -449,25 +449,25 @@ export interface paths {
          * Read Customer
          * @description One, now or as of a time. The `ETag`, for a change, comes only with the current one.
          */
-        get: operations["read_customer_v1_customers__entity_id__get"];
+        get: operations["read_customer_v1_customers__customer_id__get"];
         /**
          * Replace Customer
          * @description Replace every value but the code, and make it active. The values before stay in its versions.
          */
-        put: operations["replace_customer_v1_customers__entity_id__put"];
+        put: operations["replace_customer_v1_customers__customer_id__put"];
         post?: never;
         /**
          * Deactivate Customer
          * @description Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
          *     it active again.
          */
-        delete: operations["deactivate_customer_v1_customers__entity_id__delete"];
+        delete: operations["deactivate_customer_v1_customers__customer_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/customers/{entity_id}/versions": {
+    "/v1/customers/{customer_id}/versions": {
         parameters: {
             query?: never;
             header?: never;
@@ -478,7 +478,7 @@ export interface paths {
          * List Customer Versions
          * @description Every version it had, the newest first, with the time each was valid.
          */
-        get: operations["list_customer_versions_v1_customers__entity_id__versions_get"];
+        get: operations["list_customer_versions_v1_customers__customer_id__versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -511,7 +511,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/channels/{entity_id}": {
+    "/v1/channels/{channel_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -522,25 +522,25 @@ export interface paths {
          * Read Channel
          * @description One, now or as of a time. The `ETag`, for a change, comes only with the current one.
          */
-        get: operations["read_channel_v1_channels__entity_id__get"];
+        get: operations["read_channel_v1_channels__channel_id__get"];
         /**
          * Replace Channel
          * @description Replace every value but the code, and make it active. The values before stay in its versions.
          */
-        put: operations["replace_channel_v1_channels__entity_id__put"];
+        put: operations["replace_channel_v1_channels__channel_id__put"];
         post?: never;
         /**
          * Deactivate Channel
          * @description Make it inactive: master data is never deleted. Doing it again changes nothing, and a `PUT` or a load makes
          *     it active again.
          */
-        delete: operations["deactivate_channel_v1_channels__entity_id__delete"];
+        delete: operations["deactivate_channel_v1_channels__channel_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/channels/{entity_id}/versions": {
+    "/v1/channels/{channel_id}/versions": {
         parameters: {
             query?: never;
             header?: never;
@@ -551,7 +551,7 @@ export interface paths {
          * List Channel Versions
          * @description Every version it had, the newest first, with the time each was valid.
          */
-        get: operations["list_channel_versions_v1_channels__entity_id__versions_get"];
+        get: operations["list_channel_versions_v1_channels__channel_id__versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4975,7 +4975,7 @@ export interface operations {
             };
         };
     };
-    read_item_v1_items__entity_id__get: {
+    read_item_v1_items__item_id__get: {
         parameters: {
             query?: {
                 /** @description Answer with the values that were valid at this time */
@@ -4983,7 +4983,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                item_id: string;
             };
             cookie?: never;
         };
@@ -5098,7 +5098,7 @@ export interface operations {
             };
         };
     };
-    replace_item_v1_items__entity_id__put: {
+    replace_item_v1_items__item_id__put: {
         parameters: {
             query?: never;
             header?: {
@@ -5106,7 +5106,7 @@ export interface operations {
                 "If-Match"?: string | null;
             };
             path: {
-                entity_id: string;
+                item_id: string;
             };
             cookie?: never;
         };
@@ -5261,12 +5261,12 @@ export interface operations {
             };
         };
     };
-    deactivate_item_v1_items__entity_id__delete: {
+    deactivate_item_v1_items__item_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                entity_id: string;
+                item_id: string;
             };
             cookie?: never;
         };
@@ -5389,7 +5389,7 @@ export interface operations {
             };
         };
     };
-    list_item_versions_v1_items__entity_id__versions_get: {
+    list_item_versions_v1_items__item_id__versions_get: {
         parameters: {
             query?: {
                 limit?: number;
@@ -5397,7 +5397,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                item_id: string;
             };
             cookie?: never;
         };
@@ -5782,7 +5782,7 @@ export interface operations {
             };
         };
     };
-    read_location_v1_locations__entity_id__get: {
+    read_location_v1_locations__location_id__get: {
         parameters: {
             query?: {
                 /** @description Answer with the values that were valid at this time */
@@ -5790,7 +5790,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                location_id: string;
             };
             cookie?: never;
         };
@@ -5905,7 +5905,7 @@ export interface operations {
             };
         };
     };
-    replace_location_v1_locations__entity_id__put: {
+    replace_location_v1_locations__location_id__put: {
         parameters: {
             query?: never;
             header?: {
@@ -5913,7 +5913,7 @@ export interface operations {
                 "If-Match"?: string | null;
             };
             path: {
-                entity_id: string;
+                location_id: string;
             };
             cookie?: never;
         };
@@ -6068,12 +6068,12 @@ export interface operations {
             };
         };
     };
-    deactivate_location_v1_locations__entity_id__delete: {
+    deactivate_location_v1_locations__location_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                entity_id: string;
+                location_id: string;
             };
             cookie?: never;
         };
@@ -6196,7 +6196,7 @@ export interface operations {
             };
         };
     };
-    list_location_versions_v1_locations__entity_id__versions_get: {
+    list_location_versions_v1_locations__location_id__versions_get: {
         parameters: {
             query?: {
                 limit?: number;
@@ -6204,7 +6204,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                location_id: string;
             };
             cookie?: never;
         };
@@ -6589,7 +6589,7 @@ export interface operations {
             };
         };
     };
-    read_customer_v1_customers__entity_id__get: {
+    read_customer_v1_customers__customer_id__get: {
         parameters: {
             query?: {
                 /** @description Answer with the values that were valid at this time */
@@ -6597,7 +6597,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                customer_id: string;
             };
             cookie?: never;
         };
@@ -6712,7 +6712,7 @@ export interface operations {
             };
         };
     };
-    replace_customer_v1_customers__entity_id__put: {
+    replace_customer_v1_customers__customer_id__put: {
         parameters: {
             query?: never;
             header?: {
@@ -6720,7 +6720,7 @@ export interface operations {
                 "If-Match"?: string | null;
             };
             path: {
-                entity_id: string;
+                customer_id: string;
             };
             cookie?: never;
         };
@@ -6875,12 +6875,12 @@ export interface operations {
             };
         };
     };
-    deactivate_customer_v1_customers__entity_id__delete: {
+    deactivate_customer_v1_customers__customer_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                entity_id: string;
+                customer_id: string;
             };
             cookie?: never;
         };
@@ -7003,7 +7003,7 @@ export interface operations {
             };
         };
     };
-    list_customer_versions_v1_customers__entity_id__versions_get: {
+    list_customer_versions_v1_customers__customer_id__versions_get: {
         parameters: {
             query?: {
                 limit?: number;
@@ -7011,7 +7011,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                customer_id: string;
             };
             cookie?: never;
         };
@@ -7396,7 +7396,7 @@ export interface operations {
             };
         };
     };
-    read_channel_v1_channels__entity_id__get: {
+    read_channel_v1_channels__channel_id__get: {
         parameters: {
             query?: {
                 /** @description Answer with the values that were valid at this time */
@@ -7404,7 +7404,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                channel_id: string;
             };
             cookie?: never;
         };
@@ -7519,7 +7519,7 @@ export interface operations {
             };
         };
     };
-    replace_channel_v1_channels__entity_id__put: {
+    replace_channel_v1_channels__channel_id__put: {
         parameters: {
             query?: never;
             header?: {
@@ -7527,7 +7527,7 @@ export interface operations {
                 "If-Match"?: string | null;
             };
             path: {
-                entity_id: string;
+                channel_id: string;
             };
             cookie?: never;
         };
@@ -7682,12 +7682,12 @@ export interface operations {
             };
         };
     };
-    deactivate_channel_v1_channels__entity_id__delete: {
+    deactivate_channel_v1_channels__channel_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                entity_id: string;
+                channel_id: string;
             };
             cookie?: never;
         };
@@ -7810,7 +7810,7 @@ export interface operations {
             };
         };
     };
-    list_channel_versions_v1_channels__entity_id__versions_get: {
+    list_channel_versions_v1_channels__channel_id__versions_get: {
         parameters: {
             query?: {
                 limit?: number;
@@ -7818,7 +7818,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                entity_id: string;
+                channel_id: string;
             };
             cookie?: never;
         };
