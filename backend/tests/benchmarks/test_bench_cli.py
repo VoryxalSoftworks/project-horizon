@@ -24,7 +24,7 @@ def test_run_then_compare(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     out = capsys.readouterr().out
     assert "seasonal_naive" in out and "wape" in out and str(stored[0]) in out
     assert "intermittent or lumpy" in out.splitlines()[0]
-    assert sum(line.startswith("    intermittent and lumpy: wape") for line in out.splitlines()) == 6  # each model
+    assert sum(line.startswith("    intermittent and lumpy: wape") for line in out.splitlines()) == 11  # each model
 
     assert main(["compare", str(stored[0]), str(stored[0])]) == 0
     out = capsys.readouterr().out

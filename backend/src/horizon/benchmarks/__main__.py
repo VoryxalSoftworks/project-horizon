@@ -20,7 +20,7 @@ def _number(value: float | None) -> str:
 
 def _run(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
-    result, path = run(manifest, args.dataset, args.data_dir)
+    result, path = run(manifest, args.dataset, args.data_dir, every_model=args.every_model)
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
@@ -81,6 +81,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         default=Path("data/benchmarks"),
         help="generated datasets and results (git-ignored)",
+    )
+    run_parser.add_argument(
+        "--every-model", action="store_true", help="also score the models runs compute only on request (AutoARIMA)"
     )
     run_parser.set_defaults(handler=_run)
 
