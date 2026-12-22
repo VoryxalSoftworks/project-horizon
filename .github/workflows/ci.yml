@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]  # the suite in two jobs, each under 10 minutes (testing-strategy §2)
+        part: [1, 2, 3]  # the suite in three jobs, each under 10 minutes (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -224,7 +224,7 @@ jobs:
           go-version-file: apps/bridge-agent/go.mod
           cache-dependency-path: apps/bridge-agent/go.sum
       - run: uv sync --locked
-      - run: uv run --no-sync pytest -m integration --cov --cov-report= --part ${{ matrix.part }}/2
+      - run: uv run --no-sync pytest -m integration --cov --cov-report= --part ${{ matrix.part }}/3
         env:
           COVERAGE_FILE: .coverage.${{ matrix.part }}
       - uses: actions/upload-artifact@v4
@@ -261,7 +261,7 @@ jobs:
           merge-multiple: true
       - name: Coverage report
         run: |
-          for part in unit 1 2; do
+          for part in unit 1 2 3; do
             [ -f ".coverage.$part" ] || printf '**Partial:** the job of the tests `%s` left no coverage data.\n\n' "$part"
           done > coverage.md
           # The version of backend/uv.lock, without installing the backend.
