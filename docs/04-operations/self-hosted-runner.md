@@ -90,9 +90,10 @@ That is acceptable only while the repository is private and limited to its membe
 
 **Before making the repository public**, check that:
 
-1. every PC that serves runners has a service from 2026-12-22 or later: `grep -c may_run_jobs ~/horizon-runner/autoscale.py` in its Ubuntu prints 2 or more. An older one would run strangers' code. A service that is not pinned updates itself within about an hour;
-2. no runner is left under Settings → Actions → Runners that this service did not create;
-3. the code, the history, the issues and the logs of past runs may be read by anyone. Making the repository private again does not take copies back.
+1. every PC that was ever enrolled, switched off or not, has a service from 2026-12-22 or later: `grep -c may_run_jobs ~/horizon-runner/autoscale.py` in its Ubuntu prints 2 or more. An older one runs strangers' code as soon as the PC is on, and updates itself only after an hour. If you cannot check a PC, have its owner run `enrol.py --remove` first, or wait;
+2. Settings → Actions → General asks for approval of workflow runs from **all external contributors**. GitHub's default asks only for a person's first contribution;
+3. no runner is left under Settings → Actions → Runners that this service did not create;
+4. the code, the history, the issues and the logs of past runs may be read by anyone. Making the repository private again does not take copies back.
 
 ## 2. Install
 
