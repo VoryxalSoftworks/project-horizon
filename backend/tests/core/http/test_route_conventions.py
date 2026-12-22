@@ -1,5 +1,5 @@
-"""Every /v1 route follows the conventions: identity and rate limits from api_router, idempotency declared on
-POST, CursorPage on lists. The real app is checked, so a new endpoint without them fails CI."""
+"""Every /v1 route follows the conventions: identity and rate limits from api_router, a permission, idempotency
+declared on POST, CursorPage on lists. The real app is checked, so a new endpoint without them fails CI."""
 
 from __future__ import annotations
 
@@ -14,8 +14,12 @@ from horizon.core.auditing import not_audited
 from horizon.core.http.conventions import api_router, convention_violations
 from horizon.core.http.idempotency import idempotency, not_idempotent
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.permissions import require_permission
+from horizon.core.permissions import Permission
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
+
+READ = Depends(require_permission(Permission.DATA_READ))
 
 
 def test_the_api_follows_the_conventions() -> None:
@@ -24,7 +28,7 @@ def test_the_api_follows_the_conventions() -> None:
 
 def test_routes_missing_a_convention_are_listed() -> None:
     app = conventions_app()
-    router = api_router()
+    router = api_router(dependencies=[READ])
 
     @router.post("/things")
     async def create_thing() -> None: ...
@@ -82,9 +86,35 @@ def test_routes_missing_a_convention_are_listed() -> None:
         "GET /v1/seq: lists without CursorPage",
         "GET /v1/half: a CursorPage without page_params",
         "GET /v1/bare: not built with api_router (identity and rate limits)",
+        "GET /v1/bare: declares no permission (require_permission)",
         "GET /elsewhere: outside /v1",
         "APIWebSocketRoute /v1/socket: only API routes, built with api_router",
         "Mount /v1/sub: only API routes, built with api_router",
+    ]
+
+
+def test_a_route_without_a_permission_is_a_violation() -> None:
+    app = conventions_app()
+    router = api_router()
+
+    @router.get("/open")
+    async def open_to_all() -> None: ...
+
+    @router.get("/guarded", dependencies=[READ])
+    async def guarded() -> None: ...
+
+    @router.put("/settings", dependencies=[Depends(require_permission(Permission.SSO_MANAGE))])
+    @not_audited("it changes nothing")
+    async def put_settings() -> None: ...
+
+    @router.delete("/things/{thing_id}")
+    @not_audited("it changes nothing")
+    async def delete_thing(thing_id: int) -> None: ...
+
+    app.include_router(router)
+    assert convention_violations(app) == [
+        "GET /v1/open: declares no permission (require_permission)",
+        "DELETE /v1/things/{thing_id}: declares no permission (require_permission)",
     ]
 
 

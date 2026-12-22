@@ -5,6 +5,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
     python -m horizon.entrypoints.admin deactivate-user --user <id>
     python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
+    python -m horizon.entrypoints.admin set-member-roles --tenant <id> --user <id> --role viewer [--role ...]
     python -m horizon.entrypoints.admin reset-second-factor --user <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
@@ -36,11 +37,12 @@ API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is au
 `deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
-is Keycloak's user id, the `sub` of their tokens. `reset-second-factor` deletes the OTP and WebAuthn credentials of a
+is Keycloak's user id, the `sub` of their tokens. `set-member-roles` gives a member of a tenant exactly the roles
+named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`).
+`reset-second-factor` deletes the OTP and WebAuthn credentials of a
 local account that lost them, ends its sessions and records it in each of its tenants (`tenancy.reset_second_factor`):
 the user enrols again at their next sign-in, so the operator first confirms who is asking (infra/keycloak/README.md).
-Every command here makes the context of a tenant it acts
-for with `horizon.core.operator.operator_context` (ADR-0021).
+Every command here makes the context of a tenant it acts for with `horizon.core.operator.operator_context` (ADR-0021).
 
 `publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
 (`horizon.ml.foundation.PRETRAINED`), from a local copy of the upstream files at the pinned revision. It checks every
@@ -76,6 +78,7 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
+from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
@@ -196,6 +199,22 @@ async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> 
                 operator_context(tenant_id),
                 user_id=user_id,
                 actor=Actor.operator("remove-member"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _set_member_roles(settings: Settings, tenant_id: UUID, user_id: UUID, roles: frozenset[str]) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.set_member_roles(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                user_id=user_id,
+                roles=roles,
+                actor=Actor.operator("set-member-roles"),
                 directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
             )
     finally:
@@ -343,6 +362,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
     remove.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     remove.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    roles = commands.add_parser("set-member-roles", help="give a member exactly these roles and end their sessions")
+    roles.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    roles.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    roles.add_argument(
+        "--role", action="append", required=True, choices=sorted(ROLES), help="a role the member will hold; repeatable"
+    )
     weights = commands.add_parser("publish-weights", help="upload a pretrained model's pinned weights to the lake")
     weights.add_argument("model", choices=sorted(PRETRAINED), help="the model's name in the zoo")
     weights.add_argument("--from", dest="source", type=Path, required=True, help="a local copy of its files")
@@ -402,6 +427,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "remove-member":
             removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))
             print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
+            return 0
+        if arguments.command == "set-member-roles":
+            changed = asyncio.run(
+                _set_member_roles(settings, arguments.tenant, arguments.user, frozenset(arguments.role))
+            )
+            print(f"{'roles changed' if changed else 'already held exactly these roles'}, sessions ended; audited")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))
