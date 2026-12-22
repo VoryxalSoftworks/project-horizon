@@ -300,7 +300,7 @@ jobs:
       - run: go test ./...
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.6
+          version: v2.16  # built with a Go at least as new as go.mod asks for
           working-directory: apps/bridge-agent
       - name: Static builds
         env:
