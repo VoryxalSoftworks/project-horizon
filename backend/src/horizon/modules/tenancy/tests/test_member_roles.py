@@ -21,7 +21,7 @@ from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application import member_roles
 from horizon.modules.tenancy.application.organizations import IdentityProviderRefused, Organization
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
-from horizon.modules.tenancy.infrastructure.keycloak_organizations import API_CLIENT_ID, KeycloakOrganizations
+from horizon.modules.tenancy.infrastructure.keycloak_organizations import ROLES_CLIENT_ID, KeycloakOrganizations
 
 ISSUER = "http://keycloak.test/realms/horizon"
 USER = UUID("01937a2b-0000-7000-8000-0000000000aa")
@@ -231,7 +231,7 @@ def keycloak(handler: Callable[[httpx.Request], httpx.Response]) -> KeycloakOrga
 
 def test_the_adapter_maps_the_roles_of_the_api_client() -> None:
     seen: list[tuple[str, str, Any]] = []
-    base = f"/admin/realms/horizon/users/{USER}/role-mappings/clients/{API_CLIENT_ID}"
+    base = f"/admin/realms/horizon/users/{USER}/role-mappings/clients/{ROLES_CLIENT_ID}"
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
@@ -263,4 +263,4 @@ def test_a_realm_without_the_client_or_the_role_is_a_deployment_fault(answer: ht
 
 def test_the_realm_file_fixes_the_api_clients_id() -> None:
     realm = json.loads(REALM.read_text(encoding="utf-8"))
-    assert [each["id"] for each in realm["clients"] if each["clientId"] == "horizon-api"] == [API_CLIENT_ID]
+    assert [each["id"] for each in realm["clients"] if each["clientId"] == "horizon-api"] == [ROLES_CLIENT_ID]

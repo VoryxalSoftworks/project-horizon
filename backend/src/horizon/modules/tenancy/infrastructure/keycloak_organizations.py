@@ -38,7 +38,7 @@ from horizon.modules.tenancy.domain.errors import (
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
 # The internal id of the client `horizon-api`, whose client roles are the API's roles. The realm file fixes it: the
 # provisioning client may map its roles but, by design, not list the realm's clients to look the id up.
-API_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
+ROLES_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
 
 
@@ -180,7 +180,7 @@ class KeycloakOrganizations:
         await self._role_mappings(method, user_id, "", [{"id": known[name], "name": name} for name in sorted(roles)])
 
     async def _role_mappings(self, method: str, user_id: UUID, which: str, json: object = None) -> httpx.Response:
-        path = f"/users/{user_id}/role-mappings/clients/{API_CLIENT_ID}{which}"
+        path = f"/users/{user_id}/role-mappings/clients/{ROLES_CLIENT_ID}{which}"
         response = await self._request(method, path, json=json, allowed=(404,))
         if response.status_code == 404:  # the service found the user just before, by their organizations
             raise IdentityProviderRefused("the user is gone, or the realm's horizon-api has another id: re-import it")
