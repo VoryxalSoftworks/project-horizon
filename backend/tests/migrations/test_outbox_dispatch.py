@@ -340,7 +340,7 @@ class Measured:
 
 async def next_look() -> None:
     """Wait until a new second. A grant is named by its workflow id and the second it was issued, and drives one run
-    (`horizon.core.workflows.runs`); the scheduler looks every 30 s, so only a test starts this fixed id twice in one."""
+    (`horizon.core.workflows.runs`). The scheduler looks every 30 s: only a test starts this fixed id twice in one."""
     await asyncio.sleep(1.05)
 
 
