@@ -222,6 +222,21 @@ acceptance = [
 ]
 prereqs = ["p1-classification"]
 
+# #363
+[[issue]]
+key = "p1-sparse-balances"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: stockouts are found when balances are rarer than demand periods"
+outcome = "A long stockout is found when balances are rarer than the demand periods, as with monthly balances and weekly demand. A balance marks only the period that contains its date (04-forecasting-engine §4.2). The other weeks of the stockout have no balance, so they stay observed zeros and also lower the expected demand. In a steady weekly series with 26 weeks without stock and a balance every fourth week, 7 weeks are marked and the training target barely changes."
+acceptance = [
+  "The rule for a period between two balances that both say there was no stock is documented, with its reason.",
+  "In a steady weekly series, a stockout of 26 weeks with a balance every fourth week is found from its first to its last empty balance, and a test proves it.",
+  "A period with sales at or above its expected demand is not marked, whatever the balances around it say.",
+  "Series with no inventory data give the same results as before.",
+]
+prereqs = ["p1-long-inventory-stockouts"]
+
 [[issue]]
 key = "p1-models-statistical"
 milestone = "m1-forecasting"

@@ -114,7 +114,11 @@ The stored history never changes: only the run's copy of the panel is marked. Ea
 
 Forecast runs do not pass an inventory snapshot yet, and the final forecast trains only with the stockouts that the tenant's file marks ([#353](https://github.com/VoryxalSoftworks/project-horizon/issues/353)).
 
-**Known limits.** A discontinued item, with no stock and no sales until the end of its history, looks like a long stockout: its history is filled with its old level ([#361](https://github.com/VoryxalSoftworks/project-horizon/issues/361)). In a seasonal series the estimate over a long gap at the end of the history is too high, whoever found the stockout ([#362](https://github.com/VoryxalSoftworks/project-horizon/issues/362)).
+**Known limits:**
+
+- A discontinued item, with no stock and no sales until the end of its history, looks like a long stockout: its history is filled with its old level. The time before an item's first delivery is filled the same way when the history has zeros and empty balances there ([#361](https://github.com/VoryxalSoftworks/project-horizon/issues/361)).
+- With balances rarer than the demand periods, such as monthly stock for weekly demand, most of a long stockout is still missed: its weeks without a balance stay observed zeros ([#363](https://github.com/VoryxalSoftworks/project-horizon/issues/363)).
+- In a series with two or more years of history the estimate over a long gap can be too high, most of all in a seasonal one at the end of its history, whoever found the stockout ([#362](https://github.com/VoryxalSoftworks/project-horizon/issues/362)).
 
 ## 5. Model zoo
 
