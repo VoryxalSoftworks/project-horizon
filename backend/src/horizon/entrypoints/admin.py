@@ -13,6 +13,8 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
+    python -m horizon.entrypoints.admin outbox-parked --tenant <id> [--tenant <id> ...] [--tenants-file F]
+    python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
     python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
     python -m horizon.entrypoints.admin audit-seal --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin audit-enroll --tenant <id> [...] [--tenants-file F]
@@ -44,6 +46,10 @@ Creating a tenant also enrols it in the weekly projection retention pass (issue 
 `projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
+
+`outbox-parked` prints how many outbox events of each tenant are parked, as `<tenant> <count>`. Once the cause is
+fixed, `outbox-redrive` makes one tenant's parked events (or those of one topic) pending again and its dispatcher
+due; a consumer that took an event before makes no second effect. It is audited per topic, with the count (#303).
 
 `deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
@@ -89,11 +95,13 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, AUDITOR
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
+from horizon.core.outbox import TOPIC
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
 from horizon.ml.foundation import PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
@@ -193,6 +201,36 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
             lambda: start_redrive(client, grants, context, run_id, now=datetime.now(UTC)),
             actor=Actor.operator("projection-redrive"),
         )
+    finally:
+        await engine.dispose()
+
+
+async def _redrive_outbox(settings: Settings, tenant_id: UUID, topic: str | None) -> dict[str, int]:
+    """Re-drive the tenant's parked outbox events, audited per topic in the same transaction."""
+    engine = create_database_engine(settings)
+    context = operator_context(tenant_id)
+    try:
+        async with UnitOfWork(engine).transaction(context) as connection:
+            redriven = await redrive_parked(connection, context, topic)
+            for name, count in redriven.items():
+                await audit.record(
+                    connection,
+                    tenant_id,
+                    Actor.operator("outbox-redrive"),
+                    "outbox.redriven",
+                    target=("tenant", tenant_id),
+                    details={"topic": name, "count": count},
+                )
+        return redriven
+    finally:
+        await engine.dispose()
+
+
+async def _count_parked(settings: Settings, tenant_ids: Sequence[UUID]) -> list[tuple[UUID, int]]:
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work = UnitOfWork(engine)
+        return [(tenant_id, await parked_count(unit_of_work, operator_context(tenant_id))) for tenant_id in tenant_ids]
     finally:
         await engine.dispose()
 
@@ -383,6 +421,42 @@ def _projection_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _topic(value: str) -> str:
+    if not TOPIC.fullmatch(value):
+        raise argparse.ArgumentTypeError("a topic is named like 'forecasting.run_completed'")
+    return value
+
+
+def _outbox_command(arguments: argparse.Namespace) -> int:
+    redrive = arguments.command == "outbox-redrive"
+    try:
+        tenant_ids = [arguments.tenant] if redrive else [*arguments.tenant, *_read_ids(arguments.tenants_file)]
+    except ValueError:
+        print(f"{arguments.command}: a line of the tenants file is not a tenant id", file=sys.stderr)
+        return 2
+    if not tenant_ids:
+        print(f"{arguments.command}: name tenants with --tenant or --tenants-file", file=sys.stderr)
+        return 2
+    try:
+        settings = load_settings()
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    if not settings.database_configured:
+        print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
+        return 2
+    if redrive:
+        redriven = asyncio.run(_redrive_outbox(settings, arguments.tenant, arguments.topic))
+        for topic, count in redriven.items():
+            print(f"{topic}: {count} event(s) pending again")
+        if not redriven:
+            print("no parked events to re-drive")
+        return 0
+    for tenant_id, count in asyncio.run(_count_parked(settings, tenant_ids)):
+        print(f"{tenant_id} {count}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -408,6 +482,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
     redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
+    parked = commands.add_parser("outbox-parked", help="print how many outbox events of each tenant are parked")
+    parked.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
+    parked.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    again = commands.add_parser("outbox-redrive", help="make a tenant's parked outbox events pending again")
+    again.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    again.add_argument("--topic", type=_topic, help="only the events of this topic")
     deactivate = commands.add_parser("deactivate-user", help="disable a user and end their sessions")
     deactivate.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
@@ -440,6 +520,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _billing_command(arguments)
     if arguments.command in ("projection-retention-enroll", "projection-redrive"):
         return _projection_command(arguments)
+    if arguments.command in ("outbox-parked", "outbox-redrive"):
+        return _outbox_command(arguments)
 
     if arguments.command == "publish-weights":
         try:

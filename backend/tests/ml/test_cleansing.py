@@ -278,6 +278,28 @@ def test_a_long_stockout_keeps_the_level_around_it(periods: int, start: int) -> 
     np.testing.assert_allclose(target[:, out].mean(axis=1), 100.0, rtol=0.15)  # the noise of a few periods
 
 
+@pytest.mark.parametrize("phase", [0, 13, 26, 39])  # the gap is on the peak, the fall, the trough or the rise
+@pytest.mark.parametrize("periods", [156, 260])
+def test_a_long_stockout_in_a_seasonal_series_is_filled_with_its_season(periods: int, phase: int) -> None:
+    season = 1 + 0.6 * np.sin(2 * np.pi * (np.arange(periods) - periods + 26 + phase) / 52.18)
+    true = 100.0 * season * np.random.default_rng(2).normal(1.0, 0.1, (50, periods))
+    values, state = true.copy(), np.full(true.shape, OBSERVED)
+    values[:, -26:], state[:, -26:] = 0.0, CENSORED
+    built = panel(values, state)
+    target = training_target(built, cleanse(built, classify(built)))
+    assert target[:, -26:].sum() / true[:, -26:].sum() == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.parametrize(("bucket", "periods", "gap"), [("day", 180, 30), ("week", 156, 26), ("month", 48, 6)])
+def test_a_long_stockout_in_a_steady_series_stays_near_its_level(bucket: Bucket, periods: int, gap: int) -> None:
+    values = np.tile([10.0, 11.0], (1, periods // 2))
+    state = np.full(values.shape, OBSERVED)
+    values[:, -gap:], state[:, -gap:] = 0.0, CENSORED
+    built = panel(values, state, bucket)
+    target = training_target(built, cleanse(built, classify(built)))
+    assert target[:, -gap:].min() > 9.5 and target[:, -gap:].max() < 11.5
+
+
 def test_a_peak_that_repeats_every_year_is_mostly_kept() -> None:
     values = np.random.default_rng(3).normal(100.0, 8.0, (20, 260))
     yearly = np.arange(260) % 52 >= 49

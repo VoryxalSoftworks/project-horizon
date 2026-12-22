@@ -35,7 +35,7 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, global_model
+from horizon.ml import backtest, calibration, cleansing, global_model, stockouts
 from horizon.ml.backtest import (
     AnyModel,
     BacktestSettings,
@@ -151,6 +151,8 @@ class BacktestInputs:
         fields = asdict(self)
         if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
             del fields["inventory_snapshot_id"]
+        else:
+            methods["stockouts"] = stockouts.METHOD
         body = {**fields, "methods": methods, "models": list(models), "choose": rule_name(choose)}
         return json.dumps(body, default=str, sort_keys=True).encode()
 
