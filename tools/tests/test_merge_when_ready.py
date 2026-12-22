@@ -154,11 +154,8 @@ class FakeGitHub:
             return {"workflow_runs": self.ci}
         if re.fullmatch(rf"{self.r}/actions/workflows/quickstart\.yml/runs\?head_sha=\w{{40}}&event=pull_request", path):
             return {"workflow_runs": []}
-<<<<<<< HEAD
         if path == f"{self.r}/actions/workflows/workbot.yml/runs?head_sha={SHA}&event=pull_request_target":
             return {"workflow_runs": []}
-=======
->>>>>>> origin/main
         if re.fullmatch(rf"{self.r}/commits/\w{{40}}", path):
             return {"commit": {"committer": {"date": ago(600)}}}
         if m := re.fullmatch(rf"{self.r}/actions/runs/(\d+)", path):
@@ -264,10 +261,7 @@ class Queue:
         self.runs: dict[tuple[int, str], list[dict]] = {}
         self.commit_age: dict[int, int] = {}
         self.conflicts: set[int] = set()
-<<<<<<< HEAD
         self.comments: dict[int, list[dict]] = {}
-=======
->>>>>>> origin/main
         self.done: list[str] = []
 
     def add(self, number: int, behind: int = 0, ci: str | None = "success", **over) -> None:
@@ -280,22 +274,15 @@ class Queue:
         if path.startswith(f"{self.r}/pulls?"):
             return iter(list(self.prs.values()))
         number = int(path.split("/")[5])
-<<<<<<< HEAD
         if path.endswith("/comments"):
             return iter(self.comments.get(number, []))
-=======
->>>>>>> origin/main
         ended = [run["conclusion"] for run in self.runs[number, "ci.yml"][-1:]]
         state = {"status": "completed", "conclusion": ended[0]} if ended and ended[0] else {"status": "queued", "conclusion": None}
         return iter([run("backend", **state), run("workbot")])
 
     def get(self, path: str):
         if match := re.fullmatch(rf"{self.r}/pulls/(\d+)", path):
-<<<<<<< HEAD
             return {**self.prs[int(match[1])], "mergeable": int(match[1]) not in self.conflicts}
-=======
-            return self.prs[int(match[1])]
->>>>>>> origin/main
         if match := re.search(r"compare/main\.\.\.(\d{40})", path):
             return {"behind_by": self.behind[int(match[1])]}
         if match := re.search(r"/commits/(\d{40})/status", path):
@@ -307,7 +294,6 @@ class Queue:
         assert match[3] == ("pull_request_target" if match[1] == "workbot.yml" else "pull_request")
         return {"workflow_runs": self.runs.get((int(match[2]), match[1]), [])}
 
-<<<<<<< HEAD
     def write_notice(self, method: str, path: str, body=None) -> None:
         if match := re.fullmatch(rf"{self.r}/issues/(\d+)/labels(/needs%3Ahuman)?", path):
             assert (method, body) == (("DELETE", None) if match[2] else ("POST", {"labels": ["needs:human"]}))
@@ -324,10 +310,6 @@ class Queue:
         if "/issues/" in path:
             self.write_notice(method, path, body)
         elif path.endswith("/merge"):
-=======
-    def request(self, method: str, path: str, body=None):
-        if path.endswith("/merge"):
->>>>>>> origin/main
             number = int(path.split("/")[5])
             del self.prs[number]
             self.behind = {n: by + 1 for n, by in self.behind.items()}
@@ -425,7 +407,6 @@ def test_only_the_newest_run_is_restarted(queue: Queue) -> None:
     assert queue.robot() == ["restart 3"]
 
 
-<<<<<<< HEAD
 def labels(queue: Queue, number: int) -> list[str]:
     return [label["name"] for label in queue.prs[number]["labels"]]
 
@@ -499,8 +480,6 @@ def test_the_request_for_the_agent_holds_nothing_from_the_pull_request(queue: Qu
     assert "IGNORE" not in queue.comments[7][0]["body"]
 
 
-=======
->>>>>>> origin/main
 def test_every_failed_workbot_run_is_restarted(queue: Queue) -> None:
     """Each event has its own run and check: a later one that passes leaves the failed one red."""
     queue.add(7, ci=None)
