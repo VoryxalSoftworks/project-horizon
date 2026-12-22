@@ -10,8 +10,8 @@
 - Records written before this migration are purged too: their tenant's next grant writes the row.
 
 Revision ID: 6e3a9c5d7f18
-Revises: 5c8e1f3a7b92
-Create Date: 2026-12-22 14:00:00
+Revises: a4d9c2e7f315
+Create Date: 2026-12-22 16:00:00
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "6e3a9c5d7f18"
-down_revision: str | Sequence[str] | None = "5c8e1f3a7b92"
+down_revision: str | Sequence[str] | None = "a4d9c2e7f315"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

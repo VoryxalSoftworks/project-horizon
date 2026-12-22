@@ -4,7 +4,7 @@
 row is useless. The mechanism is that of the idempotency key purge (idempotency_purge.py):
 
 - **When.** A tenant's first record also writes its row in `core.due_work` (kind `grant-runs-purge`): a trigger does
-  it (migration `20261222_1400_grant_runs_purge`), since the worker has no rights there. The scheduler takes the row
+  it (migration `20261222_1600_grant_runs_purge`), since the worker has no rights there. The scheduler takes the row
   once a day.
 - **Start.** The scheduler's starter starts `GrantRunsPurgeWorkflow` with a grant for that workflow id alone, with the
   workflow's budget as its TTL. It does not look for expired rows first: the record of the previous day's purge is
