@@ -1745,3 +1745,19 @@ acceptance = [
   "A test covers both, including two admins demoting each other at the same time",
 ]
 prereqs = ["p0-rbac", "p0-users-invites"]
+
+# #290
+[[issue]]
+key = "p0-tenant-kms-keys"
+milestone = "m0-core"
+area = "infra"
+title = "infra: a KMS key per tenant, created with the tenant"
+outcome = "Each tenant has its own KMS key, created when the tenant is created, so its workflow payloads, lake objects and encrypted columns are encrypted under a key only its data uses (08 §6, crypto-shredding at offboarding). The payload codec asks for data keys under `HORIZON_TENANT_KEY_PATTERN`, but nothing creates those keys, so a deployed environment runs no tenant workflow yet. Found in #185."
+acceptance = [
+  "Creating a tenant creates its symmetric KMS key and the alias the pattern names, before the tenant's first workflow; a failure leaves no half-made tenant, and a retry is idempotent",
+  "The API and worker roles get `kms:GenerateDataKey` and `kms:Decrypt` on tenant keys only, scoped by alias or tag, with the encryption context `horizon:key_ref` required; no other role gets them",
+  "`HORIZON_TENANT_KEY_PATTERN` is a Terraform output of each environment and reaches the API and worker settings, next to `HORIZON_GRANT_KEY`",
+  "The key policy and IAM pass `terraform validate`, and a test of the provisioning step runs against the local key service",
+  "08 §6 states how a tenant key is created, rotated (yearly) and scheduled for deletion at offboarding",
+]
+prereqs = ["p0-temporal-payload-codec"]
