@@ -47,6 +47,7 @@ from horizon.core.http.errors import (
     IdempotencyKeyReused,
     IdempotentResponseTooLarge,
     InvalidIdempotencyKey,
+    raises,
 )
 from horizon.core.http.identity import Identity, RequestIdentity
 
@@ -157,6 +158,7 @@ class IdempotentRequest:
         return Response(content=bytes(stored.response_body), status_code=stored.response_status, headers=headers)
 
 
+@raises(InvalidIdempotencyKey, IdempotencyKeyReused, IdempotencyKeyInUse, IdempotentResponseTooLarge)
 async def idempotency(request: Request, identity: Identity) -> IdempotentRequest:
     """The request's `Idempotency-Key` and digest. Declaring this dependency marks a POST as idempotent."""
     key = request.headers.get(HEADER)

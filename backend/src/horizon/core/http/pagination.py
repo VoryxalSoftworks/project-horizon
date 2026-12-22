@@ -30,7 +30,7 @@ from sqlalchemy import Row, Select, tuple_
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
-from horizon.core.http.errors import InvalidCursor
+from horizon.core.http.errors import InvalidCursor, raises
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1_000
@@ -53,6 +53,7 @@ class PageParams:
     cursor: str | None
 
 
+@raises(InvalidCursor)
 async def page_params(
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     cursor: str | None = Query(None, min_length=1, max_length=MAX_CURSOR),

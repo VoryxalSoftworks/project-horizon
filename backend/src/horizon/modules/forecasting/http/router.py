@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import audited
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
@@ -35,9 +36,24 @@ from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
 from horizon.modules.forecasting.application import schedules
+from horizon.modules.forecasting.domain.errors import EventNotFound, InvalidEvent, TooManyEvents, UnknownLocations
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
-from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord
-from horizon.modules.forecasting.domain.schedules import InvalidSchedule, RunSchedule
+from horizon.modules.forecasting.domain.exports import (
+    ExportExpired,
+    ExportFormat,
+    ExportKind,
+    ExportNotFound,
+    ExportNotReady,
+    ExportRecord,
+    ExportTooLarge,
+)
+from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound
+from horizon.modules.forecasting.domain.schedules import (
+    InvalidSchedule,
+    RunSchedule,
+    ScheduleLimitReached,
+    ScheduleNotFound,
+)
 from horizon.modules.forecasting.workflows.export_starter import start_export
 
 router = api_router(tags=["forecasting"])
@@ -109,6 +125,7 @@ class ExportOut(_Model):
     ],
 )
 @audited("export.requested")
+@raises(RunNotFound, RunNotCompleted, ExportTooLarge)
 async def request_export(
     run_id: UUID, body: ExportRequest, identity: Identity, actor: Caller, database: Database, starter: Starter
 ) -> JSONResponse:
@@ -121,6 +138,7 @@ async def request_export(
 
 
 @router.get("/exports/{export_id}", dependencies=[Depends(require_any_role(action="read exports"))])
+@raises(ExportNotFound)
 async def read_export(export_id: UUID, identity: Identity, database: Database) -> ExportOut:
     return ExportOut.of(await service.get_export(database, identity.tenant, export_id))
 
@@ -131,6 +149,7 @@ async def read_export(export_id: UUID, identity: Identity, database: Database) -
     response_class=RedirectResponse,
     dependencies=[Depends(require_any_role(action="download exports"))],
 )
+@raises(ExportNotFound, ExportExpired, ExportNotReady)
 async def download_export(
     export_id: UUID, identity: Identity, actor: Caller, database: Database, lake: Lake
 ) -> RedirectResponse:
@@ -181,6 +200,7 @@ class ScheduleOut(_Model):
     dependencies=[Depends(require_roles(*SCHEDULERS, action="schedule forecast runs"))],
 )
 @audited("forecast_schedule.saved")
+@raises(InvalidSchedule, ScheduleLimitReached)
 async def save_schedule(
     scope: ScopePath, body: ScheduleIn, identity: Identity, actor: Caller, database: Database
 ) -> ScheduleOut:
@@ -198,6 +218,7 @@ async def save_schedule(
 
 
 @router.get("/forecast-schedules", dependencies=[Depends(require_any_role(action="read forecast schedules"))])
+@raises()
 async def list_schedules(
     identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
 ) -> CursorPage[ScheduleOut]:
@@ -212,6 +233,7 @@ async def list_schedules(
     dependencies=[Depends(require_roles(*SCHEDULERS, action="delete forecast schedules"))],
 )
 @audited("forecast_schedule.deleted")
+@raises(ScheduleNotFound)
 async def delete_schedule(scope: ScopePath, identity: Identity, actor: Caller, database: Database) -> Response:
     """Stop the scope's schedule; runs it started go on."""
     await schedules.delete_schedule(database, identity.tenant, scope, actor=actor)
@@ -260,6 +282,7 @@ class EventOut(_Model):
     dependencies=[Depends(require_roles(*EVENT_WRITERS, action="record events"))],
 )
 @audited("event.recorded")
+@raises(InvalidEvent, UnknownLocations, TooManyEvents)
 async def record_event(
     body: EventIn,
     identity: Identity,
@@ -289,6 +312,7 @@ async def record_event(
 
 
 @router.get("/events", dependencies=[Depends(require_any_role(action="read events"))])
+@raises()
 async def list_events(
     identity: Identity,
     database: Database,
@@ -302,6 +326,7 @@ async def list_events(
 
 
 @router.get("/events/{event_id}", dependencies=[Depends(require_any_role(action="read events"))])
+@raises(EventNotFound)
 async def read_event(event_id: UUID, identity: Identity, database: Database) -> EventOut:
     return EventOut.of(await event_service.get_event(database, identity.tenant, event_id))
 
@@ -313,6 +338,7 @@ async def read_event(event_id: UUID, identity: Identity, database: Database) -> 
     dependencies=[Depends(require_roles(*EVENT_WRITERS, action="delete events"))],
 )
 @audited("event.deleted")
+@raises(EventNotFound)
 async def delete_event(event_id: UUID, identity: Identity, actor: Caller, database: Database) -> Response:
     """Delete an event; deleting it again changes nothing. Runs whose as-of date came before still use it."""
     await event_service.delete_event(database, identity.tenant, event_id, actor=actor)

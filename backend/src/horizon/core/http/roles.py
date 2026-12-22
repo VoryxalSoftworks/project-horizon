@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from horizon.core.http.errors import Forbidden
+from horizon.core.http.errors import Forbidden, raises
 from horizon.core.http.identity import Identity
 
 TENANT_ADMIN = "tenant-admin"
@@ -30,6 +30,7 @@ def require_roles(*allowed: str, action: str) -> Callable[[Identity], Awaitable[
         raise ValueError(f"require_roles needs roles of the realm, not {sorted(unknown)}")
     permitted = frozenset(allowed)
 
+    @raises(Forbidden)
     async def check(identity: Identity) -> None:
         if not identity.roles & permitted:
             raise Forbidden(f"your roles do not allow you to {action}")

@@ -28,7 +28,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 ```
 /v1
-├── /me
+├── /me, /feature-flags, /feature-flags/{key}
 ├── /users, /groups, /roles, /api-keys
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
@@ -53,6 +53,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
+
+`GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
 Custom methods use the `:verb` suffix (Google AIP-136 style) for actions that are not CRUD.
 
@@ -86,6 +88,8 @@ Pages are keyset pages over a unique, non-null key, backed by an index that lead
 
 Every error response is `application/problem+json` (`horizon.core.http.problems`). `correlation_id` is the request id (`X-Request-ID`), also in logs and traces. `instance` is the path without its query. Nothing the caller sent is echoed: `422 validation_failed` adds `errors`, a list of `{location, type}` (the field path and the error type, never the value), and a `5xx` answers with its title only, its message staying in the logs.
 
+The contract declares them (`horizon.core.http.contract`). Each `/v1` operation lists one `application/problem+json` response per status, whose `code` is an enum of the codes that can answer it. Those codes come from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows, the database's tenant context) and from the route's own `raises(...)`. Every operation lists `413` too, since the body limit reads the declared length of any request. Every `/v1` operation also declares the bearer token (`bearerAuth`). FastAPI's default `422` shape is not in the contract, since the API never answers it. A test fails a route without `raises(...)`, and an operation whose declarations are missing.
+
 `code` is stable: clients branch on it, so a code is never renamed or reused. Each one is a `HorizonError` subclass with its status and title, and a test fails while this table and the code differ:
 
 | Code | Status | Title | Defined in |
@@ -100,6 +104,8 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
+| `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
+| `flag_not_tenant_choice` | 409 | Feature flag is not a tenant choice | `modules.tenancy.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
@@ -172,7 +178,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 
 All `POST` endpoints that create resources or trigger jobs accept `Idempotency-Key` (1 to 255 visible ASCII characters). Keys are stored for 24 h per tenant; a retry with the same key and request returns the original response (status, body, `Location`) with `Idempotent-Replayed: true`; the same key with another method, path, query, content type, body or user returns `422 idempotency_key_reused`. Without the header a `POST` runs each time.
 
-Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key; a scheduled job removes them, per tenant ([#186](https://github.com/VoryxalSoftworks/project-horizon/issues/186)). Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither.
+Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key; a scheduled job removes them, per tenant ([#186](https://github.com/VoryxalSoftworks/project-horizon/issues/186)). Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither. The contract shows `Idempotency-Key` as an optional header of every `POST` that takes it.
 
 ### 3.5 Concurrency control
 

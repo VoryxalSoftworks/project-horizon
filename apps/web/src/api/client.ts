@@ -20,3 +20,13 @@ export async function getVersion(): Promise<string | undefined> {
     return undefined;
   }
 }
+
+/** The tenant's feature flags by key; none when they can't be read, so every flag stays off. */
+export async function getFeatureFlags(): Promise<ReadonlyMap<string, boolean>> {
+  try {
+    const { data } = await api.GET("/v1/feature-flags");
+    return new Map((data?.flags ?? []).map((flag) => [flag.key, flag.enabled]));
+  } catch {
+    return new Map();
+  }
+}
