@@ -1,0 +1,155 @@
+"""Stockouts found from inventory (issue #230): a period without stock that sold less than its expected demand is
+censored, for classification and for cleansing alike."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import pyarrow as pa
+from test_cleansing import AS_OF, panel
+
+from horizon.core.canonical.contracts import INVENTORY_SNAPSHOT
+from horizon.core.canonical.validation import arrow_schema
+from horizon.ml.classification import CLASSES, Classification, classify
+from horizon.ml.cleansing import STOCKOUT, CleansingSettings, cleanse
+from horizon.ml.panel import CENSORED, OBSERVED, Panel
+from horizon.ml.stockouts import IN_STOCK, NO_BALANCE, OUT_OF_STOCK, StockBuilder, find_stockouts, with_stockouts
+
+WEEKS = 30
+STEADY = [10.0 + n % 2 for n in range(WEEKS)]
+
+
+def balances(rows: list[tuple[str, str, date, float]]) -> pa.Table:
+    records = [
+        {"item_code": item, "location_code": location, "snapshot_date": day, "on_hand": on_hand}
+        for item, location, day, on_hand in rows
+    ]
+    return pa.Table.from_pylist(records, schema=arrow_schema(INVENTORY_SNAPSHOT))
+
+
+def week(panel_: Panel, index: int) -> date:
+    return date.fromisoformat(str(panel_.periods[index]))
+
+
+def stock_of(panel_: Panel, *tables: pa.Table) -> np.ndarray:
+    builder = StockBuilder(panel_)
+    for table in tables:
+        builder.add(table)
+    return builder.build()
+
+
+def test_zero_stock_with_low_sales_is_censored() -> None:
+    quantity = [STEADY[:], STEADY[:]]
+    quantity[0][20] = quantity[1][20] = 2.0
+    demand = panel(quantity)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0), ("S1", "01", week(demand, 20), 5.0)]))
+    found = find_stockouts(demand, lambda: classify(demand), stock)
+    assert found.nonzero() == (np.array([0]), np.array([20]))
+
+    censored = with_stockouts(demand, found)
+    assert censored.state[0, 20] == CENSORED and censored.state[1, 20] == OBSERVED
+    corrections = cleanse(censored, classify(censored))
+    stockouts = corrections.where(corrections.reason == STOCKOUT)
+    assert list(zip(stockouts.series, stockouts.period, strict=True)) == [(0, 20)]
+    assert 9 < stockouts.corrected[0] < 12 and stockouts.recorded[0] == 2.0
+
+
+def test_zero_stock_with_sales_up_to_the_expected_demand_is_not() -> None:
+    quantity = [STEADY[:]]
+    quantity[0][21] = 14.0  # above its expected 11: stock arrived early in the week
+    demand = panel(quantity)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 21), 0.0)]))
+    assert not find_stockouts(demand, lambda: classify(demand), stock).any()
+
+
+def test_found_stockouts_change_the_class() -> None:
+    quantity = [STEADY[:]]
+    for index in range(0, WEEKS, 3):  # every third week empty shelves and nothing sold
+        quantity[0][index] = 0.0
+    demand = panel(quantity)
+    assert CLASSES[classify(demand).code[0]] in ("intermittent", "lumpy")
+    rows = [("S0", "01", week(demand, index), 0.0) for index in range(0, WEEKS, 3)]
+    found = find_stockouts(demand, lambda: classify(demand), stock_of(demand, balances(rows)))
+    assert found.sum() == WEEKS // 3
+    assert CLASSES[classify(with_stockouts(demand, found)).code[0]] == "smooth"
+
+
+def test_balances_after_the_as_of_date_are_ignored() -> None:
+    demand = panel([STEADY])
+    later = [("S0", "01", AS_OF + timedelta(days=7 * n), 0.0) for n in range(3)]  # AS_OF's week has not ended
+    stock = stock_of(demand, balances(later))
+    assert (stock == NO_BALANCE).all()
+
+
+def test_series_without_balances_are_unchanged() -> None:
+    quantity = [STEADY[:], STEADY[:]]
+    quantity[1][20] = 0.0
+    demand = panel(quantity)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0), ("other", "01", week(demand, 20), 0.0)]))
+    found = find_stockouts(demand, lambda: classify(demand), stock)
+    assert not found[1].any()
+    np.testing.assert_array_equal(with_stockouts(demand, found).state[1], demand.state[1])
+
+
+def test_without_a_location_in_the_grain_every_location_must_be_empty() -> None:
+    quantity = [STEADY[:]]
+    quantity[0][10] = quantity[0][20] = 1.0
+    demand = panel(quantity)  # the grain is the item alone
+    stock = stock_of(
+        demand,
+        balances([("S0", "01", week(demand, 10), 0.0), ("S0", "02", week(demand, 10), 4.0)]),
+        balances([("S0", "01", week(demand, 20), 0.0), ("S0", "02", week(demand, 20), 0.0)]),
+    )
+    assert stock[0, 10] == IN_STOCK and stock[0, 20] == OUT_OF_STOCK
+    assert find_stockouts(demand, lambda: classify(demand), stock).nonzero()[1].tolist() == [20]
+
+
+def test_with_a_location_in_the_grain_each_series_has_its_own_stock() -> None:
+    quantity = np.array([STEADY, STEADY])
+    quantity[:, 20] = 1.0
+    series = pa.table({"item_code": ["S0", "S0"], "location_code": ["01", "02"]})
+    base = panel(quantity)
+    demand = Panel(series, base.bucket, base.periods, base.quantity, base.state)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0), ("S0", "02", week(demand, 20), 3.0)]))
+    assert stock[:, 20].tolist() == [OUT_OF_STOCK, IN_STOCK]
+
+
+def test_a_period_with_any_empty_balance_had_no_stock() -> None:
+    demand = panel([[10.0] * WEEKS], bucket="week")
+    monday = week(demand, 20)
+    rows = [("S0", "01", monday + timedelta(days=day), 0.0 if day == 3 else 5.0) for day in range(7)]
+    assert stock_of(demand, balances(rows))[0, 20] == OUT_OF_STOCK
+
+
+def test_missing_periods_are_never_marked() -> None:
+    quantity = [STEADY[:]]
+    quantity[0][20] = np.nan
+    demand = panel(quantity)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0)]))
+    assert not find_stockouts(demand, lambda: classify(demand), stock).any()
+
+
+def test_a_negative_balance_does_not_hide_stock_elsewhere() -> None:
+    demand = panel([STEADY])
+    rows = [("S0", "01", week(demand, 20), -5.0), ("S0", "02", week(demand, 20), 5.0)]
+    assert stock_of(demand, balances(rows))[0, 20] == IN_STOCK
+
+
+def test_nothing_is_found_when_stockouts_are_not_corrected() -> None:
+    quantity = [STEADY[:]]
+    quantity[0][20] = 2.0
+    demand = panel(quantity)
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0)]))
+    asked = CleansingSettings(stockouts=False)
+    assert not find_stockouts(demand, lambda: classify(demand), stock, asked).any()
+
+
+def test_without_empty_shelves_the_classes_are_not_computed() -> None:
+    demand = panel([STEADY])
+    stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 4.0)]))
+
+    def never() -> Classification:
+        raise AssertionError("classified without a reason to")
+
+    assert not find_stockouts(demand, never, stock).any()

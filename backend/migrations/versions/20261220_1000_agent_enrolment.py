@@ -1,4 +1,4 @@
-"""Bridge Agent enrolment and certificate rotation (issue #34, ADR-0021).
+"""Bridge Agent enrolment and certificate rotation (issue #34, ADR-0022).
 
 - `ingestion.agents` gains the `pending` status: an agent a tenant admin created, whose one-time enrolment code
   (its SHA-256, `enrolment_code_sha256`, until `enrolment_expires_at`) has not been used yet. Enrolment makes the
@@ -9,7 +9,7 @@
 - `api_rt` may insert a pending agent (its key, name, status and code) and nothing else on the table.
 
 Revision ID: e8b3c5d1f720
-Revises: c4e8a1f6b392
+Revises: 7d2f9a4c6e81
 Create Date: 2026-12-20 10:00:00
 """
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "e8b3c5d1f720"
-down_revision: str | Sequence[str] | None = "c4e8a1f6b392"
+down_revision: str | Sequence[str] | None = "7d2f9a4c6e81"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

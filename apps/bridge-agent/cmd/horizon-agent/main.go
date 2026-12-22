@@ -1,5 +1,5 @@
 // Command horizon-agent is Horizon's Bridge Agent: it runs inside a customer's network, connects only outbound
-// to the ingestion gateway, and sends the customer's data to Horizon (ADR-0012, ADR-0021).
+// to the ingestion gateway, and sends the customer's data to Horizon (ADR-0012, ADR-0022).
 //
 //	horizon-agent enrol --gateway https://agents.example --code <code>   once, with the code a tenant admin made
 //	horizon-agent run                                                  heartbeat, rotation and updates

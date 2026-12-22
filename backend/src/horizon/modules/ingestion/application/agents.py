@@ -5,7 +5,7 @@ inside that context:
 
 - `create_agent` (the API, for a tenant admin) records a pending agent and returns its one-time enrolment code.
   `enrol_agent` (the gateway) spends the code: the issuer signs the agent's first certificate and the agent becomes
-  active, in one transaction. `rotate_certificate` signs the next one (ADR-0021).
+  active, in one transaction. `rotate_certificate` signs the next one (ADR-0022).
 - `register_agent` records an agent with a certificate's SHA-256 directly (tests and operators), and
   `revoke_agent` ends it.
 - `authenticate_agent` is the record check behind every request: the agent exists, is active, and the certificate
@@ -77,7 +77,7 @@ async def register_agent(
     return agent
 
 
-# Signs a certificate for the agent with this id (the gateway's agent CA, ADR-0021).
+# Signs a certificate for the agent with this id (the gateway's agent CA, ADR-0022).
 type Issuer = Callable[[UUID], IssuedCertificate]
 
 

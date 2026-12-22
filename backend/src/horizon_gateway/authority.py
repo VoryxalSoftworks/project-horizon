@@ -1,4 +1,4 @@
-"""The agent CA: signs Bridge Agents' client certificates at enrolment and rotation (issue #34, ADR-0021).
+"""The agent CA: signs Bridge Agents' client certificates at enrolment and rotation (issue #34, ADR-0022).
 
 The gateway holds the CA's private key (`gateway_agent_ca_key`, a secret only it is given). It signs only what a
 verified request entitles: at enrolment, a pending agent whose one-time code matched; at rotation, the agent of the

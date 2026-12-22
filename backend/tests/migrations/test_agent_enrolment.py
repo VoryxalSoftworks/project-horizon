@@ -1,4 +1,4 @@
-"""Bridge Agent enrolment and certificate rotation (issue #34, ADR-0021), on a migrated throwaway database: a tenant
+"""Bridge Agent enrolment and certificate rotation (issue #34, ADR-0022), on a migrated throwaway database: a tenant
 admin creates an agent through the API, the agent spends its one-time code at the real gateway for its first
 certificate, and rotates it. Run `make up` first, then `pytest -m integration`."""
 

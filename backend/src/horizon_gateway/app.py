@@ -7,7 +7,7 @@ user routes, no OpenAPI page, no CORS. It imports only `horizon.core` and the in
 
 Its clients: the database pool, the lake (it signs write-once upload URLs under `uploads/` and reads nothing), and
 Temporal with the grant key, to start the ingestion workflows of the uploads agents send. With the agent CA's key
-(`gateway_agent_ca_key`) it also enrols agents and rotates their certificates (ADR-0021).
+(`gateway_agent_ca_key`) it also enrols agents and rotates their certificates (ADR-0022).
 """
 
 from __future__ import annotations

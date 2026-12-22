@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from organizations_support import InMemoryOrganizations
 from redis.asyncio import Redis
 from test_tenancy import unit_of_work
 
@@ -50,7 +51,9 @@ def test_the_tenant_record_is_cached_until_invalidated(migrated: str, selects: l
         try:
             await cache.warm_up()  # as the API does at start
             async with unit_of_work() as work:
-                created = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+                created = await tenancy.create_tenant(
+                    work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                )
                 context = TenantContext(created.id)
                 reads = [await tenancy.get_tenant(work, context, cache) for _ in range(3)]
                 await cache.invalidate(TENANT, context)  # what a change to the record does after commit

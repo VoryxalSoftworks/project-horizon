@@ -1,6 +1,6 @@
 # apps/bridge-agent
 
-Horizon's Bridge Agent: a single static Go binary that a customer runs inside their network to send data to Horizon. It connects **outbound only**, over HTTPS, to the ingestion gateway ([03 Integrations §3](../../docs/01-architecture/03-integrations.md#3-bridge-agent), [ADR-0012](../../docs/02-adr/0012-bridge-agent-in-go.md), [ADR-0021](../../docs/02-adr/0021-agent-enrolment-and-agent-ca.md)).
+Horizon's Bridge Agent: a single static Go binary that a customer runs inside their network to send data to Horizon. It connects **outbound only**, over HTTPS, to the ingestion gateway ([03 Integrations §3](../../docs/01-architecture/03-integrations.md#3-bridge-agent), [ADR-0012](../../docs/02-adr/0012-bridge-agent-in-go.md), [ADR-0022](../../docs/02-adr/0022-agent-enrolment-and-agent-ca.md)).
 
 ## Commands
 

@@ -1,6 +1,6 @@
 // Command devedge is a local stand-in for the gateway's edge, for development only: it ends TLS, verifies the
 // agent's client certificate against a throwaway agent CA, and forwards the request to a local gateway with the
-// certificate in the header the real edge sets (03-integrations §3.3, ADR-0021). Every path but the enrolment
+// certificate in the header the real edge sets (03-integrations §3.3, ADR-0022). Every path but the enrolment
 // path needs a verified certificate; any header of that name a client sends is replaced.
 //
 //	go run ./tools/devedge -dir <folder>    makes the throwaway agent CA and the edge's certificate in <folder>,

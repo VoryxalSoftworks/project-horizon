@@ -1,4 +1,4 @@
-# ADR-0021: Enrol Bridge Agents with one-time codes and sign their certificates at the gateway
+# ADR-0022: Enrol Bridge Agents with one-time codes and sign their certificates at the gateway
 
 | | |
 |---|---|

@@ -6,7 +6,7 @@ dataset, poll the batch. Every route acts for the tenant and the agent of the ve
 another tenant's upload or batch is not found (404). Responses carry statuses, codes and counts, never a value
 from a file.
 
-Enrolment and rotation (#34, ADR-0021): `POST /enrol` is the one route without a client certificate. It takes a
+Enrolment and rotation (#34, ADR-0022): `POST /enrol` is the one route without a client certificate. It takes a
 one-time code and a certificate signing request, and answers the agent's first certificate. `POST /certificate`,
 with the current certificate, answers the next one. Job plans join this surface with the SQL connector.
 """

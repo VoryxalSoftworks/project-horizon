@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-15 |
+| **Last reviewed** | 2026-12-20 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -68,12 +68,12 @@ The run stores one row per series in `profiles/` ([data platform §3](02-data-pl
 
 ## 4. Cleansing
 
-Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction. Each corrected period is one row of the run's `corrections/`, with the recorded and corrected quantities, the reason, the expected demand, the limit and the version of the method. The training target is the recorded demand with those rows applied, so leaving a row out undoes it.
+Cleansing changes the **training target**, never the stored history. Both raw and cleansed values are kept (`qty` and `qty_cleansed`) so planners can see and override every correction. Each corrected period is one row of the run's `corrections/`, with the recorded and corrected quantities, the reason, the expected demand, the limit, the version of the method and, for a stockout, whether the tenant's file marked it or inventory found it. The training target is the recorded demand with those rows applied, so leaving a row out undoes it.
 
 | Issue | Method |
 |---|---|
-| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. Flagged points that coincide with a known event (promotion, holiday) are to be kept and explained by the event feature ([#231](https://github.com/VoryxalSoftworks/project-horizon/issues/231)). |
-| **Stockouts (censored demand)** | If inventory snapshots show zero stock on hand during a period with lower-than-expected sales, the period is marked censored ([#230](https://github.com/VoryxalSoftworks/project-horizon/issues/230); until then, only the periods that the tenant's file marks). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
+| **Outliers** | Robust decomposition by medians (§4.1); residuals beyond k × MAD are flagged and capped at the threshold, never removed. A peak that a known event explains is kept, and the run's results name the event (§4.1, step 6). |
+| **Stockouts (censored demand)** | The periods that the tenant's file marks are censored. So is an observed period with no stock on hand and sales below its expected demand, when the run is given an inventory snapshot (§4.2). The target is the expected demand (§4.1), never less than what was sold. Global models can exclude the period from the loss instead. |
 | **Structural breaks** | Change-point detection (PELT on level) flags breaks; history before a confirmed break is down-weighted or truncated. Planners can confirm or reject breaks. |
 | **Succession** | Histories of predecessor items are joined to successors with a scaling factor ([domain model §4](01-domain-model.md#4-series-identity-and-dimensions)). |
 | **Calendar effects** | Monthly buckets are adjusted for working days when the tenant enables it (Brazil has large holiday variation month to month). |
@@ -89,8 +89,23 @@ Outliers and stockouts both need the demand that a period would normally have (`
 3. **Outlier limit:** expected ± k × MAD (k = 4 by default). The spread is at least 12.5 % of the expected root, so with the default nothing between 25 % and 225 % of the expected demand is capped. Zeros and returns are never outliers, and a series with fewer than 8 periods with demand is not checked.
 4. **A new level is not an outlier.** Three or more periods with demand in a row beyond the limit, on one side, are kept. Medians cannot follow a new level in the latest periods yet, and those matter most to a forecast. One or two such periods at the end of the history cannot be told from an error and are capped until a third one arrives.
 5. **Stockout estimate:** the expected demand, scaled so that over the observed periods it adds up to the demand.
+6. **A peak a known event explains is kept** ([#231](https://github.com/VoryxalSoftworks/project-horizon/issues/231); `respect_events`, on by default, §13). A period is explained for a series when its location has, in that period, a holiday of any kind, a commercial date, or days of a tenant event of kind `holiday`, `promotion` or `campaign` (the run's calendar features, §5.1, `horizon.ml.calendar.explained`).
+   - A high outlier in an explained period is not capped. It is a row of `corrections` with the reason `event`, its recorded quantity as the corrected one, and `event` naming what explains it (`promotion, black_friday`). The training target keeps the peak, and `profiles` counts it (`event_peaks`).
+   - Low outliers are capped whatever the calendar says, and `closure` and `other` events explain no peak.
+   - Only events known at the run's as-of date count, as in the calendar table. The backtest's origins and the forecast read the same table, so an origin keeps the same peaks.
 
 Medians were chosen over STL because they ignore the outliers they are used to find, accept gaps, and run on all series at once: 100,000 weekly series with five years of history take about 35 s and 1 GB on one process, from loaded files to results. On synthetic data more than 95 % of the outliers planted in smooth series are found, less than 2 % of ordinary periods are capped in every class, and stockout estimates add up to within 10 % of the true demand. Erratic and lumpy series are the weak point: only about 3 to 6 in 10 planted outliers stand out from their ordinary demand.
+
+### 4.2 Stockouts found from inventory
+
+A run may be given an inventory snapshot as well as the demand one (`horizon.ml.stockouts`). Its balances find the stockouts that the tenant's file does not mark:
+
+- **Matching.** When the grain has a location, a series uses its item's stock at that location. Otherwise the item is out of stock only when no location had any: a negative balance does not hide another location's stock, and a location with no balance that day counts as empty.
+- **Periods.** A balance belongs to the period that contains its date. A period with any balance at zero or below had no stock. Balances in a coarser bucket than the demand, such as monthly stock for weekly demand, mark only the period that contains their date.
+- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored; the comparison is strict. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
+- **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
+
+The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`. Backtests still use only the stockouts that the tenant's file marks ([#266](https://github.com/VoryxalSoftworks/project-horizon/issues/266)).
 
 ## 5. Model zoo
 
@@ -108,6 +123,19 @@ Medians were chosen over STL because they ignore the outliers they are used to f
 
 **Implemented** (`horizon.ml.challengers`, `forecasting.api.CHALLENGERS`): seasonal naive in numpy, and the first challengers on `statsforecast`: **ETS** (AutoETS over the non-seasonal models with or without a damped trend, `ZZN`; its own prediction intervals give the quantiles) and **TSB** (`alpha_d = alpha_p = 0.1`; quantiles from its in-sample one-step residuals). A series starts at its first known period, a missing period takes the last known value, and a series too short for a model (fewer than 8 known periods for ETS), or one it cannot fit, gets the mean of what is known. TSB's quantiles have the same width at every lead time, and its p50 is the point plus the median residual, below the point on intermittent series; calibration (§9) corrects both. The seasonal ETS space (`ZZZ`) costs about 17 times more per series (52 ms against 3 ms on 200 weeks) and waits for the cluster runner (§12); seasonal naive carries the yearly season into the choice until then.
 
+For intermittent and lumpy demand, **Croston**, **SBA** (Croston with the Syntetos-Boylan correction of its upward bias) and **ADIDA** join TSB. Their quantiles also come from their in-sample one-step residuals. Like every challenger, they compete on every series, and the backtest keeps the one with the lowest error. IMAPA and the optimised Croston are not included: they cost about 18 s and 2.4 s per 10,000 series. On the M5 subset (`m5-ca1-weekly`, 3,049 series, 1,109 of them intermittent or lumpy in the training window), the benchmark scores those series apart (`intermittent_*` metrics):
+
+| Model | WAPE, all series | WAPE, intermittent and lumpy | One thread, per 10,000 series (264 weeks) |
+|---|---|---|---|
+| seasonal naive | 0.654 | 0.879 | 0.1 s |
+| ETS | 0.442 | 0.557 | 38 s |
+| TSB | 0.436 | 0.577 | 0.6 s |
+| Croston | 0.456 | 0.631 | 0.7 s |
+| SBA | 0.457 | 0.635 | 0.8 s |
+| ADIDA | 0.435 | 0.561 | 16 s |
+
+The benchmark puts a period before a series' first sale outside the classification, as not yet launched. These costs are for weekly series. ADIDA's cost grows faster than the history: about with its square, and more on sparse series. It takes 3.7 s per 10,000 series on 143 weeks of synthetic demand, and 16 s on the 264 weeks of M5, which is sparse. Daily buckets (1,500 days) would take about 15 min per 100,000 series per forecast; they wait for the cluster runner (§12). For a run of 100,000 series with 264 weeks of history, the three add about 3 min per forecast on one core. A run forecasts six times (four rolling origins, the holdout and the future), so they add about 18 min. ETS stays the largest cost.
+
 **Why this mix:** published forecasting competitions (M4, M5) and our own design-partner backtests guide the default. For typical B2B weekly demand, well-tuned statistical models and gradient-boosted global models with good features are hard to beat. Foundation models are now competitive zero-shot and particularly useful where history is short. Ensembles of diverse models usually beat any single model. We keep the zoo open so the **backtest decides**, not opinion. See [ADR-0008](../02-adr/0008-forecasting-model-strategy.md).
 
 ### 5.1 Features for global models
@@ -123,7 +151,7 @@ Medians were chosen over STL because they ignore the outliers they are used to f
 
 Leakage is prevented by construction: features are computed by `mlforecast` with explicit availability lags, and drivers carry an `available_at` timestamp. Only values known at the forecast origin are used (for example planned promotions, but not realised prices).
 
-**Implemented: calendar and events** (`horizon.ml.calendar`, `forecasting.api.read_calendar_features`; #98). No model reads them yet: the global model does (#27), and cleansing keeps the peaks they explain (#231).
+**Implemented: calendar and events** (`horizon.ml.calendar`, `forecasting.api.read_calendar_features`; #98). Cleansing reads them to keep the peaks they explain (§4.1, step 6); the global model will read them as features (#27).
 
 - **Holidays** of a location, for any year from 1950 to 2100:
   - national and state holidays from the `holidays` package;
@@ -140,7 +168,7 @@ Leakage is prevented by construction: features are computed by `mlforecast` with
   - holidays by kind;
   - for each commercial date, whether it falls in the period, and whole weeks to the next and from the last, capped at 8;
   - days of tenant events by kind, in the period, the next one and the previous one (leads and lags).
-- **One table per run:** a run makes it after profiling, from the first period of its window to the last of its horizon. The backtest's origins and the forecast read their rows from it, so both see the same features. Locations that share a place and the same events share their values: the cost follows distinct groups, and the table is locations × periods of 16-bit integers, built once without a sort (5,000 locations × 300 weeks: 1.5 million rows, about 140 MB). Daily runs over many locations make large tables: 50,000 locations × 1,500 days would be 75 million rows, and are not supported by this one table yet.
+- **One table per run:** a run makes it first, before profiling, from the first period of its window to the last of its horizon, for the locations of the snapshot's rows in the window (one more read of those files). Profiling, the backtest's origins and the forecast read their rows from it, so all of them see the same features. Locations that share a place and the same events share their values: the cost follows distinct groups, and the table is locations × periods of 16-bit integers, built once without a sort (5,000 locations × 300 weeks: 1.5 million rows, about 140 MB). Daily runs over many locations make large tables: 50,000 locations × 1,500 days would be 75 million rows, and are not supported by this one table yet.
 - **Known at the as-of date:** a run reads only the events recorded before its registration and before the end of its as-of date, and not deleted by then. The same moment filters deletions, so every attempt of a run reads the same events, and an event recorded later never reaches it. The table's metadata names the calendar's version (the `holidays` version and the SHA-256 of the municipal file); a deploy that updates the calendar while a run retries keeps the table the run made.
 
 ## 6. Backtesting

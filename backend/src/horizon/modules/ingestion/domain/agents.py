@@ -5,7 +5,7 @@ current client certificate, which enrolment records and rotation replaces: a req
 certificate is that one (or the one a rotation signed next) and the agent is active. The record is therefore the
 revocation list.
 
-Enrolment (#34, ADR-0021): a tenant admin creates a pending agent and gets a one-time code, `<tenant id>.<secret>`,
+Enrolment (#34, ADR-0022): a tenant admin creates a pending agent and gets a one-time code, `<tenant id>.<secret>`,
 valid for `ENROLMENT_TTL`. Only the secret's SHA-256 is stored. The agent sends the code with a certificate signing
 request; the gateway signs a certificate for the agent's id and the agent becomes active, once. Rotation signs the
 next certificate (`CERTIFICATE_LIFETIME`); the agent's first request with it makes it current.

@@ -9,7 +9,7 @@
   the file. One exception: the data quality counts per series name each series by its codes, or the tenant
   could not act on them. The routes log nothing of their own.
 - A Bridge Agent is created by a tenant admin (`POST /v1/agents`), which answers its one-time enrolment code once
-  (#34, ADR-0021). The agent spends the code at the ingestion gateway, never here.
+  (#34, ADR-0022). The agent spends the code at the ingestion gateway, never here.
 """
 
 from __future__ import annotations

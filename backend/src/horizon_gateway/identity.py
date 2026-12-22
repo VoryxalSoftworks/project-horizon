@@ -12,7 +12,7 @@ Here, on every request:
    certificate's SHA-256 (`ingestion.authenticate_agent`): a revoked agent, or a certificate rotation replaced,
    acts for nobody.
 
-Enrolment (#34, ADR-0021) is the one request without a certificate: `enrolment_context` makes the context of the
+Enrolment (#34, ADR-0022) is the one request without a certificate: `enrolment_context` makes the context of the
 tenant a one-time code names. Nothing is trusted from it yet: the code's secret must match a pending agent of that
 tenant, under RLS, before the gateway signs anything (`ingestion.enrol_agent`).
 

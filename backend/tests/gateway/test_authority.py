@@ -1,4 +1,4 @@
-"""The agent CA signs what enrolment and rotation entitle, and nothing the agent asks for (issue #34, ADR-0021)."""
+"""The agent CA signs what enrolment and rotation entitle, and nothing the agent asks for (issue #34, ADR-0022)."""
 
 from __future__ import annotations
 

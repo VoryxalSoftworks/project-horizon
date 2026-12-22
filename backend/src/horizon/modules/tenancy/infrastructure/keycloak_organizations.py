@@ -1,0 +1,204 @@
+"""The tenant's organization and its members in Keycloak, through the realm's admin API (ADR-0011): the adapter of
+tenant provisioning and of access revocation.
+
+It is the only code that calls Keycloak's admin API. It authenticates as the realm's confidential client
+`horizon-provisioner` with the client credentials grant; that client's service account holds only
+`manage-organizations`, `view-organizations` and `manage-users` of `realm-management`
+(infra/keycloak/horizon-realm.json). It runs in the operator job (`horizon.entrypoints.admin`), never in api or
+worker pods.
+
+Keycloak that cannot be reached, fails (5xx), times out (408) or limits the rate (429) raises
+`IdentityProviderUnavailable`: a retry completes the command. A user that does not exist raises `UserNotFound`. Any
+other refusal, or an answer that is not the admin API's JSON, is a deployment fault (the client, its secret, its
+roles or a proxy in between) and raises `IdentityProviderRefused`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from uuid import UUID
+
+import httpx
+
+from horizon.core.settings import Settings, SettingsError
+from horizon.modules.tenancy.application.organizations import (
+    IdentityProviderRefused,
+    Organization,
+    OrganizationExists,
+    tenant_id_of,
+)
+from horizon.modules.tenancy.domain.errors import (
+    IdentityProviderUnavailable,
+    ManagedMember,
+    OrganizationConflict,
+    UserNotFound,
+)
+
+_FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
+_RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
+
+
+def _json(response: httpx.Response) -> object:
+    try:
+        return response.json()
+    except ValueError:
+        raise IdentityProviderRefused("the identity provider answered something other than JSON") from None
+
+
+def _organizations(found: object) -> list[Organization]:
+    if not isinstance(found, list):
+        raise IdentityProviderRefused("the identity provider answered a list request with something other than a list")
+    return [
+        Organization(
+            each["id"], each["alias"], tenant_id_of(each.get("attributes")), enabled=each.get("enabled") is True
+        )
+        for each in found
+        if isinstance(each, dict) and isinstance(each.get("id"), str) and isinstance(each.get("alias"), str)
+    ]
+
+
+class KeycloakOrganizations:
+    def __init__(self, *, issuer: str, client_id: str, client_secret: str, http: httpx.AsyncClient) -> None:
+        base, separator, realm = issuer.rstrip("/").rpartition("/realms/")
+        if not separator or not realm:
+            raise ValueError("the issuer is {base}/realms/{realm}")
+        self._token_url = f"{issuer.rstrip('/')}/protocol/openid-connect/token"
+        self._admin = f"{base}/admin/realms/{realm}"
+        self._client = (client_id, client_secret)
+        self._http = http
+        self._token: str | None = None
+
+    @classmethod
+    def from_settings(cls, settings: Settings, http: httpx.AsyncClient) -> KeycloakOrganizations:
+        if settings.oidc_issuer is None or settings.keycloak_provisioner_secret is None:
+            raise SettingsError("set HORIZON_OIDC_ISSUER and HORIZON_KEYCLOAK_PROVISIONER_SECRET")
+        return cls(
+            issuer=settings.oidc_issuer,
+            client_id=settings.keycloak_provisioner_client_id,
+            client_secret=settings.keycloak_provisioner_secret.get_secret_value(),
+            http=http,
+        )
+
+    async def find(self, alias: str) -> Organization | None:
+        response = await self._request(
+            "GET",
+            "/organizations",
+            params={"search": alias, "exact": "true", "briefRepresentation": "false", "max": str(_FOUND_AT_MOST)},
+        )
+        return next((each for each in _organizations(_json(response)) if each.alias == alias), None)
+
+    async def create(self, alias: str, tenant_id: UUID) -> Organization:
+        response = await self._request(
+            "POST",
+            "/organizations",
+            json={"name": alias, "alias": alias, "enabled": True, "attributes": {"tenant_id": [str(tenant_id)]}},
+            allowed=(409,),
+        )
+        if response.status_code == 409:
+            raise OrganizationExists
+        organization_id = response.headers.get("location", "").rsplit("/", 1)[-1]
+        if not organization_id:
+            raise IdentityProviderRefused("the identity provider made an organization without naming it")
+        return Organization(organization_id, alias, tenant_id)
+
+    async def delete(self, organization_id: str) -> None:
+        await self._request("DELETE", f"/organizations/{organization_id}", allowed=(404,))
+
+    async def organization_of_tenant(self, tenant_id: UUID) -> Organization | None:
+        response = await self._request(
+            "GET",
+            "/organizations",
+            params={"q": f"tenant_id:{tenant_id}", "briefRepresentation": "false", "max": "2"},
+        )
+        found = [each for each in _organizations(_json(response)) if each.tenant_id == tenant_id]
+        if len(found) > 1:
+            raise OrganizationConflict("several organizations name this tenant")
+        return found[0] if found else None
+
+    async def organizations_of(self, user_id: UUID) -> list[Organization]:
+        response = await self._request(
+            "GET",
+            f"/organizations/members/{user_id}/organizations",
+            params={"briefRepresentation": "false"},
+            allowed=(404,),
+        )
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+        return _organizations(_json(response))
+
+    async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
+        member = f"/organizations/{organization_id}/members/{user_id}"
+        found = await self._request("GET", member, allowed=(404,))
+        if found.status_code == 404:
+            return False
+        membership = _json(found)
+        if not isinstance(membership, dict) or membership.get("membershipType") != "UNMANAGED":
+            # Keycloak deletes a managed member (one its organization's identity provider brought in) on removal,
+            # which would end every tenant of the user, not this one.
+            raise ManagedMember("the member came through the tenant's identity provider")
+        await self._request("DELETE", member, allowed=(404,))
+        return True
+
+    async def disable_user(self, user_id: UUID) -> None:
+        response = await self._request("PUT", f"/users/{user_id}", json={"enabled": False}, allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+
+    async def end_sessions(self, user_id: UUID) -> None:
+        response = await self._request("POST", f"/users/{user_id}/logout", allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        json: object = None,
+        allowed: tuple[int, ...] = (),
+    ) -> httpx.Response:
+        for attempt in (1, 2):
+            token = await self._access_token(renew=attempt == 2)
+            try:
+                response = await self._http.request(
+                    method,
+                    self._admin + path,
+                    params=params,
+                    json=json,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            except httpx.HTTPError as error:
+                raise IdentityProviderUnavailable("the identity provider could not be reached") from error
+            if response.status_code == 401 and attempt == 1:
+                continue  # the token expired or was revoked: get a new one, once
+            if response.status_code >= 500 or response.status_code in _RETRY_LATER:
+                raise IdentityProviderUnavailable("the identity provider failed")
+            if response.is_success or response.status_code in allowed:
+                return response
+            raise IdentityProviderRefused(
+                f"the identity provider's admin API refused {method} with {response.status_code}"
+            )
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _access_token(self, *, renew: bool) -> str:
+        if self._token is not None and not renew:
+            return self._token  # one operator command makes a few calls: a token of 5 minutes or more outlives it
+        try:
+            response = await self._http.post(
+                self._token_url, data={"grant_type": "client_credentials"}, auth=self._client
+            )
+        except httpx.HTTPError as error:
+            raise IdentityProviderUnavailable("the identity provider could not be reached") from error
+        if response.status_code >= 500 or response.status_code in _RETRY_LATER:
+            raise IdentityProviderUnavailable("the identity provider failed")
+        if not response.is_success:
+            raise IdentityProviderRefused(
+                f"the identity provider refused the provisioning client ({response.status_code})"
+            )
+        body = _json(response)
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise IdentityProviderRefused("the identity provider's token answer has no access token")
+        self._token = token
+        return self._token

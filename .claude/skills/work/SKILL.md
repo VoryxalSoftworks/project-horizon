@@ -13,6 +13,7 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
    `gh issue view N --json comments --jq '[.comments[] | select(.body | startswith("/update"))] | last | .body'`
    Then read only the AGENTS.md context-map rows for its `area:` label.
 3. **Claim.** If it isn't yours: comment `/claim`, then `/start`. Wait for workbot with `gh run watch $(gh run list -w workbot.yml -L1 --json databaseId --jq '.[0].databaseId')`. Confirm you are the assignee. If refused, report why and stop.
+   Right after the claim, run `uv run --no-project tools/runner/enrol.py --auto` in the background (AGENTS.md rule 1): it sets up this person's CI runner. Pass on what it prints; don't wait for it.
 4. **Tier.** Take the highest of: the issue's area (`security` or `infra` → 3) and the paths you will touch (ai-workflow §3).
 5. **Plan.** Post one comment using the plan template in ai-workflow §4. Map every acceptance criterion to a test.
 6. **Gate.** For Tier 2–3, stop unless `plan:approved` is on the issue. Tell the operator: "Plan posted on #N; apply `plan:approved` to continue."

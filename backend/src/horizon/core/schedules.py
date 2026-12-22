@@ -7,6 +7,9 @@
   LOCKED`, so replicas take disjoint rows), at most `per_tenant` per tenant per tick, so one tenant never holds
   back the others. For each row it makes the row's tenant context and calls the kind's starter, a few at a time.
   A start that fails is held back longer after each failure (`backoff`).
+- Every due and lease comparison uses the database's clock (`now()`), never a replica's: a replica whose clock is
+  wrong neither takes rows early nor shortens or stretches a lease. The starters get that time too. `now=` replaces
+  it in tests only, which need a fixed day.
 
 This is the fourth place that makes a `TenantContext` (08 §4.1). A row names a tenant and an item, nothing else.
 The starter reads the item in that tenant's context, under RLS: a row that names an item its tenant does not have
@@ -66,31 +69,35 @@ async def drop_due(connection: AsyncConnection, tenant_id: UUID, kind: str, item
     )
 
 
-async def oldest_due(engine: AsyncEngine, now: datetime) -> datetime | None:
-    """The due time of the oldest row that is due: how far behind the scheduler is."""
+async def due_lag(engine: AsyncEngine) -> timedelta:
+    """How far behind the scheduler is: the age of the oldest row that is due, by the database's clock; zero when
+    none is."""
     async with engine.connect() as connection:
         found = await connection.execute(
-            text("SELECT min(due_at) FROM core.due_work WHERE due_at <= :now"), {"now": now}
+            text("SELECT coalesce(now() - min(due_at), interval '0') FROM core.due_work WHERE due_at <= now()")
         )
-        oldest: datetime | None = found.scalar()
-    return oldest
+        lag: timedelta = found.scalar_one()
+    return lag
 
 
 async def _lease(
-    engine: AsyncEngine, now: datetime, kinds: Sequence[str], limit: int, per_tenant: int
-) -> list[DueWork]:
+    engine: AsyncEngine, now: datetime | None, kinds: Sequence[str], limit: int, per_tenant: int
+) -> tuple[datetime | None, list[DueWork]]:
     """Lease up to `limit` due rows of `kinds`, at most `per_tenant` per tenant, oldest first.
 
     The oldest `limit * SCAN_FACTOR` candidates are locked with `SKIP LOCKED`, so a replica never waits for
     another and two replicas take disjoint rows. Only kinds this scheduler starts are taken: a kind it does not
-    know is left for one that does."""
+    know is left for one that does. Also returns the time the rows were taken at, None when none was."""
     async with engine.begin() as connection:
         found = await connection.execute(
             text(
                 """
-                WITH candidates AS (
-                    SELECT tenant_id, kind, item_id, due_at FROM core.due_work
-                    WHERE due_at <= :now AND (leased_until IS NULL OR leased_until <= :now) AND kind = ANY(:kinds)
+                WITH clock AS (
+                    SELECT coalesce(CAST(:now AS timestamptz), now()) AS at  -- the database's time; a test's own day
+                ), candidates AS (
+                    SELECT tenant_id, kind, item_id, due_at FROM core.due_work, clock
+                    WHERE due_at <= clock.at AND (leased_until IS NULL OR leased_until <= clock.at)
+                      AND kind = ANY(:kinds)
                     ORDER BY due_at
                     LIMIT :scan
                     FOR UPDATE SKIP LOCKED
@@ -104,15 +111,15 @@ async def _lease(
                     ORDER BY due_at
                     LIMIT :limit
                 )
-                UPDATE core.due_work d SET leased_until = :until
-                FROM picked
+                UPDATE core.due_work d SET leased_until = clock.at + :lease
+                FROM picked, clock
                 WHERE (d.tenant_id, d.kind, d.item_id) = (picked.tenant_id, picked.kind, picked.item_id)
-                RETURNING d.tenant_id, d.kind, d.item_id, d.due_at, d.attempts
+                RETURNING d.tenant_id, d.kind, d.item_id, d.due_at, d.attempts, clock.at AS taken_at
                 """
             ),
             {
                 "now": now,
-                "until": now + LEASE,
+                "lease": LEASE,
                 "kinds": list(kinds),
                 "scan": limit * SCAN_FACTOR,
                 "limit": limit,
@@ -120,7 +127,8 @@ async def _lease(
             },
         )
         rows = found.mappings().all()
-    return sorted(
+    taken_at: datetime | None = rows[0]["taken_at"] if rows else None
+    return taken_at, sorted(
         (DueWork(row["tenant_id"], row["kind"], row["item_id"], row["due_at"], row["attempts"]) for row in rows),
         key=lambda work: work.due_at,
     )
@@ -153,12 +161,13 @@ def backoff(attempts: int) -> timedelta:
     return min(held, MAX_BACKOFF)
 
 
-async def _failed(engine: AsyncEngine, work: DueWork, now: datetime) -> None:
+async def _failed(engine: AsyncEngine, work: DueWork, now: datetime | None) -> None:
     """Hold the row back for longer after each failure, so a start that keeps failing costs little."""
     async with engine.begin() as connection:
         await connection.execute(
             text(
-                "UPDATE core.due_work SET attempts = attempts + 1, leased_until = :until "
+                "UPDATE core.due_work SET attempts = attempts + 1, "
+                "leased_until = coalesce(CAST(:now AS timestamptz), now()) + :hold "
                 "WHERE tenant_id = :tenant AND kind = :kind AND item_id = :item AND due_at = :due"
             ),
             {
@@ -166,7 +175,8 @@ async def _failed(engine: AsyncEngine, work: DueWork, now: datetime) -> None:
                 "kind": work.kind,
                 "item": work.item_id,
                 "due": work.due_at,
-                "until": now + backoff(work.attempts),
+                "now": now,
+                "hold": backoff(work.attempts),
             },
         )
 
@@ -188,7 +198,7 @@ async def run_due(
     engine: AsyncEngine,
     starters: Mapping[str, Starter],
     *,
-    now: datetime,
+    now: datetime | None = None,
     limit: int = 200,
     per_tenant: int = 5,
     at_once: int = 16,
@@ -196,8 +206,11 @@ async def run_due(
 ) -> Tick:
     """One tick: lease what is due and run each row's starter, `at_once` at a time. A starter that raises or runs
     longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. After `stop` is
-    set, rows not begun yet are given back."""
-    leased = await _lease(engine, now, list(starters), limit, per_tenant)
+    set, rows not begun yet are given back. Times are the database's; `now` replaces them in tests only."""
+    taken_at, leased = await _lease(engine, now, list(starters), limit, per_tenant)
+    if taken_at is None:  # nothing was due
+        return Tick(0, 0, full=False)
+    at = taken_at
     gate = asyncio.Semaphore(at_once)
     outcomes: list[bool] = []
 
@@ -208,7 +221,8 @@ async def run_due(
                 return
             try:
                 async with asyncio.timeout(START_TIMEOUT.total_seconds()):
-                    next_due = await starters[work.kind](TenantContext(work.tenant_id), work.item_id, work.due_at, now)
+                    context = TenantContext(work.tenant_id)
+                    next_due = await starters[work.kind](context, work.item_id, work.due_at, at)
                 await _finish(engine, work, next_due)
                 outcomes.append(True)
             except Exception:  # one tenant's failure never stops the tick

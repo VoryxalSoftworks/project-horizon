@@ -67,7 +67,7 @@ class TestCA:
 
     @property
     def key_pem(self) -> str:
-        """The CA's private key, for a test gateway that signs agents' certificates (ADR-0021)."""
+        """The CA's private key, for a test gateway that signs agents' certificates (ADR-0022)."""
         return self.key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
         ).decode()

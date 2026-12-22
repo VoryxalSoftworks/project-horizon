@@ -1,6 +1,6 @@
 name: agent-release
 
-# Signed Bridge Agent releases (issue #34, ADR-0012, ADR-0021). A person pushes a tag `agent-vMAJOR.MINOR.PATCH`;
+# Signed Bridge Agent releases (issue #34, ADR-0012, ADR-0022). A person pushes a tag `agent-vMAJOR.MINOR.PATCH`;
 # this builds static binaries for every released platform, writes the release manifest (version, URL and SHA-256
 # of each binary), signs the manifest and each binary with the release key (cosign `sign-blob`), and publishes a
 # GitHub release. Agents read `agent-manifest.json` and `.sig` from the latest release and check the signature
