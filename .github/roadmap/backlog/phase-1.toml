@@ -165,20 +165,6 @@ acceptance = [
 ]
 prereqs = ["p1-stockout-detection", "p1-backtesting"]
 
-# #353
-[[issue]]
-key = "p1-run-inventory-stockouts"
-milestone = "m1-forecasting"
-area = "forecasting"
-title = "forecasting: forecast runs use an inventory snapshot"
-outcome = "A forecast run uses the stockouts that inventory finds in every step. Profiling (#230) and backtests (#266) accept an inventory snapshot, but `RunManifest` has none, so no run passes one, and the final forecast (`horizon.ml.forecast`) trains only with the stockouts that the tenant's file marks."
-acceptance = [
-  "A run records in its manifest the inventory snapshot it uses, or that it has none, and passes it to profiling, the backtest and the final forecast. A repeated run with the same manifest gives the same results.",
-  "The final forecast trains on the expected demand of the periods found this way, as the backtest does, and a test proves it.",
-  "Runs without an inventory snapshot give the same results as before.",
-]
-prereqs = ["p1-backtest-inventory-stockouts"]
-
 # #354
 [[issue]]
 key = "p1-long-inventory-stockouts"
@@ -192,6 +178,64 @@ acceptance = [
   "Series with no inventory data give the same results as before.",
 ]
 prereqs = ["p1-stockout-detection"]
+
+# #361
+[[issue]]
+key = "p1-discontinued-items"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: a discontinued item is not a stockout"
+outcome = "A discontinued item is not taken for one that is out of stock. Both have no stock and no sales until the end of the history, so inventory finds a stockout (#230, #354), the training target is filled with the item's old level, and the item gets a forecast of demand that will not come back. Demand and balances alone cannot tell the two apart. Master data has whether an item is active (`catalog.items.active`), and forecasting does not read it."
+acceptance = [
+  "In a run with an inventory snapshot, the periods without stock at the end of the history of an item that master data says is inactive are not censored, and a test proves it for profiling and the backtest.",
+  "A long stockout of an active item is still found in full.",
+  "The run records what it read from master data, so repeating it gives the same results.",
+  "Runs without an inventory snapshot give the same results as before.",
+]
+prereqs = ["p1-long-inventory-stockouts"]
+
+# #353
+[[issue]]
+key = "p1-run-inventory-stockouts"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: forecast runs use an inventory snapshot"
+outcome = "A forecast run uses the stockouts that inventory finds in every step. Profiling (#230) and backtests (#266) accept an inventory snapshot, but `RunManifest` has none, so no run passes one, and the final forecast (`horizon.ml.forecast`) trains only with the stockouts that the tenant's file marks."
+acceptance = [
+  "A run records in its manifest the inventory snapshot it uses, or that it has none, and passes it to profiling, the backtest and the final forecast. A repeated run with the same manifest gives the same results.",
+  "The final forecast trains on the expected demand of the periods found this way, as the backtest does, and a test proves it.",
+  "Runs without an inventory snapshot give the same results as before.",
+]
+prereqs = ["p1-backtest-inventory-stockouts", "p1-discontinued-items"]
+
+# #362
+[[issue]]
+key = "p1-seasonal-gap-estimate"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: the expected demand in a long gap of a seasonal series"
+outcome = "The expected demand inside a long gap stays close to the demand around it in a series with two or more years of history. Today it does not (04-forecasting-engine §4.1, step 2): in 300 synthetic seasonal weekly series of 260 weeks with a stockout in the last 26, the weeks were filled with 1.47 times their true demand. A steady series of 156 weeks that alternates 10 and 11 units is filled with up to 14.7. It happens whoever found the stockout, the tenant or inventory. With ordinary noise and no season the same gap gave about 1.0, at 156 and at 260 weeks."
+acceptance = [
+  "In a synthetic seasonal weekly series of five years, the target of a stockout in the last 26 weeks adds up to within 10 % of the true demand, and a test proves it.",
+  "The existing accuracy tests of outliers and stockouts (`backend/tests/ml/test_cleansing.py`) still pass.",
+  "The version of the cleansing method changes with the results.",
+]
+prereqs = ["p1-classification"]
+
+# #363
+[[issue]]
+key = "p1-sparse-balances"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: stockouts are found when balances are rarer than demand periods"
+outcome = "A long stockout is found when balances are rarer than the demand periods, as with monthly balances and weekly demand. A balance marks only the period that contains its date (04-forecasting-engine §4.2). The other weeks of the stockout have no balance, so they stay observed zeros and also lower the expected demand. In a steady weekly series with 26 weeks without stock and a balance every fourth week, 7 weeks are marked and the training target barely changes."
+acceptance = [
+  "The rule for a period between two balances that both say there was no stock is documented, with its reason.",
+  "In a steady weekly series, a stockout of 26 weeks with a balance every fourth week is found from its first to its last empty balance, and a test proves it.",
+  "A period with sales at or above its expected demand is not marked, whatever the balances around it say.",
+  "Series with no inventory data give the same results as before.",
+]
+prereqs = ["p1-long-inventory-stockouts"]
 
 [[issue]]
 key = "p1-models-statistical"
