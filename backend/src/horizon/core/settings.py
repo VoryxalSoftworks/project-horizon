@@ -57,6 +57,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "key_service": "local",
     "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
     "grant_key": "local-tenant-grants",  # a name only: the local key service derives its MAC key itself
+    "tenant_key_pattern": "local-tenant-{tenant_id}",  # names only: the local key service binds each
     # Caps for a laptop: the synthetic `large` profile fits in one run.
     "limits_series_per_run": "200000",
     "limits_run_concurrency": "1",
@@ -194,6 +195,10 @@ class Settings(BaseSettings):
     # The MAC key of signed tenant grants (horizon.core.grants): a KMS HMAC_256 key's alias or ARN on AWS.
     # None: not configured, and no tenant workflow starts or runs.
     grant_key: str | None = None
+    # Each tenant's key, which wraps the data keys of its workflow payloads (horizon.core.workflows.codec):
+    # `{tenant_id}` is replaced by the tenant's id, e.g. `alias/horizon-dev-tenant-{tenant_id}` on AWS.
+    # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).
+    tenant_key_pattern: str | None = None
 
     limits_series_per_run: int | None = Field(default=None, gt=0)
     limits_run_concurrency: int | None = Field(default=None, gt=0)
@@ -272,6 +277,13 @@ class Settings(BaseSettings):
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
         return self
+
+    @field_validator("tenant_key_pattern")
+    @classmethod
+    def _pattern_names_the_tenant(cls, value: str | None) -> str | None:
+        if value is not None and (value.count("{tenant_id}") != 1 or "{" in value.replace("{tenant_id}", "")):
+            raise ValueError("must name {tenant_id} once and nothing else in braces")
+        return value
 
     @field_validator("local_key")
     @classmethod
