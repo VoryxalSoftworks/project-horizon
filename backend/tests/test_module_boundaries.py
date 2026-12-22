@@ -62,7 +62,7 @@ def assert_broken(result: subprocess.CompletedProcess[str], contract: str) -> No
 def test_repository_keeps_every_contract() -> None:
     result = lint_imports(BACKEND / "src")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "6 kept, 0 broken" in result.stdout
+    assert "7 kept, 0 broken" in result.stdout
 
 
 def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) -> None:
@@ -209,3 +209,21 @@ def test_tenant_creation_may_bind_the_new_tenant(src: Path, where: str) -> None:
 
     result = lint_imports(src)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+OPERATOR = "Only operator commands make an operator's tenant context (ADR-0021)"
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "modules/tenancy/application/onboarding.py",
+        "modules/ledger/http/router.py",
+        "core/jobs.py",
+        "entrypoints/api.py",
+    ],
+)
+def test_an_operator_context_outside_the_operator_commands_breaks_the_contract(src: Path, where: str) -> None:
+    add(src, where, "from horizon.core.operator import operator_context\n")
+
+    assert_broken(lint_imports(src), OPERATOR)

@@ -1,14 +1,15 @@
 """Compare two results of the same dataset, typically the base and head commits of a change.
 
 Flags follow the release gate of testing-strategy §5: WAPE or pinball loss worse by more than 1 %
-relative, or 80 % interval coverage outside 75–85 %. Enforcing the gate is not done here; this reports.
+relative, or 80 % interval coverage outside 75–85 %. The scores of the intermittent and lumpy series
+(`intermittent_*`) are gated like those of all series. Enforcing the gate is not done here; this reports.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from horizon.benchmarks.results import Result
+from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
 
 REGRESSION_LIMIT = 0.01  # relative
 GATED = ("wape", "pinball")  # lower is better
@@ -39,11 +40,12 @@ def compare(base: Result, head: Result) -> list[Change]:
             b, h = before[metric], after[metric]
             relative = (h - b) / abs(b) if b is not None and h is not None and b != 0 else None
             reason = ""
-            if metric in GATED and relative is not None and relative > REGRESSION_LIMIT:
+            gated = metric.removeprefix(INTERMITTENT_PREFIX)  # the breakout is gated like the whole
+            if gated in GATED and relative is not None and relative > REGRESSION_LIMIT:
                 reason = f"regression over {REGRESSION_LIMIT:.0%}"
-            elif metric in GATED and b == 0 and h is not None and h > 0:
+            elif gated in GATED and b == 0 and h is not None and h > 0:
                 reason = "regression from zero"
-            elif metric == "coverage_80" and h is not None and not COVERAGE_BAND[0] <= h <= COVERAGE_BAND[1]:
+            elif gated == "coverage_80" and h is not None and not COVERAGE_BAND[0] <= h <= COVERAGE_BAND[1]:
                 reason = f"outside {COVERAGE_BAND[0]:.0%}-{COVERAGE_BAND[1]:.0%}"
             changes.append(Change(model, metric, b, h, relative, bool(reason), reason))
     return changes

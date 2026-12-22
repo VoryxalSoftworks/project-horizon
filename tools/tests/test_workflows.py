@@ -1,6 +1,6 @@
-"""Runner selection in the GitHub Actions workflows (issues #199 and #331), and which `ci` jobs run (issue #338).
+"""Runner selection in the GitHub Actions workflows (issues #199, #331 and #333).
 
-A pull request's checks run on its author's own PC while `HORIZON_PR_RUNNERS` is `own`. Every other job runs on a
+A pull request's checks run on its author's own PC unless `HORIZON_PR_RUNNERS` is `shared`. Every other job runs on a
 self-hosted runner named by the `HORIZON_RUNNER` repository variable; unset, on GitHub-hosted runners. Standard library and pytest only,
 so the CI `workbot` job runs these without installing the backend.
 """
@@ -25,7 +25,7 @@ RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
 # someone else's commits, a push to main or a schedule.
 AUTHOR = "github.event.pull_request.user.login"
 OWN = (
-    "vars.HORIZON_PR_RUNNERS == 'own' && github.event_name == 'pull_request' && "
+    "vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && "
     "github.event.pull_request.head.repo.full_name == github.repository && "
     "github.event.pull_request.user.type != 'Bot' && "
     f"github.event.sender.login == {AUTHOR}"

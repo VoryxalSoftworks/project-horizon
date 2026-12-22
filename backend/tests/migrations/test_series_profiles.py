@@ -49,8 +49,14 @@ def history(spike: int = 40, low: int | None = None) -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
+# Profiling alone, without the run's calendar step: no event explains a peak (#231, test_event_peaks).
+NO_EVENTS = forecasting.CleansingSettings(respect_events=False)
+
+
 def inputs(snapshot_id: uuid.UUID, weeks: int = WEEKS) -> forecasting.ProfilingInputs:
-    return forecasting.ProfilingInputs(snapshot_id, as_of=FIRST + timedelta(days=7 * weeks), window=WEEKS)
+    return forecasting.ProfilingInputs(
+        snapshot_id, as_of=FIRST + timedelta(days=7 * weeks), window=WEEKS, cleansing=NO_EVENTS
+    )
 
 
 def week(number: int) -> date:
@@ -125,7 +131,7 @@ def test_a_repeated_run_changes_nothing_and_other_inputs_are_refused(
         later = await committed(acme, history(spike=11))
         for changed in (
             replace(asked, snapshot_id=later.id),
-            replace(asked, cleansing=forecasting.CleansingSettings(outlier_k=5)),
+            replace(asked, cleansing=replace(NO_EVENTS, outlier_k=5)),
         ):
             with pytest.raises(forecasting.RunInputsChanged):
                 await forecasting.profile_series(work, storage, acme, run_id, changed)
@@ -158,7 +164,9 @@ def test_a_full_grain_snapshot_is_profiled_whole(migrated: str, tenants: list[Te
         batch = await commit_batch(work, storage, acme, batch.id, actor=ACTOR)
         assert batch.snapshot_id is not None
         run_id, last = uuid.uuid4(), max(source["period_start"].to_pylist())
-        asked = forecasting.ProfilingInputs(batch.snapshot_id, as_of=last + timedelta(days=7), window=260)
+        asked = forecasting.ProfilingInputs(
+            batch.snapshot_id, as_of=last + timedelta(days=7), window=260, cleansing=NO_EVENTS
+        )
         await forecasting.profile_series(work, storage, acme, run_id, asked)
 
         profiles = await forecasting.read_profiles(storage, acme, run_id)

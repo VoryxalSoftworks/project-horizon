@@ -8,8 +8,9 @@ import pyarrow.compute as pc
 import pytest
 
 from horizon.ml.calendar import Place
+from horizon.ml.calendar.explained import explained
 from horizon.ml.calendar.features import EVENT_KINDS, MAX_WEEKS, Event, calendar_features, feature_names
-from horizon.ml.panel import complete_periods
+from horizon.ml.panel import Panel, complete_periods
 
 AS_OF = date(2026, 12, 14)
 KNOWN_BY = datetime(2026, 12, 14, 10, tzinfo=UTC)  # a run registered on its as-of date
@@ -132,3 +133,33 @@ def test_an_event_is_checked() -> None:
     with pytest.raises(ValueError, match="ends"):
         Event("other", date(2026, 1, 2), date(2026, 1, 1), EARLY)
     assert set(EVENT_KINDS) == {"holiday", "promotion", "campaign", "closure", "other"}
+
+
+def test_a_promotion_explains_its_location_s_periods_and_a_closure_explains_none() -> None:
+    week = WEEKS[30].astype(date)
+    events = [
+        Event("promotion", week, week + timedelta(days=2), EARLY, location_codes=frozenset({"RS1"})),
+        Event("closure", week, week, EARLY, location_codes=frozenset({"XX1"})),
+    ]
+    table = features(events)
+    series = pa.table({"item_code": ["A", "B", "C", "D"], "location_code": ["RS1", "XX1", "ZZ9", None]})
+    window = WEEKS[:40]
+    panel = Panel(series, "week", window, np.ones((4, 40)), np.ones((4, 40), dtype=np.int8))
+
+    found = explained(table, panel)
+
+    assert found.mask.shape == (4, 40)
+    assert found.mask[0, 30] and found.names(0, 30) == "promotion"
+    assert not found.mask[1, 30]  # a closure explains no peak
+    assert not found.mask[2].any()  # a location the calendar lacks
+    christmas = int(np.flatnonzero(window == np.datetime64("2025-12-22"))[0])
+    assert found.mask[3, christmas] and "national_holiday" in str(found.names(3, christmas))
+    assert "christmas" in str(found.names(3, christmas))
+
+
+def test_a_grain_without_location_reads_the_null_location() -> None:
+    panel = Panel(pa.table({"item_code": ["A"]}), "week", WEEKS, np.ones((1, 60)), np.ones((1, 60), dtype=np.int8))
+
+    found = explained(features(), panel)
+
+    assert found.mask[0].any() and found.mask[0].sum() < 30

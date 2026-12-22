@@ -382,3 +382,23 @@ def test_the_challengers_compete_and_the_holdout_does_not_choose() -> None:
     chosen = choice(whole)
     np.testing.assert_array_equal(chosen, choice(other))
     assert len(set(chosen.tolist())) >= 2  # more than one model wins somewhere
+
+
+def test_the_intermittent_models_are_chosen_where_their_error_is_lowest() -> None:
+    from horizon.ml.challengers import CHALLENGERS
+
+    rng = np.random.default_rng(4)
+    quantity = np.where(rng.random((40, 90)) < 0.25, rng.poisson(6, (40, 90)), 0).astype(float)
+    sparse = panel(quantity, np.full(quantity.shape, OBSERVED, dtype=np.int8))
+    models = bt.with_benchmark(CHALLENGERS)
+    known = bt.before_holdout(sparse, SETTINGS)
+    origins = [bt.forecast_origin(known, cut, SETTINGS, models, CLEANSING) for cut in SETTINGS.rolling_cuts(90)]
+    errors = bt.rolling_errors(known, origins, bt.scopes_of(known, np.nansum(known.quantity, axis=1)), SETTINGS)
+    chosen = bt.check_choice(bt.choose_lowest_error(errors), errors)
+    names = list(models)
+    for name in ("croston", "sba", "adida"):
+        column = errors.absolute_error[:, names.index(name)]
+        others = np.delete(errors.absolute_error, names.index(name), axis=1)
+        lowest = np.flatnonzero(column < others.min(axis=1))  # strictly lowest error: no tie
+        assert lowest.size, f"{name} is never the lowest on intermittent demand"
+        assert (chosen[lowest] == names.index(name)).all()

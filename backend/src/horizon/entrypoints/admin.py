@@ -3,6 +3,8 @@ with the API's database role and the ClickHouse administrator), never inside a r
 refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.check_runtime`).
 
     python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
+    python -m horizon.entrypoints.admin deactivate-user --user <id>
+    python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
@@ -28,6 +30,12 @@ Creating a tenant also enrols it in the weekly projection retention pass (issue 
 `projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
+
+`deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
+end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
+record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
+is Keycloak's user id, the `sub` of their tokens. Every command here makes the context of a tenant it acts
+for with `horizon.core.operator.operator_context` (ADR-0021).
 
 Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
 platform-admin role.
@@ -56,9 +64,9 @@ from horizon.core.clickhouse import (
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
 from horizon.core.grants import tenant_grants_from_settings
+from horizon.core.operator import operator_context
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
-from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
@@ -83,8 +91,8 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 actor=Actor.operator("create-tenant"),
                 organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
             )
-        await billing.enroll(unit_of_work, TenantContext(tenant.id), now=datetime.now(UTC))
-        await enroll_retention(unit_of_work, TenantContext(tenant.id), now=datetime.now(UTC))
+        await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         return tenant
     finally:
         await engine.dispose()
@@ -95,7 +103,7 @@ async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_serie
     try:
         await billing.set_plan(
             UnitOfWork(engine),
-            TenantContext(tenant_id),
+            operator_context(tenant_id),
             plan,
             active_series_limit=active_series_limit,
             actor=Actor.operator("set-plan"),
@@ -109,7 +117,7 @@ async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await billing.enroll(UnitOfWork(engine), TenantContext(tenant_id), now=datetime.now(UTC))
+            await billing.enroll(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -118,7 +126,7 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await enroll_retention(UnitOfWork(engine), TenantContext(tenant_id), now=datetime.now(UTC))
+            await enroll_retention(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -131,7 +139,7 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
     engine = create_database_engine(settings)
     try:
         client = await connect(settings)
-        context = TenantContext(tenant_id)
+        context = operator_context(tenant_id)
         return await request_redrive(
             UnitOfWork(engine),
             context,
@@ -139,6 +147,36 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
             lambda: start_redrive(client, grants, context, run_id, now=datetime.now(UTC)),
             actor=Actor.operator("projection-redrive"),
         )
+    finally:
+        await engine.dispose()
+
+
+async def _deactivate_user(settings: Settings, user_id: UUID) -> list[UUID]:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.deactivate_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                actor=Actor.operator("deactivate-user"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.remove_member(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                user_id=user_id,
+                actor=Actor.operator("remove-member"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
     finally:
         await engine.dispose()
 
@@ -263,6 +301,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
     redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
+    deactivate = commands.add_parser("deactivate-user", help="disable a user and end their sessions")
+    deactivate.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
+    remove.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    remove.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     arguments = parser.parse_args(argv)
 
     if arguments.command in ("set-plan", "billing-enroll"):
@@ -296,6 +339,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command == "deactivate-user":
+            tenants = asyncio.run(_deactivate_user(settings, arguments.user))
+            print(f"user deactivated, sessions ended; audited in {len(tenants)} tenant(s)")
+            return 0
+        if arguments.command == "remove-member":
+            removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))
+            print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
+            return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)

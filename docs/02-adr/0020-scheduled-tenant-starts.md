@@ -40,7 +40,10 @@ A tenant's workflows start with a signed tenant grant: the API issues it for one
   - Due work is found by an index, not by scanning tenants.
   - The same table serves the outbox dispatcher and purges.
 - **Negative:**
-  - One tenant table without RLS. Its columns are fixed by a test, so a business value cannot be added to it unnoticed.
+  - One tenant table without RLS. Its columns are fixed by a test, so a business value cannot be added to it unnoticed. Its other guards (#280):
+    - `api_rt` holds column privileges only: it reads every column, inserts the key and the due time, and updates the due time, the lease and the failure count. A row can never be moved to another tenant, kind or item.
+    - Due times and leases are compared and computed with the database's clock, so a replica with a wrong clock neither takes rows early nor shortens or stretches a lease.
+    - `tenant_id` references the tenant with `ON DELETE CASCADE`: a tenant's rows go with it, and a row for a tenant that does not exist cannot be written.
   - One more process to run, with the API's rights.
 - **Follow-ups:**
   - The scheduled forecast run repeats the scope's published run, so a schedule holds no configuration. Changing a scope's configuration means publishing a run made with it.

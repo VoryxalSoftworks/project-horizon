@@ -36,6 +36,27 @@ class Panel:
     periods: Periods  # first day of each period, oldest first
     quantity: Matrix  # (series, periods)
     state: States  # (series, periods)
+    # (series, periods): a known event explains the period's demand (holiday, commercial date, campaign); None when
+    # no calendar was given. Cleansing keeps a peak there (`horizon.ml.cleansing`).
+    explained: npt.NDArray[np.bool_] | None = None
+
+    def with_explained(self, explained: npt.NDArray[np.bool_] | None) -> Panel:
+        if explained is not None and explained.shape != self.quantity.shape:
+            raise ValueError("the explained periods must have the panel's shape")
+        return Panel(self.series, self.bucket, self.periods, self.quantity, self.state, explained)
+
+    def rows(self, rows: slice) -> Panel:
+        """The series of `rows`, with everything that goes with them."""
+        series = self.series.slice(rows.start, rows.stop - rows.start)
+        explained = None if self.explained is None else self.explained[rows]
+        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained)
+
+    def until(self, cut: int) -> Panel:
+        """The first `cut` periods."""
+        explained = None if self.explained is None else self.explained[:, :cut]
+        return Panel(
+            self.series, self.bucket, self.periods[:cut], self.quantity[:, :cut], self.state[:, :cut], explained
+        )
 
 
 def blocks(panel: Panel) -> Iterator[slice]:

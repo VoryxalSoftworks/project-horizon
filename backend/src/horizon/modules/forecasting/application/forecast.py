@@ -27,6 +27,7 @@ from horizon.ml.backtest import Model, Runner
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.panel import PanelBuilder
 from horizon.modules.forecasting.application.backtesting import SELECTION
+from horizon.modules.forecasting.application.calendar import explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -94,6 +95,8 @@ async def forecast_series(
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
     panel = await asyncio.to_thread(builder.build)
+    if inputs.cleansing.respect_events:  # the peaks known events explain stay in the target (#231)
+        panel = panel.with_explained((await explained_periods(storage, context, run_id, panel)).mask)
     keys = panel.series.column_names
     if not selection.select(keys).cast(panel.series.schema).equals(panel.series):
         raise RunInputsChanged("the run's selection is of other series")

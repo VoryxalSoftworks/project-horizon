@@ -1,11 +1,13 @@
 """The calendar features of a run: one table for its window and its horizon (04-forecasting-engine §5.1; #98).
 
-The step runs after profiling and before the backtest. It writes `calendar_features`, one row per location of the
-run's series and period, from the first period of the window to the last of the horizon. The backtest's origins
-and the forecast's horizon read their rows from this one table, so both see the same features.
+The step runs first, before profiling. It writes `calendar_features`, one row per location of the run's series and
+period, from the first period of the window to the last of the horizon. Cleansing (profiling, the backtest's
+origins and the forecast) reads the periods it explains from this one table (`explained_periods`, #231), and the
+backtest's origins and the forecast's horizon read their rows from it, so all of them see the same features.
 
-- **Locations:** those of the run's series; a grain without a location has one row per period with a null
-  location, which gets national holidays. A location's state and municipality come from master data.
+- **Locations:** those of the snapshot's rows in the window, read from its files; a grain without a
+  location has one row per period with a null location, which gets national holidays. A location's state and
+  municipality come from master data.
 - **Events:** those recorded before the run was registered and before the end of its as-of date (UTC), and not
   deleted by then. So a retry reads the same events, and an event recorded later never reaches the run.
 - The table names the calendar's version (`horizon.ml.calendar.VERSION`) in its metadata, not in its inputs: a
@@ -18,7 +20,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from dataclasses import asdict, dataclass
+from contextlib import aclosing
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
@@ -32,10 +35,10 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml import calendar
+from horizon.ml.calendar.explained import LOCATION, Explained, explained
 from horizon.ml.calendar.features import Event, calendar_features
-from horizon.ml.panel import complete_periods, periods_after
+from horizon.ml.panel import Panel, complete_periods, periods_after
 from horizon.modules.catalog import api as catalog
-from horizon.modules.forecasting.application.profiling import PROFILES
 from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
 from horizon.modules.forecasting.infrastructure import events_table
 from horizon.modules.ingestion import api as ingestion
@@ -75,8 +78,7 @@ async def calendar_step(
     bucket: Bucket = snapshot.grain.bucket
     window = complete_periods(bucket, inputs.as_of, inputs.window)
     periods = np.concatenate([window, periods_after(bucket, window[-1], inputs.horizon)])
-    profiles = await read_run_table(storage, context, run_id, PROFILES)
-    codes = pc.unique(profiles.column("location_code")).to_pylist()
+    codes = await _locations(storage, context, snapshot, window)
     known = await catalog.read_location_places(unit_of_work, context)
     places = {code: _place(known.get(code) if code is not None else None) for code in codes}
     last = (periods_after(bucket, periods[-1], 1)[0] - np.timedelta64(1, "D")).astype(date)
@@ -107,6 +109,28 @@ async def calendar_step(
 async def read_calendar_features(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
     """The run's calendar features: every location of its series and every period of its window and horizon."""
     return await read_run_table(storage, context, run_id, CALENDAR)
+
+
+async def explained_periods(storage: ObjectStorage, context: TenantContext, run_id: UUID, panel: Panel) -> Explained:
+    """The periods of `panel` that a known event explains, from the run's calendar features."""
+    table = await read_run_table(storage, context, run_id, CALENDAR)
+    return await asyncio.to_thread(explained, table, panel)
+
+
+async def _locations(
+    storage: ObjectStorage, context: TenantContext, snapshot: ingestion.DemandSnapshot, window: np.ndarray
+) -> list[str | None]:
+    """The locations of the snapshot's rows in the window; `[None]` for a grain without one. Reads the files of
+    the window, checked against their SHA-256 like every read of a snapshot."""
+    if LOCATION not in snapshot.grain.keys:
+        return [None]
+    first, last = window[0].astype(date), window[-1].astype(date)
+    wanted = tuple(f for f in snapshot.files if f.periods.last >= first and f.periods.first <= last)
+    found: set[str | None] = set()
+    async with aclosing(ingestion.read_snapshot(storage, context, replace(snapshot, files=wanted))) as files:
+        async for rows in files:
+            found.update(pc.unique(rows.column(LOCATION)).to_pylist())
+    return sorted(found, key=lambda code: (code is None, code or ""))
 
 
 def _place(found: tuple[str | None, str | None] | None) -> calendar.Place:
