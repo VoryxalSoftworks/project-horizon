@@ -11,7 +11,7 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker scheduler web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check check-changed openapi api worker scheduler web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
@@ -62,6 +62,9 @@ lint: ## Lint, format-check, type-check and check module boundaries in the backe
 fmt: ## Format the backend and apply safe lint fixes
 	uv run --directory backend ruff format .
 	uv run --directory backend ruff check --fix .
+
+check-changed: ## Before a push: only what this branch changes; CI runs the rest
+	$(UV) tools/check.py --changed
 
 check: ## Every check, quiet, failures only (AREA=backend|tools|web|infra|docs for one)
 	$(UV) tools/check.py $(AREA)

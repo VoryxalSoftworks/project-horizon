@@ -294,6 +294,23 @@ acceptance = [
 prereqs = []
 evidence = "acceptance"
 
+# #380
+[[issue]]
+key = "p0-quick-checks"
+milestone = "m0-local"
+area = "infra"
+title = "infra: check only what changed before a push, and let CI run everything"
+outcome = "A person or an agent checks a change on their own PC in well under a minute, without loading it for minutes, and GitHub runs everything."
+acceptance = [
+  "`tools/check.py --changed` runs the static checks of the areas that the branch changes, and only the backend unit tests that the changes touch: the changed test files, and the tests that import a changed module. Uncommitted and new files count",
+  "When it cannot tell what a change touches (dependencies, `conftest.py`, test configuration), it runs all of that area's tests. It prints what it chose",
+  "`tools/check.py` without the option still runs every check",
+  "`AGENTS.md`, the `/work` skill, the `verifier` agent and the development workflow ask for `--changed` before a push, and say when to run everything",
+  "`ci` does not change: every pull request still runs every check that its files can affect before it merges",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #374
 [[issue]]
 key = "p0-merge-notice"
