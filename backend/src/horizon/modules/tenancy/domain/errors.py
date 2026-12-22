@@ -92,3 +92,20 @@ class ManagedMember(TenancyError):
     code = "managed_member"
     status = 409
     title = "Managed member"
+
+
+class MemberNotFound(TenancyError):
+    """The user is not a member of the tenant."""
+
+    code = "member_not_found"
+    status = 404
+    title = "Member not found"
+
+
+class RolesShared(TenancyError):
+    """The user belongs to several organizations. Roles belong to the user, not to one organization, so a change
+    would reach the user's other tenants too (08 §3)."""
+
+    code = "roles_shared"
+    status = 409
+    title = "Roles shared with another tenant"

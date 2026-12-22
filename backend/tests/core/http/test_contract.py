@@ -15,8 +15,9 @@ from horizon.core.http.contract import BEARER, contract_violations, install_cont
 from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import Forbidden
 from horizon.core.http.idempotency import idempotency, not_idempotent
+from horizon.core.http.permissions import require_permission
 from horizon.core.http.problems import PROBLEM_JSON
-from horizon.core.http.roles import require_any_role
+from horizon.core.permissions import Permission
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
 from horizon.modules.ingestion.domain.errors import UploadNotFound, UploadNotReady
@@ -108,11 +109,11 @@ def test_routes_missing_a_declaration_are_listed() -> None:
     app = conventions_app()
     router = api_router()
 
-    @router.post("/orders", dependencies=[Depends(idempotency), Depends(require_any_role(action="order"))])
+    @router.post("/orders", dependencies=[Depends(idempotency), Depends(require_permission(Permission.DATA_READ))])
     @not_audited("a test")
     async def create_order() -> None: ...
 
-    @router.get("/orders/{order_id}", dependencies=[Depends(require_any_role(action="read orders"))])
+    @router.get("/orders/{order_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
     @raises(UploadNotFound, UploadNotReady, Forbidden)
     async def read_order(order_id: int) -> None: ...
 
