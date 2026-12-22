@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [Development workflow](development-workflow.md) · [Forecasting engine §14](../01-architecture/04-forecasting-engine.md#14-model-governance) |
 
 ---
@@ -20,7 +20,7 @@
 | Level | Scope | Tools | Runs |
 |---|---|---|---|
 | Unit | Domain logic, disaggregation maths, metric functions, DSL compiler | pytest, Hypothesis, Vitest, `go test` | Every pull request, < 3 min |
-| Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest against the local stack (`make up`) and, in CI, service containers with the same images | Every pull request, < 10 min |
+| Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest against the local stack (`make up`) and, in CI, service containers with the same images. Each run gets its own Temporal namespace, so two runs can share one stack | Every pull request, < 10 min |
 | Contract | OpenAPI compatibility; connector contracts against recorded fixtures; webhook signatures | Schemathesis, VCR fixtures | Every pull request |
 | End-to-end | Critical user journeys in the browser | Playwright | On `main`, before release |
 | Performance | Grid latency and propagation **under mixed load** (concurrent forecast loads, ingestion, exports), forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |

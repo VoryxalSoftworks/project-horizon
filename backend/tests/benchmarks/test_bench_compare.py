@@ -81,3 +81,9 @@ def test_results_on_different_data_are_not_comparable() -> None:
     other = replace(result("head"), dataset_sha256="d" * 64)
     with pytest.raises(ValueError, match="different data"):
         compare(result("base"), other)
+
+
+def test_the_intermittent_breakout_is_gated_like_the_whole() -> None:
+    base = result("a" * 40, intermittent_wape=0.6, intermittent_coverage_80=0.8)
+    head = result("b" * 40, intermittent_wape=0.62, intermittent_coverage_80=0.6)
+    assert flagged(base, head) == {"intermittent_wape", "intermittent_coverage_80"}

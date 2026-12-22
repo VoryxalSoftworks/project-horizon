@@ -1,4 +1,4 @@
-"""ETS and TSB, the first challengers to seasonal naive (04-forecasting-engine §5)."""
+"""The challengers to seasonal naive (04-forecasting-engine §5)."""
 
 import pickle
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from horizon.ml import challengers
-from horizon.ml.challengers import CHALLENGERS, MIN_ETS_PERIODS, ets, tsb
+from horizon.ml.challengers import CHALLENGERS, MIN_ETS_PERIODS, adida, croston, ets, sba, tsb
 
 QUANTILES = (0.1, 0.5, 0.9)
 RNG = np.random.default_rng(7)
@@ -14,7 +14,7 @@ SMOOTH = np.maximum(20 + 5 * np.sin(np.arange(120) * 2 * np.pi / 52) + RNG.norma
 INTERMITTENT = np.where(RNG.random((1, 120)) < 0.2, RNG.poisson(4, (1, 120)), 0).astype(float)
 
 
-@pytest.mark.parametrize("model", [ets, tsb])
+@pytest.mark.parametrize("model", [ets, tsb, croston, sba, adida])
 def test_gives_ordered_non_negative_quantiles(model: object) -> None:
     history = np.vstack([SMOOTH, INTERMITTENT])
     forecast = model(history, horizon=13, season_length=52, quantiles=QUANTILES)  # type: ignore[operator]
@@ -76,7 +76,7 @@ def test_tsb_forecasts_the_rate_of_an_intermittent_series() -> None:
     assert forecast.point[0] == pytest.approx([0.8] * 3, abs=0.15)
 
 
-@pytest.mark.parametrize("model", [ets, tsb])
+@pytest.mark.parametrize("model", [ets, tsb, croston, sba, adida])
 def test_unknown_periods_do_not_reach_the_model(model: object) -> None:
     # Unknown before launch and in the middle: the forecast is that of the known history, carried over the gap.
     known = SMOOTH[0, :60].copy()
@@ -99,13 +99,13 @@ def test_a_series_too_short_for_ets_gets_its_mean() -> None:
     assert (np.diff(forecast.quantiles, axis=2) >= 0).all()
 
 
-@pytest.mark.parametrize("model", [ets, tsb])
+@pytest.mark.parametrize("model", [ets, tsb, croston, sba, adida])
 def test_a_series_of_zeros_is_forecast_zero(model: object) -> None:
     forecast = model(np.zeros((1, 30)), horizon=3, season_length=52, quantiles=QUANTILES)  # type: ignore[operator]
     assert not forecast.point.any() and not forecast.quantiles.any()
 
 
-@pytest.mark.parametrize("model", [ets, tsb])
+@pytest.mark.parametrize("model", [ets, tsb, croston, sba, adida])
 def test_a_series_with_one_known_period(model: object) -> None:
     history = np.array([[np.nan, np.nan, 3.0]])
     forecast = model(history, horizon=2, season_length=52, quantiles=QUANTILES)  # type: ignore[operator]
@@ -114,7 +114,7 @@ def test_a_series_with_one_known_period(model: object) -> None:
 
 def test_models_are_named_and_picklable() -> None:
     # Parts of the series may run in other processes (ml.backtest.Model).
-    assert set(CHALLENGERS) == {"ets", "tsb"}
+    assert set(CHALLENGERS) == {"ets", "tsb", "croston", "sba", "adida"}
     for model in CHALLENGERS.values():
         assert pickle.loads(pickle.dumps(model)) is model  # noqa: S301 - made here
 
@@ -122,3 +122,24 @@ def test_models_are_named_and_picklable() -> None:
 def test_needs_a_positive_horizon() -> None:
     with pytest.raises(ValueError, match="horizon"):
         ets(SMOOTH, horizon=0, season_length=52, quantiles=QUANTILES)
+
+
+@pytest.mark.parametrize("model", [tsb, croston, sba, adida])
+def test_the_median_of_an_intermittent_series_sits_below_its_point(model: object) -> None:
+    forecast = model(INTERMITTENT, horizon=3, season_length=52, quantiles=QUANTILES)  # type: ignore[operator]
+    assert (forecast.quantiles[0, :, 1] < forecast.point[0]).all()
+
+
+@pytest.mark.parametrize(("model", "rate"), [(croston, 0.8), (sba, 0.8 * (1 - 0.1 / 2)), (adida, 0.8)])
+def test_the_intermittent_models_forecast_the_rate_of_demand(model: object, rate: float) -> None:
+    # Demand of 4 in one period out of 5. Croston forecasts size over interval, 4 / 5; SBA scales it down by
+    # 1 - alpha / 2 (alpha 0.1) to remove Croston's bias; ADIDA spreads the demand of each block evenly.
+    history = np.tile([0.0, 0.0, 4.0, 0.0, 0.0], 30)[None, :]
+    forecast = model(history, horizon=3, season_length=52, quantiles=QUANTILES)  # type: ignore[operator]
+    assert forecast.point[0] == pytest.approx([rate] * 3, abs=0.05)
+
+
+def test_sba_is_below_croston() -> None:
+    a = croston(INTERMITTENT, horizon=3, season_length=52, quantiles=QUANTILES)
+    b = sba(INTERMITTENT, horizon=3, season_length=52, quantiles=QUANTILES)
+    assert (b.point < a.point).all()

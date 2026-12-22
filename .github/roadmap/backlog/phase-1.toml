@@ -151,6 +151,20 @@ acceptance = [
 ]
 prereqs = ["p1-classification", "p0-snapshot-datasets"]
 
+# #266
+[[issue]]
+key = "p1-backtest-inventory-stockouts"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: backtests use the stockouts that inventory finds"
+outcome = "Backtests treat the stockouts that inventory finds (#230) as censored at every origin, as profiling does. Today a backtest classifies and cleanses only with the periods that the tenant's file marks, so an item with empty shelves can be scored and trained on as if its demand had fallen."
+acceptance = [
+  "Given an inventory snapshot, each backtest origin finds stockouts with only the balances dated before that origin, and a test proves it.",
+  "Periods found this way are neither scored nor used as training targets below their expected demand, the same as periods the tenant marks.",
+  "Backtests without inventory give the same results as before.",
+]
+prereqs = ["p1-stockout-detection", "p1-backtesting"]
+
 [[issue]]
 key = "p1-models-statistical"
 milestone = "m1-forecasting"
@@ -244,6 +258,35 @@ acceptance = [
 ]
 prereqs = ["p0-upload", "p0-tenant-grants"]
 
+# #316
+[[issue]]
+key = "p1-ingest-gateway-deploy"
+milestone = "m1-integrations"
+area = "infra"
+title = "infra: deploy the ingestion gateway (agent hostname, edge mTLS, NetworkPolicy)"
+outcome = "The ingestion gateway runs on sandbox behind its own hostname, where the edge verifies agent certificates, and nothing but the edge reaches it."
+acceptance = [
+  "A `gateway` role in the Horizon chart (its own namespace, image digest, `ingest_rt` credentials, the agent CA bundle, probes, read-only root), deployed and smoke-checked by `deploy.yml`",
+  "The agent hostname's edge verifies client certificates against the agent CA trust store, forwards the verified certificate in `HORIZON_GATEWAY_CLIENT_CERT_HEADER` and replaces any header of that name a client sends; the user-facing hostname accepts no agent certificate",
+  "A NetworkPolicy lets only the edge reach the gateway, and lets the gateway reach only PostgreSQL, the object store, the key service and Temporal; a test shows another pod is refused",
+  "`ingest_rt` is declared with the other roles (CloudNativePG managed roles), and the `gateway` lake identity exists on both clouds from `infra/lake/policies/gateway.json`",
+]
+prereqs = ["p1-ingest-gateway", "p0-helm-platform", "p0-sandbox-edge", "p0-sandbox-data-services"]
+
+# #317
+[[issue]]
+key = "p1-ingest-parquet"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: ingest Parquet extracts from Bridge Agents"
+outcome = "Ingestion reads Parquet files, the format Bridge Agents send their extracts in (03-integrations §3.3), with the same inspection, mapping, staging and quality checks as CSV and XLSX."
+acceptance = [
+  "An upload may be `application/vnd.apache.parquet`: inspection checks its size, its magic bytes and its schema, and records its column names as the header",
+  "A mapping maps Parquet columns as it maps CSV columns, and typed columns (dates, numbers) are read as their types, never through text",
+  "Staging reads the file in row groups, so a large extract is never held whole; the row limit of files does not apply to agent extracts, whose size the gateway's quotas bound",
+]
+prereqs = ["p1-ingest-gateway"]
+
 [[issue]]
 key = "p1-bridge"
 milestone = "m1-integrations"
@@ -268,7 +311,7 @@ acceptance = [
   "Mappings versioned per tenant",
   "Tested on PostgreSQL, SQL Server and Oracle",
 ]
-prereqs = ["p1-bridge"]
+prereqs = ["p1-bridge", "p1-ingest-parquet"]
 
 [[issue]]
 key = "p1-connectors"
@@ -311,14 +354,28 @@ prereqs = ["p0-openapi-contract", "p0-rbac", "p1-forecast-run"]
 key = "p1-api-export"
 milestone = "m1-integrations"
 area = "integrations"
-title = "integrations: plan and forecast exports at scale (CSV, XLSX, Parquet)"
-outcome = "Users export plans and forecasts of any size as files that are tenant-scoped, audited and expire."
+title = "integrations: forecast exports at scale (CSV, XLSX, Parquet)"
+outcome = "Users export forecasts of any size as files that are tenant-scoped, audited and expire. Plan exports follow plans (p1-plan-export)."
 acceptance = [
   "Exports produced by a workflow, delivered by pre-signed URL",
   "Exports are tenant-scoped and expire",
   "Each export is audited",
 ]
 prereqs = ["p1-forecast-run", "p0-audit"]
+
+# #314
+[[issue]]
+key = "p1-plan-export"
+milestone = "m1-planning"
+area = "integrations"
+title = "integrations: plan version exports (CSV, XLSX, Parquet)"
+outcome = "Planners export a plan version of any size as CSV, XLSX or Parquet, through the same export path as forecast runs: tenant-scoped, audited and expiring."
+acceptance = [
+  "A plan version is exported by a workflow into `exports/{id}/` and downloaded through a 60-second pre-signed link, in CSV, XLSX (within one worksheet) or Parquet",
+  "Plan exports are tenant-scoped (another tenant gets 404) and expire with the other exports after 7 days",
+  "Each request, completion, failure and download is audited, as for forecast run exports",
+]
+prereqs = ["p1-api-export", "p1-grid"]
 
 # #218
 [[issue]]
@@ -524,6 +581,20 @@ acceptance = [
 ]
 prereqs = ["p1-forecast-run"]
 
+# #319
+[[issue]]
+key = "p1-metering-seats-storage"
+milestone = "m1-customer-platform"
+area = "platform"
+title = "platform: meter planner seats and storage"
+outcome = "Planner seats and storage are metered per tenant, daily and append-only, beside active series, and compared with the plan's limits by the same rule."
+acceptance = [
+  "Planner seats are counted daily as the users with an editing role (pricing §5), from identity tables in PostgreSQL",
+  "Storage is counted daily as the tenant's bytes in the lake and in ClickHouse",
+  "Both go in `billing.usage_daily` through the daily usage job, and plans gain their seat limits; seats warn like active series and never block",
+]
+prereqs = ["p1-metering"]
+
 [[issue]]
 key = "p1-admin-console"
 milestone = "m1-customer-platform"
@@ -607,7 +678,7 @@ acceptance = [
   "Repeated refusals (`auth.outcome=rejected` on the server span) raise an alert, with no token or personal data in it.",
   "A load test shows that a flood of forged tokens from one client is refused at the edge, while signed-in users keep their latency objective.",
 ]
-prereqs = ["p0-keycloak"]
+prereqs = ["p0-keycloak", "p1-edge-security", "p0-sandbox-edge"]  # the limit sits in those edges
 
 [[issue]]
 key = "p1-progressive-delivery"
@@ -803,3 +874,17 @@ acceptance = [
   "The benchmark harness (`horizon.benchmarks.datasets`) downloads with the new method; `get` stays for small objects",
 ]
 prereqs = ["p0-benchmark-m5"]
+
+# #307
+[[issue]]
+key = "p1-provisioner-fine-grained-permissions"
+milestone = "m1-production"
+area = "security"
+title = "security: narrow the operator client's user permissions with fine-grained admin permissions"
+outcome = "The operator client `horizon-provisioner` can disable users, end their sessions and manage organization memberships, and nothing more on users. Today its `manage-users` role reaches every user of the realm: it can also create users, reset credentials and map `horizon-api` roles such as `tenant-admin` (ADR-0021, #195). Keycloak's fine-grained admin permissions narrow it before production."
+acceptance = [
+  "The provisioner's user permissions come from Keycloak's fine-grained admin permissions, not `manage-users`: it can disable a user, end their sessions and read and remove memberships.",
+  "An integration test shows it can no longer create a user, reset a credential or map a `horizon-api` role, and that `deactivate-user` and `remove-member` still pass their tests.",
+  "08 §2, ADR-0021 and infra/keycloak/README.md describe the narrower reach.",
+]
+prereqs = ["p0-access-revocation"]

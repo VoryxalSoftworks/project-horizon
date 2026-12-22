@@ -19,7 +19,7 @@ import pytest
 from botocore.exceptions import ClientError
 from mypy_boto3_s3 import S3Client
 
-from horizon.core.db_roles import ADMIN, API, WORKER
+from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
 from horizon.core.lake import CLASS_TAG, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings, local_lake_credentials
@@ -81,6 +81,20 @@ def test_the_api_writes_uploads_and_reads_exports_only(bucket: str, tenant: str)
     assert not allowed(lambda: api.get_object(Bucket=bucket, Key=f"{tenant}uploads/u/sales.csv"))
     assert not allowed(lambda: api.list_objects_v2(Bucket=bucket, Prefix=tenant))
     assert not allowed(lambda: api.delete_object(Bucket=bucket, Key=f"{tenant}uploads/u/sales.csv"))
+
+
+def test_the_gateway_identity_writes_only_uploads(bucket: str, tenant: str) -> None:
+    gateway, worker = client(INGEST), client(WORKER)
+    worker.put_object(Bucket=bucket, Key=f"{tenant}exports/e/report.csv", Body=b"a")
+
+    assert allowed(lambda: gateway.put_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv", Body=b"a"))
+    for data_class in ("raw", "curated", "features", "outputs", "exports"):
+        key = f"{tenant}{data_class}/x"
+        assert not allowed(lambda key=key: gateway.put_object(Bucket=bucket, Key=key, Body=b"a")), data_class
+    assert not allowed(lambda: gateway.get_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv"))
+    assert not allowed(lambda: gateway.get_object(Bucket=bucket, Key=f"{tenant}exports/e/report.csv"))
+    assert not allowed(lambda: gateway.list_objects_v2(Bucket=bucket, Prefix=tenant))
+    assert not allowed(lambda: gateway.delete_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv"))
 
 
 def test_the_worker_stays_inside_tenant_prefixes(bucket: str, tenant: str) -> None:

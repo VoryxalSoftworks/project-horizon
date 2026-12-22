@@ -1,8 +1,9 @@
 """PostgreSQL roles (08-multi-tenancy-and-security §4.3, ADR-0016 §2).
 
 - `horizon_owner`, used by migrations only: owns the schemas and tables and runs DDL; still subject to forced RLS.
-- `api_rt` and `worker_rt`, the `api` and `worker` runtimes: connect, plus the DML each migration grants
-  (`backend/migrations/privileges.toml`); `NOBYPASSRLS`, owners of nothing, not members of the owner.
+- `api_rt`, `worker_rt` and `ingest_rt`, the `api`, `worker` and ingestion gateway runtimes: connect, plus the
+  DML each migration grants (`backend/migrations/privileges.toml`); `NOBYPASSRLS`, owners of nothing, not members
+  of the owner.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through
@@ -25,7 +26,8 @@ if TYPE_CHECKING:
 OWNER = "horizon_owner"
 API = "api_rt"
 WORKER = "worker_rt"
-RUNTIME_ROLES: tuple[str, ...] = (API, WORKER)
+INGEST = "ingest_rt"  # the ingestion gateway (ADR-0014): agents, uploads and batches, nothing else
+RUNTIME_ROLES: tuple[str, ...] = (API, WORKER, INGEST)
 ADMIN = "horizon"  # the local stack's superuser (compose POSTGRES_USER): runs the bootstrap, never a runtime
 LOCAL_DATABASE_ROLES: frozenset[str] = frozenset({OWNER, *RUNTIME_ROLES, ADMIN})
 

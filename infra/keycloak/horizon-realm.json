@@ -17,7 +17,7 @@
   "maxFailureWaitSeconds": 900,
   "maxDeltaTimeSeconds": 43200,
   "defaultSignatureAlgorithm": "RS256",
-  "accessTokenLifespan": 300,
+  "accessTokenLifespan": 270,
   "accessCodeLifespan": 60,
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 36000,
@@ -150,6 +150,44 @@
         "profile",
         "email"
       ]
+    },
+    {
+      "clientId": "horizon-provisioner",
+      "name": "Horizon tenant provisioning",
+      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): creates organizations only. Its secret is set per environment.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-horizon-provisioner",
+      "enabled": true,
+      "serviceAccountClientId": "horizon-provisioner",
+      "clientRoles": {
+        "realm-management": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
+        ]
+      }
     }
   ],
   "scopeMappings": [],
@@ -165,6 +203,16 @@
           "contributor",
           "approver",
           "viewer"
+        ]
+      }
+    ],
+    "realm-management": [
+      {
+        "client": "horizon-provisioner",
+        "roles": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
         ]
       }
     ]
@@ -194,10 +242,57 @@
         },
         {
           "requirement": "ALTERNATIVE",
+          "priority": 28,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon organization",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "ALTERNATIVE",
           "priority": 30,
           "userSetupAllowed": false,
           "flowAlias": "horizon browser forms",
           "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon organization",
+      "description": "A signed-in user (SSO cookie) asking for an organization scope: the chosen or named organization, without the password",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon organization signed in",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon organization signed in",
+      "description": "Only once the cookie named the user, so no list of organizations is shown before the password",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-role",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "signed-in user"
+        },
+        {
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "organization",
+          "authenticatorFlow": false
         }
       ]
     },
@@ -300,6 +395,13 @@
       "config": {
         "condUserRole": "horizon-api.tenant-admin",
         "negate": "true"
+      }
+    },
+    {
+      "alias": "signed-in user",
+      "config": {
+        "condUserRole": "default-roles-horizon",
+        "negate": "false"
       }
     }
   ],
