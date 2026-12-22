@@ -78,7 +78,7 @@ def test_the_preview_deploys_the_same_chart() -> None:
 
     assert re.search(r"helm upgrade --install horizon infra/helm/horizon\b", ci)
     assert "bash infra/scripts/smoke.sh horizon horizon preview" in ci
-    built = re.search(r"for role in ([\w ]+); do\n\s+docker build -f \"infra/docker/\$role\.Dockerfile\"", ci)
+    built = re.search(r"for role in ([\w ]+); do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", ci)
     assert built and set(ROLES) <= set(built[1].split())
 
 
