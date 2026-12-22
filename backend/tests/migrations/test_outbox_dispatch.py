@@ -309,7 +309,7 @@ def test_an_event_written_while_the_scheduler_holds_the_row_is_not_left(
                 await emit(worker, acme)
             return None  # the starter found nothing left
 
-        tick = await run_due(api.engine, {dispatch.KIND: racing}, now=datetime.now(UTC) + timedelta(seconds=1))
+        tick = await run_due(api.engine, {dispatch.KIND: racing})  # on the database's clock, like the rows' due times
         assert tick.started == 2
         assert await due_row(api, acme) is not None  # its due time moved: kept for the next tick
         assert await due_row(api, globex) is None
