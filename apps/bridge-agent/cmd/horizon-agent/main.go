@@ -118,7 +118,9 @@ func serve(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	case next := <-restarted:
 		cancel()
-		<-done
+		if err := <-done; err != nil { // stopped on purpose
+			log.Debug("the old version stopped", "error", err)
+		}
 		log.Info("restarting into the new version", "version", next)
 		return restart()
 	}
