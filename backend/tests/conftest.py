@@ -105,7 +105,7 @@ def _own_temporal_namespace(
         monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", request.getfixturevalue("temporal_namespace"))
 
 
-# What every deployed environment must set (infra/environments/<env>/api.values.yaml renders them).
+# What every deployed environment must set (`api.limits` in infra/environments/<env>/api.values.yaml).
 DEPLOYED_LIMITS = {
     "HORIZON_LIMITS_SERIES_PER_RUN": "5000",
     "HORIZON_LIMITS_RUN_CONCURRENCY": "1",

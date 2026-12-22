@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api
+description: Horizon `api` runtime role (a subchart of `horizon`, deployed with it)
+type: application
+version: 0.2.0
+appVersion: "0.1.0"

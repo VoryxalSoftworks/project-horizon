@@ -1,9 +1,9 @@
-environment: preview
-replicaCount: 1
-image:
-  repository: horizon-api
-  tag: ci
-  pullPolicy: Never
-# The backing services of the preview (infra/environments/preview/workflow.yaml): the CI workflow check (#152).
-envFrom:
-  - configMapRef: { name: horizon-services }
+api:
+  replicaCount: 1
+  image:
+    repository: horizon-api
+    tag: ci
+    pullPolicy: Never
+  # The backing services of the preview (infra/environments/preview/workflow.yaml): the CI workflow check (#152).
+  envFrom:
+    - configMapRef: { name: horizon-services }

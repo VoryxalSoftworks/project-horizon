@@ -1,16 +1,44 @@
 #!/usr/bin/env bash
-# Deployment verification: the rollout is healthy and serves the expected build.
+# Deployment verification: every role of the release is rolled out, healthy and serves the expected build.
 #   smoke.sh <namespace> <release> <expected-environment> [expected-commit]
+# The release is the `horizon` chart (infra/helm/horizon): <release>-api, <release>-worker and <release>-web.
 set -euo pipefail
 ns="$1"; release="$2"; want_env="$3"; want_commit="${4:-}"
-kubectl -n "$ns" rollout status "deploy/$release" --timeout=180s
-kubectl -n "$ns" port-forward "svc/$release" 18080:80 >/tmp/pf.log 2>&1 &
-pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
-for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1 && break; sleep 1; done
+
+for role in api worker web; do
+  kubectl -n "$ns" rollout status "deploy/$release-$role" --timeout=300s
+done
+
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+forward() {  # forward <service> <local port>
+  kubectl -n "$ns" port-forward "svc/$1" "$2:80" >"/tmp/pf-$1.log" 2>&1 &
+  pids+=($!)
+  for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$2/healthz" >/dev/null 2>&1 && return; sleep 1; done
+  echo "svc/$1: no answer on /healthz after 30 s"; cat "/tmp/pf-$1.log"; exit 1
+}
+
+# api: up, ready (its dependencies answer), and the expected environment and commit.
+forward "$release-api" 18080
 curl -fsS http://127.0.0.1:18080/healthz | grep -q '"ok"'
 curl -fsS http://127.0.0.1:18080/readyz | grep -q '"ready"'
 version="$(curl -fsS http://127.0.0.1:18080/version)"
-echo "version: $version"
-echo "$version" | grep -q "\"environment\":\"$want_env\"" || { echo "wrong environment"; exit 1; }
-if [ -n "$want_commit" ]; then echo "$version" | grep -q "\"commit\":\"$want_commit\"" || { echo "wrong commit"; exit 1; }; fi
-echo "smoke checks passed for $release in $ns ($want_env)"
+echo "api version: $version"
+echo "$version" | grep -q "\"environment\":\"$want_env\"" || { echo "api: wrong environment"; exit 1; }
+if [ -n "$want_commit" ]; then echo "$version" | grep -q "\"commit\":\"$want_commit\"" || { echo "api: wrong commit"; exit 1; }; fi
+
+# worker: every task queue's container is ready and has not restarted.
+kubectl -n "$ns" wait pod -l "app.kubernetes.io/name=horizon-worker,app.kubernetes.io/instance=$release" \
+  --for=condition=Ready --timeout=120s
+restarts="$(kubectl -n "$ns" get pod -l "app.kubernetes.io/name=horizon-worker,app.kubernetes.io/instance=$release" \
+  -o jsonpath='{range .items[*].status.containerStatuses[*]}{.restartCount}{"\n"}{end}' | sort -n | tail -1)"
+[ "${restarts:-0}" = 0 ] || { echo "worker: a container restarted ($restarts)"; exit 1; }
+
+# web: serves the app, and the expected commit.
+forward "$release-web" 18081
+curl -fsS http://127.0.0.1:18081/ | grep -q '<div id="root">' || { echo "web: no app at /"; exit 1; }
+web_version="$(curl -fsS http://127.0.0.1:18081/version.json)"
+echo "web version: $web_version"
+if [ -n "$want_commit" ]; then echo "$web_version" | grep -q "\"commit\":\"$want_commit\"" || { echo "web: wrong commit"; exit 1; }; fi
+
+echo "smoke checks passed for $release in $ns ($want_env): api, worker, web"

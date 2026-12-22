@@ -1,0 +1,3 @@
+# staging: the built web app; the gateway routes `/` here and `/api` to the api.
+web:
+  replicaCount: 2
