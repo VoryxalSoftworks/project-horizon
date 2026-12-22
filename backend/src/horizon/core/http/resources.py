@@ -12,13 +12,14 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from horizon.core.cache import TenantCache
-from horizon.core.http.errors import WorkflowsUnavailable
+from horizon.core.http.errors import WorkflowsUnavailable, raises
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings
-from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.unit_of_work import TenantContextMissing, UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 
 
+@raises(TenantContextMissing)
 def _unit_of_work(request: Request) -> UnitOfWork:
     found = getattr(request.app.state, "unit_of_work", None)
     if not isinstance(found, UnitOfWork):
@@ -33,6 +34,7 @@ def _object_storage(request: Request) -> ObjectStorage:
     return found
 
 
+@raises(WorkflowsUnavailable)
 def _tenant_workflows(request: Request) -> TenantWorkflows:
     found = getattr(request.app.state, "tenant_workflows", None)
     if not isinstance(found, TenantWorkflows):

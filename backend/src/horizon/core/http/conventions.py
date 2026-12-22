@@ -40,11 +40,12 @@ def api_router(**kwargs: Any) -> APIRouter:  # noqa: ANN401 - APIRouter's own ke
     return APIRouter(prefix=PREFIX, dependencies=dependencies, **kwargs)
 
 
-def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
+def calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
+    """Every dependency `dependant` calls, nested ones included."""
     for sub in dependant.dependencies:
         if sub.call is not None:
             yield sub.call
-        yield from _calls(sub)
+        yield from calls(sub)
 
 
 def _is_list(annotation: object) -> bool:
@@ -79,13 +80,13 @@ def convention_violations(app: FastAPI) -> list[str]:
             if not path.startswith(PREFIX + "/"):
                 problems.append(f"{where}: outside {PREFIX}")
                 continue
-            calls = set(_calls(route.dependant))
-            if request_identity not in calls or rate_limit not in calls:
+            found = set(calls(route.dependant))
+            if request_identity not in found or rate_limit not in found:
                 problems.append(f"{where}: not built with api_router (identity and rate limits)")
             if (
                 method == "POST"
-                and idempotency not in calls
-                and not any(hasattr(call, "not_idempotent_reason") for call in calls)
+                and idempotency not in found
+                and not any(hasattr(call, "not_idempotent_reason") for call in found)
             ):
                 problems.append(f"{where}: declares neither idempotency nor not_idempotent(reason)")
             if method not in ("GET", "HEAD") and audited_actions(original.endpoint) is None:

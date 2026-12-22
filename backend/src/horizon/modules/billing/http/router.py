@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.resources import Database
@@ -55,6 +56,7 @@ class UsageOut(_Model):
 
 
 @router.get("/usage", dependencies=[Depends(require_roles(TENANT_ADMIN, action="read usage"))])
+@raises()
 async def read_usage(identity: Identity, database: Database, month: Month = None) -> UsageOut:
     """The month's usage per meter: each day's record, the peak, the plan's limit and where the peak stands.
     Records are counted once a day and never change. Active series warn at 80 % and 100 % and never block."""

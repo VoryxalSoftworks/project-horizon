@@ -13,12 +13,14 @@ from fastapi import Depends, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import audited
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.resources import Cache, Database, RuntimeSettings
 from horizon.core.http.roles import TENANT_ADMIN, require_any_role, require_roles
 from horizon.modules.audit.api import Caller
 from horizon.modules.tenancy.application import flags as service
+from horizon.modules.tenancy.domain.errors import FlagNotFound, FlagNotTenantChoice
 
 router = api_router(tags=["tenancy"])
 
@@ -43,6 +45,7 @@ class FlagChoice(_Model):
 
 
 @router.get("/feature-flags", dependencies=[Depends(require_any_role(action="read feature flags"))])
+@raises()
 async def read_feature_flags(
     identity: Identity, database: Database, cache: Cache, settings: RuntimeSettings
 ) -> FeatureFlagsOut:
@@ -53,6 +56,7 @@ async def read_feature_flags(
 
 @router.put("/feature-flags/{key}", dependencies=[Depends(require_roles(TENANT_ADMIN, action="change feature flags"))])
 @audited("feature_flag.changed")
+@raises(FlagNotFound, FlagNotTenantChoice)
 async def update_feature_flag(
     key: FlagKey, body: FlagChoice, identity: Identity, actor: Caller, database: Database, cache: Cache
 ) -> FlagOut:

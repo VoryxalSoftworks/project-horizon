@@ -14,6 +14,7 @@ from fastapi import Depends, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import ACTION
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -68,6 +69,7 @@ EARLIEST, LATEST = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo
 
 
 @router.get("/audit-events", dependencies=[Depends(require_roles(TENANT_ADMIN, action="read the audit log"))])
+@raises()
 async def read_audit_events(
     identity: Identity,
     database: Database,
