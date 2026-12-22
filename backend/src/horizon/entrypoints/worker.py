@@ -23,7 +23,7 @@ from temporalio.worker import Worker
 
 from horizon.core.clickhouse import ClickHouse, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import WORKER
+from horizon.core.db_roles import AUDITOR, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.outbox import Consumer
@@ -33,12 +33,14 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows import grant_runs_purge
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.idempotency_purge import IdempotencyPurgeWorkflow, purge_activities
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.outbox_dispatch import OutboxDispatchWorkflow, dispatch_activities
 from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
 
@@ -60,6 +62,8 @@ class Resources:
     clickhouse: ClickHouse | None = None
     identities: TenantIdentities | None = None
     model_cache: Path | None = None  # pretrained models' weights (HORIZON_MODEL_CACHE_DIR); None: the default
+    audit_lock_days: int | None = None  # how long an audit digest is locked; None: as long as the log keeps its day
+    object_retention: bool = True  # whether the store locks and versions single objects (not on OCI)
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,9 @@ class Registration:
     # The most activities one process runs at once, below HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES, for a queue
     # whose activities are heavy. The rest wait in Temporal, where no timeout of an attempt runs.
     max_concurrent_activities: int | None = None
+    # The PostgreSQL role of the queue's worker, which also picks its lake identity. Locally the settings take it
+    # from here; deployed, the worker's own credentials decide.
+    database_role: str = WORKER
 
 
 # Who consumes outbox events: modules add theirs here as they gain them. None consumes an event yet, so the
@@ -93,17 +100,34 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     return billing.worker_activities(resources.unit_of_work, count)
 
 
+def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    digests = audit.DigestStore(
+        resources.storage, lock_days=resources.audit_lock_days, versioned=resources.object_retention
+    )
+    return audit.worker_activities(resources.unit_of_work, digests)
+
+
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(
-        workflows=[SampleWorkflow, IdempotencyPurgeWorkflow, OutboxDispatchWorkflow],
+        workflows=[
+            SampleWorkflow,
+            IdempotencyPurgeWorkflow,
+            grant_runs_purge.GrantRunsPurgeWorkflow,
+            OutboxDispatchWorkflow,
+        ],
         activities=[greet],
         activity_factories=[
             lambda resources: purge_activities(resources.unit_of_work),
+            lambda resources: grant_runs_purge.purge_activities(resources.unit_of_work),
             lambda resources: dispatch_activities(resources.unit_of_work, CONSUMERS),
         ],
     ),
     billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
+    # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.
+    audit.AUDIT_TASK_QUEUE: Registration(
+        workflows=audit.WORKFLOWS, activity_factories=[_audit_activities], database_role=AUDITOR
+    ),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
         activity_factories=[ingestion.worker_activities],
@@ -232,6 +256,8 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             ClickHouse.from_settings(settings) if projected else None,
             TenantIdentities.from_settings(settings) if projected else None,
             settings.model_cache_dir,
+            settings.audit_lock_days,
+            settings.object_retention,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
@@ -266,7 +292,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted([*REGISTRY, *LAZY_REGISTRY]))
     args = parser.parse_args(argv)
     try:
-        settings = load_settings(local_database_role=WORKER)
+        role = REGISTRY[args.task_queue].database_role if args.task_queue in REGISTRY else WORKER
+        settings = load_settings(local_database_role=role)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the worker needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
         if tenant_grants_from_settings(settings) is None:

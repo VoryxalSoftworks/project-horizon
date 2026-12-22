@@ -5,6 +5,9 @@ an observed period in which the item had no stock on hand and sold less than its
 treated as censored too, for classification and for cleansing. The stored history never changes; the panel that
 classification and cleansing see is a copy with those periods marked.
 
+What a period without stock sold says little about its demand, so the expected demand it is compared with comes from
+the other periods. With the zeros of a long stockout in it, that demand would fall to zero and hide the stockout (#354).
+
 A balance belongs to the period that contains its date, and only balances inside the panel's periods count: a
 panel ends at its as-of date, so nothing found here can have seen a later balance. When the grain has a location
 a series uses the stock of its item there; without one its item is out of stock only when no location has any.
@@ -12,20 +15,19 @@ a series uses the stock of its item there; without one its item is out of stock 
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
-from functools import cache
 
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horizon.ml.classification import Classification, classify
+from horizon.ml.classification import SHORT_HISTORY, Classification, classify
 from horizon.ml.cleansing import CleansingSettings, expected_demand
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
 
+METHOD = "in-stock-1"  # changes with any change to which periods this module finds
 NO_BALANCE, IN_STOCK, OUT_OF_STOCK = 0, 1, 2  # by precedence: one empty balance makes a period out of stock
 Stock = npt.NDArray[np.int8]
 Mask = npt.NDArray[np.bool_]
@@ -85,21 +87,21 @@ class StockBuilder:
         return self._stock
 
 
-def find_stockouts(
-    panel: Panel, classes: Callable[[], Classification], stock: Stock, settings: CleansingSettings | None = None
-) -> Mask:
-    """The observed periods with no stock on hand that sold less than their expected demand. `classes` gives those
-    of `panel` as recorded, asked for only when a period had no stock. With stockout corrections turned off there
-    are none: a period would be censored and never filled."""
+def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | None = None) -> Mask:
+    """The observed periods with no stock on hand that sold less than their expected demand, which is estimated
+    from the periods that are not among them. A series with too few of those to be classified has none. With stockout
+    corrections turned off there are none: a period would be censored and never filled."""
     candidates: Mask = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & (stock == OUT_OF_STOCK)
     if not (settings or CleansingSettings()).stockouts:
         candidates[:] = False
     if not candidates.any():
         return candidates
-    expected = expected_demand(panel, classes(), settings)
+    others = with_stockouts(panel, candidates)
+    classes = classify(others)
+    expected = expected_demand(others, classes, settings)
     with np.errstate(invalid="ignore"):
-        below: Mask = panel.quantity < expected
-    return candidates & below
+        found: Mask = candidates & (panel.quantity < expected) & (classes.code != SHORT_HISTORY)[:, None]
+    return found
 
 
 def with_stockouts(panel: Panel, found: Mask) -> Panel:
@@ -110,13 +112,10 @@ def with_stockouts(panel: Panel, found: Mask) -> Panel:
 def mark_stockouts(recorded: Panel, settings: CleansingSettings | None = None) -> tuple[Panel, Classification, Mask]:
     """`recorded` with the stockouts that its own `stock` finds censored, its classes after that, and which periods
     were found. A panel without stock comes back as it is."""
-    recorded_classes = cache(lambda: classify(recorded))  # at most once, and only when needed
     if recorded.stock is None:
-        return recorded, recorded_classes(), np.zeros(recorded.state.shape, dtype=np.bool_)
-    found = find_stockouts(recorded, recorded_classes, recorded.stock, settings)
-    if not found.any():
-        return recorded, recorded_classes(), found
-    marked = with_stockouts(recorded, found)
+        return recorded, classify(recorded), np.zeros(recorded.state.shape, dtype=np.bool_)
+    found = find_stockouts(recorded, recorded.stock, settings)
+    marked = with_stockouts(recorded, found) if found.any() else recorded
     return marked, classify(marked), found
 
 

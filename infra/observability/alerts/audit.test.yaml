@@ -1,0 +1,88 @@
+# `promtool test rules audit.test.yaml`. Time starts at the Unix epoch, so a success at hour 1 is the value 3600.
+rule_files: [audit.yaml]
+evaluation_interval: 15m
+tests:
+  - name: a healthy day fires nothing
+    interval: 15m
+    input_series:
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="a"}'
+        values: '3600x96 90000x96'  # sealed at hour 1, then at hour 25
+      - series: 'horizon_audit_check_last_success_seconds{tenant_id="a"}'
+        values: '3600x96 90000x96'
+      - series: 'horizon_audit_check_findings_total{kind="changed"}'
+        values: '0x192'
+    alert_rule_test:
+      - { eval_time: 47h, alertname: AuditSealMissing, exp_alerts: [] }
+      - { eval_time: 47h, alertname: AuditCheckMissing, exp_alerts: [] }
+      - { eval_time: 47h, alertname: AuditRunsAbsent, exp_alerts: [] }
+      - { eval_time: 47h, alertname: AuditMismatch, exp_alerts: [] }
+
+  - name: one tenant that stops being sealed is not hidden by another
+    interval: 15m
+    input_series:
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="a"}'
+        values: '3600x96 90000x96'
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="b"}'
+        values: '3600x192'
+      - series: 'horizon_audit_check_last_success_seconds{tenant_id="b"}'
+        values: '3600x192'
+    alert_rule_test:
+      - { eval_time: 30h, alertname: AuditSealMissing, exp_alerts: [] }
+      - eval_time: 32h
+        alertname: AuditSealMissing
+        exp_alerts:
+          - exp_labels: { severity: sev2, tenant_id: b }
+            exp_annotations:
+              summary: "A tenant's audit log has not been sealed for more than 30 hours: a closed day has no digest"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+      - eval_time: 32h
+        alertname: AuditCheckMissing
+        exp_alerts:
+          - exp_labels: { severity: sev2, tenant_id: b }
+            exp_annotations:
+              summary: "A tenant's audit log has not been checked against its digests for more than 30 hours"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+
+  - name: a worker that restarts and never seals again still fires
+    interval: 15m
+    input_series:
+      - series: 'horizon_audit_seal_last_success_seconds{tenant_id="a"}'
+        values: '3600x8 _x300'  # the series ends with its process
+    alert_rule_test:
+      - eval_time: 40h
+        alertname: AuditSealMissing
+        exp_alerts:
+          - exp_labels: { severity: sev2, tenant_id: a }
+            exp_annotations:
+              summary: "A tenant's audit log has not been sealed for more than 30 hours: a closed day has no digest"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+
+  - name: no seal at all
+    interval: 15m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x192'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AuditRunsAbsent
+        exp_alerts:
+          - exp_labels: { severity: sev2 }
+            exp_annotations:
+              summary: "No tenant's audit log was sealed in the last 30 hours"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
+
+  - name: a finding fires with its kind
+    interval: 15m
+    input_series:
+      - series: 'horizon_audit_check_findings_total{kind="changed"}'
+        values: '0x4 1x100'
+      - series: 'horizon_audit_check_findings_total{kind="missing"}'
+        values: '0x104'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AuditMismatch
+        exp_alerts:
+          - exp_labels: { severity: sev1, kind: changed }
+            exp_annotations:
+              summary: "The audit log or its digests do not match (changed): treat it as tampering until shown otherwise"
+              runbook: docs/04-operations/audit-integrity.md#4-alerts
