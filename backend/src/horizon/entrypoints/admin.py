@@ -5,6 +5,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"
     python -m horizon.entrypoints.admin deactivate-user --user <id>
     python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
+    python -m horizon.entrypoints.admin reset-second-factor --user <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
@@ -35,7 +36,10 @@ API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is au
 `deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
-is Keycloak's user id, the `sub` of their tokens. Every command here makes the context of a tenant it acts
+is Keycloak's user id, the `sub` of their tokens. `reset-second-factor` deletes the OTP and WebAuthn credentials of a
+local account that lost them, ends its sessions and records it in each of its tenants (`tenancy.reset_second_factor`):
+the user enrols again at their next sign-in, so the operator first confirms who is asking (infra/keycloak/README.md).
+Every command here makes the context of a tenant it acts
 for with `horizon.core.operator.operator_context` (ADR-0021).
 
 `publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
@@ -198,6 +202,21 @@ async def _remove_member(settings: Settings, tenant_id: UUID, user_id: UUID) -> 
         await engine.dispose()
 
 
+async def _reset_second_factor(settings: Settings, user_id: UUID) -> tenancy.SecondFactorReset:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.reset_second_factor(
+                UnitOfWork(engine),
+                user_id=user_id,
+                actor=Actor.operator("reset-second-factor"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
 async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_previous: bool = True) -> None:
     """The tenants' ClickHouse users. Raises `SettingsError` when ClickHouse or its administrator is not set."""
     clickhouse = ClickHouse.from_settings(settings)
@@ -327,6 +346,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     weights = commands.add_parser("publish-weights", help="upload a pretrained model's pinned weights to the lake")
     weights.add_argument("model", choices=sorted(PRETRAINED), help="the model's name in the zoo")
     weights.add_argument("--from", dest="source", type=Path, required=True, help="a local copy of its files")
+    reset = commands.add_parser(
+        "reset-second-factor", help="delete a local account's OTP and WebAuthn credentials and end its sessions"
+    )
+    reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     arguments = parser.parse_args(argv)
 
     if arguments.command in ("set-plan", "billing-enroll"):
@@ -379,6 +402,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "remove-member":
             removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))
             print(f"{'member removed' if removed else 'not a member'}, sessions ended; audited")
+            return 0
+        if arguments.command == "reset-second-factor":
+            done = asyncio.run(_reset_second_factor(settings, arguments.user))
+            print(
+                f"{done.credentials} second-factor credential(s) deleted, sessions ended; "
+                f"audited in {len(done.tenants)} tenant(s); the user enrols again at the next sign-in"
+            )
             return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
     except SettingsError as error:

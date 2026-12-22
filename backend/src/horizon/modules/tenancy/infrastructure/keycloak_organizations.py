@@ -1,5 +1,5 @@
 """The tenant's organization and its members in Keycloak, through the realm's admin API (ADR-0011): the adapter of
-tenant provisioning and of access revocation.
+tenant provisioning, of access revocation and of second-factor resets.
 
 It is the only code that calls Keycloak's admin API. It authenticates as the realm's confidential client
 `horizon-provisioner` with the client credentials grant; that client's service account holds only
@@ -36,6 +36,8 @@ from horizon.modules.tenancy.domain.errors import (
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
+# Credential types of a second factor: a reset deletes these and keeps the password.
+_SECOND_FACTORS = frozenset({"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"})
 
 
 def _json(response: httpx.Response) -> object:
@@ -148,6 +150,28 @@ class KeycloakOrganizations:
         response = await self._request("POST", f"/users/{user_id}/logout", allowed=(404,))
         if response.status_code == 404:
             raise UserNotFound("the identity provider has no user with this id")
+
+    async def is_federated(self, user_id: UUID) -> bool:
+        response = await self._request("GET", f"/users/{user_id}/federated-identity", allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+        links = _json(response)
+        return isinstance(links, list) and len(links) > 0
+
+    async def remove_second_factors(self, user_id: UUID) -> int:
+        credentials = f"/users/{user_id}/credentials"
+        response = await self._request("GET", credentials, allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+        found = _json(response)
+        second = [
+            str(each["id"])
+            for each in (found if isinstance(found, list) else [])
+            if isinstance(each, dict) and each.get("type") in _SECOND_FACTORS and each.get("id")
+        ]
+        for credential_id in second:
+            await self._request("DELETE", f"{credentials}/{credential_id}", allowed=(404,))
+        return len(second)
 
     async def _request(
         self,

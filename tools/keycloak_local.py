@@ -1,7 +1,8 @@
 """Prepare the Keycloak of the local stack: `make up` runs it, and so do the integration tests.
 
 - The realm `horizon` of infra/keycloak/horizon-realm.json, imported when it is missing. Compose imports it on
-  start; CI's service container starts before the checkout, so this imports it there.
+  start; CI's service container starts before the checkout, so this imports it there, with its `${NAME:default}`
+  placeholders (the SMTP settings) resolved from the environment as Keycloak's own import does.
 - The local secret of the realm's confidential client `horizon-provisioner`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the client without a secret, as every environment
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,6 +29,14 @@ from horizon.core.settings import Settings, load_settings
 
 REALM_FILE = Path(__file__).resolve().parents[1] / "infra/keycloak/horizon-realm.json"
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+_PLACEHOLDER = re.compile(r"\$\{([A-Z0-9_]+)(?::([^}]*))?\}")
+
+
+def realm_file() -> object:
+    """The realm file as Keycloak's `--import-realm` reads it: each `${NAME:default}` is the environment's NAME, else
+    the default. The admin API imports what it is sent, so a realm made through it needs them resolved here."""
+    text = REALM_FILE.read_text(encoding="utf-8")
+    return json.loads(_PLACEHOLDER.sub(lambda found: os.environ.get(found.group(1), found.group(2) or ""), text))
 
 
 def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
@@ -50,8 +60,7 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
         ).raise_for_status()
         headers = {"Authorization": f"Bearer {token.json()['access_token']}"}
         if http.get(f"/admin/realms/{realm}", headers=headers).status_code == 404:
-            realm_file = json.loads(REALM_FILE.read_text(encoding="utf-8"))
-            http.post("/admin/realms", json=realm_file, headers=headers).raise_for_status()
+            http.post("/admin/realms", json=realm_file(), headers=headers).raise_for_status()
         found = http.get(
             f"/admin/realms/{realm}/clients",
             params={"clientId": settings.keycloak_provisioner_client_id},

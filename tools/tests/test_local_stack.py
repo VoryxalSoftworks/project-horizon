@@ -257,7 +257,7 @@ def test_memory_budget_documented() -> None:
 
 CI = ".github/workflows/ci.yml"
 INTEGRATION_JOB = "integration"
-INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak"}
+INTEGRATION_SERVICES = {"postgres", "clickhouse", "valkey", "minio", "temporal", "keycloak", "mailpit"}
 # The one allowed difference: CI's Keycloak keeps its embedded dev database, since PostgreSQL has no `keycloak`
 # database before the job's steps run (ci.yml explains it).
 CI_ONLY_UNSET = {"keycloak": {"KC_DB", "KC_DB_URL", "KC_DB_USERNAME", "KC_DB_PASSWORD"}}

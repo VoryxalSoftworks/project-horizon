@@ -92,3 +92,12 @@ class ManagedMember(TenancyError):
     code = "managed_member"
     status = 409
     title = "Managed member"
+
+
+class FederatedUser(TenancyError):
+    """The user signs in through a tenant's identity provider, whose second factor they use: there is none of ours to
+    reset. Their identity provider resets it."""
+
+    code = "federated_user"
+    status = 409
+    title = "Federated user"

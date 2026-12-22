@@ -5,7 +5,8 @@
   "sslRequired": "external",
   "organizationsEnabled": true,
   "registrationAllowed": false,
-  "resetPasswordAllowed": false,
+  "resetPasswordAllowed": true,
+  "verifyEmail": true,
   "rememberMe": false,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
@@ -35,6 +36,17 @@
   "eventsExpiration": 2592000,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
+  "smtpServer": {
+    "host": "${HORIZON_SMTP_HOST:mailpit}",
+    "port": "${HORIZON_SMTP_PORT:1025}",
+    "from": "${HORIZON_SMTP_FROM:no-reply@horizon.localhost}",
+    "fromDisplayName": "Horizon",
+    "auth": "${HORIZON_SMTP_AUTH:false}",
+    "user": "${HORIZON_SMTP_USER:}",
+    "password": "${HORIZON_SMTP_PASSWORD:}",
+    "starttls": "${HORIZON_SMTP_STARTTLS:false}",
+    "ssl": "${HORIZON_SMTP_SSL:false}"
+  },
   "roles": {
     "client": {
       "horizon-api": [
@@ -137,6 +149,20 @@
             "userinfo.token.claim": "false",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "identity provider",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "identity_provider",
+            "claim.name": "idp",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
         }
       ],
       "defaultClientScopes": [
@@ -218,6 +244,8 @@
     ]
   },
   "browserFlow": "horizon browser",
+  "resetCredentialsFlow": "horizon reset credentials",
+  "firstBrokerLoginFlow": "horizon first broker login",
   "authenticationFlows": [
     {
       "alias": "horizon browser",
@@ -311,24 +339,40 @@
           "authenticatorFlow": false
         },
         {
-          "requirement": "CONDITIONAL",
+          "requirement": "REQUIRED",
           "priority": 20,
           "userSetupAllowed": false,
-          "flowAlias": "horizon tenant admin otp",
-          "authenticatorFlow": true
-        },
-        {
-          "requirement": "CONDITIONAL",
-          "priority": 30,
-          "userSetupAllowed": false,
-          "flowAlias": "horizon optional otp",
+          "flowAlias": "horizon second factor",
           "authenticatorFlow": true
         }
       ]
     },
     {
-      "alias": "horizon tenant admin otp",
-      "description": "Tenant admins always give a second factor; one without OTP sets it up",
+      "alias": "horizon second factor",
+      "description": "Every local account: its WebAuthn key if it registered one, else OTP, which a user without it sets up now",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon security key",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon one-time code",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon security key",
+      "description": "A user with a WebAuthn key gives it",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -337,9 +381,32 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticator": "conditional-user-role",
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "webauthn-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon one-time code",
+      "description": "Anyone who gave no key gives OTP; one without OTP sets it up (CONFIGURE_TOTP) before any token",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
           "authenticatorFlow": false,
-          "authenticatorConfig": "tenant admin"
+          "authenticatorConfig": "no security key"
         },
         {
           "requirement": "REQUIRED",
@@ -351,8 +418,38 @@
       ]
     },
     {
-      "alias": "horizon optional otp",
-      "description": "Everyone else gives OTP once they have set it up",
+      "alias": "horizon reset second factor",
+      "description": "The second factor the user already has, after the mailed link: a mailbox alone resets nothing, and an account without one (not enrolled, or federated) is refused",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset security key",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset one-time code",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset refused",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset security key",
+      "description": "A user with a WebAuthn key gives it (a flow is used in one place only)",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -361,9 +458,32 @@
           "requirement": "REQUIRED",
           "priority": 10,
           "userSetupAllowed": false,
-          "authenticator": "conditional-user-role",
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "webauthn-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset one-time code",
+      "description": "A user with OTP and no key gives OTP; none is set up here",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
           "authenticatorFlow": false,
-          "authenticatorConfig": "not tenant admin"
+          "authenticatorConfig": "no reset security key"
         },
         {
           "requirement": "REQUIRED",
@@ -380,28 +500,171 @@
           "authenticatorFlow": false
         }
       ]
+    },
+    {
+      "alias": "horizon reset refused",
+      "description": "A user who gave neither has no second factor: an operator resets such an account",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset security key"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-sub-flow-executed",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "no reset one-time code"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "authenticator": "deny-access-authenticator",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon reset credentials",
+      "description": "Forgotten password: the link mailed to the user, then the second factor, then the new password",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "reset-credentials-choose-user",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "reset-credential-email",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon reset second factor",
+          "authenticatorFlow": true
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 40,
+          "userSetupAllowed": false,
+          "authenticator": "reset-password",
+          "authenticatorFlow": false
+        }
+      ]
+    },
+    {
+      "alias": "horizon first broker login",
+      "description": "A user's first sign-in through a tenant's identity provider: a new account, never one linked to an existing local account, whose second factor it would skip",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "idp-review-profile",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "review profile when missing"
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "authenticatorConfig": "create unique user"
+        },
+        {
+          "requirement": "CONDITIONAL",
+          "priority": 30,
+          "userSetupAllowed": false,
+          "flowAlias": "horizon organization member",
+          "authenticatorFlow": true
+        }
+      ]
+    },
+    {
+      "alias": "horizon organization member",
+      "description": "Adds the user to the organization of the identity provider, when its e-mail is in the organization's domain",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticator": "conditional-user-configured",
+          "authenticatorFlow": false
+        },
+        {
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false,
+          "authenticator": "idp-add-organization-member",
+          "authenticatorFlow": false
+        }
+      ]
     }
   ],
   "authenticatorConfig": [
-    {
-      "alias": "tenant admin",
-      "config": {
-        "condUserRole": "horizon-api.tenant-admin",
-        "negate": "false"
-      }
-    },
-    {
-      "alias": "not tenant admin",
-      "config": {
-        "condUserRole": "horizon-api.tenant-admin",
-        "negate": "true"
-      }
-    },
     {
       "alias": "signed-in user",
       "config": {
         "condUserRole": "default-roles-horizon",
         "negate": "false"
+      }
+    },
+    {
+      "alias": "no security key",
+      "config": {
+        "flow_to_check": "horizon security key",
+        "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "review profile when missing",
+      "config": {
+        "update.profile.on.first.login": "missing"
+      }
+    },
+    {
+      "alias": "create unique user",
+      "config": {
+        "require.password.update.after.registration": "false"
+      }
+    },
+    {
+      "alias": "no reset security key",
+      "config": {
+        "flow_to_check": "horizon reset security key",
+        "check_result": "not-executed"
+      }
+    },
+    {
+      "alias": "no reset one-time code",
+      "config": {
+        "flow_to_check": "horizon reset one-time code",
+        "check_result": "not-executed"
       }
     }
   ],

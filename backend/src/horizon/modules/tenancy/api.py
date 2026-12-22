@@ -7,7 +7,8 @@ deployed, and a test double in tests.
 It is the admin interface for now: the operator command `python -m horizon.entrypoints.admin create-tenant`
 calls it, and the HTTP endpoint comes with authentication.
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
-`deactivate-user` and `remove-member` call them.
+`deactivate-user` and `remove-member` call them. `reset_second_factor` deletes a local account's second factor
+(`SecondFactorDirectory`, the same adapter), for the operator command `reset-second-factor`.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -20,8 +21,14 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationExists,
 )
 from horizon.modules.tenancy.application.revocation import MemberDirectory, deactivate_user, remove_member
+from horizon.modules.tenancy.application.second_factor_reset import (
+    SecondFactorDirectory,
+    SecondFactorReset,
+    reset_second_factor,
+)
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
 from horizon.modules.tenancy.domain.errors import (
+    FederatedUser,
     FlagNotFound,
     FlagNotTenantChoice,
     IdentityProviderUnavailable,
@@ -40,6 +47,7 @@ from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 
 __all__: list[str] = [
+    "FederatedUser",
     "Flag",
     "FlagNotFound",
     "FlagNotTenantChoice",
@@ -54,6 +62,8 @@ __all__: list[str] = [
     "OrganizationConflict",
     "OrganizationDirectory",
     "OrganizationExists",
+    "SecondFactorDirectory",
+    "SecondFactorReset",
     "TenancyError",
     "Tenant",
     "TenantNotFound",
@@ -66,6 +76,7 @@ __all__: list[str] = [
     "flag_enabled",
     "get_tenant",
     "remove_member",
+    "reset_second_factor",
     "router",
     "set_flag",
 ]
