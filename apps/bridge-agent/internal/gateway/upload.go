@@ -67,7 +67,7 @@ func (c *Client) Upload(ctx context.Context, path, contentType, dataset string) 
 	if err != nil {
 		return nil, fmt.Errorf("send the file: %w", err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close() // nothing in it is read: the status says it all
 	if res.StatusCode >= 300 {
 		return nil, fmt.Errorf("send the file: the upload URL answered %d", res.StatusCode)
 	}

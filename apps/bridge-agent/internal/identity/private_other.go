@@ -13,7 +13,7 @@ func PrepareDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o700)
+	return os.Chmod(dir, 0o700) //nolint:gosec // G302: a folder needs the execute bit; only its owner has it
 }
 
 // writePrivate writes a file only its owner can read or write.
