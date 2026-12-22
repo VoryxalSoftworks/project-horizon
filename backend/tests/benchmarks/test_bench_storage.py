@@ -8,13 +8,12 @@ from pathlib import Path
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError
 
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, DatasetMismatch, open_lake
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.runner import run
 from horizon.core.db_roles import ADMIN, WORKER
-from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.platform.object_storage import ObjectAccessDenied, ObjectStorage
 from horizon.core.settings import load_settings, local_lake_credentials
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -61,9 +60,8 @@ def test_the_harness_reads_as_the_benchmark_identity() -> None:
     storage = open_lake()
     try:
         asyncio.run(worker.put(key, io.BytesIO(b"a"), tags={}, content_type="text/csv"))
-        with pytest.raises(ClientError) as refused:
+        with pytest.raises(ObjectAccessDenied):
             asyncio.run(storage.get(key))
-        assert refused.value.response["Error"]["Code"] == "AccessDenied"
     finally:
         worker.close()
         storage.close()
