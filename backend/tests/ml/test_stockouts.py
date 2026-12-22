@@ -3,18 +3,28 @@ censored, for classification and for cleansing alike."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import numpy as np
 import pyarrow as pa
+import pytest
 from test_cleansing import AS_OF, panel
 
 from horizon.core.canonical.contracts import INVENTORY_SNAPSHOT
 from horizon.core.canonical.validation import arrow_schema
 from horizon.ml.classification import CLASSES, Classification, classify
-from horizon.ml.cleansing import STOCKOUT, CleansingSettings, cleanse
+from horizon.ml.cleansing import STOCKOUT, CleansingSettings, cleanse, training_target
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
-from horizon.ml.stockouts import IN_STOCK, NO_BALANCE, OUT_OF_STOCK, StockBuilder, find_stockouts, with_stockouts
+from horizon.ml.stockouts import (
+    IN_STOCK,
+    NO_BALANCE,
+    OUT_OF_STOCK,
+    StockBuilder,
+    find_stockouts,
+    mark_stockouts,
+    with_stockouts,
+)
 
 WEEKS = 30
 STEADY = [10.0 + n % 2 for n in range(WEEKS)]
@@ -44,7 +54,7 @@ def test_zero_stock_with_low_sales_is_censored() -> None:
     quantity[0][20] = quantity[1][20] = 2.0
     demand = panel(quantity)
     stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0), ("S1", "01", week(demand, 20), 5.0)]))
-    found = find_stockouts(demand, lambda: classify(demand), stock)
+    found = find_stockouts(demand, stock)
     assert found.nonzero() == (np.array([0]), np.array([20]))
 
     censored = with_stockouts(demand, found)
@@ -60,7 +70,7 @@ def test_zero_stock_with_sales_up_to_the_expected_demand_is_not() -> None:
     quantity[0][21] = 14.0  # above its expected 11: stock arrived early in the week
     demand = panel(quantity)
     stock = stock_of(demand, balances([("S0", "01", week(demand, 21), 0.0)]))
-    assert not find_stockouts(demand, lambda: classify(demand), stock).any()
+    assert not find_stockouts(demand, stock).any()
 
 
 def test_found_stockouts_change_the_class() -> None:
@@ -70,7 +80,7 @@ def test_found_stockouts_change_the_class() -> None:
     demand = panel(quantity)
     assert CLASSES[classify(demand).code[0]] in ("intermittent", "lumpy")
     rows = [("S0", "01", week(demand, index), 0.0) for index in range(0, WEEKS, 3)]
-    found = find_stockouts(demand, lambda: classify(demand), stock_of(demand, balances(rows)))
+    found = find_stockouts(demand, stock_of(demand, balances(rows)))
     assert found.sum() == WEEKS // 3
     assert CLASSES[classify(with_stockouts(demand, found)).code[0]] == "smooth"
 
@@ -87,7 +97,7 @@ def test_series_without_balances_are_unchanged() -> None:
     quantity[1][20] = 0.0
     demand = panel(quantity)
     stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0), ("other", "01", week(demand, 20), 0.0)]))
-    found = find_stockouts(demand, lambda: classify(demand), stock)
+    found = find_stockouts(demand, stock)
     assert not found[1].any()
     np.testing.assert_array_equal(with_stockouts(demand, found).state[1], demand.state[1])
 
@@ -102,7 +112,7 @@ def test_without_a_location_in_the_grain_every_location_must_be_empty() -> None:
         balances([("S0", "01", week(demand, 20), 0.0), ("S0", "02", week(demand, 20), 0.0)]),
     )
     assert stock[0, 10] == IN_STOCK and stock[0, 20] == OUT_OF_STOCK
-    assert find_stockouts(demand, lambda: classify(demand), stock).nonzero()[1].tolist() == [20]
+    assert find_stockouts(demand, stock).nonzero()[1].tolist() == [20]
 
 
 def test_with_a_location_in_the_grain_each_series_has_its_own_stock() -> None:
@@ -127,7 +137,7 @@ def test_missing_periods_are_never_marked() -> None:
     quantity[0][20] = np.nan
     demand = panel(quantity)
     stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0)]))
-    assert not find_stockouts(demand, lambda: classify(demand), stock).any()
+    assert not find_stockouts(demand, stock).any()
 
 
 def test_a_negative_balance_does_not_hide_stock_elsewhere() -> None:
@@ -142,14 +152,54 @@ def test_nothing_is_found_when_stockouts_are_not_corrected() -> None:
     demand = panel(quantity)
     stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 0.0)]))
     asked = CleansingSettings(stockouts=False)
-    assert not find_stockouts(demand, lambda: classify(demand), stock, asked).any()
+    assert not find_stockouts(demand, stock, asked).any()
 
 
-def test_without_empty_shelves_the_classes_are_not_computed() -> None:
+def test_without_empty_shelves_the_classes_are_not_computed(monkeypatch: pytest.MonkeyPatch) -> None:
     demand = panel([STEADY])
     stock = stock_of(demand, balances([("S0", "01", week(demand, 20), 4.0)]))
 
-    def never() -> Classification:
+    def never(_: Panel) -> Classification:
         raise AssertionError("classified without a reason to")
 
-    assert not find_stockouts(demand, never, stock).any()
+    monkeypatch.setattr("horizon.ml.stockouts.classify", never)
+    assert not find_stockouts(demand, stock).any()
+
+
+# ---- long stockouts (#354) --------------------------------------------------------------------------------- #
+
+
+def long_stockout(first: int, last: int, sold: float = 0.0) -> tuple[Panel, np.ndarray]:
+    """Three years of a steady item, without stock from week `first` to before week `last`, when it sold `sold`."""
+    quantity = 10.0 + np.arange(156) % 2
+    quantity[first:last] = sold
+    stock = np.full((1, 156), IN_STOCK, dtype=np.int8)
+    stock[0, first:last] = OUT_OF_STOCK
+    return panel(quantity[None]), stock
+
+
+@pytest.mark.parametrize("sold", [0.0, 3.0])
+@pytest.mark.parametrize(("first", "last"), [(40, 66), (130, 156), (0, 26)])
+def test_a_long_stockout_is_found_in_full(first: int, last: int, sold: float) -> None:
+    demand, stock = long_stockout(first, last, sold)
+    marked, classes, found = mark_stockouts(demand.with_stock(stock))
+    assert found.nonzero()[1].tolist() == list(range(first, last))
+    assert CLASSES[classes.code[0]] == "smooth"
+    target = training_target(marked, cleanse(marked, classes))
+    assert 0.75 < target[0, first:last].mean() / 10.5 < 1.25
+
+    by_tenant = replace(demand, state=np.where(found, CENSORED, demand.state).astype(np.int8))
+    np.testing.assert_array_equal(target, training_target(by_tenant, cleanse(by_tenant, classify(by_tenant))))
+
+
+def test_a_normal_week_inside_a_long_stockout_is_not_marked() -> None:
+    demand, stock = long_stockout(40, 66)
+    demand.quantity[0, 50] = 14.0  # a delivery sold out before the week's balance
+    found = find_stockouts(demand, stock)
+    assert found.nonzero()[1].tolist() == [week for week in range(40, 66) if week != 50]
+
+
+@pytest.mark.parametrize(("in_stock", "found"), [(0, False), (3, False), (4, True)])
+def test_a_series_almost_never_in_stock_has_nothing_to_compare_with(in_stock: int, found: bool) -> None:
+    demand, stock = long_stockout(in_stock, 156, sold=2.0)
+    assert find_stockouts(demand, stock).any() == found
