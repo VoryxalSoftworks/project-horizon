@@ -85,7 +85,7 @@ Cleansing changes the **training target**, never the stored history. Both raw an
 Outliers and stockouts both need the demand that a period would normally have (`horizon.ml.cleansing`):
 
 1. Work on the **square root** of demand. Its spread grows with its size, and on the plain scale the ordinary peaks of an erratic series would be capped, about 9 % of its volume.
-2. **Smooth and erratic series:** a centred running median, plus the median of the same season over the years once the series spans two of them. A peak that returns every year is then mostly expected, not an outlier. Over a gap as long as the window, such as a long stockout, the median is on a line between the levels around it, or stays at the last one. **Intermittent and lumpy series:** the median of their own non-zero demand.
+2. **Smooth and erratic series:** a centred running median, plus the median of the same season over the years once the series spans two of them. A peak that returns every year is then mostly expected, not an outlier. The season is measured around a running median over a whole season (53 weeks, 13 months; 29 days for daily series), read only where the window is at least 90 % as full as the fullest one of the series: a shorter or emptier window keeps part of the season, which a long gap would then be filled with. Over a gap as long as the window, such as a long stockout, the median is on a line between the levels around it, or stays at the last one. **Intermittent and lumpy series:** the median of their own non-zero demand.
 3. **Outlier limit:** expected ± k × MAD (k = 4 by default). The spread is at least 12.5 % of the expected root, so with the default nothing between 25 % and 225 % of the expected demand is capped. Zeros and returns are never outliers, and a series with fewer than 8 periods with demand is not checked.
 4. **A new level is not an outlier.** Three or more periods with demand in a row beyond the limit, on one side, are kept. Medians cannot follow a new level in the latest periods yet, and those matter most to a forecast. One or two such periods at the end of the history cannot be told from an error and are capped until a third one arrives.
 5. **Stockout estimate:** the expected demand, scaled so that over the observed periods it adds up to the demand.
@@ -118,7 +118,6 @@ Forecast runs do not pass an inventory snapshot yet, and the final forecast trai
 
 - A discontinued item, with no stock and no sales until the end of its history, looks like a long stockout: its history is filled with its old level. The time before an item's first delivery is filled the same way when the history has zeros and empty balances there ([#361](https://github.com/VoryxalSoftworks/project-horizon/issues/361)).
 - With balances rarer than the demand periods, such as monthly stock for weekly demand, most of a long stockout is still missed: its weeks without a balance stay observed zeros ([#363](https://github.com/VoryxalSoftworks/project-horizon/issues/363)).
-- In a series with two or more years of history the estimate over a long gap can be too high, most of all in a seasonal one at the end of its history, whoever found the stockout ([#362](https://github.com/VoryxalSoftworks/project-horizon/issues/362)).
 
 ## 5. Model zoo
 

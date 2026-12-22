@@ -3,6 +3,7 @@ weights' version (#100)."""
 
 import pytest
 
+from horizon.ml import cleansing
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.foundation import CHRONOS_BOLT_SMALL
@@ -31,6 +32,14 @@ def test_a_model_this_code_does_not_have_is_refused() -> None:
     configuration = RunSettings(window=104, backtest=SETTINGS).configuration()
     with pytest.raises(RunInputsChanged):
         RunSettings.from_configuration({**configuration, "models": ["seasonal_naive", "prophet"]})
+
+
+def test_a_run_names_the_version_of_the_cleansing_method() -> None:
+    configuration = RunSettings(window=104, backtest=SETTINGS).configuration()
+    methods = configuration["methods"]
+    assert isinstance(methods, dict) and methods["cleansing"] == cleansing.METHOD
+    with pytest.raises(RunInputsChanged):  # a finished run of the version before #362
+        RunSettings.from_configuration({**configuration, "methods": {**methods, "cleansing": "median-sqrt-2"}})
 
 
 BACKTEST = BacktestSettings(horizon=4, step=4, decision_lag=(2, 3), origins=2)

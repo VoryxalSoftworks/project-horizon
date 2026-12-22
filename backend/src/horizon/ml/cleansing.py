@@ -28,7 +28,7 @@ from horizon.ml.classification import ERRATIC, INTERMITTENT, LUMPY, SMOOTH, Clas
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, OBSERVED, SEASON_LENGTH, Panel, blocks
 
-METHOD = "median-sqrt-2"  # changes with any change to the numbers this module gives
+METHOD = "median-sqrt-3"  # changes with any change to the numbers this module gives
 OUTLIER, STOCKOUT, EVENT = 0, 1, 2
 REASONS = ("outlier", "stockout", "event")  # by code
 MIN_DEMAND_PERIODS = 8  # fewer periods with demand have no reliable spread: no outliers are looked for
@@ -38,6 +38,9 @@ MIN_SPREAD = 0.125
 # This many periods with demand in a row beyond the limit, on one side, are a new level and not outliers. Next to
 # the as-of date medians cannot follow a new level yet, and the latest demand matters most to a forecast.
 LEVEL_RUN = 3
+# The first trend of a seasonal series is read only where its window holds this share of the most periods it holds
+# anywhere in the series. A window with a long gap has part of a season, and its median leans to that part.
+WHOLE_SEASON = 0.9
 _MAD_TO_SIGMA = 1.4826
 
 Mask = npt.NDArray[np.bool_]
@@ -213,32 +216,34 @@ def _seasonal_level(values: Matrix, season: _Season) -> Matrix:
         return level
     values = values[long]
     seasons = -(-periods // season.length)
-    trend = _running_median(values, season.trend)
-    seasonal = np.zeros_like(values)
-    for _ in range(2):  # the second pass finds the season around a trend that no longer holds it
-        padded = np.full((len(values), seasons * season.length), np.nan)
-        padded[:, :periods] = values - trend
-        years = padded.reshape(len(values), seasons, season.length)
-        # The same period of every year and its neighbours: a year is not a whole number of weeks.
-        pooled = np.concatenate([np.roll(years, shift, axis=2) for shift in (-1, 0, 1)], axis=1)
-        profile = np.nan_to_num(_median(pooled.transpose(0, 2, 1)))
-        profile -= _median(profile)[:, None]
-        seasonal = np.tile(profile, (1, seasons))[:, :periods]
-        trend = _running_median(values - seasonal, season.trend)
-    level[long] = np.maximum(trend + seasonal, 0.0)
+    # A window shorter than a season would leave part of the season in the trend, and a gap is filled from the trend
+    # next to it: the leftover would be spread over the whole gap (#362).
+    whole = max(season.trend, season.length // 2 * 2 + 1)
+    padded = np.full((len(values), seasons * season.length), np.nan)
+    padded[:, :periods] = values - _running_median(values, whole, share=WHOLE_SEASON)
+    years = padded.reshape(len(values), seasons, season.length)
+    # The same period of every year and its neighbours: a year is not a whole number of weeks.
+    pooled = np.concatenate([np.roll(years, shift, axis=2) for shift in (-1, 0, 1)], axis=1)
+    profile = np.nan_to_num(_median(pooled.transpose(0, 2, 1)))
+    profile -= _median(profile)[:, None]
+    seasonal = np.tile(profile, (1, seasons))[:, :periods]
+    # Without the season a shorter window is safe, and it follows a change of level sooner.
+    level[long] = np.maximum(_running_median(values - seasonal, season.trend) + seasonal, 0.0)
     return level
 
 
-def _running_median(values: Matrix, window: int) -> Matrix:
+def _running_median(values: Matrix, window: int, share: float = 0.0) -> Matrix:
     """The centred running median. Where a window has too few values, as in a long stockout, it is on a line
-    between the medians around the gap, or at the nearest one when the gap is at an end."""
+    between the medians around the gap, or at the nearest one when the gap is at an end. `share` also asks for that
+    part of the most values a window of the series has."""
     count, periods = values.shape
     half = window // 2
     padded = np.pad(values, ((0, 0), (half, half)), constant_values=np.nan)
     windows = np.lib.stride_tricks.sliding_window_view(padded, window, axis=1)
     level = _median(windows)
     # A median of one or two values would follow an outlier next to a gap, and the gap would be filled with it.
-    known = np.isfinite(windows).sum(axis=2) >= max(half // 2 + 1, 3)
+    held = np.isfinite(windows).sum(axis=2)
+    known = held >= np.maximum(max(half // 2 + 1, 3), share * held.max(axis=1, keepdims=True))
     if known.all():
         return level
     never = ~known.any(axis=1)  # too few values, too far apart: one level for the series
