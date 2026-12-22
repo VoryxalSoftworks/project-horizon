@@ -154,6 +154,7 @@ class KeycloakOrganizations:
             raise UserNotFound("the identity provider has no user with this id")
 
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
+        """The roles mapped to the user directly: the realm gives none through groups or composite roles."""
         return frozenset(await self._roles(user_id, "")) & ROLES
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:

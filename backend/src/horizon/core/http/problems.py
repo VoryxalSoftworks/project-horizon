@@ -69,6 +69,10 @@ def _instance(request: Request) -> str:
 async def _horizon_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, HorizonError)
     error = type(exc)
+    if error.status >= 500 and error.retry_in is not None:
+        logger.warning("request refused for now", extra={"code": error.code})
+        retry = {"Retry-After": str(error.retry_in)}
+        return problem(error, detail=error.title, instance=_instance(request), headers=retry)
     if error.status >= 500:
         logger.error("request failed", extra={"code": error.code}, exc_info=exc)
         return problem(error, detail=error.title, instance=_instance(request))

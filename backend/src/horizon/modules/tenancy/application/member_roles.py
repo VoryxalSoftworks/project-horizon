@@ -1,10 +1,13 @@
 """Changing the roles of a tenant's member, recorded in the tenant's audit log (08-multi-tenancy-and-security §3, §10).
 
 Roles live in the identity provider, so the change and its event cannot share a transaction. The event is written
-in a transaction kept open while the roles change: when the change or the commit fails, the event rolls back and the
-roles are put back. The transaction holds a lock on the user, so the roles an event names are the ones that were set.
-Only a process killed between the change and the commit leaves a change without its event; the realm's admin events
-still hold it.
+in a transaction kept open while the roles change, under a lock on the user. When the change fails, the roles are put
+back before the lock is released and the event rolls back. When the commit fails, the roles are put back unless
+someone changed them since.
+
+What cannot be put back (the identity provider is down, the process is killed) is a change without its event. It is
+logged, the realm's admin events hold it, and the same command completes it: every call that succeeds ends the
+sessions and records the event, also when the member already held the roles.
 
 Every session of the user ends with the change: a user who becomes a tenant admin signs in again, with the second
 factor the realm asks of one, and no refresh token carries the old roles on. Access tokens already issued keep them
@@ -58,9 +61,9 @@ async def set_member_roles(
     directory: RoleDirectory,
 ) -> bool:
     """Give the tenant's member exactly `roles`, end their sessions and record `member.roles_changed` with the roles
-    before and after. `False` when they already held exactly these: nothing changes and nothing is recorded.
-    Raises `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations,
-    `UserNotFound` or `IdentityProviderUnavailable`."""
+    before and after. `False` when they already held exactly these (the rest happens all the same). Raises
+    `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations, `UserNotFound`
+    or `IdentityProviderUnavailable`."""
     if not roles or roles - ROLES:
         raise ValueError("a member's roles are one or more roles of the permission matrix")
     organizations = await directory.organizations_of(user_id)
@@ -68,13 +71,12 @@ async def set_member_roles(
         raise MemberNotFound("the user is not a member of this tenant")
     if len(organizations) > 1:
         raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
-    started, before = False, frozenset[str]()
+    before: frozenset[str] | None = None
+    changed = False  # the identity provider holds the whole change; only the commit is left
     try:
         async with unit_of_work.transaction(context) as connection:
             await lock_user(connection, user_id)
             before = await directory.roles_of(user_id)
-            if before == roles:
-                return False
             await record(
                 connection,
                 context.tenant_id,
@@ -83,30 +85,44 @@ async def set_member_roles(
                 target=("user", user_id),
                 details={"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))},
             )
-            started = True  # from here on, the identity provider may hold part of the change
-            if roles - before:
-                await directory.grant_roles(user_id, roles - before)
-            if before - roles:
-                await directory.revoke_roles(user_id, before - roles)
-            await directory.end_sessions(user_id)
+            try:
+                await _apply(directory, user_id, before, roles)
+                await directory.end_sessions(user_id)
+            except BaseException:
+                await _restore(directory, context, user_id, before)  # still under the lock
+                raise
+            changed = True
     except BaseException:
-        if started:
-            await _restore(directory, context, user_id, before)
+        if changed and before is not None:  # the lock is gone, so only what this call set is put back
+            await _restore(directory, context, user_id, before, only_from=roles)
         raise
-    return True
+    return before != roles
 
 
-async def _restore(directory: RoleDirectory, context: TenantContext, user_id: UUID, before: frozenset[str]) -> None:
-    """Put the roles back, whatever part of the change was made. When that fails too, say so and let the change's own
-    error stand: the identity provider may then hold roles the audit log does not."""
+async def _apply(directory: RoleDirectory, user_id: UUID, current: frozenset[str], roles: frozenset[str]) -> None:
+    if roles - current:
+        await directory.grant_roles(user_id, roles - current)
+    if current - roles:
+        await directory.revoke_roles(user_id, current - roles)
+
+
+async def _restore(
+    directory: RoleDirectory,
+    context: TenantContext,
+    user_id: UUID,
+    before: frozenset[str],
+    *,
+    only_from: frozenset[str] | None = None,
+) -> None:
+    """Put the roles back, whatever part of the change was made; with `only_from`, only when the user holds exactly
+    those. When that fails too, say so and let the change's own error stand: the identity provider may then hold roles
+    the audit log does not."""
     try:
         current = await directory.roles_of(user_id)
-        if current - before:
-            await directory.revoke_roles(user_id, current - before)
-        if before - current:
-            await directory.grant_roles(user_id, before - current)
+        if only_from is None or current == only_from:
+            await _apply(directory, user_id, current, before)
     except Exception:
         logger.exception(
-            "member roles may differ from the audit log: restoring them failed",
+            "member roles may differ from the audit log: run set-member-roles again",
             extra={"tenant_id": str(context.tenant_id), "user_id": str(user_id)},
         )

@@ -42,6 +42,7 @@ from horizon.core.settings import SettingsError
 
 if TYPE_CHECKING:
     from horizon.core.settings import Settings
+    from horizon.core.tenancy import TenantContext
 
 type Value = str | int | float | bool | UUID | date | None | Sequence[Value]
 type Row = dict[str, object]
@@ -223,6 +224,18 @@ def check_runtime(settings: Settings, *, needs_projections: bool) -> None:
         raise SettingsError("the ClickHouse administrator (HORIZON_CH_ADMIN_*) is for jobs, never a runtime")
     if needs_projections and not settings.clickhouse_configured:
         raise SettingsError("runs are published after their projections; set HORIZON_CH_URL and HORIZON_CH_KEY")
+
+
+@dataclass(frozen=True, slots=True)
+class Serving:
+    """Reads of the serving store for a tenant, as that tenant's reader (`t_<tenant>`, the `interactive`
+    profile): its row policy shows it its own rows only, whatever the query says."""
+
+    clickhouse: ClickHouse
+    identities: TenantIdentities
+
+    async def query(self, context: TenantContext, sql: str, params: Mapping[str, Value] | None = None) -> list[Row]:
+        return await self.clickhouse.query(await self.identities.reader(context.tenant_id), sql, params)
 
 
 # ---- tenant identities --------------------------------------------------------------------------------------- #

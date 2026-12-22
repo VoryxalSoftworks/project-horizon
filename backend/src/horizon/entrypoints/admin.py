@@ -376,9 +376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             changed = asyncio.run(
                 _set_member_roles(settings, arguments.tenant, arguments.user, frozenset(arguments.role))
             )
-            print(
-                "roles changed, sessions ended; audited" if changed else "the member already holds exactly these roles"
-            )
+            print(f"{'roles changed' if changed else 'already held exactly these roles'}, sessions ended; audited")
             return 0
         tenant = asyncio.run(_create_tenant(settings, arguments.slug, arguments.name))
     except SettingsError as error:

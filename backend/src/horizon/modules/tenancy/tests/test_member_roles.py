@@ -76,14 +76,18 @@ class Work:
     def __init__(self) -> None:
         self.committed: list[Any] = []
         self.fail_commit = False
+        self.after_transaction: Callable[[], None] = lambda: None  # runs once the lock is released
 
     @asynccontextmanager
     async def transaction(self, context: TenantContext) -> AsyncIterator[list[Any]]:
         events: list[Any] = []
-        yield events
-        if self.fail_commit:
-            raise ConnectionError("the commit failed")
-        self.committed += [(context.tenant_id, *event) for event in events]
+        try:
+            yield events
+            if self.fail_commit:
+                raise ConnectionError("the commit failed")
+            self.committed += [(context.tenant_id, *event) for event in events]
+        finally:
+            self.after_transaction()
 
 
 @pytest.fixture
@@ -125,10 +129,12 @@ def test_a_role_change_records_the_old_and_new_roles_and_ends_the_sessions(work:
     assert work.committed == [(TENANT_A, "member.roles_changed", details)]
 
 
-def test_the_same_roles_again_change_and_record_nothing(work: Work) -> None:
+def test_the_same_roles_again_change_nothing_but_end_the_sessions_and_are_recorded(work: Work) -> None:
     directory = Directory(A)
     assert change(work, directory, "viewer", "contributor") is False
-    assert directory.calls == [] and work.committed == []
+    assert directory.calls == ["end_sessions"]
+    details = {"roles_before": "contributor,viewer", "roles_after": "contributor,viewer"}
+    assert work.committed == [(TENANT_A, "member.roles_changed", details)]
 
 
 @pytest.mark.parametrize(
@@ -182,6 +188,35 @@ def test_a_change_that_cannot_be_undone_keeps_its_error_and_says_so(
     assert work.committed == []
     [logged] = [each for each in caplog.records if each.name == "horizon.tenancy"]
     assert logged.__dict__["user_id"] == str(USER) and logged.__dict__["tenant_id"] == str(TENANT_A)
+
+
+def test_the_same_command_completes_a_change_that_could_not_be_undone(work: Work) -> None:
+    directory = Directory(A, roles=("viewer",))
+    directory.fail = ["end_sessions", "revoke"]
+    with pytest.raises(IdentityProviderUnavailable):
+        change(work, directory, "viewer", "tenant-admin")
+    assert directory.roles == {"viewer", "tenant-admin"} and work.committed == []  # a change with no event
+
+    directory.calls.clear()
+    assert change(work, directory, "viewer", "tenant-admin") is False
+    assert directory.calls == ["end_sessions"]  # so the new role needs a new sign-in, with its second factor
+    assert [action for _, action, _ in work.committed] == ["member.roles_changed"]
+
+
+@pytest.mark.parametrize("failing", ["end_sessions", "commit"])
+def test_a_failed_change_never_undoes_the_one_that_follows_it(work: Work, failing: str) -> None:
+    """The next command waits for the lock, so it runs as soon as the failed one's transaction ends."""
+    directory = Directory(A, roles=("viewer",))
+    directory.fail = [failing]
+    work.fail_commit = failing == "commit"
+
+    def next_command() -> None:
+        directory.roles = {"approver"}
+
+    work.after_transaction = next_command
+    with pytest.raises((IdentityProviderUnavailable, ConnectionError)):
+        change(work, directory, "planning-admin")
+    assert directory.roles == {"approver"}
 
 
 def keycloak(handler: Callable[[httpx.Request], httpx.Response]) -> KeycloakOrganizations:

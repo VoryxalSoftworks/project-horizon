@@ -19,12 +19,13 @@ from redis.asyncio import Redis
 
 from horizon import __version__
 from horizon.core.cache import TenantCache
-from horizon.core.clickhouse import check_runtime
+from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.contract import install_contract
+from horizon.core.http.dev_identity import dev_identity
 from horizon.core.http.problems import install_problem_handlers
 from horizon.core.http.rate_limits import RateLimiter, RateLimitHeadersMiddleware
 from horizon.core.logging import RequestContextMiddleware, configure_logging
@@ -119,6 +120,22 @@ async def _object_storage(settings: Settings) -> AsyncIterator[ObjectStorage | N
         storage.close()
 
 
+@asynccontextmanager
+async def _serving(settings: Settings) -> AsyncIterator[Serving | None]:
+    """The serving store as each tenant's reader, or None without ClickHouse (a preview, say)."""
+    clickhouse = ClickHouse.from_settings(settings)
+    identities = TenantIdentities.from_settings(settings)
+    if clickhouse is None or identities is None:
+        if clickhouse is not None:
+            await clickhouse.aclose()
+        yield None
+        return
+    try:
+        yield Serving(clickhouse, identities)
+    finally:
+        await clickhouse.aclose()
+
+
 async def _tenant_workflows(settings: Settings) -> TenantWorkflows | None:
     """What starts tenant workflows, or None without Temporal or a grant key. The client connects on first use,
     so the API starts while Temporal is down; readiness shows it."""
@@ -182,10 +199,13 @@ def create_app(
     settings = settings or load_settings()
     check_runtime(settings, needs_projections=False)  # the ClickHouse administrator never runs in the API
     refuse_job_credentials(settings)  # the provisioner manages every organization
+    development = dev_identity(settings)  # raises outside the local environment
     settings.limits  # noqa: B018 - the API enforces the workload caps: refuse to start without them
     telemetry = configure_telemetry(settings, role="api")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
     configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)
+    if development is not None:  # a request without a token acts as this tenant: say so where it shows
+        logger.warning("development identity on", extra={"roles": sorted(development.roles)})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -201,7 +221,9 @@ def create_app(
                 _token_verifier(settings) as token_verifier,
                 _tenant_cache(settings) as tenant_cache,
                 _object_storage(settings) as object_storage,
+                _serving(settings) as serving,
             ):
+                app.state.serving = serving
                 tenant_workflows = await _tenant_workflows(settings)
                 app.state.tenant_cache = tenant_cache
                 app.state.object_storage = object_storage
@@ -226,9 +248,11 @@ def create_app(
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
+    app.state.dev_identity = development  # the caller of requests without a token, local only
     app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
     app.state.object_storage = None  # set by the lifespan when object storage is configured
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
+    app.state.serving = None  # set by the lifespan when ClickHouse and its key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     install_contract(app)  # the contract declares those errors, the token and Idempotency-Key
     app.add_middleware(RateLimitHeadersMiddleware)

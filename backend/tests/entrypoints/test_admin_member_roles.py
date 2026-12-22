@@ -16,7 +16,7 @@ TENANT = UUID("01937a2b-0000-7000-8000-000000000001")
 COMMAND = ["set-member-roles", "--tenant", str(TENANT), "--user", str(USER)]
 
 
-@pytest.mark.parametrize(("changed", "said"), [(True, "roles changed"), (False, "already holds")])
+@pytest.mark.parametrize(("changed", "said"), [(True, "roles changed"), (False, "already held")])
 def test_it_gives_the_roles_named_and_says_whether_they_changed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], changed: bool, said: str
 ) -> None:

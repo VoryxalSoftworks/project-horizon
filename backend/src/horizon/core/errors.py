@@ -21,6 +21,9 @@ class HorizonError(Exception):
     code: ClassVar[str] = "internal_error"
     status: ClassVar[int] = 500
     title: ClassVar[str] = "Internal error"
+    # Seconds after which the same request may work: a transient refusal, answered with `Retry-After` and logged
+    # as a warning without its traceback (under load such refusals are many, and expected).
+    retry_in: ClassVar[int | None] = None
 
 
 class RetryLater(HorizonError):

@@ -13,7 +13,9 @@ from uuid import UUID
 
 from horizon.modules.forecasting.domain.errors import ForecastingError
 
-SCOPE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+RUN = "forecast_run"  # the audit log's target type
+SCOPE_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"  # also the API's pattern for a scope
+SCOPE = re.compile(SCOPE_PATTERN.strip("^$"))
 DEFAULT_SCOPE = "default"
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
@@ -56,6 +58,32 @@ class OutputsInvalid(ForecastingError):
     title = "Forecast run outputs failed verification"
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunRequest:
+    """A run asked for through the API: what to forecast and how to backtest it. The worker turns it into the
+    run's manifest with the full configuration (models, choice rule, method versions), which needs the `ml` group
+    that the API does not have."""
+
+    scope: str
+    snapshot_id: UUID
+    as_of: date
+    horizon: int  # periods forecast
+    window: int  # periods of history, with the backtest's holdout
+    backtest_horizon: int  # periods forecast at each backtest origin, and the holdout's length
+    step: int  # periods between rolling origins
+    decision_lag: tuple[int, int]  # the lead times planners decide at: they choose the model
+    origins: int
+
+    def __post_init__(self) -> None:
+        if not SCOPE.fullmatch(self.scope):
+            raise ValueError("a scope is lowercase letters, digits, '_' and '-', starting with a letter")
+        if min(self.horizon, self.window, self.backtest_horizon, self.step, self.origins) < 1:
+            raise ValueError("horizon, window, backtest horizon, step and origins must be positive")
+        first, last = self.decision_lag
+        if not 1 <= first <= last <= self.backtest_horizon:
+            raise ValueError("the decision lag must lie inside the backtest horizon")
+
+
 @dataclass(frozen=True, slots=True)
 class RunManifest:
     """What a run's results depend on, with the code version the worker records. The same manifest gives the
@@ -81,6 +109,21 @@ class RunManifest:
 def canonical(value: Mapping[str, Json]) -> bytes:
     """One byte string per value: sorted keys, no spaces."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+@dataclass(frozen=True, slots=True)
+class RunAccuracy:
+    """The holdout error of a run's chosen models over every series, at its decision lag, and seasonal naive's.
+    WAPE and bias are fractions of the demand; None where the holdout had no demand."""
+
+    lag_first: int
+    lag_last: int
+    series: int
+    demand: float
+    wape: float | None
+    bias: float | None
+    seasonal_naive_wape: float | None
+    seasonal_naive_bias: float | None
 
 
 @dataclass(frozen=True, slots=True)

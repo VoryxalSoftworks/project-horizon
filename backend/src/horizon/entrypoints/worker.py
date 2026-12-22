@@ -31,6 +31,8 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
+from horizon.core.workflows.idempotency_purge import IdempotencyPurgeWorkflow, purge_activities
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
@@ -39,7 +41,6 @@ from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.worker")
 
-DEFAULT_TASK_QUEUE = "horizon-default"
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
 _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
 
@@ -85,7 +86,11 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
-    DEFAULT_TASK_QUEUE: Registration(workflows=[SampleWorkflow], activities=[greet]),
+    DEFAULT_TASK_QUEUE: Registration(
+        workflows=[SampleWorkflow, IdempotencyPurgeWorkflow],
+        activities=[greet],
+        activity_factories=[lambda resources: purge_activities(resources.unit_of_work)],
+    ),
     billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,

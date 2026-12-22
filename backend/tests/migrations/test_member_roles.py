@@ -68,8 +68,8 @@ def test_a_role_change_reaches_the_next_token_and_the_audit_log(
     assert event.details == {"roles_before": "contributor,viewer", "roles_after": "approver,viewer"}
     assert role_events(other.id, user.id) == []
 
-    assert change(tenant.id, user.id, "approver", "viewer") is False  # the same roles: no second event
-    assert len(role_events(tenant.id, user.id)) == 1
+    assert change(tenant.id, user.id, "approver", "viewer") is False  # the same roles: recorded all the same
+    assert len(role_events(tenant.id, user.id)) == 2
 
 
 def test_a_member_without_roles_can_be_given_some(migrated: str, admin: Any) -> None:  # noqa: ANN401, F811
@@ -111,3 +111,50 @@ def test_a_change_that_fails_is_undone_and_leaves_no_event(
 
     assert signed_in_roles(user)[0] == {"viewer", "contributor"}
     assert role_events(tenant.id, user.id) == []
+
+
+def test_two_changes_at_once_run_one_after_the_other(
+    migrated: str, admin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN401, F811
+    """The first change fails after its grant, while the second waits for the lock: the second starts from the
+    roles put back, and stands."""
+    tenant, organization_id = new_tenant(admin)
+    user = admin.user(organization_id, roles=("viewer",))
+    end_sessions = tenancy.KeycloakOrganizations.end_sessions
+
+    async def both() -> list[bool | BaseException]:
+        reached, first = asyncio.Event(), True
+
+        async def fail_first(self: tenancy.KeycloakOrganizations, user_id: UUID) -> None:
+            nonlocal first
+            if first:
+                first = False
+                reached.set()
+                await asyncio.sleep(1)  # the second change is at the lock by now
+                raise tenancy.IdentityProviderUnavailable("the identity provider failed")
+            await end_sessions(self, user_id)
+
+        monkeypatch.setattr(tenancy.KeycloakOrganizations, "end_sessions", fail_first)
+
+        async def set_roles(role: str) -> bool:
+            async with operator() as (work, directory):
+                return await tenancy.set_member_roles(
+                    work,
+                    operator_context(tenant.id),
+                    user_id=UUID(user.id),
+                    roles=frozenset({role}),
+                    actor=ACTOR,
+                    directory=directory,
+                )
+
+        async def second() -> bool:
+            await reached.wait()
+            return await set_roles("approver")
+
+        return await asyncio.gather(set_roles("planning-admin"), second(), return_exceptions=True)
+
+    failed, stood = asyncio.run(both())
+    assert isinstance(failed, tenancy.IdentityProviderUnavailable) and stood is True
+    assert signed_in_roles(user)[0] == {"approver"}
+    (event,) = role_events(tenant.id, user.id)
+    assert event.details == {"roles_before": "viewer", "roles_after": "approver"}

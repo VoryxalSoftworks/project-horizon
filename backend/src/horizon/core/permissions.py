@@ -2,8 +2,8 @@
 
 Roles are the client roles of `horizon-api` that an access token carries (infra/keycloak/horizon-realm.json).
 Every `/v1` route needs one permission (`horizon.core.http.permissions.require_permission`), and a caller holds
-the permissions of all their roles. `permissions_for` is the one way to get them, so the API, the workers and
-`GET /v1/me` all read the same matrix. Data scopes and stage-based narrowing (08 §3) come later, on top of it.
+the permissions of all their roles. `permissions_for` is the one way to get them; `GET /v1/me` (#253) will answer
+with it. Data scopes and stage-based narrowing (08 §3) come later, on top of it.
 
 A test keeps `MATRIX` equal to the table in 08 §3, and `ROLES` equal to the realm's roles.
 """
@@ -24,7 +24,7 @@ VIEWER = "viewer"
 
 
 class Permission(StrEnum):
-    """`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`."""
+    """`<what>.<verb>`. Stable: the web app and API clients will read them from `GET /v1/me` (#253)."""
 
     # Tenant administration
     USERS_MANAGE = "users.manage"
@@ -41,6 +41,7 @@ class Permission(StrEnum):
     # Planning configuration
     HIERARCHIES_CONFIGURE = "hierarchies.configure"
     FORECAST_CONFIGS_CONFIGURE = "forecast_configs.configure"
+    FORECAST_RUNS_START = "forecast_runs.start"
     FORECAST_SCHEDULES_MANAGE = "forecast_schedules.manage"
     SOP_TEMPLATES_CONFIGURE = "sop_templates.configure"
     PLANNING_POLICIES_CONFIGURE = "planning_policies.configure"
@@ -71,6 +72,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.AUDIT_READ,
                 P.USAGE_READ,
                 P.FEATURE_FLAGS_MANAGE,
+                P.FORECAST_RUNS_START,
                 P.FORECAST_SCHEDULES_MANAGE,
                 P.DATA_QUALITY_CONFIGURE,
                 P.DATA_INGEST,
@@ -83,6 +85,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.FORECAST_CONFIGS_CONFIGURE,
                 P.SOP_TEMPLATES_CONFIGURE,
                 P.PLANNING_POLICIES_CONFIGURE,
+                P.FORECAST_RUNS_START,
                 P.FORECAST_SCHEDULES_MANAGE,
                 P.EVENTS_MANAGE,
                 P.DATA_INGEST,
