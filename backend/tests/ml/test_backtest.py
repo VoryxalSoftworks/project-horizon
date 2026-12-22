@@ -227,6 +227,13 @@ def test_a_found_stockout_is_treated_as_one_the_tenant_marked() -> None:
     assert target[0, 52:56].min() > 10  # the expected demand, not the zeros that were recorded
 
 
+def test_an_origin_inside_a_long_stockout_finds_what_came_before_it() -> None:
+    demand, stock = with_empty_shelves(*range(50, 65))
+    origin = forecast(demand.with_stock(stock), 60)
+    assert origin.point[1, 0].min() > 10  # the mean of a target without the zeros of periods 50 to 59
+    assert not origin.scored[0].any() and origin.scored[1].all()
+
+
 def test_the_stock_of_a_scored_period_reaches_no_model() -> None:
     demand, stock = with_empty_shelves(61)
     one, two = forecast(demand, 60), forecast(demand.with_stock(stock), 60)
