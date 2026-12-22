@@ -114,7 +114,7 @@ def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
 
 
 @pytest.fixture
-def tenants() -> Iterator[list[TenantContext]]:
+def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
     """Tenants a test creates; their lake prefixes are emptied afterwards."""
     created: list[TenantContext] = []
     yield created

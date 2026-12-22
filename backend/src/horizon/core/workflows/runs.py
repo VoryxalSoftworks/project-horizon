@@ -22,6 +22,8 @@ If it did, the second run would fail closed and the next look would start anothe
 Cost: each worker remembers the owner of every grant it has asked about (bounded, like verified grants), and
 concurrent first activities of one grant share one query, so a run costs one database round trip per worker,
 not one per activity. A database outage is an ordinary, retried failure.
+
+A daily purge deletes the records of expired grants (grant_runs_purge.py).
 """
 
 from __future__ import annotations

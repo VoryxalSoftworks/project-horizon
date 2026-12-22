@@ -27,3 +27,13 @@ output "lake_groups" {
   description = "The IAM group of each runtime's lake user. Its Customer Secret Key reaches the pods through External Secrets."
   value       = { for runtime, group in oci_identity_group.lake : runtime => group.name }
 }
+
+output "audit_bucket" {
+  description = "HORIZON_S3_BUCKET of the audit worker."
+  value       = oci_objectstorage_bucket.audit.name
+}
+
+output "audit_group" {
+  description = "The audit worker's IAM group. Its Customer Secret Key reaches the pod through External Secrets."
+  value       = oci_identity_group.audit.name
+}

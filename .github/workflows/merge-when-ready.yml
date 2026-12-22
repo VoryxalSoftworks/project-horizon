@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: write # restarts the failed jobs of a pull request's checks, nothing else
 
 concurrency:
   group: merge-when-ready
@@ -29,16 +30,17 @@ concurrency:
 
 jobs:
   merge:
-    # A skipped job costs nothing. After another workflow it runs only if that one can have turned a pull request green:
-    # checks that passed on one, and workbot unless what it handled cannot (its run-name starts with the event). A new
-    # commit can: short checks may end before workbot posts its statuses.
+    # A skipped job costs nothing. After another workflow it runs unless what ended cannot let a pull request move on: checks
+    # of `main`, and what workbot handled without touching a pull request (its run-name starts with the event). A failed
+    # check counts, as it may be restarted, and so does a closed pull request: after a merge by hand the next one is due.
+    # The repository variable HORIZON_MERGE_ROBOT set to `off` stops all of it: merges, updates and restarts.
     if: >-
+      vars.HORIZON_MERGE_ROBOT != 'off' && (
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'push' &&
-      !startsWith(github.event.workflow_run.display_title, 'pull_request_target closed:') &&
+      github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.event != 'push' &&
       !startsWith(github.event.workflow_run.display_title, 'issues opened:') &&
       !startsWith(github.event.workflow_run.display_title, 'issues assigned:') &&
-      !startsWith(github.event.workflow_run.display_title, 'issues unassigned:')
+      !startsWith(github.event.workflow_run.display_title, 'issues unassigned:'))
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
@@ -89,9 +91,12 @@ jobs:
         if: steps.app.outputs.ready == 'true'
         with:
           python-version: "3.12"
-      - name: Merge green pull requests
+      - name: Merge what is ready, update the next branch, restart what failed once
         if: steps.app.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          RERUN_TOKEN: ${{ github.token }}
+          # Only a run started by hand looks at one pull request. A waiting run is replaced by a newer one, so each of
+          # the others must look at all of them.
+          PR: ${{ inputs.pr }}
         run: python tools/governance/merge_when_ready.py ${PR:+--pr "$PR"}

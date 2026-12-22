@@ -439,7 +439,8 @@ The first production cell is sized from the result of this test ([infrastructure
   - **Failures.** A consumer that fails is retried with backoff (1 s doubling, 8 attempts, about 4 minutes), and only that tenant's dispatcher waits. Then:
     - a consumer that refuses the event (a non-retryable error) has it parked at once: kept with the exception's class name, counted, and not delivered again. The next event goes on;
     - any other failure (a dependency down) stops the run with the event in its place, and the next look tries again. An outage therefore holds the tenant's events in order rather than parking them one after another. After 12 failed runs, about an hour, the event is parked and the next one goes on.
-    - Parked events, and the consumer records of parked and pending events, are kept. Re-driving parked events is not built yet.
+    - Parked events, and the consumer records of parked and pending events, are kept.
+  - **Re-drive.** Once the cause is fixed, `admin outbox-redrive --tenant <id> [--topic <topic>]` makes the tenant's parked events pending again, with their retries starting over, and its dispatcher due. They keep their creation time, so they go before newer pending events. A consumer that took an event before it was parked makes no second effect. Each topic re-driven is audited (`outbox.redriven`: topic and count, never a payload); a re-drive that finds nothing parked is not. `admin outbox-parked --tenant <id> [...] [--tenants-file F]` prints how many events of each tenant are parked. The operator names the tenants, since no role can list events across them.
   - **Writers.** Each event moves its tenant's due row, so concurrent writers of one tenant queue on that row until they commit: write an event late in the transaction of its change.
   - **Order.** The order is creation order per tenant. A run starts no delivery after 18 minutes and one delivery, its retries included, takes at most 6, so a run ends within its 30-minute budget and two runs of one tenant do not overlap. Two transactions of one tenant that commit out of their start order can be delivered out of order, so a consumer must not depend on order across unrelated changes.
   - **Events from before the dispatcher.** Events written before the migration that added it have no due row: the migration cannot list them across tenants under forced RLS. The tenant's next event makes the row due, and the dispatcher then delivers those too.
@@ -456,7 +457,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
-| Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
+| Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing

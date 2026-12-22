@@ -1,5 +1,7 @@
 """Who found a stockout: the tenant's file or inventory (issue #230)."""
 
+import json
+from dataclasses import replace
 from datetime import date, timedelta
 from uuid import uuid4
 
@@ -8,9 +10,11 @@ import pyarrow as pa
 
 from horizon.core.canonical.contracts import INVENTORY_SNAPSHOT
 from horizon.core.canonical.validation import arrow_schema
+from horizon.ml.backtest import BacktestSettings, choose_lowest_error
 from horizon.ml.calendar.explained import EXPLAINING, Explained
 from horizon.ml.panel import CENSORED, OBSERVED, Panel, complete_periods
-from horizon.ml.stockouts import StockBuilder
+from horizon.ml.stockouts import METHOD, StockBuilder
+from horizon.modules.forecasting.application.backtesting import BacktestInputs
 from horizon.modules.forecasting.application.profiling import CORRECTIONS, ProfilingInputs, _results
 
 WEEKS = 30
@@ -61,3 +65,19 @@ def test_a_kept_event_peak_and_a_stockout_from_inventory_in_one_series() -> None
     assert (peak["reason"], peak["corrected_quantity"], peak["found_by"]) == ("event", 60.0, None)
     assert peak["event"] == next(iter(EXPLAINING.values()))
     assert (stockout["reason"], stockout["found_by"], stockout["event"]) == ("stockout", "inventory", None)
+
+
+def test_the_stockout_rule_is_named_only_in_the_inputs_of_a_run_with_inventory() -> None:
+    settings = BacktestSettings(horizon=4, step=4, decision_lag=(1, 2))
+    profiling = ProfilingInputs(uuid4(), as_of=day(0), window=WEEKS)
+    backtest = BacktestInputs(uuid4(), as_of=day(0), window=WEEKS, settings=settings)
+
+    alone = json.loads(profiling.as_json()), json.loads(backtest.as_json(["mean"], choose_lowest_error))
+    assert set(alone[0]) == {"snapshot_id", "as_of", "window", "cleansing", "method"}
+    assert set(alone[1]["methods"]) == {"backtest", "calibration", "cleansing", "global_model"}
+
+    given = uuid4()
+    profiled = json.loads(replace(profiling, inventory_snapshot_id=given).as_json())
+    assert profiled == {**alone[0], "inventory_snapshot_id": str(given), "stockout_method": METHOD}
+    tested = json.loads(replace(backtest, inventory_snapshot_id=given).as_json(["mean"], choose_lowest_error))
+    assert tested["methods"] == {**alone[1]["methods"], "stockouts": METHOD}

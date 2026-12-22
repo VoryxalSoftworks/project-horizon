@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 
 from horizon.core.auditing import audited_actions
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
+from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.entrypoints.worker import REGISTRY, main, serve
 from horizon.modules.ingestion import api as ingestion
@@ -19,6 +21,15 @@ def test_the_default_task_queue_runs_the_sample() -> None:
 
     assert SampleWorkflow in registration.workflows
     assert greet in registration.activities
+
+
+def test_the_default_task_queue_runs_the_purge_of_expired_grant_records() -> None:
+    registration = REGISTRY[DEFAULT_TASK_QUEUE]
+    resources = SimpleNamespace(unit_of_work=None)
+    built = [made for factory in registration.activity_factories for made in factory(resources)]  # type: ignore[arg-type]
+
+    assert GrantRunsPurgeWorkflow in registration.workflows
+    assert "grant_runs.purge" in {getattr(made, "__temporal_activity_definition").name for made in built}  # noqa: B009
 
 
 @dataclass
