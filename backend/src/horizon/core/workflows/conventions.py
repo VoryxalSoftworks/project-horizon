@@ -58,6 +58,8 @@ RETRY_POLICY = RetryPolicy(
     maximum_attempts=10,
 )
 
+DEFAULT_TASK_QUEUE = "horizon-default"  # the worker's queue without a module of its own
+
 _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
@@ -98,6 +100,7 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
     key: str,
     task_queue: str,
     ttl: timedelta = DEFAULT_TTL,
+    execution_timeout: timedelta | None = None,
 ) -> WorkflowHandle[Any, Result]:
     """Start a workflow for `context`'s tenant: its id and search attribute name the tenant, and `build` makes
     the input around a grant issued for that id. `context` must come from a verified credential (ADR-0016).
@@ -118,4 +121,5 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
         search_attributes=TypedSearchAttributes([SearchAttributePair(TENANT_ID, tenant_id)]),
         id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        execution_timeout=execution_timeout,
     )

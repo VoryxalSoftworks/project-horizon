@@ -65,6 +65,7 @@
 "billing.usage_daily" = ["INSERT", "SELECT"]
 "billing.usage_warnings" = ["INSERT", "SELECT"]
 "platform.grant_runs" = ["INSERT", "SELECT"]
+"platform.idempotency_keys" = ["DELETE", "SELECT"]
 "core.outbox" = ["INSERT", "SELECT"]
 "forecasting.runs" = ["INSERT", "SELECT", "UPDATE"]
 "forecasting.published_runs" = ["INSERT", "SELECT", "UPDATE"]
