@@ -10,6 +10,19 @@
 
 Each contributor's PC runs the checks of the pull requests that contributor opens. The same service on a repository admin's PC also runs the shared jobs and covers for contributors whose PC is off.
 
+**The repository's visibility decides, and nobody switches anything** (issue #345):
+
+| Repository | Jobs run on |
+|---|---|
+| Public | GitHub's own runners, which are free for public repositories. No PC runs a job, whatever the variables below say |
+| Private | The contributors' PCs, as the rest of this page describes |
+
+Each run reads the visibility from the event that started it. The service on a PC also asks GitHub on every pass: while the repository is public, or GitHub does not say, it starts no runner, and while it is public it removes its waiting ones and does not fail over. A job that is already running finishes. The service stays installed and goes on when the repository is private again.
+
+**After a change of visibility, push again instead of re-running an old run.** A re-run keeps the event, and so the choice, of the first attempt. A run from the private time waits for a PC that does not come while the repository is public: cancel it.
+
+While the repository is private:
+
 | Job | Runs on |
 |---|---|
 | `ci` and `quickstart` on a pull request | The author's PC, label `horizon-ci-<login>`. After 10 minutes without an answer from it, an admin's PC |
@@ -18,7 +31,7 @@ Each contributor's PC runs the checks of the pull requests that contributor open
 
 **A contributor's AI agent sets this up** when it claims an issue or opens a pull request ([§2](#2-install)). To switch the whole arrangement off, set the variable `HORIZON_PR_RUNNERS` to `shared`: pull requests then follow `HORIZON_RUNNER` like every other job.
 
-The shared jobs run on GitHub-hosted runners first. The admins' PCs are the fallback, for when hosted runners are unavailable: the Actions spending limit is reached, payments fail, or hosted jobs wait in the queue. Two repository variables say where shared jobs go:
+While the repository is private, the shared jobs run on GitHub-hosted runners first. The admins' PCs are the fallback, for when hosted runners are unavailable: the Actions spending limit is reached, payments fail, or hosted jobs wait in the queue. Two repository variables say where shared jobs go:
 
 | Variable | Unset (the normal state) | Set (fallback) |
 |---|---|---|
@@ -59,7 +72,7 @@ flowchart LR
 | Workbot, roadmap, AI review, merge | `horizon-wsl-light` | Every admin's PC | 2 | 1 while the variables are set | no |
 | Rescue | The absent author's label | Every admin's PC | 1 | 0 | yes |
 
-The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise them only with the processors and memory to match (§3): on a 4-core PC, three CI jobs at once saturated the CPU until WSL stopped answering. When two admins' PCs start a runner for the same shared job, the spare one is retired by the idle timeout.
+The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autoscale.py`](../../tools/runner/autoscale.py). Raise them only with the processors and memory to match (§3): on a 4-core PC, three CI jobs at once saturated the CPU until WSL stopped answering. If jobs on a slower PC hit their time limits, let it run one Docker job at a time: in WSL, put `HORIZON_RUNNER_DOCKER_JOBS=1` in `~/.config/horizon/ci-runner.conf` and run `systemctl --user restart horizon-runners`. Updates keep the file. When two admins' PCs start a runner for the same shared job, the spare one is retired by the idle timeout.
 
 - **Rescue.** When a contributor's job has waited 10 minutes and none of that person's runners has been online for the last 2, an admin's PC runs it, one job at a time. This also covers people who never installed the service. With no admin's PC on either, the job waits until one is, and GitHub cancels it after 24 hours.
 - **Updates.** Every hour the service compares `infra/runner/` and `tools/runner/` on `main` with what it installed, and reinstalls itself when no job is running. Whatever merges there therefore runs on every enrolled PC.
@@ -73,7 +86,14 @@ The limits are in `pools_for`, `SHARED_POOLS` and `MAX_DOCKER_JOBS` in [`autosca
 
 That is acceptable only while the repository is private and limited to its members.
 
-**Before making the repository public:** delete `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`, set `HORIZON_PR_RUNNERS` to `shared` and run `uv run --no-project tools/runner/enrol.py --remove` on every enrolled PC, so that no agent sets it up again; then remove any runner left under Settings → Actions → Runners. A self-hosted runner on a public repository runs code from strangers' pull requests.
+**While the repository is public, no PC takes jobs**, because anyone can open a pull request, and a pull request can edit `runs-on`. Three things hold independently: the workflows ask for GitHub's runners, the service starts none, and the job guard kills any job whose event says the repository is public.
+
+**Before making the repository public**, check that:
+
+1. every PC that was ever enrolled, switched off or not, has a service from 2026-12-22 or later: `grep -c may_run_jobs ~/horizon-runner/autoscale.py` in its Ubuntu prints 2 or more. An older one runs strangers' code as soon as the PC is on, and updates itself only after an hour. If you cannot check a PC, have its owner run `enrol.py --remove` first, or wait;
+2. Settings → Actions → General asks for approval of workflow runs from **all external contributors**. GitHub's default asks only for a person's first contribution;
+3. no runner is left under Settings → Actions → Runners that this service did not create;
+4. the code, the history, the issues and the logs of past runs may be read by anyone. Making the repository private again does not take copies back.
 
 ## 2. Install
 
@@ -115,12 +135,15 @@ It ends with a notice for the person: what now runs on their PC, the risk, and h
 | Restart | `systemctl --user restart horizon-runners` |
 | Stop, keeping the image caches (delete the containers) | `systemctl --user stop horizon-runners`, then `docker rm -f $(docker ps -aq --filter name=^hz-)` |
 | Free the image caches (delete the volumes) | `docker volume rm $(docker volume ls -q --filter name=^hz-)` |
-| Back to hosted runners after a failover | An admin deletes `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT` |
+| Use GitHub's runners or the PCs | Nothing to run: it follows the repository's visibility |
+| Back to hosted runners after a failover (private repository) | An admin deletes `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT` |
 | Test a change to the runner before it merges | `HORIZON_RUNNER_PIN=1 infra/runner/install.sh` (no self-update); without the variable, back to `main` within an hour |
 | Remove it from the PC, for good | `uv run --no-project tools/runner/enrol.py --remove`, from the clone on Windows or Linux. A running job stops |
 | See whether it failed over | `gh variable list`, or `journalctl --user -u horizon-runners \| grep switching` |
 
-**A job fails at once and shows no log.** The guard refused it: the job asked for one contributor's label from another person's pull request or push. Check for an edited `runs-on`.
+**A job fails at once and shows no log.** The guard refused it: the job asked for one contributor's label from another person's pull request or push, or the repository is public. Check for an edited `runs-on`.
+
+**No runner starts.** `journalctl --user -u horizon-runners | grep -E "public|private"` shows whether the service stands by because the repository is public.
 
 **Keeping it up.** Jobs run only while Docker Desktop and WSL are up and the PC is awake; otherwise an admin's PC takes your checks. Docker Desktop starting at sign-in starts the WSL distribution, and with it the service. Set the Windows power plan so the PC doesn't sleep while plugged in.
 
