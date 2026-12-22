@@ -20,7 +20,7 @@ func TestTheShippedCodeNeverListens(t *testing.T) {
 			if strings.Contains(filepath.ToSlash(path), "internal/fakegateway/") {
 				return nil // a test stand-in for the gateway, imported by tests only
 			}
-			source, err := os.ReadFile(path) // #nosec G304 G122 -- the repository's own sources
+			source, err := os.ReadFile(path) // #nosec G304 -- the repository's own sources
 			if err != nil {
 				return err
 			}
