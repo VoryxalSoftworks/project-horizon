@@ -1,8 +1,12 @@
-"""The processors this process may use, and how its models share them.
+"""The processors this process may use, and turns on them for work that runs on several threads.
 
 A model that computes on more threads than there are processors is slower, not faster: OpenMP's threads spin while
-they wait for one another. `available_cpus` says how many there are, a pod's CPU limit included, and `reserved` lends
-them to work that runs on several threads, so that two trainings at once take turns instead of competing."""
+they wait for one another. `available_cpus` says how many there are, a pod's CPU limit included. `reserved` lends them,
+so that two trainings of the global model at once take turns instead of competing. Work that does not reserve, such as
+the pretrained model and the statistical ones, is not counted.
+
+A thread cannot be cancelled: the training of an activity attempt that timed out runs to its end, and the next attempt
+in the same process waits for it, inside its own time limit."""
 
 from __future__ import annotations
 

@@ -133,9 +133,9 @@ def lgbm(
     """Train on every series of `history` and forecast `horizon` periods of each, with `quantiles`."""
     if not len(history):
         return Forecast(np.empty((0, horizon)), np.empty((0, horizon, len(quantiles))))
-    made = frames(history, inputs, horizon=horizon, season_length=season_length)
     levels = sorted({*quantiles, 0.5})
-    with reserved(MAX_THREADS) as threads:
+    with reserved(MAX_THREADS) as threads:  # the frames too: a training that waits does not hold them in memory
+        made = frames(history, inputs, horizon=horizon, season_length=season_length)
         found = _train_and_predict(made, levels, horizon=horizon, season_length=season_length, threads=threads)
     rows = found.get_column("unique_id").to_numpy().reshape(-1, horizon)[:, 0]
     out = np.zeros((len(history), horizon, len(levels)))

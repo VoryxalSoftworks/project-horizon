@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -42,32 +42,42 @@ def test_work_that_does_not_fit_waits_for_its_turn(
     monkeypatch: pytest.MonkeyPatch, available: int, together: int
 ) -> None:
     monkeypatch.setattr(cpus, "available_cpus", lambda: available)
-    inside, most, lock = 0, 0, threading.Lock()
-    full = threading.Barrier(together)  # breaks unless as many as fit are inside at once
+    entered, leave = threading.Semaphore(0), threading.Semaphore(0)
 
-    def work(_: int) -> None:
-        nonlocal inside, most
+    def work() -> None:
         with cpus.reserved(4):
-            with lock:
-                inside += 1
-                most = max(most, inside)
-            full.wait(timeout=10)
-            with lock:
-                inside -= 1
+            entered.release()
+            leave.acquire(timeout=30)
 
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(work, range(4)))
-    assert most == together
+    workers = [_started(work) for _ in range(together + 1)]
+    for _ in range(together):
+        assert entered.acquire(timeout=10)
+    assert not entered.acquire(timeout=0.3)  # the last one waits while the others are inside
+    leave.release()
+    assert entered.acquire(timeout=10)  # and enters when one leaves
+    leave.release(together)
+    _finished(workers)
 
 
 def test_a_failure_gives_the_processors_back(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cpus, "available_cpus", lambda: 1)
     with pytest.raises(RuntimeError), cpus.reserved(4):
         raise RuntimeError
-    with ThreadPoolExecutor(1) as pool:
-        assert pool.submit(_threads).result(timeout=10) == 1
+
+    def work() -> None:
+        with cpus.reserved(4):
+            pass
+
+    _finished([_started(work)])
 
 
-def _threads() -> int:
-    with cpus.reserved(4) as given:
-        return given
+def _started(work: Callable[[], None]) -> threading.Thread:
+    thread = threading.Thread(target=work, daemon=True)  # daemon: one that waits for ever fails, and hangs nothing
+    thread.start()
+    return thread
+
+
+def _finished(threads: list[threading.Thread]) -> None:
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
