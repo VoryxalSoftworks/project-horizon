@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
@@ -25,6 +26,7 @@ from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.lake import TenantLake
+from horizon.core.model_weights import Weights
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -36,6 +38,7 @@ from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
@@ -44,14 +47,22 @@ from horizon.modules.ingestion import api as ingestion
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 ACTOR = audit.Actor.system("t-test:forecast-run:test")
-RUN_SETTINGS = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
+EVERY_MODEL = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS)
+# One challenger where a test is not about the models: every model makes a run take three times as long.
+RUN_SETTINGS = replace(EVERY_MODEL, challengers=("ets",))
 HORIZON = 6
 COMPUTE = "-compute"
 AS_OF = week(WEEKS)
 
 
-def manifest(snapshot_id: uuid.UUID, *, as_of: date = AS_OF, scope: str = "default") -> forecasting.RunManifest:
-    return forecasting.RunManifest(scope, snapshot_id, as_of, HORIZON, RUN_SETTINGS.configuration())
+def manifest(
+    snapshot_id: uuid.UUID,
+    *,
+    as_of: date = AS_OF,
+    scope: str = "default",
+    settings: forecasting.RunSettings = RUN_SETTINGS,
+) -> forecasting.RunManifest:
+    return forecasting.RunManifest(scope, snapshot_id, as_of, HORIZON, settings.configuration())
 
 
 async def produced(
@@ -113,8 +124,9 @@ def test_a_run_is_recorded_with_its_manifest(migrated: str, tenants: list[Tenant
 
 def test_the_same_manifest_gives_the_same_results(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
-        one, _ = await produced(work, storage, acme, manifest(snapshot.id))
-        two, _ = await produced(work, storage, acme, manifest(snapshot.id))
+        plan = manifest(snapshot.id, settings=EVERY_MODEL)
+        one, _ = await produced(work, storage, acme, plan)
+        two, _ = await produced(work, storage, acme, plan)
 
         first = await forecasting.read_forecast(storage, acme, one)
         assert first.equals(await forecasting.read_forecast(storage, acme, two))
@@ -476,5 +488,47 @@ def test_a_run_makes_calendar_features_for_its_window_and_horizon(migrated: str,
         again = await runs.compute_run(work, storage, acme, run_id)  # a retry keeps the table
         assert again == tables
         assert (await forecasting.read_calendar_features(storage, acme, run_id)).equals(features)
+
+
+def test_a_run_with_a_pretrained_model_fetches_its_weights_and_scores_it(
+    migrated: str,
+    tenants: list[TenantContext],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    small_chronos: Callable[[Path], Weights],
+) -> None:
+    from horizon.core import model_weights
+    from horizon.core.db_roles import ADMIN
+    from horizon.ml.foundation import PRETRAINED
+
+    weights = replace(small_chronos(tmp_path / "model"), revision=uuid.uuid4().hex + "0" * 8)
+    monkeypatch.setitem(PRETRAINED, "chronos_bolt_small", weights)
+    settings = forecasting.RunSettings(window=WEEKS, backtest=SETTINGS, challengers=("ets", "chronos_bolt_small"))
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        plan = forecasting.RunManifest("default", snapshot.id, AS_OF, HORIZON, settings.configuration())
+        with pytest.raises(forecasting.ForecastingError, match="at most 64 periods"):  # the model's one pass
+            await runs.register_run(work, acme, uuid.uuid4(), replace(plan, horizon=65), code_version="t", actor=ACTOR)
+        missing = uuid.uuid4()
+        await runs.register_run(work, acme, missing, plan, code_version="test", actor=ACTOR)
+        with pytest.raises(forecasting.ModelWeightsUnavailable):  # not published yet
+            await runs.compute_run(work, storage, acme, missing, model_cache=tmp_path / "cache")
+
+        operator = ObjectStorage.from_settings(load_settings(local_database_role=ADMIN))
+        try:
+            await model_weights.publish(operator, weights, tmp_path / "model")
+        finally:
+            operator.close()
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id, model_cache=tmp_path / "cache")
+        await runs.verify_run(storage, acme, run_id, tables)
+
+        run = await forecasting.get_run(work, acme, run_id)
+        assert run.configuration["weights"] == {"chronos_bolt_small": weights.sha256}
+        scores = (await read_run_table(storage, acme, run_id, "backtest_scores")).to_pylist()
+        assert {"seasonal_naive", "ets", "chronos_bolt_small"} <= {r["model"] for r in scores}
+        rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert len(rows) == 3 * HORIZON and all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
 
     scenario_with(tenants, scenario)

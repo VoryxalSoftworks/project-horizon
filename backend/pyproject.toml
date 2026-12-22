@@ -34,12 +34,15 @@ dev = [
     "mypy>=1.13",
     "pyarrow-stubs>=20.0.0.20260819",
     {include-group = "ml"},
+    {include-group = "foundation"},
     "import-linter>=2.1",
     "boto3-stubs[kms,s3]>=1.35",
     "pytest-cov>=6.0",
     "pyyaml>=6",
     "types-pyyaml>=6",
     "minio>=7.2",
+    "pytest-xdist>=3.8",
+    "filelock>=3.20",
     {include-group = "synthetic"},
 ]
 # Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).
@@ -51,6 +54,11 @@ ml = [
     "polars>=2.2.0",
     "statsforecast>=2.1.1",
     "xlsxwriter>=3.2",
+]
+# Pretrained forecasting models (horizon.ml.foundation): only the worker and the benchmark install them.
+foundation = [
+    "chronos-forecasting>=3.0",
+    "torch>=2.7",
 ]
 # The synthetic demand generator (horizon.synthetic).
 synthetic = [
@@ -83,6 +91,10 @@ ignore = ["S101"]
 strict = true
 mypy_path = "src"
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["chronos", "chronos.*"]  # no type information; used only by horizon.ml.foundation.chronos
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 # Module tests live next to their module (repository-structure §2).
@@ -193,3 +205,12 @@ ignore_imports = [
     "horizon.core.platform.** -> oci",
 ]
 unmatched_ignore_imports_alerting = "none"
+
+# PyTorch for CPU: the default Linux wheels pull the CUDA toolkit (several GB). A GPU image chooses its own index.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }

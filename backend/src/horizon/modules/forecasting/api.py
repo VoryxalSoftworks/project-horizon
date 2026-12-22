@@ -27,6 +27,7 @@ All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 from horizon.core.clickhouse import ClickHouse, TenantIdentities
@@ -65,7 +66,7 @@ from horizon.modules.forecasting.application.runs import (
     get_run,
     published_run,
 )
-from horizon.modules.forecasting.domain.errors import ForecastingError, RunInputsChanged
+from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -107,6 +108,9 @@ class WorkerResources(Protocol):
     def code_version(self) -> str: ...
 
     @property
+    def model_cache(self) -> Path | None: ...
+
+    @property
     def clickhouse(self) -> ClickHouse | None: ...
 
     @property
@@ -132,7 +136,9 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activity of `FORECAST_COMPUTE_QUEUE`: its workers run one at a time."""
-    made = ForecastActivities(resources.unit_of_work, resources.storage, resources.code_version)
+    made = ForecastActivities(
+        resources.unit_of_work, resources.storage, resources.code_version, model_cache=resources.model_cache
+    )
     return (made.compute,)
 
 
@@ -199,6 +205,7 @@ __all__ = [
     "Model",
     "ProfilingInputs",
     "RollingErrors",
+    "ModelWeightsUnavailable",
     "RunInputsChanged",
     "Runner",
     "backtest_series",

@@ -104,6 +104,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
+| `federated_user` | 409 | Federated user | `modules.tenancy.domain.errors` |
 | `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
 | `flag_not_tenant_choice` | 409 | Feature flag is not a tenant choice | `modules.tenancy.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
@@ -132,6 +133,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
+| `model_weights_unavailable` | 503 | Model weights unavailable | `modules.forecasting.domain.errors` |
 | `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |

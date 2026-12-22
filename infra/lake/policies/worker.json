@@ -33,6 +33,12 @@
         "arn:aws:s3:::${bucket}/tenant=*/outputs/*",
         "arn:aws:s3:::${bucket}/tenant=*/exports/*"
       ]
+    },
+    {
+      "Sid": "ReadModelWeights",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::${bucket}/models/*"]
     }
   ]
 }

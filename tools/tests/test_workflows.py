@@ -132,9 +132,26 @@ def test_quickstart_matrix_skips_hosted_only_os() -> None:
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
 
 
-# --------------------------------------------------------------------------- which ci jobs run (issue #338)
+def runs_a_month(cron: str) -> int:
+    minute, hour, day, month, weekday = cron.split()
+    assert minute.isdigit() and (day, month, weekday) == ("*", "*", "*"), f"unknown schedule: {cron}"
+    every = re.fullmatch(r"\*(?:/(\d+))?", hour)
+    return 30 * (len(range(0, 24, int(every.group(1) or 1))) if every else len(hour.split(",")))
 
-ALWAYS = {"changes", "docs", "secrets", "workbot", "bridge-agent"}
+
+def test_scheduled_robots_cost_little() -> None:
+    """GitHub bills each run of a private repository as a minute at least, also when there is nothing to do (#356)."""
+    crons = [
+        cron
+        for name in ("merge-when-ready.yml", "workbot-sweep.yml")
+        for cron in re.findall(r'- cron: "(.+)"', (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+    ]
+    assert len(crons) == 2 and sum(map(runs_a_month, crons)) <= 300
+
+
+# --------------------------------------------------------------------------- which ci jobs run (issues #338, #356)
+
+ALWAYS = {"changes", "docs", "secrets", "workbot"}
 
 
 def ci_jobs() -> dict[str, str]:
@@ -173,10 +190,9 @@ def test_heavy_jobs_run_unless_told_not_to(name: str) -> None:
         assert condition(job) == start + " }}"
 
 
-def test_a_push_to_main_runs_every_job() -> None:
-    """Workbot takes a green run on main as proof of an issue's code (issue #349), so nothing may narrow that run.
-
-    Together with test_ci_scope.py: on a push `changes` answers `true` for every job, and no `if` asks for the event.
+def test_only_the_changes_job_narrows_a_push_to_main() -> None:
+    """Workbot takes a green run on main as proof of an issue's code (issue #349), so a job is left out of that run only
+    when it is already proven for the same files: test_ci_scope.py holds `changes` to that, and no `if` asks for the event.
     """
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "\non:\n  pull_request:\n  push:\n    branches: [main]\n  merge_group:\n\n" in text, "no path filters"
