@@ -33,10 +33,13 @@ from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
 
 METHOD = "in-stock-2"  # changes with any change to which periods this module finds
-NO_BALANCE, IN_STOCK, OUT_OF_STOCK = 0, 1, 2  # by precedence: one empty balance makes a period out of stock
+# What the balances of a period say. One empty balance makes a period out of stock (`had_none`), and the codes after
+# OUT_OF_STOCK, whose first and last balances are empty, say which of those two had stock: the last, the first or both.
+NO_BALANCE, IN_STOCK, OUT_OF_STOCK, RESTOCKED, RAN_OUT, EMPTY_BETWEEN = 0, 1, 2, 3, 4, 5
 Stock = npt.NDArray[np.int8]
 Mask = npt.NDArray[np.bool_]
 _INDEX = "__series"
+_NONE_YET = 127  # after any balance of a period: 2 x day + 1 is at most 61
 _NEXT = {"day": np.timedelta64(1, "D"), "week": np.timedelta64(7, "D")}
 
 
@@ -54,7 +57,11 @@ class StockBuilder:
         else:
             end = last + _NEXT[panel.bucket]
         self._first, self._end = _day(panel.periods[0]), _day(end)
-        self._stock: Stock = np.full(panel.quantity.shape, NO_BALANCE, dtype=np.int8)
+        # Of each period, its first and last balance as 2 x day of the period + which it was, and if any was empty.
+        # On the same day the empty one counts, whatever the order of the files.
+        self._opening: Stock = np.full(panel.quantity.shape, _NONE_YET, dtype=np.int8)
+        self._closing: Stock = np.full(panel.quantity.shape, -1, dtype=np.int8)
+        self._empty: Mask = np.zeros(panel.quantity.shape, dtype=np.bool_)
 
     @property
     def first_day(self) -> date:
@@ -85,11 +92,22 @@ class StockBuilder:
         period = np.searchsorted(self._periods, days, side="right") - 1
         series = totals.column(_INDEX).to_numpy().astype(np.int64)
         empty = totals.column("on_hand_max").to_numpy() <= 0
-        codes = np.where(empty, OUT_OF_STOCK, IN_STOCK).astype(np.int8)
-        np.maximum.at(self._stock, (series, period), codes)
+        day_of_period = (days - self._periods[period]).astype(np.int8)
+        np.minimum.at(self._opening, (series, period), 2 * day_of_period + ~empty)
+        np.maximum.at(self._closing, (series, period), 2 * day_of_period + empty)
+        np.logical_or.at(self._empty, (series, period), empty)
 
     def build(self) -> Stock:
-        return self._stock
+        opened, closed = self._opening % 2 == 1, self._closing % 2 == 0  # with stock
+        ends = np.where(opened, np.where(closed, EMPTY_BETWEEN, RAN_OUT), np.where(closed, RESTOCKED, OUT_OF_STOCK))
+        known = np.where(self._empty, ends, IN_STOCK)
+        return np.where(self._closing < 0, NO_BALANCE, known).astype(np.int8)
+
+
+def had_none(stock: Stock) -> Mask:
+    """The periods with an empty balance."""
+    none: Mask = stock >= OUT_OF_STOCK
+    return none
 
 
 def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | None = None) -> Mask:
@@ -99,7 +117,7 @@ def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | Non
     filled."""
     if not (settings or CleansingSettings()).stockouts:
         return np.zeros(panel.state.shape, dtype=np.bool_)
-    empty = (stock == OUT_OF_STOCK) | _unsold_gaps(panel.quantity, stock)
+    empty = had_none(stock) | _unsold_gaps(panel.quantity, stock)
     candidates: Mask = (panel.state == OBSERVED) & np.isfinite(panel.quantity) & empty
     if not candidates.any():
         return candidates
@@ -113,9 +131,10 @@ def find_stockouts(panel: Panel, stock: Stock, settings: CleansingSettings | Non
 
 def _unsold_gaps(quantity: Matrix, stock: Stock) -> Mask:
     """The periods without a balance between two consecutive empty ones, where every period between the two has a
-    recorded demand of zero. A sale, a return or a missing period leaves the whole gap out."""
+    recorded demand of zero. A sale, a return or a missing period leaves the whole gap out. In a period with several
+    balances, the one nearest to the gap counts."""
     gaps: Mask = np.zeros(stock.shape, dtype=np.bool_)
-    rows = np.flatnonzero((stock == OUT_OF_STOCK).sum(axis=1) > 1)
+    rows = np.flatnonzero(had_none(stock).sum(axis=1) > 1)
     if rows.size == 0:
         return gaps
     codes = stock[rows]
@@ -131,7 +150,9 @@ def _unsold_gaps(quantity: Matrix, stock: Stock) -> Mask:
     def at(values: npt.NDArray[np.generic], index: npt.NDArray[np.int32]) -> npt.NDArray[np.generic]:
         return np.take_along_axis(values, index, axis=1)
 
-    between = unknown & (at(codes, before) == OUT_OF_STOCK) & (at(codes, after) == OUT_OF_STOCK)
+    ends_empty = np.isin(at(codes, before), (OUT_OF_STOCK, RAN_OUT))
+    starts_empty = np.isin(at(codes, after), (OUT_OF_STOCK, RESTOCKED))
+    between = unknown & ends_empty & starts_empty
     gaps[rows] = between & (at(not_zero, before) == at(not_zero, after))
     return gaps
 

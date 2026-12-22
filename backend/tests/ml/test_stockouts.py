@@ -22,6 +22,7 @@ from horizon.ml.stockouts import (
     OUT_OF_STOCK,
     StockBuilder,
     find_stockouts,
+    had_none,
     mark_stockouts,
     with_stockouts,
 )
@@ -129,7 +130,7 @@ def test_a_period_with_any_empty_balance_had_no_stock() -> None:
     demand = panel([[10.0] * WEEKS], bucket="week")
     monday = week(demand, 20)
     rows = [("S0", "01", monday + timedelta(days=day), 0.0 if day == 3 else 5.0) for day in range(7)]
-    assert stock_of(demand, balances(rows))[0, 20] == OUT_OF_STOCK
+    assert had_none(stock_of(demand, balances(rows)))[0, 20]
 
 
 def test_missing_periods_are_never_marked() -> None:
@@ -259,6 +260,40 @@ def test_a_normal_week_between_empty_balances_is_not_marked(week: int, sold: flo
     demand.quantity[0, week] = sold
     weeks = found_weeks(demand, stock)
     assert week not in weeks and {40, 44, 52, 56, 60, 64} <= set(weeks)
+
+
+@pytest.mark.parametrize(
+    ("mixed", "monday", "friday", "filled"),
+    [(10, 0.0, 5.0, False), (10, 5.0, 0.0, True), (14, 0.0, 5.0, True), (14, 5.0, 0.0, False)],
+)
+def test_the_balances_nearest_to_a_gap_decide_it(mixed: int, monday: float, friday: float, filled: bool) -> None:
+    """Weeks 10 and 14 have empty balances, and one of the two also has a balance with stock."""
+    quantity = 10.0 + np.arange(156) % 2
+    quantity[10:15] = 0.0
+    demand = panel(quantity[None])
+    rows = [("S0", "01", week(demand, 24 - mixed), 0.0)]
+    rows += [("S0", "01", week(demand, mixed) + timedelta(days=day), left) for day, left in ((0, monday), (4, friday))]
+    expected = [10, 11, 12, 13, 14] if filled else [10, 14]
+    one, other = balances(rows[:2]), balances(rows[2:])
+    assert found_weeks(demand, stock_of(demand, one, other)) == expected
+    assert found_weeks(demand, stock_of(demand, other, one)) == expected  # whatever the order of the files
+
+
+def test_nothing_is_filled_before_the_first_empty_balance_or_after_the_last() -> None:
+    demand, stock = long_stockout(60, 100)
+    demand.quantity[0, :10] = demand.quantity[0, 146:] = 0.0
+    stock[:] = NO_BALANCE
+    stock[0, [70, 80]] = OUT_OF_STOCK
+    assert found_weeks(demand, stock) == list(range(70, 81))
+
+
+def test_a_gap_reaches_the_first_and_the_last_period() -> None:
+    demand, stock = long_stockout(0, 5)
+    demand.quantity[0, 151:] = 0.0
+    stock[:] = NO_BALANCE
+    stock[0, [0, 4, 151, 155]] = OUT_OF_STOCK
+    demand.quantity[0, 5] = 10.0
+    assert found_weeks(demand, stock) == [*range(5), *range(151, 156)]
 
 
 def test_gaps_of_different_series_do_not_mix() -> None:
