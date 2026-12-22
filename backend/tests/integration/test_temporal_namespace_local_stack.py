@@ -16,7 +16,7 @@ from temporalio.worker import Worker
 
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
-from horizon.core.workflows.conventions import TENANT_ID
+from horizon.core.workflows.conventions import TENANT_ID, workflow_id
 
 pytestmark = pytest.mark.integration
 
@@ -58,6 +58,7 @@ def test_a_run_uses_its_own_namespace_with_the_tenant_search_attribute() -> None
 
 
 def test_a_worker_of_another_run_on_the_same_task_queue_never_takes_this_runs_workflows() -> None:
+    tenant = str(uuid.uuid4())  # the payload codec refuses a workflow whose id names no tenant
     queue = "horizon-shared-queue"  # a fixed name, as the modules' task queues are
 
     async def scenario() -> list[str]:
@@ -69,8 +70,8 @@ def test_a_worker_of_another_run_on_the_same_task_queue_never_takes_this_runs_wo
             Worker(ours, task_queue=queue, workflows=[WhoseWorkflow], activities=[this_run]),
         ):
             runs = (
-                ours.execute_workflow(WhoseWorkflow.run, id=f"test-{uuid.uuid4().hex}", task_queue=queue)
-                for _ in range(5)
+                ours.execute_workflow(WhoseWorkflow.run, id=workflow_id(tenant, "whose", str(n)), task_queue=queue)
+                for n in range(5)
             )
             return list(await asyncio.gather(*runs))
 
