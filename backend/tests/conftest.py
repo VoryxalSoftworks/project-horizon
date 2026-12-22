@@ -52,13 +52,8 @@ def _clean_horizon_environment(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
-@pytest.fixture(scope="session")
-def temporal_namespace() -> Iterator[str]:
-    """A namespace of this run's own on the local stack's Temporal dev server, deleted when the run ends.
-
-    Every module's task queue has a fixed name, so two runs against one stack (two worktrees, two sessions)
-    sharing `default` would each take the other's workflows and fail them against its own throwaway database.
-    """
+@contextmanager
+def _temporal_namespace() -> Iterator[str]:
     import asyncio
     import uuid
 
@@ -104,6 +99,24 @@ def temporal_namespace() -> Iterator[str]:
         yield name
     finally:
         asyncio.run(delete())
+
+
+@pytest.fixture(scope="session")
+def temporal_namespace() -> Iterator[str]:
+    """A namespace of this run's own on the local stack's Temporal dev server, deleted when the run ends.
+
+    Every module's task queue has a fixed name, so two runs against one stack (two worktrees, two sessions)
+    sharing `default` would each take the other's workflows and fail them against its own throwaway database.
+    """
+    with _temporal_namespace() as name:
+        yield name
+
+
+@pytest.fixture(scope="module")
+def file_temporal_namespace() -> Iterator[str]:
+    """A namespace for one file whose tests start workflows and run no worker: the next file's never see them."""
+    with _temporal_namespace() as name:
+        yield name
 
 
 @pytest.fixture(autouse=True)
