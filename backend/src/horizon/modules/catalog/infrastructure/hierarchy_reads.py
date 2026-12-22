@@ -1,0 +1,129 @@
+"""Pages of the hierarchies' versions, nodes and leaves. Every function runs inside a tenant transaction."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import Select, select
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.modules.catalog.domain.hierarchy_versions import HierarchyVersion, Leaf, Level, Node
+from horizon.modules.catalog.infrastructure.master_tables import (
+    hierarchies,
+    hierarchy_leaves,
+    hierarchy_levels,
+    hierarchy_nodes,
+    hierarchy_versions,
+)
+
+
+def _versions() -> Select[Any]:
+    of_hierarchy = (hierarchies.c.tenant_id == hierarchy_versions.c.tenant_id) & (
+        hierarchies.c.id == hierarchy_versions.c.hierarchy_id
+    )
+    return select(
+        hierarchies.c.dimension,
+        hierarchy_versions.c.version,
+        hierarchy_versions.c.created_at,
+        hierarchy_versions.c.id,
+    ).select_from(hierarchy_versions.join(hierarchies, of_hierarchy))
+
+
+async def read_latest_page(connection: AsyncConnection, page: PageParams) -> tuple[list[HierarchyVersion], str | None]:
+    """The latest version of each hierarchy the tenant has, by name."""
+    newer = hierarchy_versions.alias("newer")
+    latest = ~(
+        select(newer.c.id)
+        .where(
+            newer.c.tenant_id == hierarchy_versions.c.tenant_id,
+            newer.c.hierarchy_id == hierarchy_versions.c.hierarchy_id,
+            newer.c.version > hierarchy_versions.c.version,
+        )
+        .exists()
+    )
+    key = [hierarchies.c.dimension]
+    rows, cursor = await paginate(
+        connection, _versions().where(latest), key, page, query_id=query_digest("catalog.hierarchies")
+    )
+    return [HierarchyVersion(row.dimension, row.version, row.created_at) for row in rows], cursor
+
+
+async def read_version_page(
+    connection: AsyncConnection, hierarchy: str, page: PageParams
+) -> tuple[list[HierarchyVersion], str | None]:
+    """The hierarchy's versions, the newest first."""
+    rows, cursor = await paginate(
+        connection,
+        _versions().where(hierarchies.c.dimension == hierarchy),
+        [hierarchy_versions.c.version],
+        page,
+        query_id=query_digest("catalog.hierarchy_versions", hierarchy),
+        descending=True,
+    )
+    return [HierarchyVersion(row.dimension, row.version, row.created_at) for row in rows], cursor
+
+
+async def latest_version(connection: AsyncConnection, hierarchy: str) -> int:
+    """The number of the hierarchy's latest version; 0 when it has none."""
+    query = _versions().where(hierarchies.c.dimension == hierarchy).order_by(hierarchy_versions.c.version.desc())
+    row = (await connection.execute(query.limit(1))).one_or_none()
+    return 0 if row is None else int(row.version)
+
+
+async def find_version(
+    connection: AsyncConnection, hierarchy: str, version: int
+) -> tuple[UUID, HierarchyVersion] | None:
+    query = _versions().where(hierarchies.c.dimension == hierarchy, hierarchy_versions.c.version == version)
+    row = (await connection.execute(query)).one_or_none()
+    return None if row is None else (row.id, HierarchyVersion(row.dimension, row.version, row.created_at))
+
+
+async def read_levels(connection: AsyncConnection, version_id: UUID) -> list[Level]:
+    """The version's levels, the leaves' first."""
+    levels = hierarchy_levels
+    query = select(levels.c.level, levels.c.name).where(levels.c.version_id == version_id).order_by(levels.c.level)
+    return [Level(row.level, row.name) for row in await connection.execute(query)]
+
+
+async def read_node_page(
+    connection: AsyncConnection, version_id: UUID, page: PageParams
+) -> tuple[list[Node], str | None]:
+    """The version's nodes, by code."""
+    nodes, parent = hierarchy_nodes, hierarchy_nodes.alias("parent")
+    above = (
+        (parent.c.tenant_id == nodes.c.tenant_id)
+        & (parent.c.version_id == nodes.c.version_id)
+        & (parent.c.id == nodes.c.parent_id)
+    )
+    query = (
+        select(nodes.c.node_code, nodes.c.name, nodes.c.level, parent.c.node_code.label("parent_code"))
+        .select_from(nodes.outerjoin(parent, above))
+        .where(nodes.c.version_id == version_id)
+    )
+    rows, cursor = await paginate(
+        connection, query, [nodes.c.node_code], page, query_id=query_digest("catalog.nodes", str(version_id))
+    )
+    return [Node(row.node_code, row.name, row.level, row.parent_code) for row in rows], cursor
+
+
+async def read_leaf_page(
+    connection: AsyncConnection, version_id: UUID, page: PageParams
+) -> tuple[list[Leaf], str | None]:
+    """The version's leaves, by the code of their item, location, customer or channel."""
+    leaves, nodes = hierarchy_leaves, hierarchy_nodes
+    under = (
+        (nodes.c.tenant_id == leaves.c.tenant_id)
+        & (nodes.c.version_id == leaves.c.version_id)
+        & (nodes.c.id == leaves.c.node_id)
+    )
+    query = (
+        select(leaves.c.member_code, nodes.c.node_code)
+        .select_from(leaves.join(nodes, under))
+        .where(leaves.c.version_id == version_id)
+    )
+    rows, cursor = await paginate(
+        connection, query, [leaves.c.member_code], page, query_id=query_digest("catalog.leaves", str(version_id))
+    )
+    return [Leaf(row.member_code, row.node_code) for row in rows], cursor

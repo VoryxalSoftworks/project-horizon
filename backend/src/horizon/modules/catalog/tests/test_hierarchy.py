@@ -9,6 +9,11 @@ NODES = [
     {"level": 2, "node_code": "BRAND", "parent_code": "CAT"},
 ]
 LEAVES = {"BRAND": 1}
+FOUR = [*LEVELS, {"level": 4}]
+
+
+def node(level: int, code: str, parent: str | None) -> dict[str, object]:
+    return {"level": level, "node_code": code, "parent_code": parent}
 
 
 def test_a_well_formed_hierarchy_passes() -> None:
@@ -22,6 +27,10 @@ def test_a_well_formed_hierarchy_passes() -> None:
         ([{"level": 1}], [], {}, "at least one above"),
         (LEVELS, [{"level": 2, "node_code": "BRAND", "parent_code": None}], LEAVES, "one level below"),
         (LEVELS, [*NODES, {"level": 2, "node_code": "B2", "parent_code": "BRAND"}], LEAVES, "one level below"),
+        (LEVELS, [{"level": 2, "node_code": "BRAND", "parent_code": "BRAND"}], LEAVES, "one level below"),
+        (LEVELS, [node(3, "CAT", "BRAND"), node(2, "BRAND", "CAT")], LEAVES, "one level below"),  # a cycle
+        (FOUR, [node(4, "TOP", None), node(2, "BRAND", "TOP")], LEAVES, "one level below"),  # skips a level
+        (LEVELS, [node(2, "BRAND", "NOPE")], LEAVES, "one level below"),
         (LEVELS, NODES, {"CAT": 1}, "level-2 node"),
         (LEVELS, NODES, {"NOPE": 1}, "level-2 node"),
     ],

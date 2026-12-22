@@ -47,9 +47,8 @@ The `catalog` module stores the master datasets in the `catalog` schema (`catalo
 - **Hierarchies:** each load that changes a hierarchy makes a new, immutable version, with its levels, nodes and leaves. A load whose tree equals the latest version (same SHA-256 of its sorted rows) keeps that version. Every leaf must name an entity the tenant has, in this load or an earlier one.
 - **Bulk writes:** each statement writes up to 10,000 rows from column arrays (`unnest`). Inside a hierarchy version, parents, levels and leaf nodes are checked by the loader before the insert (`check_hierarchy`), not by per-row foreign keys. On rows filled in the same transaction, the planner has no statistics, and a per-row key lookup scans the table. Measured on the local stack: 1,000,000 items with their product hierarchy load in about 30 s, reload unchanged in about 12 s and read back in about 7 s.
 - **Grants:**
-  - the worker inserts and updates;
-  - the API reads;
-  - no runtime role can delete, or change a hierarchy version.
+  - the worker and the API insert and update entities, and insert their history and hierarchy versions;
+  - no runtime role can delete, or change a history row or a hierarchy version.
 - **Keys and foreign keys** include `tenant_id`, so no row can point at another tenant's row.
 - **Database errors** come back as `MasterDataRejected` with the SQLSTATE only, because the driver's message can quote the failing row.
 

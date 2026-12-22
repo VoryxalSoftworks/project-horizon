@@ -30,8 +30,10 @@ One API serves our own web app, customer integrations and partners. **The web ap
 /v1
 ├── /me, /feature-flags, /feature-flags/{key}
 ├── /users, /groups, /roles, /api-keys
-├── /items, /locations, /customers, /channels, /suppliers
-├── /hierarchies/{id}/versions/{v}/nodes
+├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
+├── /suppliers
+├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
+│   └── /{v}, /{v}/nodes, /{v}/leaves
 ├── /connectors, /connectors/{id}/runs
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
@@ -109,9 +111,13 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `federated_user` | 409 | Federated user | `modules.tenancy.domain.errors` |
 | `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
 | `flag_not_tenant_choice` | 409 | Feature flag is not a tenant choice | `modules.tenancy.domain.errors` |
+| `entity_exists` | 409 | Code already in master data | `modules.catalog.domain.errors` |
+| `entity_not_found` | 404 | Master data entity not found | `modules.catalog.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
+| `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
+| `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
@@ -150,6 +156,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
+| `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
+| `precondition_required` | 428 | If-Match required | `core.http.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
 | `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
 | `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
@@ -203,6 +211,8 @@ Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fail
 
 Mutable resources expose `ETag`; updates require `If-Match`. Plan adjustments use the version `seq` instead (append-only, no lost updates).
 
+A route that changes a resource takes `IfMatch` (`horizon.core.http.preconditions`) and checks it under a lock on the resource, in the transaction of the change: without the header the answer is `428 precondition_required`, and `412 precondition_failed` when the resource is another version by now. A new hierarchy version names the version it was made from in its body (`base_version`), since versions never change; `409 hierarchy_version_conflict` when there is a newer one.
+
 ### 3.6 Long-running operations
 
 Anything that may take more than ~2 s returns `202 Accepted` with a **job**:
@@ -234,6 +244,20 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
 A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
+
+Master data is also managed one entity at a time ([data platform §2.5](02-data-platform.md#25-inventory-and-master-data)). `/v1/items`, `/v1/locations`, `/v1/customers` and `/v1/channels` have the same operations:
+
+1. `POST` adds an entity and answers its id. A code the tenant has, inactive and placeholder ones included, is `409 entity_exists`.
+2. `GET` lists them by code, filtered by `code` and `active`, and `GET …/{id}` reads one, with its `ETag`. Both take `as_of`, a time, and then answer with the values that were valid at it.
+3. `PUT …/{id}` with `If-Match` replaces every value but the code, and makes the entity active. Values that change nothing add no version.
+4. `DELETE …/{id}` makes the entity inactive. Nothing is deleted.
+5. `GET …/{id}/versions` lists every version, the newest first, with `valid_from`, `valid_to` and the `batch_id` of the load that made it (null for a change through the API).
+
+A unit cost or price is `{ "amount": "12.50" }`, in the tenant's currency. `currency` (§1) joins it when tenants have one.
+
+`GET /v1/hierarchies` lists the latest version of each of `product`, `location`, `customer` and `channel`, and `…/{hierarchy}/versions/{v}`, `/nodes` and `/leaves` read any version. `POST /v1/hierarchies/{hierarchy}/versions` takes a whole tree (levels, nodes and leaves) and makes it the next version (`201`); a tree equal to the latest version adds none (`200`). A tree is refused (`422 invalid_hierarchy`) when a node is not one level below its parent, which a cycle also breaks, when a leaf is not under a level-2 node, or when a leaf names a code the tenant does not have. A tree larger than a request body (1 MiB) comes by file.
+
+Entities need `data.ingest`, as their files do; a new hierarchy version needs `hierarchies.configure`; any role reads.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

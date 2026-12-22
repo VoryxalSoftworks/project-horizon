@@ -28,6 +28,7 @@ from horizon.modules.catalog.domain.errors import (
     InvalidHierarchy,
     MasterDataRejected,
 )
+from horizon.modules.catalog.http.router import router
 
 __all__: list[str] = [
     "ENTITY_DATASETS",
@@ -50,5 +51,6 @@ __all__: list[str] = [
     "refused_attributes",
     "replace_hierarchies_in",
     "replace_master_data_in",
+    "router",
     "unknown_location_codes_in",
 ]
