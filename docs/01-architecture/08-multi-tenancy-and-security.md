@@ -135,6 +135,8 @@ Each runtime role gets its own credentials with the least privilege it needs. No
   - **cached results**: warm the cache as tenant A, then request the same view as tenant B;
   - **export downloads**: request A's export as a B user, reuse an expired redirect URL, and reuse A's download endpoint with a B token;
   - webhook deliveries and notifications, which must only ever reach the owning tenant's endpoints and users.
+
+  It lives in `backend/tests/migrations/test_cross_tenant_storage.py` (every tenant table as every role, every ClickHouse table) and `test_cross_tenant_access.py` (routes, activities, cache, lake). It reads its targets from the database catalogs, the apps and the worker's registry, so a new one is attacked without being listed, or fails the build with what to add. WebSocket subscriptions, copilot tools and webhooks join it with their code.
 - **Credential tests:** a tenant ClickHouse user that tries to change `SQL_tenant_id` gets an error; runtime PostgreSQL roles cannot `ALTER`, `DISABLE ROW LEVEL SECURITY` or `SET ROLE` to an owner.
 - **Nightly checks in staging:** RLS is enabled and forced on every table with a `tenant_id` column; runtime roles hold no privileges beyond the declared matrix (§4.3); every ClickHouse tenant table has the row policy.
 

@@ -7,6 +7,8 @@ import io
 import os
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import asyncpg
@@ -94,15 +96,21 @@ def migrated_template(database_roles: None) -> Iterator[str]:
         _drop_database(name)
 
 
-@pytest.fixture
-def migrated(monkeypatch: pytest.MonkeyPatch, migrated_template: str) -> Iterator[str]:
-    """A new database at the latest migration. Dropped after the test."""
+@contextmanager
+def _migrated_copy(monkeypatch: pytest.MonkeyPatch, template: str) -> Iterator[str]:
     name = _new_name()
     try:
-        _create_database(monkeypatch, name, migrated_template)
+        _create_database(monkeypatch, name, template)
         yield name
     finally:
         _drop_database(name)
+
+
+@pytest.fixture
+def migrated(monkeypatch: pytest.MonkeyPatch, migrated_template: str) -> Iterator[str]:
+    """A new database at the latest migration. Dropped after the test."""
+    with _migrated_copy(monkeypatch, migrated_template) as name:
+        yield name
 
 
 @pytest.fixture(scope="module")
@@ -113,9 +121,8 @@ def sd2(tmp_path_factory: pytest.TempPathFactory) -> bytes:
     return (Path(out) / "erp/SD2.csv").read_bytes()
 
 
-@pytest.fixture
-def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
-    """Tenants a test creates; their lake prefixes are emptied afterwards."""
+@contextmanager
+def _lake_tenants() -> Iterator[list[TenantContext]]:
     created: list[TenantContext] = []
     yield created
     settings = load_settings(local_database_role=ADMIN)
@@ -125,6 +132,13 @@ def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
         for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
             for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
                 admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])
+
+
+@pytest.fixture
+def tenants(local_lake: None) -> Iterator[list[TenantContext]]:
+    """Tenants a test creates; their lake prefixes are emptied afterwards."""
+    with _lake_tenants() as created:
+        yield created
 
 
 async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database: str) -> None:
@@ -150,10 +164,8 @@ async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database:
     await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database}", in_database=False)
 
 
-@pytest.fixture
-def clickhouse_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A throwaway ClickHouse database at the latest migration, which HORIZON_CH_DATABASE then names, with its
-    roles and profiles. Dropped after the test with every user of its roles."""
+@contextmanager
+def _projection_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     name = f"horizon_t_{uuid.uuid4().hex[:12]}"
     monkeypatch.setenv("HORIZON_CH_DATABASE", name)
     settings = load_settings(local_database_role=ADMIN)
@@ -173,3 +185,41 @@ def clickhouse_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         yield name
     finally:
         asyncio.run(run(lambda clickhouse: _drop_clickhouse(clickhouse, admin, name)))
+
+
+@pytest.fixture
+def clickhouse_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A throwaway ClickHouse database at the latest migration, which HORIZON_CH_DATABASE then names, with its
+    roles and profiles. Dropped after the test with every user of its roles."""
+    with _projection_database(monkeypatch) as name:
+        yield name
+
+
+@dataclass(frozen=True)
+class FileStack:
+    """What `migrated`, `clickhouse_database` and `tenants` give one test, kept for a whole file."""
+
+    database: str
+    clickhouse_database: str
+    tenants: list[TenantContext]
+    monkeypatch: pytest.MonkeyPatch
+
+
+@pytest.fixture(scope="module")
+def file_stack(migrated_template: str, local_lake: None, temporal_namespace: str) -> Iterator[FileStack]:
+    """Databases and tenants the tests of one file share, for a scenario too slow to build for each of them.
+
+    HORIZON_* names them only while the file's own module fixtures run: each test starts from the local defaults
+    (`_clean_horizon_environment`). So a module fixture opens every client, and tests load no settings.
+    """
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for variable in list(os.environ):
+            if variable.upper().startswith("HORIZON_") and variable != "HORIZON_OTLP_ENDPOINT":
+                monkeypatch.delenv(variable)
+        monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", temporal_namespace)
+        with (
+            _migrated_copy(monkeypatch, migrated_template) as database,
+            _projection_database(monkeypatch) as projections,
+            _lake_tenants() as created,
+        ):
+            yield FileStack(database, projections, created, monkeypatch)
