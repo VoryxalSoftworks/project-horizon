@@ -13,7 +13,7 @@ func PrepareDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o700) // #nosec G302 -- a folder, which its owner must be able to enter
+	return os.Chmod(dir, 0o700)
 }
 
 // writePrivate writes a file only its owner can read or write.
