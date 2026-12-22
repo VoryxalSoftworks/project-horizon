@@ -18,7 +18,7 @@ import job_guard  # noqa: E402
 def event(author: str = "Ana", head: str | None = "o/r", sender: str | None = None) -> dict[str, Any]:
     repo = {"full_name": head} if head else None
     return {
-        "repository": {"full_name": "o/r"},
+        "repository": {"full_name": "o/r", "private": True},
         "sender": {"login": sender or author},
         "pull_request": {"user": {"login": author}, "head": {"repo": repo}},
     }
@@ -46,8 +46,15 @@ def test_refuses_every_other_event(name: str) -> None:
     assert job_guard.refusal(name, event(), "ana")
 
 
-def test_shared_runners_take_any_job() -> None:
-    assert job_guard.refusal("push", {}, "") is None
+def test_shared_runners_take_any_job_of_the_private_repository() -> None:
+    assert job_guard.refusal("push", {"repository": {"private": True}}, "") is None
+
+
+@pytest.mark.parametrize("author", ["ana", ""])
+def test_no_runner_works_for_a_public_repository(author: str) -> None:
+    """The last line of defence: the workflows do not ask for a PC then, and the service starts no runner."""
+    public = {**event(), "repository": {"full_name": "o/r", "private": False}}
+    assert "public" in str(job_guard.refusal("pull_request", public, author))
 
 
 def test_a_refusal_ends_the_job(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -61,8 +68,10 @@ def test_a_refusal_ends_the_job(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     assert job_guard.main() == 0 and not ended
     payload.write_text(json.dumps(event("bob")), encoding="utf-8")
     assert job_guard.main() == 1 and len(ended) == 1
-    payload.write_text("not json", encoding="utf-8")  # unreadable: refuse
-    assert job_guard.main() == 1 and len(ended) == 2
+    for unreadable in ("not json", '{"repository": {}}'):  # refuse
+        ended.clear()
+        payload.write_text(unreadable, encoding="utf-8")
+        assert job_guard.main() == 1 and len(ended) == 1
 
 
 def test_the_image_runs_the_guard() -> None:
