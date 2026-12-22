@@ -116,7 +116,8 @@ def had_none(stock: Stock) -> Mask:
 def not_sold(panel: Panel, items: pa.Table) -> Mask:
     """The periods of `panel`, which has its `stock`, after the end of sales of the `items` that are no longer sold
     (`item_code`, `last_day_sold`). With a last day they start after its period. Without one they start after the last
-    period that had stock, or sold without a balance to say so: the final run of periods without stock."""
+    period that had stock, or sold without a balance to say so: the final run of periods without stock. What sold in a
+    period of that run does not end it: a last sale of what was left looks the same."""
     mask: Mask = np.zeros(panel.quantity.shape, dtype=np.bool_)
     if panel.stock is None or items.num_rows == 0:
         return mask
@@ -132,7 +133,7 @@ def not_sold(panel: Panel, items: pa.Table) -> Mask:
 
     open_ended = rows[~dated]
     stock, quantity = panel.stock[open_ended], panel.quantity[open_ended]
-    sold_unseen = (stock == NO_BALANCE) & np.isfinite(quantity) & (quantity != 0)
+    sold_unseen = (stock == NO_BALANCE) & np.isfinite(quantity) & (quantity > 0)  # a return is no sale
     alive = ~np.isin(stock, (NO_BALANCE, OUT_OF_STOCK)) | sold_unseen
     mask[open_ended] = ~np.logical_or.accumulate(alive[:, ::-1], axis=1)[:, ::-1]
     return mask

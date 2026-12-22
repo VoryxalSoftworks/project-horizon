@@ -374,6 +374,25 @@ def test_a_discontinued_item_is_scored_on_its_recorded_demand(migrated: str, ten
     run(tenants, scenario)
 
 
+def test_the_backtest_reads_the_items_that_profiling_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        profiling = forecasting.ProfilingInputs(
+            snapshot.id, asked.as_of, asked.window, asked.cleansing, inventory_snapshot_id=inventory.id
+        )
+        await committed_master_data(acme, master_data("discontinued"))
+        run_id = uuid.uuid4()
+        await forecasting.profile_series(work, storage, acme, run_id, profiling)
+        await committed_master_data(acme, master_data("active"))  # sold again, after the run read it
+        await forecasting.backtest_series(work, storage, acme, run_id, asked)
+        rows = (await forecasting.read_backtest(storage, acme, run_id, week(26), "seasonal_naive")).to_pylist()
+        assert all(row["scored"] for row in rows)  # with A on sale, its weeks without stock are not
+
+    run(tenants, scenario)
+
+
 def test_the_end_of_sales_deduced_for_the_rolling_origins_ignores_the_holdout(
     migrated: str, tenants: list[TenantContext]
 ) -> None:

@@ -106,7 +106,7 @@ A run may be given an inventory snapshot as well as the demand one (`horizon.ml.
 - **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5) is censored; the comparison is strict. That expected demand, and the class it depends on, come from the other periods, those not known to be without stock: with the zeros of a long stockout in it, it would fall to zero and hide the stockout. A series with fewer than 4 such periods has nothing to compare with, and nothing is marked in it. The series is then classified and cleansed with the periods found, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
 - **After the end of sales.** An item that is no longer sold has no stock and no demand, which looks like a long stockout. Its periods after the end of sales are never marked and stay as recorded, and they are left out of the expected demand that other periods are compared with.
   - *Which items:* those of master data whose `end_date` has passed, that are inactive (missing from the last full load), or that are discontinued without a date.
-  - *Since when:* the period after the one with the `end_date`. Without a passed date, the period after the last one that had stock, or that sold without a balance.
+  - *Since when:* the period after the one with the `end_date`. Without a passed date, the period after the last one that had stock, or that sold without a balance. A period whose first and last balances are empty had none.
   - *Recorded:* the first step that needs them writes the items to the run's `items_not_sold`. Later steps and retries read that table, so a later load of master data does not change the run. A run without inventory reads and writes nothing of this.
 - **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
 
@@ -122,7 +122,7 @@ Forecast runs do not pass an inventory snapshot yet, and the final forecast trai
 **Known limits:**
 
 - The time before an item's first delivery looks like a stockout too, and is filled with its later level when the history has zeros and empty balances there ([#388](https://github.com/VoryxalSoftworks/project-horizon/issues/388)).
-- An item that master data still lists as active and on sale, though it is not, is filled as before. When the end has no date, a real stockout just before it counts as after the end.
+- An item that master data still lists as active and on sale, though it is not, is filled as before. When the end has no date, all of the final run of periods without stock counts as after the end: a real stockout just before it, and weeks in which the last units sold. An item whose balances are always empty stays as recorded.
 - The recorded zeros after the end of sales pull the item's expected demand down, so a stockout before it is filled with less.
 - With balances rarer than the demand periods, a stockout in which the item still sells a little is mostly missed: a sale between two empty balances leaves the periods between them as recorded.
 - Stock that leaves without a sale, such as a transfer or a write-off, is not seen: a delivery that came and left that way between two empty balances looks like no delivery. Nor is a delivery first sold in the period of the second balance.

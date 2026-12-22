@@ -171,7 +171,7 @@ async def backtest_series(
     runner: Runner = map,
 ) -> list[str]:
     """Backtest seasonal naive and `models`, choose one per series with `choose`, and score the choice on the
-    holdout; returns the names of the run's tables it made, in the order written. Repeating it for the same run
+    holdout; returns the names of the backtest's tables, in the order written. Repeating it for the same run
     changes nothing. Raises `RunInputsChanged` for other inputs.
 
     `runner` says where the parts of the series are computed, one by one by default; it does not change the

@@ -361,6 +361,12 @@ def test_without_a_last_day_the_end_is_the_last_run_without_stock() -> None:
     assert not_sold(known.with_stock(stock), ended()).nonzero()[1].tolist() == list(range(131, 156))
 
 
+def test_a_return_after_the_end_of_sales_does_not_move_it() -> None:
+    demand, stock = long_stockout(100, 156)
+    demand.quantity[0, 140], stock[0, 140] = -1.0, NO_BALANCE
+    assert not_sold(demand.with_stock(stock), ended()).nonzero()[1].tolist() == list(range(100, 156))
+
+
 def test_periods_between_balances_after_the_end_are_not_filled() -> None:
     demand, stock = long_stockout(130, 156)
     stock[0, [n for n in range(130, 156) if n % 4]] = NO_BALANCE  # one balance in four weeks (#363)
