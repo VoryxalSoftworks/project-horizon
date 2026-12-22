@@ -41,6 +41,8 @@ dev = [
     "pyyaml>=6",
     "types-pyyaml>=6",
     "minio>=7.2",
+    "pytest-xdist>=3.8",
+    "filelock>=3.20",
     {include-group = "synthetic"},
 ]
 # Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).

@@ -255,10 +255,28 @@ def test_workflow_uses_app_token() -> None:
 
 def test_workflow_triggers() -> None:
     wf = WORKFLOW.read_text(encoding="utf-8")
-    assert re.search(r"^  workflow_run:\n    workflows: \[ci, workbot\]\n    types: \[completed\]\n", wf, re.M)
-    assert re.search(r"^  schedule:\n    - cron: \"\*/15 \* \* \* \*\"", wf, re.M)
+    # Whichever finishes last wakes it: a pull request once waited for the sweep because `quickstart` ended after `ci`.
+    assert re.search(r"^  workflow_run:\n    workflows: \[ci, quickstart, CodeQL, workbot\](?: +#.*)?\n    types: \[completed\]\n", wf, re.M)
+    assert re.search(r"^  schedule:\n    - cron: ", wf, re.M)
     assert re.search(r"^  pull_request_target:\n", wf, re.M) and re.search(r"^  workflow_dispatch:", wf, re.M)
     assert not re.search(r"^  (check_suite|status):", wf, re.M)  # never fire for Actions checks / GITHUB_TOKEN statuses
+
+
+def test_a_run_starts_only_when_a_pull_request_may_have_turned_green() -> None:
+    """A run costs a minute, a skipped job nothing. What the condition leaves out must be unable to turn one green."""
+    wf = WORKFLOW.read_text(encoding="utf-8")
+    condition = " ".join(re.search(r"^  merge:\n(?:    #.*\n)*    if: >-\n((?:      .+\n)+)", wf, re.M).group(1).split())
+    assert condition.startswith(
+        "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.event != 'push' && "
+    )
+    left_out = re.findall(r"!startsWith\(github\.event\.workflow_run\.display_title, '([\w ]+):'\)", condition)
+    # Not `opened` or `synchronize`: on a documentation change `ci` can end before workbot posts its statuses.
+    assert set(left_out) == {"pull_request_target closed", "issues opened", "issues assigned", "issues unassigned"}
+    workbot = (ROOT / ".github" / "workflows" / "workbot.yml").read_text(encoding="utf-8")
+    assert '\nrun-name: "${{ github.event_name }} ${{ github.event.action }}: ' in workbot
+    for event, action in (name.split() for name in left_out):
+        assert re.search(rf"^  {event}:\n    types: \[.*\b{action}\b", workbot, re.M), f"workbot has no {event} {action}"
 
 
 def test_workflow_skips_without_app() -> None:

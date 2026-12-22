@@ -15,7 +15,7 @@ Each contributor's PC runs the checks of the pull requests that contributor open
 | Repository | Jobs run on |
 |---|---|
 | Public | GitHub's own runners, which are free for public repositories. No PC runs a job, whatever the variables below say |
-| Private | The contributors' PCs, as the rest of this page describes |
+| Private | The contributors' PCs, as the rest of this page describes, or GitHub's runners alone ([below](#private-without-any-pc)) |
 
 Each run reads the visibility from the event that started it. The service on a PC also asks GitHub on every pass: while the repository is public, or GitHub does not say, it starts no runner, and while it is public it removes its waiting ones and does not fail over. A job that is already running finishes. The service stays installed and goes on when the repository is private again.
 
@@ -39,6 +39,15 @@ While the repository is private, the shared jobs run on GitHub-hosted runners fi
 | `HORIZON_RUNNER_LIGHT` | Workbot, the workbot sweep, the roadmap report, AI review and merge-when-ready follow `HORIZON_RUNNER` | Those jobs on the light pool, `horizon-wsl-light` |
 
 **Failover is automatic, switching back is not.** Every 2 minutes the autoscaler on an admin's PC looks at the last 30 minutes of runs. If GitHub refused to start a hosted job (the job failed with no runner and the annotation "The job was not started because…") or a hosted job has waited in the queue for 15 minutes, it sets both variables to the local labels and re-runs what could not start: the failed jobs of a refused run, or the whole of a stuck run, which it cancels first. Once hosted runners work again (a new billing month, a raised spending limit), the operator deletes both variables. While they are unset, the local pools only finish jobs already labelled for them and keep no runner warm.
+
+### Private, without any PC
+
+A private repository can stay on GitHub's own runners, within the plan's included minutes ([what the checks cost](../03-engineering/development-workflow.md#what-the-checks-cost)). An admin sets this once:
+
+1. Set the repository variable `HORIZON_PR_RUNNERS` to `shared`, and delete `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT`.
+2. On every enrolled PC, remove the service (`enrol.py --remove`, [§3](#3-operate)). An admin's service that stays would fail over: it sets those variables again as soon as GitHub refuses a job.
+
+When the included minutes run out, GitHub starts no job until the month ends or a budget allows more. Nothing breaks: checks do not start, so pull requests wait to merge. Whoever cannot wait runs `tools/check.py` and the integration tests on their own PC to know whether a change is sound, but the merge still waits for the checks.
 
 The runners register with the PC owner's own `gh` login; there is no shared token. The login needs the right to manage the repository's runners: admins have it, and [§4](#4-operator-set-up-once) gives it to everyone else. Until then, an admin's PC runs their checks.
 

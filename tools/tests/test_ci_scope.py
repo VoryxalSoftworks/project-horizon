@@ -1,4 +1,4 @@
-"""Which `ci` jobs a pull request runs (issue #338). Standard library and pytest only: the `workbot` job runs these."""
+"""Which `ci` jobs a change runs (issues #338, #356). Standard library and pytest only: the `workbot` job runs these."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,8 +15,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import ci_scope  # noqa: E402
 
-BACKEND = {"backend", "migrations", "integration", "coverage"}
-ALL = {*BACKEND, "web", "infra", "preview"}
+BACKEND = {"backend", "integration", "coverage"}
+ALL = {*BACKEND, "web", "infra", "preview", "bridge-agent"}
 
 
 def jobs(*changed: str) -> set[str]:
@@ -45,14 +46,15 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("pnpm-lock.yaml", {"web", "preview"}),
         ("infra/terraform/envs/dev/main.tf", {"infra"}),
         ("infra/runner/Dockerfile", {"infra"}),
-        ("infra/docker/compose.yaml", ALL - {"web"}),
-        ("infra/helm/horizon-api/values.yaml", ALL - {"web"}),
-        ("infra/environments/preview/api.values.yaml", ALL - {"web"}),
+        ("infra/docker/compose.yaml", ALL - {"web", "bridge-agent"}),
+        ("infra/helm/horizon-api/values.yaml", ALL - {"web", "bridge-agent"}),
+        ("infra/environments/preview/api.values.yaml", ALL - {"web", "bridge-agent"}),
+        ("apps/bridge-agent/internal/config/config.go", ALL),
         ("backend/src/horizon/modules/catalog/api.py", BACKEND | {"preview"}),
         ("backend/src/horizon/core/settings.py", BACKEND | {"preview", "infra"}),
         ("backend/migrations/versions/0001_x.py", BACKEND | {"preview"}),
         ("backend/tests/core/test_cache.py", BACKEND),
-        ("api/openapi.yaml", BACKEND | {"web", "preview"}),
+        ("api/openapi.yaml", BACKEND | {"web", "preview", "bridge-agent"}),
         ("tools/check.py", {"infra"}),
         ("tools/lake_local.py", BACKEND | {"infra"}),
         ("tools/keycloak_local.py", BACKEND | {"infra"}),
@@ -81,8 +83,8 @@ def test_no_changed_files_runs_everything() -> None:
     assert jobs() == ALL
 
 
-@pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch", ""])
-def test_push_and_merge_group_run_every_job(event: str) -> None:
+@pytest.mark.parametrize("event", ["merge_group", "workflow_dispatch", ""])
+def test_any_other_event_runs_every_job(event: str) -> None:
     assert set(ci_scope.scope(event)) == ALL and all(ci_scope.scope(event).values())
 
 
@@ -140,8 +142,118 @@ def test_a_git_error_runs_everything(pull_request: Path, capsys: pytest.CaptureF
 def test_main_writes_the_job_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    assert ci_scope.main(["ci_scope.py", "push"]) == 0
+    assert ci_scope.main(["ci_scope.py", "merge_group"]) == 0
     assert set(output.read_text(encoding="utf-8").splitlines()) == {f"{job}=true" for job in ALL}
+
+
+# --------------------------------------------------------------------------- a push to main
+
+PASSED = {**dict.fromkeys(ALL - {"integration"}, "success"), "integration (1)": "success", "integration (2)": "success"}
+
+
+class Main:
+    """A checkout of `main` at the squash of pull request 7, and GitHub's answers about it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        git(root, "init", "-b", "main")
+        for name, title in (("a.txt", "feat: the parent (#6)"), ("b.txt", "feat: a change (#7)")):
+            (root / name).write_text(name, encoding="utf-8")
+            git(root, "add", ".")
+            git(root, "commit", "-m", title)
+        self.sha, self.parent, self.tree = (ci_scope.git(root, "rev-parse", r) for r in ("HEAD", "HEAD^1", "HEAD^{tree}"))
+        self.pull = {"merged": True, "merge_commit_sha": self.sha, "head": {"sha": "head"}}
+        self.behind_by = 0
+        self.jobs = dict(PASSED)
+        self.runs = {("head", "pull_request"): ["success"], (self.parent, "push"): ["success"]}  # oldest first
+
+    def api(self, path: str) -> Any:
+        if path == "pulls/7":
+            return self.pull
+        if path == "git/commits/head":
+            return {"tree": {"sha": self.tree}}
+        if path == f"compare/{self.parent}...head":
+            return {"behind_by": self.behind_by}
+        if match := re.fullmatch(r"actions/workflows/ci\.yml/runs\?head_sha=(\w+)&event=(\w+)", path):
+            ended = self.runs.get((match[1], match[2]), [])
+            return {"workflow_runs": [{"id": 90 + n, "conclusion": how} for n, how in enumerate(ended)][::-1]}
+        if path == "actions/runs/90/jobs?per_page=100":
+            return {"jobs": [{"name": name, "conclusion": how} for name, how in self.jobs.items()]}
+        raise AssertionError(path)
+
+    def running(self) -> set[str]:
+        return {job for job, run in ci_scope.scope("push", self.root, self.api).items() if run}
+
+
+@pytest.fixture
+def main_branch(tmp_path: Path) -> Main:
+    return Main(tmp_path)
+
+
+def test_a_push_to_main_with_the_files_of_its_green_pull_request_skips_the_heavy_jobs(main_branch: Main) -> None:
+    assert main_branch.running() == set()
+
+
+def test_a_job_the_pull_request_skipped_is_proven_by_a_green_parent(main_branch: Main) -> None:
+    main_branch.jobs |= {"web": "skipped", "infra": "skipped"}
+    assert main_branch.running() == set()
+
+
+@pytest.mark.parametrize("parent", [[], ["failure"], ["success", "failure"], [None], ["cancelled"]])
+def test_a_job_the_pull_request_skipped_runs_after_a_parent_that_is_not_green(
+    main_branch: Main, parent: list[str | None]
+) -> None:
+    """A documentation change after a merge that broke `main` must not turn it green (#349)."""
+    main_branch.jobs = {**dict.fromkeys(ALL, "skipped"), "web": "success"}
+    main_branch.runs[(main_branch.parent, "push")] = parent
+    assert main_branch.running() == ALL - {"web"}
+
+
+def test_every_part_of_a_matrix_job_must_have_passed(main_branch: Main) -> None:
+    main_branch.jobs["integration (2)"] = "cancelled"
+    assert main_branch.running() == {"integration", "coverage"}
+
+
+def test_a_job_the_pull_request_did_not_have_runs(main_branch: Main) -> None:
+    del main_branch.jobs["infra"]
+    assert main_branch.running() == {"infra"}
+
+
+@pytest.mark.parametrize("ended", [[], ["failure"], ["success", "cancelled"], ["success", None]])
+def test_a_pull_request_without_a_green_run_proves_nothing(main_branch: Main, ended: list[str | None]) -> None:
+    main_branch.runs[("head", "pull_request")] = ended
+    assert main_branch.running() == ALL
+
+
+def test_other_files_than_the_pull_requests_run_everything(main_branch: Main) -> None:
+    main_branch.tree = "0" * 40
+    assert main_branch.running() == ALL
+
+
+def test_a_pull_request_behind_main_proves_nothing(main_branch: Main) -> None:
+    main_branch.behind_by = 1
+    assert main_branch.running() == ALL
+
+
+@pytest.mark.parametrize("change", [{"merged": False}, {"merge_commit_sha": "another"}])
+def test_a_commit_that_only_names_a_pull_request_runs_everything(main_branch: Main, change: dict[str, Any]) -> None:
+    main_branch.pull |= change
+    assert main_branch.running() == ALL
+
+
+def test_a_direct_push_runs_everything(main_branch: Main) -> None:
+    (main_branch.root / "c.txt").write_text("c", encoding="utf-8")
+    git(main_branch.root, "add", ".")
+    git(main_branch.root, "commit", "-m", "fix: pushed by hand, see (#7) for why")
+    assert main_branch.running() == ALL
+
+
+def test_an_api_error_runs_everything(main_branch: Main, capsys: pytest.CaptureFixture[str]) -> None:
+    def broken(path: str) -> Any:
+        raise OSError("HTTP Error 502")
+
+    assert all(ci_scope.scope("push", main_branch.root, broken).values())
+    assert "::warning" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------- the lists against the repository

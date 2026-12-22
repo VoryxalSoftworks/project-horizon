@@ -1,26 +1,40 @@
-"""Decide which `ci` jobs a pull request can affect (issue #338).
+"""Decide which `ci` jobs a change needs (issues #338 and #356).
 
 The `changes` job of .github/workflows/ci.yml runs this first and each heavy job reads its own output:
 
     python tools/ci_scope.py <event name>     # writes `<job>=true|false` lines to $GITHUB_OUTPUT
 
-A job is skipped only when every changed file is on that job's list of paths that cannot affect it. Everything
-else runs it: a path on no list, a workflow change, an empty diff, a git error, and any event but a pull request
-(a push to `main` or a merge group runs every job). When unsure, leave a path off the lists.
+**A pull request** skips a job only when every changed file is on that job's list of paths that cannot affect it.
+Everything else runs it: a path on no list, a workflow change, an empty diff, a git error. When unsure, leave a path
+off the lists.
+
+**A push to `main`** skips a job only when it is already proven for exactly these files, because workbot takes a green
+run on `main` as proof of an issue's code (#349). The commit must be the squash of a pull request that contained its
+parent, held the same files and passed `ci`. Then each job is proven in one of two ways:
+
+- it ran there and succeeded, or
+- it was skipped there, as the change cannot affect it, and `ci` passed on `main` at the parent commit.
+
+So `main` is never green on a job that was broken before: a red parent runs every job the pull request skipped. A
+commit pushed or merged in any other way, a missing answer and an API error run every job. So does a merge group.
 
 A job skipped this way still posts a check run, concluded `skipped`, which the ruleset, merge-when-ready and
-workbot count as green. `docs`, `secrets`, `workbot` and `bridge-agent` always run, so they are not listed here.
+workbot count as green. `docs`, `secrets` and `workbot` always run, so they are not listed here.
 Standard library only: the runner has no project environment yet.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import sys
-from collections.abc import Iterable
+import urllib.request
+from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,7 +58,6 @@ BACKEND_READS = (
 # job -> (paths that cannot affect it, exceptions that can)
 SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "backend": (BACKEND_SKIPS, BACKEND_READS),
-    "migrations": (BACKEND_SKIPS, BACKEND_READS),
     "integration": (BACKEND_SKIPS, BACKEND_READS),
     "coverage": (BACKEND_SKIPS, BACKEND_READS),
     "web": ((*PROSE, "backend/*", "infra/*", "tools/*"), ()),
@@ -52,7 +65,12 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "infra": ((*PROSE, *WEB, "backend/*", "api/*"), ("backend/src/horizon/core/settings.py",)),
     # It builds the web image too, so the web app is not on its list.
     "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), ("backend/src/*",)),
+    "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
 }
+# `coverage` reports what these measured, so it runs whenever one of them does.
+MEASURED = ("backend", "integration")
+
+Api = Callable[[str], Any]  # a path of this repository's REST API -> its JSON
 
 
 def _matches(path: str, patterns: Iterable[str]) -> bool:
@@ -75,7 +93,65 @@ def changed_files(root: Path = ROOT) -> list[str]:
     return [name for name in diff.stdout.decode("utf-8", errors="replace").split("\0") if name]
 
 
-def scope(event: str, root: Path = ROOT) -> dict[str, bool]:
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, text=True).stdout.strip()
+
+
+def github(path: str) -> Any:
+    request = urllib.request.Request(
+        f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 - GitHub's own address
+        return json.load(response)
+
+
+def passed_run(api: Api, sha: str, event: str) -> dict[str, Any] | None:
+    """The newest `ci` run of a commit, if it succeeded."""
+    runs = api(f"actions/workflows/ci.yml/runs?head_sha={sha}&event={event}")["workflow_runs"]
+    newest = max(runs, key=lambda run: run["id"], default=None)
+    return newest if newest and newest["conclusion"] == "success" else None
+
+
+def proven(root: Path, api: Api) -> set[str]:
+    """The jobs that already passed for exactly the files of the pushed commit (see the module's docstring)."""
+    sha, parent, tree, title = git(root, "show", "-s", "--format=%H%n%P%n%T%n%s", "HEAD").split("\n")
+    number = re.search(r"\(#(\d+)\)$", title)  # what GitHub and merge-when-ready end a squash's title with
+    if not number or len(parent.split()) != 1:
+        return set()
+    pull = api(f"pulls/{number[1]}")
+    if not pull["merged"] or pull["merge_commit_sha"] != sha:
+        return set()
+    head = pull["head"]["sha"]
+    if api(f"git/commits/{head}")["tree"]["sha"] != tree or api(f"compare/{parent}...{head}")["behind_by"]:
+        return set()
+    run = passed_run(api, head, "pull_request")
+    if run is None:
+        return set()
+    ended: dict[str, set[str]] = {}  # a matrix job is listed once per part, as `integration (1)`
+    for job in api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]:
+        ended.setdefault(job["name"].split(" (")[0], set()).add(job["conclusion"])
+    done = {job for job in SKIPS if ended.get(job) == {"success"}}
+    unaffected = {job for job in SKIPS if ended.get(job) == {"skipped"}}
+    if unaffected and passed_run(api, parent, "push"):
+        done |= unaffected
+    return done
+
+
+def pushed(root: Path, api: Api) -> dict[str, bool]:
+    try:
+        done = proven(root, api)
+    except Exception as exc:  # whatever is missing or unexpected, the answer is to run
+        print(f"::warning title=Every job runs::what the pull request proved is unknown ({exc!r})")
+        done = set()
+    result = {job: job not in done for job in SKIPS}
+    result["coverage"] = any(result[job] for job in MEASURED)
+    return result
+
+
+def scope(event: str, root: Path = ROOT, api: Api = github) -> dict[str, bool]:
+    if event == "push":
+        return pushed(root, api)
     if event != "pull_request":
         return dict.fromkeys(SKIPS, True)
     try:

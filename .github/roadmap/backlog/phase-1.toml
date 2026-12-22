@@ -201,6 +201,21 @@ acceptance = [
 ]
 prereqs = ["p1-backtesting", "p1-calendar"]
 
+# #365
+[[issue]]
+key = "p1-lgbm-threads"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: the global model uses only the processors it has"
+outcome = "The global LightGBM model trains at the speed its processors allow. It always asks for four threads (`THREADS` in `horizon.ml.global_model`). With fewer processors than that, the threads spin waiting for one another and training takes several times longer. Found in #356."
+acceptance = [
+  "Training uses no more threads than the processors the process may use, its CPU quota included, as the pretrained model already does (`horizon.ml.foundation.chronos`)",
+  "The same inputs give the same forecast whatever the number of threads, or the number is part of the run's recorded configuration; a test proves which",
+  "Two trainings at once in one worker do not slow each other down beyond their share of the processors",
+  "The times measured in the issue are measured again and stated in the pull request",
+]
+prereqs = ["p1-models-ml"]
+
 [[issue]]
 key = "p1-models-foundation"
 milestone = "m1-forecasting"
@@ -432,20 +447,6 @@ acceptance = [
 ]
 prereqs = ["p1-forecast-run", "p0-audit"]
 
-# #314
-[[issue]]
-key = "p1-plan-export"
-milestone = "m1-planning"
-area = "integrations"
-title = "integrations: plan version exports (CSV, XLSX, Parquet)"
-outcome = "Planners export a plan version of any size as CSV, XLSX or Parquet, through the same export path as forecast runs: tenant-scoped, audited and expiring."
-acceptance = [
-  "A plan version is exported by a workflow into `exports/{id}/` and downloaded through a 60-second pre-signed link, in CSV, XLSX (within one worksheet) or Parquet",
-  "Plan exports are tenant-scoped (another tenant gets 404) and expire with the other exports after 7 days",
-  "Each request, completion, failure and download is audited, as for forecast run exports",
-]
-prereqs = ["p1-api-export", "p1-grid"]
-
 # #218
 [[issue]]
 key = "p1-snapshot-retention"
@@ -503,6 +504,20 @@ acceptance = [
   "Grid p95 < 300 ms on a 200 k-series tenant without load",
 ]
 prereqs = ["p1-plan-versions", "p0-design-system"]
+
+# #314
+[[issue]]
+key = "p1-plan-export"
+milestone = "m1-planning"
+area = "integrations"
+title = "integrations: plan version exports (CSV, XLSX, Parquet)"
+outcome = "Planners export a plan version of any size as CSV, XLSX or Parquet, through the same export path as forecast runs: tenant-scoped, audited and expiring."
+acceptance = [
+  "A plan version is exported by a workflow into `exports/{id}/` and downloaded through a 60-second pre-signed link, in CSV, XLSX (within one worksheet) or Parquet",
+  "Plan exports are tenant-scoped (another tenant gets 404) and expire with the other exports after 7 days",
+  "Each request, completion, failure and download is audited, as for forecast run exports",
+]
+prereqs = ["p1-api-export", "p1-grid"]
 
 [[issue]]
 key = "p1-adjustments"
