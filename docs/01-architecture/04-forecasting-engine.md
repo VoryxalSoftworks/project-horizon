@@ -102,7 +102,7 @@ A run may be given an inventory snapshot as well as the demand one (`horizon.ml.
 
 - **Matching.** When the grain has a location, a series uses its item's stock at that location. Otherwise the item is out of stock only when no location had any: a negative balance does not hide another location's stock, and a location with no balance that day counts as empty.
 - **Periods.** A balance belongs to the period that contains its date. A period with any balance at zero or below had no stock. Balances in a coarser bucket than the demand, such as monthly stock for weekly demand, mark only the period that contains their date.
-- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5, from the series' class as recorded) is censored; the comparison is strict. The series is then classified and cleansed again with it, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
+- **Rule.** An observed period with no stock that sold less than its expected demand (§4.1, step 5) is censored; the comparison is strict. That expected demand, and the class it depends on, come from the periods that had stock or no balance: with the zeros of a long stockout in it, it would fall to zero and hide the stockout. A series with fewer than 4 such periods has nothing to compare with, and nothing is marked in it. The series is then classified and cleansed with the periods found, so the zeros of a stockout no longer make a steady item look intermittent. Missing periods are never marked, a series with no balances is left as recorded, and nothing is marked when stockout corrections are turned off.
 - **As-of.** Only balances dated inside the run's complete periods are read, so a later balance changes nothing.
 
 The stored history never changes: only the run's copy of the panel is marked. Each stockout's row in `corrections/` has `found_by`, `tenant` or `inventory`.
@@ -112,7 +112,13 @@ The stored history never changes: only the run's copy of the panel is marked. Ea
 - **What a model learns from.** Every origin finds them again from the recorded demand and the balances before it, then classifies and cleanses. Nothing found with later data is reused.
 - **What is scored.** A period after the origin that inventory says was limited by a stockout is not scored, chosen by or calibrated on. This needs the balances of that period, so no model sees it. For the rolling origins it is found in the history before the holdout.
 
-Forecast runs do not pass an inventory snapshot yet, and the final forecast trains only with the stockouts that the tenant's file marks ([#353](https://github.com/VoryxalSoftworks/project-horizon/issues/353)). A long stockout is not found: its zeros lower the expected demand that sales are compared with ([#354](https://github.com/VoryxalSoftworks/project-horizon/issues/354)).
+Forecast runs do not pass an inventory snapshot yet, and the final forecast trains only with the stockouts that the tenant's file marks ([#353](https://github.com/VoryxalSoftworks/project-horizon/issues/353)).
+
+**Known limits:**
+
+- A discontinued item, with no stock and no sales until the end of its history, looks like a long stockout: its history is filled with its old level. The time before an item's first delivery is filled the same way when the history has zeros and empty balances there ([#361](https://github.com/VoryxalSoftworks/project-horizon/issues/361)).
+- With balances rarer than the demand periods, such as monthly stock for weekly demand, most of a long stockout is still missed: its weeks without a balance stay observed zeros ([#363](https://github.com/VoryxalSoftworks/project-horizon/issues/363)).
+- In a series with two or more years of history the estimate over a long gap can be too high, most of all in a seasonal one at the end of its history, whoever found the stockout ([#362](https://github.com/VoryxalSoftworks/project-horizon/issues/362)).
 
 ## 5. Model zoo
 

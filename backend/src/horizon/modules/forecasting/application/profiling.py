@@ -29,6 +29,7 @@ from horizon.ml.calendar.explained import Explained
 from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification
 from horizon.ml.cleansing import EVENT, METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
+from horizon.ml.stockouts import METHOD as STOCKOUT_METHOD
 from horizon.ml.stockouts import Mask, StockBuilder, mark_stockouts
 from horizon.modules.forecasting.application.calendar import explained_periods
 from horizon.modules.forecasting.application.run_tables import (
@@ -93,6 +94,8 @@ class ProfilingInputs:
         fields = asdict(self)
         if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
             del fields["inventory_snapshot_id"]
+        else:
+            fields["stockout_method"] = STOCKOUT_METHOD
         return json.dumps({**fields, "method": METHOD}, default=str, sort_keys=True).encode()
 
 
