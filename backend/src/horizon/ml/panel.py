@@ -60,6 +60,9 @@ class Panel:
     # no calendar was given. Cleansing keeps a peak there (`horizon.ml.cleansing`).
     explained: npt.NDArray[np.bool_] | None = None
     ahead: AheadFeatures | None = None  # the calendar's, from the first period on; None without one
+    # (series, periods): what the inventory balances say, in the codes of `horizon.ml.stockouts`; None without them.
+    # Only the backtest reads it: each origin finds its stockouts with the periods before it.
+    stock: npt.NDArray[np.int8] | None = None
 
     def with_explained(self, explained: npt.NDArray[np.bool_] | None) -> Panel:
         if explained is not None and explained.shape != self.quantity.shape:
@@ -71,12 +74,18 @@ class Panel:
             raise ValueError("the features known ahead must have one group per series")
         return replace(self, ahead=ahead)
 
+    def with_stock(self, stock: npt.NDArray[np.int8] | None) -> Panel:
+        if stock is not None and stock.shape != self.quantity.shape:
+            raise ValueError("the stock must have the panel's shape")
+        return replace(self, stock=stock)
+
     def rows(self, rows: slice) -> Panel:
         """The series of `rows`, with everything that goes with them."""
         series = self.series.slice(rows.start, rows.stop - rows.start)
         explained = None if self.explained is None else self.explained[rows]
         ahead = None if self.ahead is None else self.ahead.rows(rows)
-        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained, ahead)
+        stock = None if self.stock is None else self.stock[rows]
+        return Panel(series, self.bucket, self.periods, self.quantity[rows], self.state[rows], explained, ahead, stock)
 
     def until(self, cut: int) -> Panel:
         """The first `cut` periods. The features known ahead stay whole: they are known beyond the cut."""
@@ -89,6 +98,7 @@ class Panel:
             self.state[:, :cut],
             explained,
             self.ahead,
+            None if self.stock is None else self.stock[:, :cut],
         )
 
 
