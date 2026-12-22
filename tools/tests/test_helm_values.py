@@ -79,3 +79,10 @@ def test_preview_runs_on_local_defaults() -> None:
     assert result.returncode == 0, result.stderr
 
     assert _rendered_limits(result.stdout) == {}
+
+
+def test_preview_reads_the_service_addresses_of_its_workflow_check() -> None:
+    result = _render("preview")
+    assert result.returncode == 0, result.stderr
+
+    assert re.search(r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services", result.stdout)

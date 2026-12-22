@@ -47,6 +47,10 @@ The planning engine's invariants ([domain model §6](../01-architecture/01-domai
 6. Accept replenishment recommendations; export them.
 7. SSO login through a test IdP; access denied outside the user's data scope.
 
+**Implemented: the forecasting workflow through the API** (journeys 1 and 2 without the UI, #152). One driver, `backend/tests/migrations/workflow.py`, takes a synthetic Protheus sales extract through upload, ingestion, snapshot, forecast run, holdout report, export and download, and names the failed step and the run when one fails. It runs twice in CI:
+- in the `integration` job, in process against the CI services with the workers of every queue it uses (`test_workflow.py`), in under two minutes;
+- in the `preview` job, against the deployed API and worker images with a token from Keycloak ([11-infrastructure §4](../01-architecture/11-infrastructure.md#4-environments)).
+
 ## 5. ML evaluation gates
 
 - **Benchmark suite:** a fixed set of datasets (anonymised design-partner data with consent, plus public datasets such as an M5 subset), each with a frozen train / test split and stored manifests in `benchmarks/`.

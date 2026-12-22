@@ -1650,3 +1650,64 @@ acceptance = [
   "The privileges the purge needs are recorded in `backend/migrations/privileges.toml`",
 ]
 prereqs = ["p0-grant-single-run", "p0-idempotency-purge"]
+
+# #349
+[[issue]]
+key = "p0-workbot-main-evidence"
+milestone = "m0-local"
+area = "platform"
+title = "platform: workbot accepts a green main as completion evidence"
+outcome = "An issue whose code is on `main` and passes the full CI there can be closed with verified evidence, even if its pull request was merged by hand before its own checks finished. Today workbot looks only at the checks on the pull request's head commit. Those never turn green after the merge, so workbot reopens the issue every time it is closed."
+acceptance = [
+  "`merged-pr` evidence is also accepted when the commit that closed the issue is contained in a `main` commit whose `ci` run for the push succeeded. The commit is the merge commit of a merged PR that closes the issue, or a commit on `main` whose message closed it (code squashed in through another PR)",
+  "The check on the PR's head commit stays first and unchanged. The new path is tried only when it fails",
+  "The new path does not bypass the merge gates: it refuses while a prerequisite of the issue is not done, or while a Tier 2–3 change lacks `plan:approved`",
+  "A queued, failed or cancelled run, a run of another workflow, event or branch, and a commit that is not contained in the run's commit are all refused",
+  "The verified comment names the closing commit and links the `ci` run. The reopen comment says what is still missing on both paths",
+  "Tests without network cover each case above, and one test fails if `ci` stops running every job on a push to `main`",
+  "Work management §5, CONTRIBUTING and the work item form describe the new rule",
+]
+prereqs = []
+
+[[issue]]
+key = "p0-run-caps"
+milestone = "m0-sandbox"
+area = "forecasting"
+title = "forecasting: enforce the run caps (series per run, runs at once)"
+outcome = "The workload caps `HORIZON_LIMITS_SERIES_PER_RUN` and `HORIZON_LIMITS_RUN_CONCURRENCY` limit what a run may compute (13-hosting-substrates-and-sandbox §5.3): a run over the series cap is refused before it computes, and a tenant cannot start more runs at once than the cap."
+acceptance = [
+  "A run of a snapshot with more series than `series_per_run` is refused before it computes, with a documented problem code; the snapshot's series count is known without reading the lake",
+  "`POST /v1/forecast-runs` refuses a start while the tenant already has `run_concurrency` unfinished runs, unregistered ones included, with `409` and a documented code",
+  "Integration tests: over the cap is refused; a second start is refused while one runs and accepted once it ends; one tenant's runs never count against another's",
+  "09-api-design and 13 §5.3 describe what is enforced and where",
+]
+prereqs = ["p0-forecast-ci"]
+
+# #303
+[[issue]]
+key = "p0-outbox-redrive"
+milestone = "m0-core"
+area = "platform"
+title = "platform: re-drive parked outbox events"
+outcome = "An outbox event that was parked after its delivery kept failing can be delivered again once its cause is fixed, without repeating an effect a consumer already made. #271 parks such events and keeps them, with the consumers' records, but nothing delivers them again."
+acceptance = [
+  "An operator command re-drives the parked events of one tenant, optionally of one topic: they become pending again, oldest first, and the tenant's dispatcher is made due.",
+  "A re-driven event is delivered once per consumer: a consumer that took it before the event was parked makes no second effect (`first_delivery`).",
+  "A re-drive is an audit event naming the tenant, the topic and the count, never a payload.",
+  "The number of parked events per tenant can be listed without reading payloads.",
+]
+prereqs = ["p0-outbox-dispatch"]
+
+# #260
+[[issue]]
+key = "p0-last-tenant-admin"
+milestone = "m0-core"
+area = "security"
+title = "security: keep at least one tenant admin"
+outcome = "A tenant always keeps at least one tenant admin, so it cannot lock itself out of user management."
+acceptance = [
+  "A role change (the operator command `set-member-roles`, and the API of #77) refuses to take `tenant-admin` from the tenant's last tenant admin, and records nothing",
+  "Removing a member (#77) refuses the same for the last tenant admin",
+  "A test covers both, including two admins demoting each other at the same time",
+]
+prereqs = ["p0-rbac", "p0-users-invites"]

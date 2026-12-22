@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.7
+# Image for the `worker` runtime role: the API's dependencies plus the `ml` group (numpy, polars, statsforecast,
+# xlsxwriter), which the forecast, compute, export and projection queues import. One process per task queue:
+#   python -m horizon.entrypoints.worker --task-queue <queue>
+# Dependencies come only from backend/uv.lock (--locked fails if it is out of date).
+FROM python:3.12-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --group ml --no-install-project
+COPY backend/src ./src
+RUN uv sync --locked --no-dev --group ml --no-editable
+
+FROM python:3.12-slim
+ARG HORIZON_COMMIT=unknown
+# The root filesystem is read-only in the cluster: numba's compiled-function cache goes to the /tmp volume.
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    NUMBA_CACHE_DIR=/tmp/numba \
+    HORIZON_COMMIT=${HORIZON_COMMIT}
+RUN useradd --uid 10001 --create-home horizon
+COPY --from=build /opt/venv /opt/venv
+USER 10001
+ENTRYPOINT ["python", "-m", "horizon.entrypoints.worker"]
+CMD ["--task-queue", "horizon-default"]

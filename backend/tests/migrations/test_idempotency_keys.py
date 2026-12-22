@@ -25,9 +25,11 @@ from horizon.core.http.errors import IdempotentResponseTooLarge
 from horizon.core.http.idempotency import IdempotentRequest, idempotency
 from horizon.core.http.identity import Identity, RequestIdentity
 from horizon.core.http.problems import install_problem_handlers
+from horizon.core.provisioning import provisioning_transaction
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.tenancy.infrastructure.tenants_table import insert_tenant
 
 pytestmark = pytest.mark.integration
 
@@ -98,7 +100,23 @@ def caller(tenant: uuid.UUID, key: str | None = "key-1", user: str = "user-1") -
     return headers | ({"Idempotency-Key": key} if key else {})
 
 
-TENANT = uuid.uuid4()
+TENANT, OTHER = uuid.uuid4(), uuid.uuid4()
+
+
+@pytest.fixture(autouse=True)
+def _tenant_rows(migrated: str) -> None:
+    """The callers' tenants. A tenant's first key also writes its `core.due_work` row, which references the tenant."""
+
+    async def insert() -> None:
+        engine = create_database_engine(load_settings())
+        try:
+            for number, tenant in enumerate((TENANT, OTHER)):
+                async with provisioning_transaction(UnitOfWork(engine), tenant) as connection:
+                    await insert_tenant(connection, tenant, f"tenant-{number}", "Synthetic")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(insert())
 
 
 def test_a_retry_replays_the_first_response(migrated: str) -> None:
@@ -137,7 +155,7 @@ def test_keys_are_per_tenant(migrated: str) -> None:
     async def scenario() -> list[object]:
         async with client(counter) as http:
             mine = await http.post("/v1/orders", json={"note": "a"}, headers=caller(TENANT))
-            theirs = await http.post("/v1/orders", json={"note": "a"}, headers=caller(uuid.uuid4()))
+            theirs = await http.post("/v1/orders", json={"note": "a"}, headers=caller(OTHER))
             return [mine, theirs]
 
     mine, theirs = asyncio.run(scenario())
@@ -332,7 +350,7 @@ def test_another_content_type_is_another_request(migrated: str) -> None:
 
 
 def test_a_job_key_follows_the_idempotency_key() -> None:
-    identity = RequestIdentity(TenantContext(uuid.uuid4()), "user-1")
+    identity = RequestIdentity(TenantContext(OTHER), "user-1")
     one = IdempotentRequest(identity=identity, key="k-1", request_hash=b"x" * 32)
 
     assert one.workflow_key == IdempotentRequest(identity=identity, key="k-1", request_hash=b"y" * 32).workflow_key

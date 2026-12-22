@@ -16,8 +16,9 @@ from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
+from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Cache, Database, RuntimeSettings
-from horizon.core.http.roles import TENANT_ADMIN, require_any_role, require_roles
+from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.tenancy.application import flags as service
 from horizon.modules.tenancy.domain.errors import FlagNotFound, FlagNotTenantChoice
@@ -44,7 +45,7 @@ class FlagChoice(_Model):
     enabled: bool = Field(description="Whether the flag is on for the tenant")
 
 
-@router.get("/feature-flags", dependencies=[Depends(require_any_role(action="read feature flags"))])
+@router.get("/feature-flags", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def read_feature_flags(
     identity: Identity, database: Database, cache: Cache, settings: RuntimeSettings
@@ -54,7 +55,7 @@ async def read_feature_flags(
     return FeatureFlagsOut(flags=[FlagOut(key=key, enabled=states[key]) for key in sorted(states)])
 
 
-@router.put("/feature-flags/{key}", dependencies=[Depends(require_roles(TENANT_ADMIN, action="change feature flags"))])
+@router.put("/feature-flags/{key}", dependencies=[Depends(require_permission(Permission.FEATURE_FLAGS_MANAGE))])
 @audited("feature_flag.changed")
 @raises(FlagNotFound, FlagNotTenantChoice)
 async def update_feature_flag(

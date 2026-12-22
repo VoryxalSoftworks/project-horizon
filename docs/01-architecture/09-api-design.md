@@ -37,7 +37,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
-├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
+├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -128,6 +128,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
+| `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
@@ -135,6 +136,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
@@ -142,6 +144,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
+| `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
 | `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
@@ -152,9 +155,13 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
+| `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
+| `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
+| `serving_busy` | 503 | Serving store busy | `core.http.errors` |
+| `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -178,7 +185,15 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 
 All `POST` endpoints that create resources or trigger jobs accept `Idempotency-Key` (1 to 255 visible ASCII characters). Keys are stored for 24 h per tenant; a retry with the same key and request returns the original response (status, body, `Location`) with `Idempotent-Replayed: true`; the same key with another method, path, query, content type, body or user returns `422 idempotency_key_reused`. Without the header a `POST` runs each time.
 
-Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key; a scheduled job removes them, per tenant ([#186](https://github.com/VoryxalSoftworks/project-horizon/issues/186)). Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither. The contract shows `Idempotency-Key` as an optional header of every `POST` that takes it.
+Keys live in PostgreSQL (`platform.idempotency_keys`, a tenant table), written in the same transaction as what the request creates (`horizon.core.http.idempotency`). The create and its key commit together or not at all, so a failed create can be retried with the same key. That covers database writes; a create that starts a job uses the key's `workflow_key` as the workflow's key, so a create that runs again finds the job already started. A concurrent duplicate waits up to 2 s for the first transaction (`respond` is the first statement of the create's transaction), then replays its response; a create still running answers `409 idempotency_key_in_use`, so retries of a slow create hold no connections. Answers below 500 are stored and replayed (a `409` replays as a `409`); a `5xx` the create answers itself is not kept, and the retry runs again. The cache is not used: it evicts under memory pressure, and a lost key would turn a retry into a duplicate. A stored response is at most 64 KiB, since a create answers with ids and links; a larger one is a fault of the endpoint (`500`). Expired keys are taken over by the next request with that key.
+
+A daily purge removes them per tenant (`horizon.core.workflows.idempotency_purge`), so the table holds at most about two days of keyed `POST`s (keys expire after a day, and the purge runs once a day):
+- **Scheduling:** a tenant's first key writes its row in `core.due_work` in the same transaction, due a day later. The scheduler ([ADR-0020](../02-adr/0020-scheduled-tenant-starts.md)) then takes the row once a day. With no expired key it starts nothing; otherwise it starts one workflow with a grant for that workflow alone.
+- **Deletes:** the worker deletes as `worker_rt`, which may only read and delete keys, in the tenant's context. It deletes 1,000 keys per transaction, oldest first through `(tenant_id, created_at)`, and at most 2 million keys a day per tenant.
+- **Keys taken over:** a key that a request is taking over is waited for (at most 5 s) and checked again, so it stays.
+- **Limits:** a purge stops after 30 min, its grant's TTL, and the rest waits a day. Measured on the local stack: 200,000 keys in about 2 s, and the purge row adds about 0.2 ms to a keyed `POST`. Keys written before the purge existed are purged from the first day after the tenant's next keyed `POST`.
+
+Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fails a route that declares neither. The contract shows `Idempotency-Key` as an optional header of every `POST` that takes it.
 
 ### 3.5 Concurrency control
 
@@ -214,6 +229,8 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
+A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
+
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 
 1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv`, `xlsx` or `parquet`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
@@ -221,6 +238,15 @@ Exports leave the same way, without passing through the API ([data platform §7]
 3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
 
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
+
+The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
+
+1. `GET /v1/forecast-runs`, paginated and newest first, filtered by `scope` and `status`.
+2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `published_at` (when it first became its scope's published run), `accuracy` at the decision lag, and `projected`.
+3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
+4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
+
+Series reads answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

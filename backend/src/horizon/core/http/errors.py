@@ -145,3 +145,21 @@ class RateLimited(RetryLater):
     def __init__(self, message: str, *, retry_after: int, headers: dict[str, str]) -> None:
         super().__init__(message, retry_after=retry_after)
         self.headers = headers
+
+
+class ServingUnavailable(HorizonError):
+    """The API has no serving store (ClickHouse) configured, so it cannot read projections here."""
+
+    code = "serving_unavailable"
+    status = 503
+    title = "Serving store unavailable"
+
+
+class ServingBusy(HorizonError):
+    """The serving store did not answer a read this time (busy, a tenant's concurrent-query cap, a timeout): the
+    same read may work a moment later."""
+
+    code = "serving_busy"
+    status = 503
+    title = "Serving store busy"
+    retry_in = 1

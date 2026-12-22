@@ -15,8 +15,9 @@ run's history, would own it, and the honest run would fail closed. The window la
 (a workflow's first step), and the payload codec keeps grants out of readable history (08 §4.2).
 
 A grant's key is its signed message, which names the workflow id and the second it was issued: two grants for
-one id issued in one second share a key, and only the first chain runs. An honest start never makes that
-second grant, because an id runs once (conventions.py).
+one id issued in one second share a key, and only the first chain runs. An honest start does not make that
+second grant: an id runs once, or, with `reuse_id` (conventions.py), again only at a later look of the scheduler.
+If it did, the second run would fail closed and the next look would start another.
 
 Cost: each worker remembers the owner of every grant it has asked about (bounded, like verified grants), and
 concurrent first activities of one grant share one query, so a run costs one database round trip per worker,

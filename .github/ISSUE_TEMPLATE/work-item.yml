@@ -40,7 +40,7 @@ body:
     id: evidence
     attributes:
       label: Completion evidence
-      description: What proves this is done. Checked by workbot when the issue is closed; dependents unblock only after it passes.
+      description: What proves this is done. Checked by workbot when the issue is closed; dependents unblock only after it passes. For merged-pr, a later main commit that contains the change and passes ci also counts.
       options:
         - merged-pr — a merged PR that closes this issue, with all checks green
         - workflow-run — a successful run of a named workflow (e.g. infrastructure provisioning + smoke checks)

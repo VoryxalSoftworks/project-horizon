@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-19 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [ADR-0010](../02-adr/0010-aws-sa-east-1-primary-region.md) · [ADR-0017](../02-adr/0017-zero-cost-sandbox-on-a-portable-platform-contract.md) · [Hosting substrates and the sandbox](13-hosting-substrates-and-sandbox.md) · [Observability & reliability](12-observability-and-reliability.md) · [Development workflow](../03-engineering/development-workflow.md) |
 
 ---
@@ -92,6 +92,8 @@ flowchart TB
 | `dev` | `aws-managed` | Integration of `main` after `sandbox` | Synthetic + anonymised fixtures | Small |
 | `staging` | `aws-managed` | Release candidate, load tests, pen tests | Anonymised copies of design-partner data, with written consent | ~25 % of production |
 | `production` | `aws-managed` | Customers | Real | Full |
+
+**`preview` in CI** (the `preview` job, #152). The job builds the API image and the worker image (`infra/docker/worker.Dockerfile`: the API's dependencies plus the `ml` group), deploys the API with its chart and the workers (`infra/environments/preview/workflow.yaml`: one container per task queue) to a `kind` cluster, and runs the smoke checks. Then it runs the forecasting workflow through the deployed API as a signed-in planner: upload of a synthetic ERP extract, ingestion into a snapshot, a forecast run with its backtest, the holdout report, an export and its download (`backend/tests/migrations/workflow.py`). A failed step fails the job with the step's name and the IDs of the upload, batch, snapshot and run, and the job prints the API's and the workers' logs. The backing services are the local stack's containers, joined to the cluster's network under their service names, with the local stack's synthetic credentials (`infra/scripts/preview-workflow.sh`); they are removed when the job ends.
 
 Production data is **never** copied to lower environments unless anonymised by the approved pipeline and approved by the customer, and never to `sandbox` at all. AWS environments are provisioned when a [graduation trigger](13-hosting-substrates-and-sandbox.md#7-graduation-from-sandbox-to-aws) fires.
 

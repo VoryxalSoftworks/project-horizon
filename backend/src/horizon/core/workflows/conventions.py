@@ -6,10 +6,12 @@
   and binds the `TenantContext`; activities read `current_tenant()`, never the input's tenant id.
 - Workflow ids name the tenant first, `t-<tenant>:<kind>:<key>`, and the `TenantId` search attribute holds
   it, so a tenant's workflows can be listed and never collide with another tenant's. An honest start of an id
-  runs once (reject-duplicate policy), and the worker holds every start to it: a grant drives only the first
-  run chain that used it (runs.py). Continue-as-new keeps the id and the chain, so the grant carries over; a child
-  workflow has its own id and so needs its own grant, which only the API can issue: tenant workflows start
-  no child workflows yet.
+  runs once (reject-duplicate policy), except for a workflow that must run one at a time per tenant (the outbox
+  dispatcher, `reuse_id`): its fixed id runs again once the previous run has closed, and Temporal refuses a
+  second open run. Each start gets a grant of its own, and the worker holds every start to it: a grant drives
+  only the first run chain that used it (runs.py). Continue-as-new keeps the id and the chain, so the grant
+  carries over; a child workflow has its own id and so needs its own grant, which only the API can issue: tenant
+  workflows start no child workflows yet.
 - Activities get a start-to-close timeout and the default retry policy unless they have a reason not to.
 """
 
@@ -58,6 +60,8 @@ RETRY_POLICY = RetryPolicy(
     maximum_attempts=10,
 )
 
+DEFAULT_TASK_QUEUE = "horizon-default"  # the worker's queue without a module of its own
+
 _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _KEY = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
@@ -91,19 +95,22 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
     client: Client,
     grants: TenantGrants,
     context: TenantContext,
-    run: Callable[[Any, Input], Awaitable[Result]],
+    run: Callable[[Any, Input], Awaitable[Result]] | str,  # the workflow's run method, or its type name
     build: Callable[[TenantGrant], Input],
     *,
     kind: str,
     key: str,
     task_queue: str,
     ttl: timedelta = DEFAULT_TTL,
+    execution_timeout: timedelta | None = None,
+    reuse_id: bool = False,
 ) -> WorkflowHandle[Any, Result]:
     """Start a workflow for `context`'s tenant: its id and search attribute name the tenant, and `build` makes
     the input around a grant issued for that id. `context` must come from a verified credential (ADR-0016).
 
     `ttl` must cover the whole workflow: activities refuse an expired grant. An id that already ran is refused
-    (`WorkflowAlreadyStartedError`), so each start uses a new key.
+    (`WorkflowAlreadyStartedError`), so each start uses a new key. With `reuse_id`, only an id that is running is
+    refused: the workflow runs one at a time under a fixed key.
     """
     tenant_id = str(context.tenant_id)
     id_ = workflow_id(tenant_id, kind, key)
@@ -116,6 +123,7 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
         id=id_,
         task_queue=task_queue,
         search_attributes=TypedSearchAttributes([SearchAttributePair(TENANT_ID, tenant_id)]),
-        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE if reuse_id else WorkflowIDReusePolicy.REJECT_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        execution_timeout=execution_timeout,
     )

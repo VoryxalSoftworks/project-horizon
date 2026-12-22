@@ -24,7 +24,9 @@ marked expired, so the retry runs again.
 Keys are per tenant. The request digest includes the user, so a user can never replay a response that was
 made for another user of the same tenant. A stored response is at most `MAX_RESPONSE` bytes: creates answer
 with the new resource's id and links, not with large documents. Expired keys (older than `TTL`) count as absent
-and are taken over by the next request with that key; removing them is a scheduled job's work.
+and are taken over by the next request with that key. A daily purge removes them
+(`horizon.core.workflows.idempotency_purge`). A key that is taken writes its tenant's purge row in
+`core.due_work` too, once, in the same transaction.
 """
 
 from __future__ import annotations
@@ -81,6 +83,20 @@ _RELEASE = text(
     """
     UPDATE platform.idempotency_keys SET created_at = '-infinity'
     WHERE tenant_id = :tenant_id AND key = :key
+    """
+)
+# The tenant's daily purge (ADR-0020): due a day after its first key; a row already there is left as it is.
+PURGE_KIND = "idempotency-purge"
+PURGE_ITEM = "keys"
+# Read first, so the common case, a row already there, writes nothing.
+_PURGE_DUE = text(
+    """
+    INSERT INTO core.due_work (tenant_id, kind, item_id, due_at)
+    SELECT :tenant_id, :kind, :item, now() + make_interval(secs => :ttl)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM core.due_work WHERE tenant_id = :tenant_id AND kind = :kind AND item_id = :item
+    )
+    ON CONFLICT (tenant_id, kind, item_id) DO NOTHING
     """
 )
 _LOCK_WAIT = text("SELECT set_config('lock_timeout', :wait, true)")
@@ -141,12 +157,16 @@ class IdempotentRequest:
             took = await connection.execute(
                 _TAKE, {**ids, "request_hash": self.request_hash, "ttl": TTL.total_seconds()}
             )
+            taken = took.scalar() is not None
+            if taken:  # within the same wait: the tenant's first keys may meet each other's purge row
+                purge = {"kind": PURGE_KIND, "item": PURGE_ITEM, "ttl": TTL.total_seconds()}
+                await connection.execute(_PURGE_DUE, {"tenant_id": ids["tenant_id"], **purge})
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
                 raise IdempotencyKeyInUse("a request with this Idempotency-Key is still running") from None
             raise
         await connection.execute(_LOCK_WAIT, {"wait": previous})
-        return took.scalar() is not None
+        return taken
 
     async def _replay(self, connection: AsyncConnection, ids: dict[str, object]) -> Response:
         stored = (await connection.execute(_STORED, ids)).one()
