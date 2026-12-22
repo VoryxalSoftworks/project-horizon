@@ -241,6 +241,24 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #356
+[[issue]]
+key = "p0-lean-ci"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the checks of a pull request fit GitHub's free minutes"
+outcome = "The checks of a month of normal work fit in the 2,000 Actions minutes of a private repository on GitHub's Free plan, on GitHub's own runners, with no contributor's PC involved and no test removed."
+acceptance = [
+  "A push to `main` whose files equal those of the merged pull request's last green `ci` run does not repeat its heavy jobs. Different files, no such run, or any doubt runs every job. This replaces \"pushes to `main` run every job\" of #338",
+  "The integration jobs together take at most 12 minutes in a linked run (22 before), each under 7, with every test that ran before still running",
+  "`quickstart` runs the backend's tests at most once per operating system, and still runs the README's commands as written",
+  "The scheduled runs of `merge-when-ready` and `workbot-sweep` cost at most 300 minutes a month together, and a pull request that turns green is still merged without waiting for a scheduled run, also when `quickstart` or CodeQL finishes last",
+  "A linked full `ci` run of a pull request costs at most 25 billed minutes",
+  "The docs state the measured cost per run, the monthly estimate, and the settings that keep a private repository on GitHub's runners",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #347
 [[issue]]
 key = "p0-bridge-agent-lint"
@@ -1308,6 +1326,22 @@ acceptance = [
   "`deploy.yml` deploys all roles atomically and smoke-checks each",
 ]
 prereqs = ["p0-aurora", "p0-temporal", "p0-web-scaffold"]
+
+# #357
+[[issue]]
+key = "p0-deploy-gate-first"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: deploy builds images only when an environment can take them"
+outcome = "A merge to `main` builds and pushes the deployable images only when an environment can take them. Today `deploy` builds the api, worker and web images for two architectures on every merge that touches code (about 6 minutes), and then the sandbox gate refuses the deployment, as #66 and #67 are open: none of the last 40 runs succeeded. Found in #356."
+acceptance = [
+  "On a push to `main`, `deploy` checks the gate of its first environment before it builds. While the gate is closed the run ends green in under a minute, says why in its summary, and pushes no image",
+  "Once the gate opens, a merge builds, pushes and deploys as now, with no other change; the gate in `_deploy.yml` stays",
+  "A broken arm64 build is still noticed before the sandbox opens: decided and documented, for example a weekly build",
+  "A tag and a manual run behave as before",
+]
+prereqs = ["p0-lean-ci"]
+evidence = "acceptance"
 
 [[issue]]
 key = "p0-sandbox-data-services"

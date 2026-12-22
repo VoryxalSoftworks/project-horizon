@@ -104,7 +104,7 @@ Views: filter issues by `label:status:ready`, `label:status:blocked`, etc., or b
 
   Workbot reacts 👍 and moves the deadline, or replies with what is missing (the deadline does not move). Updates by anyone other than the owner never count.
 - **Reminder:** 12 hours before the deadline the owner is mentioned in a reminder (once per deadline).
-- **Expiry:** at the deadline the hourly sweep releases the claim, removes the assignee, records the reason on the claim card and in a comment, and returns the issue to `status:ready`, or `status:blocked` if a prerequisite has since regressed.
+- **Expiry:** at the deadline the sweep, which runs every 6 hours, releases the claim, removes the assignee, records the reason on the claim card and in a comment, and returns the issue to `status:ready`, or `status:blocked` if a prerequisite has since regressed.
 
 ## 5. Dependencies and completion evidence
 
@@ -121,7 +121,7 @@ Example: *provision staging* (#4) needs `workflow-run` of `infra-staging.yml`, w
 **Proven on `main`.** A PR merged by hand can land before its checks finish, and code can land inside another item's PR. The checks on the PR's head commit then never turn green, so workbot accepts `merged-pr` evidence from `main` when all of these hold:
 
 - the commit that closed the issue came from a merged PR: the PR that closes it, or one whose squash commit says `Closes #n`;
-- the newest commit of `main` whose `ci` run for the push succeeded contains that commit. Such a run executes every job, while a PR's own run can skip some. One step runs only on PRs: the check for breaking changes in the API contract, so look at `api/openapi.yaml` yourself when a hand-merged PR changed it;
+- the newest commit of `main` whose `ci` run for the push succeeded contains that commit. Such a run proves every job for that commit: it runs a job unless the merged PR already passed it with the same files, or the change cannot affect it and the parent commit is green ([development workflow §3](development-workflow.md#3-ci-pipeline-github-actions)). One step runs only on PRs: the check for breaking changes in the API contract, so look at `api/openapi.yaml` yourself when a hand-merged PR changed it;
 - if several PRs closed the issue, this is true of each of them;
 - the merge gates hold now, since a hand merge can skip them: every prerequisite is done, and a Tier 2–3 change has `plan:approved`.
 
@@ -151,7 +151,7 @@ flowchart LR
 ```
 
 - **PR checks** (`ci.yml`): backend lint / format / types / tests, workbot tests, docs links, `terraform fmt` + `validate`, Helm lint, gitleaks, and a **preview** deployment of the built image to a throwaway kind cluster with the same smoke checks as the cloud environments. A job that the changed files cannot affect is skipped, and counts as green ([development workflow](development-workflow.md)).
-- **Merge** (`merge-when-ready.yml`, [ADR-0019](../02-adr/0019-merge-when-ready-workflow.md)): squash-merges every open PR to `main` that isn't a draft, has no `merge:hold` label, is up to date with `main`, and whose head commit passed every check, the ruleset's required ones among them. No review approval is needed: Tier 2–3 PRs can't pass `horizon/approval` without `plan:approved`. It runs when `ci` or `workbot` finishes, when a PR is labelled or made ready, and every 15 minutes. It merges as a GitHub App, so the merge starts `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge. A PR that is behind `main` waits until someone updates its branch. To review a PR before it lands, add `merge:hold`; remove it to let the PR merge.
+- **Merge** (`merge-when-ready.yml`, [ADR-0019](../02-adr/0019-merge-when-ready-workflow.md)): squash-merges every open PR to `main` that isn't a draft, has no `merge:hold` label, is up to date with `main`, and whose head commit passed every check, the ruleset's required ones among them. No review approval is needed: Tier 2–3 PRs can't pass `horizon/approval` without `plan:approved`. It runs when `ci`, `quickstart`, CodeQL or `workbot` finishes, when a PR is labelled or made ready, and every 6 hours in case an event was missed. It merges as a GitHub App, so the merge starts `ci`, `deploy`, `roadmap-progress` and `workbot` like a human merge. A PR that is behind `main` waits until someone updates its branch. To review a PR before it lands, add `merge:hold`; remove it to let the PR merge.
 - **Infrastructure** (`infra-<env>.yml` → `_infra.yml`): Terraform apply through the `infra-<env>` environment, then cluster smoke checks.
 - **Deployments** (`deploy.yml` → `_deploy.yml`): gate, OIDC to AWS (no stored cloud keys), the migration Job, one `helm upgrade --atomic` of every role (automatic rollback), then `infra/scripts/smoke.sh` verifies each role: the api's health, readiness, commit and environment, every worker container ready without restarts, and the web app with its commit.
 - **Environment permissions**: `dev` and `staging` deploy only from `main`; `production` only from `v*` tags. Each AWS role trusts exactly one GitHub environment (`infra/terraform/bootstrap`).
