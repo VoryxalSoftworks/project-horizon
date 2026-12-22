@@ -10,7 +10,8 @@ The results are tables under the run's prefix in the lake, written in this order
 6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
 
 Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
-finds them with the demand and the balances before it.
+finds them with the demand and the balances before it. After the end of an item's sales there are none (#361):
+`items_not_sold`, which profiling lists among its tables, says which items those are.
 
 A table is finished or absent. A retry reads the finished ones and makes the others. One table per model keeps
 memory at one model's rows, however many models compete.
@@ -54,8 +55,9 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
-from horizon.ml.stockouts import StockBuilder, mark_stockouts
+from horizon.ml.stockouts import StockBuilder, mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
+from horizon.modules.forecasting.application.items_not_sold import items_not_sold
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -200,7 +202,15 @@ async def backtest_series(
         inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
         stock = StockBuilder(panel)
         await read_inventory(storage, context, inventory, stock)
+        ended = await items_not_sold(unit_of_work, storage, context, run_id, inputs.as_of)
         panel = panel.with_stock(stock.build())
+
+    async def with_end_of_sales(history: Panel) -> Panel:
+        """`history` with the periods after the end of sales. An end that master data does not date is deduced from
+        the balances of `history`, so the holdout's cannot change what chooses and calibrates."""
+        if history.stock is None:
+            return history
+        return history.with_not_sold(await asyncio.to_thread(not_sold, history, ended))
 
     async def marked(history: Panel) -> Panel:
         """`history` with the stockouts found over all of its periods, which says what is scored."""
@@ -237,7 +247,8 @@ async def backtest_series(
         spread = np.stack([spreads[model] for model in zoo]) if shifts is not None else np.empty((*point.shape, 0))
         return Origin(cut, tuple(zoo), series, point, spread, recorded, scored, scale)
 
-    known = backtest.before_holdout(panel, settings)
+    known = await with_end_of_sales(backtest.before_holdout(panel, settings))
+    panel = await with_end_of_sales(panel)
     value, basis = await asyncio.to_thread(totals.by_series, panel.series)
     judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
     scopes = await asyncio.to_thread(backtest.scopes_of, judged, value)

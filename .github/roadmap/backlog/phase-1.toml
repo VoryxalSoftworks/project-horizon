@@ -237,6 +237,21 @@ acceptance = [
 ]
 prereqs = ["p1-long-inventory-stockouts"]
 
+# #388
+[[issue]]
+key = "p1-items-before-launch"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: the time before an item's launch is not a stockout"
+outcome = "The time before an item's launch is not taken for a stockout. When the history has zeros and empty balances before the first delivery, inventory finds a stockout there (#230, #354) and the training target is filled with the item's later level. Master data has the item's `launch_date`, and forecasting does not read it. The end of sales has the same handling since #361."
+acceptance = [
+  "In a run with an inventory snapshot, the periods without stock that ended before an item's `launch_date` are not censored, and a test proves it for profiling and the backtest.",
+  "A stockout after the launch is still found in full, also when it starts the window of the history.",
+  "The run records the launch dates it read, so repeating it gives the same results.",
+  "Runs without an inventory snapshot give the same results as before.",
+]
+prereqs = ["p1-discontinued-items"]
+
 [[issue]]
 key = "p1-models-statistical"
 milestone = "m1-forecasting"

@@ -6,7 +6,8 @@ A peak a known event explains is kept: its row has the reason `event`, its recor
 and names the event (#231). The run's calendar features must be made first, unless `respect_events` is off.
 
 Given an inventory snapshot, the periods without stock that sold less than expected are censored as well (#230);
-each stockout's row says whether the tenant's file marked it or inventory found it.
+each stockout's row says whether the tenant's file marked it or inventory found it. After the end of an item's sales
+nothing is censored that way: the run records which items master data says are no longer sold (#361).
 """
 
 from __future__ import annotations
@@ -30,8 +31,9 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED, Classification
 from horizon.ml.cleansing import EVENT, METHOD, OUTLIER, REASONS, STOCKOUT, CleansingSettings, Corrections, cleanse
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
 from horizon.ml.stockouts import METHOD as STOCKOUT_METHOD
-from horizon.ml.stockouts import Mask, StockBuilder, mark_stockouts
+from horizon.ml.stockouts import Mask, StockBuilder, mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import explained_periods
+from horizon.modules.forecasting.application.items_not_sold import ITEMS_NOT_SOLD, items_not_sold
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -107,8 +109,9 @@ async def profile_series(
     inputs."""
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json())
     missing = [name for name in (CORRECTIONS, PROFILES) if await tables.finished(name) is None]
+    names = [*([] if inputs.inventory_snapshot_id is None else [ITEMS_NOT_SOLD]), CORRECTIONS, PROFILES]
     if not missing:
-        return [CORRECTIONS, PROFILES]
+        return names
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
@@ -117,16 +120,17 @@ async def profile_series(
     if inputs.cleansing.respect_events:
         events = await explained_periods(storage, context, run_id, panel)
         panel = panel.with_explained(events.mask)
-    stock = StockBuilder(panel)
+    stock, ended = StockBuilder(panel), None
     if inputs.inventory_snapshot_id is not None:
         inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
         await read_inventory(storage, context, inventory, stock)
-    results = await asyncio.to_thread(_results, panel, stock, inputs, events)
+        ended = await items_not_sold(unit_of_work, storage, context, run_id, inputs.as_of)
+    results = await asyncio.to_thread(_results, panel, stock, inputs, events, ended)
     for name in missing:
         await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
     logger.info("series profiled", extra={"run_id": str(run_id), "snapshot_id": str(inputs.snapshot_id), **counts})
-    return [CORRECTIONS, PROFILES]
+    return names
 
 
 async def read_profiles(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
@@ -138,9 +142,16 @@ async def read_corrections(storage: ObjectStorage, context: TenantContext, run_i
 
 
 def _results(
-    recorded: Panel, stock: StockBuilder, inputs: ProfilingInputs, events: Explained | None
+    recorded: Panel,
+    stock: StockBuilder,
+    inputs: ProfilingInputs,
+    events: Explained | None,
+    ended: pa.Table | None = None,
 ) -> dict[str, pa.Table]:
-    panel, classes, found = mark_stockouts(recorded.with_stock(stock.build()), inputs.cleansing)
+    recorded = recorded.with_stock(stock.build())
+    if ended is not None:
+        recorded = recorded.with_not_sold(not_sold(recorded, ended))
+    panel, classes, found = mark_stockouts(recorded, inputs.cleansing)
     corrections = cleanse(panel, classes, inputs.cleansing)
     return {
         PROFILES: _profiles(panel, classes, corrections),

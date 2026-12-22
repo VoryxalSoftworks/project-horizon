@@ -20,10 +20,12 @@ from horizon.ml.stockouts import (
     IN_STOCK,
     NO_BALANCE,
     OUT_OF_STOCK,
+    RAN_OUT,
     StockBuilder,
     find_stockouts,
     had_none,
     mark_stockouts,
+    not_sold,
     with_stockouts,
 )
 
@@ -310,3 +312,65 @@ def test_a_panel_without_stock_comes_back_as_it_is() -> None:
     np.testing.assert_array_equal(classes.code, classify(demand).code)
     unknown = np.full(demand.state.shape, NO_BALANCE, dtype=np.int8)
     assert not find_stockouts(demand, unknown).any()
+
+
+# ---- items that are no longer sold (#361) ------------------------------------------------------------------ #
+
+
+def ended(item: str = "S0", last_day: date | None = None) -> pa.Table:
+    return pa.table({"item_code": [item], "last_day_sold": pa.array([last_day], pa.date32())})
+
+
+def found_in(demand: Panel, stock: np.ndarray, items: pa.Table) -> list[int]:
+    known = demand.with_stock(stock)
+    marked, classes, found = mark_stockouts(known.with_not_sold(not_sold(known, items)))
+    target = training_target(marked, cleanse(marked, classes))
+    kept = ~found & (demand.quantity == 0)
+    np.testing.assert_array_equal(target[kept], demand.quantity[kept])  # what is not found stays as recorded
+    return [int(period) for period in found.nonzero()[1]]
+
+
+@pytest.mark.parametrize("dated", [True, False])
+def test_an_item_no_longer_sold_is_not_out_of_stock(dated: bool) -> None:
+    demand, stock = long_stockout(130, 156)
+    assert found_in(demand, stock, ended("other")) == list(range(130, 156))
+    assert found_in(demand, stock, ended(last_day=week(demand, 129) if dated else None)) == []
+
+
+def test_the_last_day_sold_ends_a_stockout() -> None:
+    demand, stock = long_stockout(130, 156)
+    last_day = week(demand, 140) + timedelta(days=2)  # its week is still one of sales
+    assert found_in(demand, stock, ended(last_day=last_day)) == list(range(130, 141))
+
+
+@pytest.mark.parametrize("dated", [True, False])
+def test_a_stockout_before_the_end_of_sales_is_still_found(dated: bool) -> None:
+    demand, stock = long_stockout(130, 156)
+    demand.quantity[0, 40:66], stock[0, 40:66] = 0.0, OUT_OF_STOCK
+    assert found_in(demand, stock, ended(last_day=week(demand, 129) if dated else None)) == list(range(40, 66))
+
+
+def test_without_a_last_day_the_end_is_the_last_run_without_stock() -> None:
+    demand, stock = long_stockout(100, 156)
+    demand.quantity[0, 110], stock[0, 110] = 5.0, NO_BALANCE  # a sale that no balance explains
+    stock[0, 120] = NO_BALANCE  # nothing sold: it does not end the run
+    stock[0, 105] = RAN_OUT  # some stock that week
+    known = demand.with_stock(stock)
+    assert not_sold(known, ended()).nonzero()[1].tolist() == list(range(111, 156))
+    stock[0, 130] = RAN_OUT
+    assert not_sold(known.with_stock(stock), ended()).nonzero()[1].tolist() == list(range(131, 156))
+
+
+def test_periods_between_balances_after_the_end_are_not_filled() -> None:
+    demand, stock = long_stockout(130, 156)
+    stock[0, [n for n in range(130, 156) if n % 4]] = NO_BALANCE  # one balance in four weeks (#363)
+    assert found_in(demand, stock, ended("other")) == list(range(132, 153))
+    assert found_in(demand, stock, ended()) == []
+
+
+def test_every_series_of_an_item_ends_with_it() -> None:
+    base, stock = long_stockout(130, 156)
+    series = pa.table({"item_code": ["S0", "S0", "S1"], "location_code": ["01", "02", "01"]})
+    demand = Panel(series, base.bucket, base.periods, np.repeat(base.quantity, 3, 0), np.repeat(base.state, 3, 0))
+    mask = not_sold(demand.with_stock(np.repeat(stock, 3, 0)), ended())
+    assert mask.sum(axis=1).tolist() == [26, 26, 0]
