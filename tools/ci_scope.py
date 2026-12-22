@@ -50,7 +50,8 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "web": ((*PROSE, "backend/*", "infra/*", "tools/*"), ()),
     # tools/tests/test_helm_values.py, which this job runs, reads the settings class.
     "infra": ((*PROSE, *WEB, "backend/*", "api/*"), ("backend/src/horizon/core/settings.py",)),
-    "preview": ((*PROSE, *WEB, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), ("backend/src/*",)),
+    # It builds the web image too, so the web app is not on its list.
+    "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), ("backend/src/*",)),
 }
 
 

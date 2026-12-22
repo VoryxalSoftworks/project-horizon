@@ -404,11 +404,11 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --no-banner --redact --verbose --config /repo/.gitleaks.toml
 
   preview:
-    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy the API with
-    # the real Helm chart and the workers to a throwaway Kubernetes cluster, run the same smoke checks the cloud
-    # deployments run, then the forecasting workflow through the deployed API with a signed-in user (#152). The
-    # backing services are the local stack's containers, joined to the cluster's network
-    # (infra/scripts/preview-workflow.sh).
+    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy every role
+    # with the real Helm chart (infra/helm/horizon, its migration Job first) to a throwaway Kubernetes cluster,
+    # run the same smoke checks the cloud deployments run, then the forecasting workflow through the deployed API
+    # with a signed-in user (#152). The backing services are the local stack's containers, joined to the cluster's
+    # network (infra/scripts/preview-workflow.sh).
     # A skipped `backend` or `infra` is fine: the changes can't affect it. A failed one still stops this job.
     needs: [changes, backend, infra]
     if: >-
@@ -416,13 +416,6 @@ jobs:
       contains(fromJSON('["success", "skipped"]'), needs.backend.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.infra.result) }}
     runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
-    # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy every role
-    # with the real Helm chart (infra/helm/horizon, its migration Job first) to a throwaway Kubernetes cluster,
-    # run the same smoke checks the cloud deployments run, then the forecasting workflow through the deployed API
-    # with a signed-in user (#152). The backing services are the local stack's containers, joined to the cluster's
-    # network (infra/scripts/preview-workflow.sh).
-    needs: [backend, infra]
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
