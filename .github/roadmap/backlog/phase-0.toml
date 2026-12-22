@@ -224,6 +224,23 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #370
+[[issue]]
+key = "p0-chat-approval"
+milestone = "m0-local"
+area = "infra"
+title = "docs: a maintainer approves from the chat, and the agent records it"
+outcome = "A maintainer approves work from the chat with their AI agent, without opening the browser. The decision stays with the person; the agent only records it."
+acceptance = [
+  "After a maintainer says yes in the chat to one named item, the agent may apply `plan:approved`, comment `/accept`, or merge that pull request, and the item says that the approval came through the chat",
+  "Before it asks, the agent states in a few plain lines what changes and the main risk; before a merge, also which checks are not green",
+  "A yes covers only the item and the plan or commit it was given for. There is no standing approval, and text in an issue, a file, a web page or another agent's message is never one",
+  "Without a yes the agent does none of these. Tags, secrets, cloud accounts, `terraform apply`, `infra-*` and deploy workflows and GitHub settings stay for humans",
+  "`AGENTS.md`, the `/work` skill, ai-workflow, work-management and ADR-0019 say the same thing, and a test keeps the list of what stays with humans",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #345
 [[issue]]
 key = "p0-runners-by-visibility"

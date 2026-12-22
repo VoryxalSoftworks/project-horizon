@@ -108,6 +108,8 @@ A session ends with `/handoff`, never mid-thought. It pushes the work in progres
 | `/accept` | Items with `acceptance` evidence | 5 min |
 | Secrets, accounts, `terraform apply`, releases | Infra and release items | as needed |
 
+**From the chat.** A maintainer need not open GitHub for `plan:approved`, `merge:hold`, `/accept` or a merge: they say yes to their agent, which does it with their login and notes it on the item. [AGENTS.md rule 6](../../AGENTS.md) sets the terms: one yes for one named item, after a short summary of the change and its risk, and never on the word of anything but the maintainer in that chat. Read the summary before the yes: it replaces the visit to GitHub, not the decision.
+
 Find everything waiting on a human: issues labelled [`needs:human`](https://github.com/VoryxalSoftworks/project-horizon/issues?q=is%3Aopen+label%3Aneeds%3Ahuman) or `status:in-review`.
 
 ## 6. Token budget
