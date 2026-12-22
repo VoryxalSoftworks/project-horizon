@@ -68,7 +68,7 @@ async def referenced_by_a_run(context: TenantContext, snapshot_id: uuid.UUID) ->
 
 async def retain(context: TenantContext, batch_id: uuid.UUID, **kwargs: datetime) -> retention.Retained:
     async with runtime(WORKER) as (work, storage):
-        return await retention.retain_demand_snapshots(work, storage, context, batch_id, actor=ACTOR, **kwargs)
+        return await retention.retain_snapshots(work, storage, context, batch_id, actor=ACTOR, **kwargs)
 
 
 async def remaining(context: TenantContext) -> list[tuple[int, str]]:
@@ -335,10 +335,12 @@ def test_a_sweep_that_fails_is_taken_again_after_its_lease(migrated: str, tenant
     asyncio.run(scenario())
 
 
-def test_a_new_reference_to_a_demand_snapshot_must_be_known_to_the_retention(migrated: str, connect: Connect) -> None:
-    """The retention function keeps snapshots that `forecasting.runs` references and removes the rows of
-    `dq_readiness` and `demand_snapshot_files` with them. A table that starts to reference demand snapshots
-    otherwise (a published plan, say) must be added to the function, then here."""
+def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: str, connect: Connect) -> None:
+    """`remove_demand_snapshots` keeps snapshots that `forecasting.runs` references and removes the rows of
+    `dq_readiness` and `demand_snapshot_files` with them. Nothing references an inventory snapshot but its files,
+    so `remove_inventory_snapshots` checks no reference. A table that starts to reference either (a run's inventory
+    snapshot or a published plan, say) must be added to that function, then here. An id kept only inside a JSON
+    column is not seen here: store it in a column with a foreign key."""
 
     async def scenario() -> None:
         owner = await connect(OWNER, migrated)
@@ -350,6 +352,10 @@ def test_a_new_reference_to_a_demand_snapshot_must_be_known_to_the_retention(mig
             references = await owner.fetch(
                 "SELECT conrelid::regclass::text AS t FROM pg_constraint "
                 "WHERE contype = 'f' AND confrelid = 'ingestion.demand_snapshots'::regclass"
+            )
+            to_inventory = await owner.fetch(
+                "SELECT conrelid::regclass::text AS t FROM pg_constraint "
+                "WHERE contype = 'f' AND confrelid = 'ingestion.inventory_snapshots'::regclass"
             )
         finally:
             await owner.close()
@@ -364,6 +370,7 @@ def test_a_new_reference_to_a_demand_snapshot_must_be_known_to_the_retention(mig
             "ingestion.demand_snapshot_files",
             "ingestion.dq_readiness",
         }
+        assert {row["t"] for row in to_inventory} == {"ingestion.inventory_snapshot_files"}
 
     asyncio.run(scenario())
 
