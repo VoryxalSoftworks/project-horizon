@@ -9,6 +9,11 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 };
 
+// jsdom brings an ArrayBuffer of its own, but WebCrypto is Node's: `digest() instanceof ArrayBuffer` must hold, as in
+// a browser (oauth4webapi checks it).
+const nodeBuffer = (await crypto.subtle.digest("SHA-256", new Uint8Array())).constructor;
+globalThis.ArrayBuffer = nodeBuffer as ArrayBufferConstructor;
+
 // Component tests make no requests: the API is unreachable unless a test stubs `fetch` with its own
 // answer. Tests in the node environment (vite.config.test.ts) talk to their own local servers.
 beforeEach(() => {

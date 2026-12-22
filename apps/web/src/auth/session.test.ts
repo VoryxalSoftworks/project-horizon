@@ -1,0 +1,357 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AUTHORIZE, ISSUER, LOGOUT, fakeProvider, type FakeProvider } from "../test/provider";
+import { Session, SignInError, type SessionEnd } from "./session";
+
+const PAGE = "/forecast-runs?status=published#top";
+
+let provider: FakeProvider;
+let opened: string[];
+let posted: { url: string; fields: Record<string, string> }[];
+let sessions: Session[];
+
+function newSession(issuer = ISSUER): Session {
+  const session = new Session({
+    config: () => Promise.resolve({ issuer }),
+    open: (url) => opened.push(url),
+    post: (url, fields) => posted.push({ url, fields }),
+  });
+  sessions.push(session);
+  return session;
+}
+
+/** Signs in: the redirect to Keycloak, then the callback in the page Keycloak opens. */
+async function signedIn(returnTo = PAGE): Promise<Session> {
+  await newSession().signIn({ returnTo });
+  const session = newSession(); // the redirect unloaded the page: nothing in memory survived
+  await session.complete(provider.follow(opened.at(-1) ?? ""));
+  return session;
+}
+
+function call(session: Session, method = "GET", body?: string): Promise<Response> {
+  return session.fetch(
+    new Request(`${window.location.origin}/api/v1/thing`, { method, body: body ?? null }),
+  );
+}
+
+function bearer(index: number): string | null | undefined {
+  return provider.apiRequests.at(index)?.headers.get("authorization");
+}
+
+function refused(): Response {
+  return Response.json({ error: "invalid_grant" }, { status: 400 });
+}
+
+function accessTokens(): string[] {
+  return provider.issued.filter((_, index) => index % 3 === 0);
+}
+
+beforeEach(() => {
+  provider = fakeProvider();
+  opened = [];
+  posted = [];
+  sessions = [];
+});
+
+afterEach(() => {
+  for (const session of sessions) session.close();
+  vi.useRealTimers();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+describe("sign-in", () => {
+  it("signs in with a code and a PKCE verifier", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+
+    const url = new URL(opened[0] ?? "");
+    expect(url.origin + url.pathname).toBe(AUTHORIZE);
+    const asked = Object.fromEntries(url.searchParams);
+    expect(asked).toMatchObject({
+      client_id: "horizon-web",
+      response_type: "code",
+      redirect_uri: `${window.location.origin}/callback`,
+      scope: "openid profile organization",
+      code_challenge_method: "S256",
+    });
+    expect(asked.state).toBeTruthy();
+    expect(asked.nonce).toBeTruthy();
+
+    const session = newSession();
+    const { returnTo } = await session.complete(provider.follow(url.href));
+
+    expect(returnTo).toBe(PAGE);
+    expect(session.signedIn).toBe(true);
+    const form = Object.fromEntries(provider.tokenRequests[0] ?? []);
+    expect(form).toMatchObject({
+      grant_type: "authorization_code",
+      code: "the-code",
+      redirect_uri: `${window.location.origin}/callback`,
+      client_id: "horizon-web",
+    });
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(form.code_verifier),
+    );
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    expect(asked.code_challenge).toBe(
+      challenge.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""),
+    );
+  });
+
+  it("refuses a callback with another state, and spends the sign-in", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+    const good = provider.follow(opened[0] ?? "");
+    const forged = new URL(good);
+    forged.searchParams.set("state", "forged");
+
+    await expect(newSession().complete(forged)).rejects.toMatchObject({ reason: "refused" });
+    await expect(newSession().complete(good)).rejects.toMatchObject({ reason: "refused" });
+    expect(provider.tokenRequests).toEqual([]);
+  });
+
+  it("refuses a callback that is opened again", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+    const callback = provider.follow(opened[0] ?? "");
+    await newSession().complete(callback);
+    await expect(newSession().complete(callback)).rejects.toMatchObject({ reason: "refused" });
+    expect(provider.tokenRequests).toHaveLength(1);
+  });
+
+  it("refuses an ID token with another nonce", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+    const callback = provider.follow(opened[0] ?? "");
+    provider.nonce = "another";
+    const session = newSession();
+    await expect(session.complete(callback)).rejects.toMatchObject({ reason: "refused" });
+    expect(session.signedIn).toBe(false);
+  });
+
+  it("says when Keycloak answers that the user was not signed in", async () => {
+    await newSession().signIn({ returnTo: PAGE });
+    const callback = provider.follow(opened[0] ?? "");
+    callback.searchParams.delete("code");
+    callback.searchParams.set("error", "access_denied");
+    await expect(newSession().complete(callback)).rejects.toMatchObject({ reason: "refused" });
+  });
+
+  it("lets go of the organization when a sign-in in it is refused", async () => {
+    await signedIn();
+    await newSession().signIn({ returnTo: PAGE });
+    const callback = provider.follow(opened.at(-1) ?? "");
+    callback.searchParams.delete("code");
+    callback.searchParams.set("error", "invalid_scope");
+    await expect(newSession().complete(callback)).rejects.toMatchObject({ returnTo: PAGE });
+
+    await newSession().signIn({ returnTo: PAGE });
+    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
+      "openid profile organization",
+    );
+  });
+
+  it("says when Keycloak can't be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
+    await expect(newSession().signIn({ returnTo: PAGE })).rejects.toMatchObject({
+      reason: "unreachable",
+    });
+    expect(opened).toEqual([]);
+  });
+
+  it("does not talk to a plain-http issuer that is not this machine", async () => {
+    const session = newSession("http://keycloak.example.com/realms/horizon");
+    await expect(session.signIn({ returnTo: PAGE })).rejects.toMatchObject({
+      reason: "not_configured",
+    });
+  });
+
+  it("asks for the organization used last, and for a new choice when told to", async () => {
+    await signedIn();
+    await newSession().signIn({ returnTo: PAGE });
+    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
+      "openid profile organization:acme",
+    );
+
+    await newSession().signIn({ returnTo: PAGE, chooseOrganization: true });
+    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
+      "openid profile organization",
+    );
+    const { chosen } = await newSession().complete(provider.follow(opened.at(-1) ?? ""));
+    expect(chosen).toBe(true);
+  });
+});
+
+describe("tokens", () => {
+  it("never stores a token: not in localStorage, sessionStorage, a cookie or a URL", async () => {
+    const session = await signedIn();
+    vi.useFakeTimers({ now: Date.now() + 260_000, toFake: ["Date"] });
+    await call(session);
+    expect(provider.issued).toHaveLength(6); // refreshed
+    await session.signOut();
+
+    const kept = [
+      JSON.stringify(Object.entries(localStorage)),
+      JSON.stringify(Object.entries(sessionStorage)),
+      document.cookie,
+      window.location.href,
+      ...opened,
+      ...posted.map(({ url }) => url),
+    ].join("\n");
+    for (const token of provider.issued) expect(kept).not.toContain(token);
+  });
+
+  it("sends the access token with every call", async () => {
+    const session = await signedIn();
+    await call(session);
+    expect(bearer(0)).toBe(`Bearer ${accessTokens()[0] ?? ""}`);
+  });
+
+  it("sends a call without a token while nobody is signed in", async () => {
+    await call(newSession());
+    expect(bearer(0)).toBeNull();
+  });
+});
+
+describe("refresh", () => {
+  it("refreshes once for all callers when the token is about to expire", async () => {
+    const session = await signedIn();
+    vi.useFakeTimers({ now: Date.now() + 260_000, toFake: ["Date"] });
+    await Promise.all([call(session), call(session), call(session)]);
+
+    expect(provider.tokenRequests).toHaveLength(2);
+    expect(provider.tokenRequests[1]?.get("grant_type")).toBe("refresh_token");
+    expect(provider.tokenRequests[1]?.get("refresh_token")).toBe("refresh-1");
+    for (const index of [0, 1, 2]) expect(bearer(index)).toBe(`Bearer ${accessTokens()[1] ?? ""}`);
+  });
+
+  it("uses each refresh token once", async () => {
+    const session = await signedIn();
+    vi.useFakeTimers({ now: Date.now() + 260_000, toFake: ["Date"] });
+    await call(session);
+    vi.setSystemTime(Date.now() + 260_000);
+    await call(session);
+    expect(provider.tokenRequests.slice(1).map((form) => form.get("refresh_token"))).toEqual([
+      "refresh-1",
+      "refresh-2",
+    ]);
+  });
+
+  it("refreshes and repeats a call once after a 401, with its body", async () => {
+    const session = await signedIn();
+    provider.api = () =>
+      new Response(null, { status: provider.apiRequests.length === 1 ? 401 : 200 });
+
+    const response = await call(session, "POST", '{"a":1}');
+
+    expect(response.status).toBe(200);
+    expect(provider.apiRequests).toHaveLength(2);
+    expect(await provider.apiRequests[1]?.text()).toBe('{"a":1}');
+    expect(bearer(1)).toBe(`Bearer ${accessTokens()[1] ?? ""}`);
+  });
+
+  it("ends the session when a fresh token is refused too", async () => {
+    const session = await signedIn();
+    const ended = vi.fn<(end: SessionEnd) => void>();
+    session.onEnd(ended);
+    provider.api = () => new Response(null, { status: 401 });
+
+    expect((await call(session)).status).toBe(401);
+    expect(provider.apiRequests).toHaveLength(2);
+    expect(ended.mock.calls).toEqual([["expired"]]);
+    expect(session.signedIn).toBe(false);
+  });
+
+  it("ends the session when Keycloak refuses the refresh token", async () => {
+    const session = await signedIn();
+    const ended = vi.fn<(end: SessionEnd) => void>();
+    session.onEnd(ended);
+    provider.tokenAnswers = [refused];
+    vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
+
+    await expect(Promise.all([call(session), call(session)])).rejects.toBeInstanceOf(SignInError);
+
+    expect(ended.mock.calls).toEqual([["expired"]]);
+    expect(provider.apiRequests).toEqual([]);
+  });
+
+  it("keeps the session while Keycloak is only unreachable", async () => {
+    const session = await signedIn();
+    const ended = vi.fn<(end: SessionEnd) => void>();
+    session.onEnd(ended);
+    provider.tokenAnswers = [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => new Response("bad gateway", { status: 502 }),
+      () => Response.json({ error: "slow_down" }, { status: 429 }),
+    ];
+    vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
+
+    for (let failure = 0; failure < 3; failure += 1)
+      await expect(call(session)).rejects.toMatchObject({ reason: "unreachable" });
+    expect(ended).not.toHaveBeenCalled();
+    expect((await call(session)).status).toBe(200);
+  });
+
+  it("goes on with a token that still works when a refresh fails", async () => {
+    const session = await signedIn();
+    provider.tokenAnswers = [() => Promise.reject(new TypeError("fetch failed"))];
+    vi.useFakeTimers({ now: Date.now() + 255_000, toFake: ["Date"] });
+    expect((await call(session)).status).toBe(200);
+  });
+});
+
+describe("sign-out", () => {
+  it("ends the Keycloak session, with no token in the URL", async () => {
+    const session = await signedIn();
+    const ended = vi.fn<(end: SessionEnd) => void>();
+    session.onEnd(ended);
+
+    await session.signOut();
+
+    expect(ended.mock.calls).toEqual([["signed-out"]]);
+    expect(session.signedIn).toBe(false);
+    expect(posted).toEqual([
+      {
+        url: LOGOUT,
+        fields: {
+          client_id: "horizon-web",
+          id_token_hint: provider.issued[2],
+          post_logout_redirect_uri: `${window.location.origin}/signed-out`,
+        },
+      },
+    ]);
+    expect(sessionStorage.length).toBe(0); // the next user does not start in this one's organization
+  });
+
+  it("signs the app's other tabs out", async () => {
+    const [here, other] = [await signedIn(), await signedIn()];
+    const ended = vi.fn<(end: SessionEnd) => void>();
+    other.onEnd(ended);
+    await here.signOut();
+    await vi.waitFor(() => {
+      expect(ended.mock.calls).toEqual([["signed-out"]]);
+    });
+    expect(other.signedIn).toBe(false);
+  });
+
+  it("is not undone by a refresh that was on its way", async () => {
+    const session = await signedIn();
+    let answer: (response: Response) => void = () => undefined;
+    provider.tokenAnswers = [() => new Promise((resolve) => (answer = resolve))];
+    vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
+    const pending = call(session);
+    await vi.waitFor(() => {
+      expect(provider.tokenRequests).toHaveLength(2);
+    });
+    await session.signOut();
+    answer(
+      Response.json({
+        access_token: "late",
+        refresh_token: "late",
+        token_type: "Bearer",
+        expires_in: 270,
+      }),
+    );
+    await expect(pending).rejects.toBeInstanceOf(SignInError);
+    expect(session.signedIn).toBe(false);
+    expect(provider.apiRequests).toEqual([]);
+  });
+});

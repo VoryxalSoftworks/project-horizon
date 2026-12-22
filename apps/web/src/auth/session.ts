@@ -1,0 +1,360 @@
+/**
+ * The signed-in session: OIDC Authorization Code + PKCE against Keycloak (08-multi-tenancy-and-security §2).
+ *
+ * - Tokens live in this object only, never in localStorage, sessionStorage, a cookie or a URL. A reload loses them
+ *   and goes through Keycloak again, whose session cookie answers without a password.
+ * - sessionStorage holds the sign-in in progress (state, nonce, PKCE verifier and the page to return to), deleted
+ *   when its callback arrives, and the alias of the organization last used, which is not a credential.
+ * - A refresh token works once, so every caller shares one refresh. It runs when a call needs it, never on a timer:
+ *   an idle user's Keycloak session goes idle too.
+ */
+import * as oauth from "oauth4webapi";
+
+import { loadConfig, type SignInConfig } from "./config";
+import { SignInError } from "./errors";
+
+export { SignInError, type SignInFailure } from "./errors";
+
+const CLIENT: oauth.Client = { client_id: "horizon-web" };
+export const CALLBACK_PATH = "/callback";
+export const SIGNED_OUT_PATH = "/signed-out";
+
+const PENDING_KEY = "horizon.signIn";
+const ORGANIZATION_KEY = "horizon.organization";
+const CHANNEL = "horizon.session";
+
+/** A token this close to its end is refreshed before it is used. */
+const REFRESH_BEFORE_MS = 30_000;
+
+interface Tokens {
+  access: string;
+  expiresAt: number;
+  refresh: string | undefined;
+  id: string | undefined;
+}
+
+/** A sign-in that went to Keycloak and has not come back. */
+interface Pending {
+  state: string;
+  nonce: string;
+  verifier: string;
+  returnTo: string;
+  /** Keycloak was asked to let the user choose their organization again. */
+  chosen: boolean;
+}
+
+/** Why a session ended: Keycloak or the API no longer accepts it, or the user signed out. */
+export type SessionEnd = "expired" | "signed-out";
+
+export interface SessionOptions {
+  config?: () => Promise<SignInConfig>;
+  /** Leaves the app for this address. */
+  open?: (url: string) => void;
+  /** Leaves the app by posting a form. */
+  post?: (url: string, fields: Record<string, string>) => void;
+}
+
+/** `replace`, so Back does not lead to a page that only redirects. */
+function openPage(url: string): void {
+  window.location.replace(url);
+}
+
+function postForm(url: string, fields: Record<string, string>): void {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = url;
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  }
+  document.body.append(form);
+  form.submit();
+  form.remove(); // it holds the ID token
+}
+
+function isLoopback(url: URL): boolean {
+  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
+/** The library speaks only https, unless told that this issuer is the local stack's (`isLoopback`). */
+function http(insecure: boolean) {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- marked so to stand out; never set for a deployed issuer
+  return { [oauth.allowInsecureRequests]: insecure };
+}
+
+/** The one organization an access token names. Only a hint for the next sign-in: the API verifies the token. */
+function organizationOf(accessToken: string): string | undefined {
+  try {
+    const payload = (accessToken.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/");
+    const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
+    const claims = JSON.parse(new TextDecoder().decode(bytes)) as {
+      tenant_organizations?: Record<string, unknown>;
+    };
+    const aliases = Object.keys(claims.tenant_organizations ?? {});
+    return aliases.length === 1 ? aliases[0] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What Keycloak refused (an OAuth error, or an answer that fails a check) apart from what it did not answer. */
+function failure(error: unknown): SignInError {
+  if (error instanceof SignInError) return error;
+  const refused =
+    error instanceof oauth.AuthorizationResponseError ||
+    (error instanceof oauth.ResponseBodyError && error.status < 500 && error.status !== 429) ||
+    error instanceof oauth.WWWAuthenticateChallengeError ||
+    (error instanceof oauth.OperationProcessingError && !isBadGateway(error));
+  return new SignInError(refused ? "refused" : "unreachable", { cause: error });
+}
+
+/** Something other than Keycloak answered, such as a proxy's error page. */
+function isBadGateway(error: oauth.OperationProcessingError): boolean {
+  return (
+    error.code === oauth.RESPONSE_IS_NOT_CONFORM ||
+    error.code === oauth.RESPONSE_IS_NOT_JSON ||
+    error.code === oauth.PARSE_ERROR
+  );
+}
+
+function withToken(request: Request, token: string): Request {
+  const headers = new Headers(request.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  return new Request(request, { headers });
+}
+
+export class Session {
+  #tokens: Tokens | undefined;
+  #refreshing: Promise<string> | undefined;
+  #provider: { server: oauth.AuthorizationServer; insecure: boolean } | undefined;
+  readonly #listeners = new Set<(end: SessionEnd) => void>();
+  readonly #channel = new BroadcastChannel(CHANNEL);
+  readonly #config: () => Promise<SignInConfig>;
+  readonly #open: (url: string) => void;
+  readonly #post: (url: string, fields: Record<string, string>) => void;
+
+  constructor({ config = loadConfig, open = openPage, post = postForm }: SessionOptions = {}) {
+    this.#config = config;
+    this.#open = open;
+    this.#post = post;
+    this.#channel.onmessage = () => {
+      this.#end("signed-out"); // another tab signed out
+    };
+  }
+
+  get signedIn(): boolean {
+    return this.#tokens !== undefined;
+  }
+
+  /** Calls `listener` when a session that was open ends; returns how to stop. */
+  onEnd(listener: (end: SessionEnd) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  close(): void {
+    this.#channel.close();
+  }
+
+  /**
+   * Leaves for Keycloak's sign-in; the user comes back to `returnTo`, a path of this app. Keycloak uses the
+   * organization of the last sign-in of this tab, unless `chooseOrganization` asks it to let the user choose.
+   */
+  async signIn({
+    returnTo,
+    chooseOrganization = false,
+  }: {
+    returnTo: string;
+    chooseOrganization?: boolean;
+  }): Promise<void> {
+    try {
+      const { server } = await this.#discover();
+      const pending: Pending = {
+        state: oauth.generateRandomState(),
+        nonce: oauth.generateRandomNonce(),
+        verifier: oauth.generateRandomCodeVerifier(),
+        returnTo,
+        chosen: chooseOrganization,
+      };
+      if (chooseOrganization) sessionStorage.removeItem(ORGANIZATION_KEY);
+      const organization = sessionStorage.getItem(ORGANIZATION_KEY);
+      const url = new URL(server.authorization_endpoint ?? "");
+      url.search = new URLSearchParams({
+        client_id: CLIENT.client_id,
+        response_type: "code",
+        redirect_uri: window.location.origin + CALLBACK_PATH,
+        // `profile` puts the user's name in the token, for GET /v1/me.
+        scope: `openid profile organization${organization === null ? "" : `:${organization}`}`,
+        state: pending.state,
+        nonce: pending.nonce,
+        code_challenge: await oauth.calculatePKCECodeChallenge(pending.verifier),
+        code_challenge_method: "S256",
+      }).toString();
+      sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+      this.#open(url.href);
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
+  /** Finishes the sign-in whose callback opened as `url`. A sign-in can be finished once. */
+  async complete(url: URL): Promise<{ returnTo: string; chosen: boolean }> {
+    const stored = sessionStorage.getItem(PENDING_KEY);
+    sessionStorage.removeItem(PENDING_KEY);
+    if (stored === null) throw new SignInError("refused");
+    const pending = JSON.parse(stored) as Pending;
+    try {
+      const { server, insecure } = await this.#discover();
+      const parameters = oauth.validateAuthResponse(server, CLIENT, url, pending.state);
+      const response = await oauth.authorizationCodeGrantRequest(
+        server,
+        CLIENT,
+        oauth.None(),
+        parameters,
+        window.location.origin + CALLBACK_PATH,
+        pending.verifier,
+        http(insecure),
+      );
+      this.#keep(
+        await oauth.processAuthorizationCodeResponse(server, CLIENT, response, {
+          expectedNonce: pending.nonce,
+          requireIdToken: true,
+        }),
+      );
+    } catch (error) {
+      const failed = failure(error);
+      // The organization of the last sign-in may be the reason: it can be renamed, or not be this user's.
+      if (failed.reason === "refused") sessionStorage.removeItem(ORGANIZATION_KEY);
+      throw new SignInError(failed.reason, { cause: error }, pending.returnTo);
+    }
+    return { returnTo: pending.returnTo, chosen: pending.chosen };
+  }
+
+  /**
+   * `fetch` as the signed-in caller. A call refused with 401 is repeated once with a new token; when that is
+   * refused too, the session is over. With nobody signed in, the request goes as it is (the development identity).
+   */
+  async fetch(request: Request): Promise<Response> {
+    if (this.#tokens === undefined) return globalThis.fetch(request);
+    const token = await this.#accessToken();
+    const again = request.clone();
+    const response = await globalThis.fetch(withToken(request, token));
+    if (response.status !== 401) return response;
+    const fresh = await this.#refresh(token);
+    const second = await globalThis.fetch(withToken(again, fresh));
+    if (second.status === 401) this.#end("expired");
+    return second;
+  }
+
+  /** `fetch` with the token as it is: the first call after a sign-in, whose 401 says the token names no tenant. */
+  async fetchOnce(request: Request): Promise<Response> {
+    if (this.#tokens === undefined) return globalThis.fetch(request);
+    return globalThis.fetch(withToken(request, await this.#accessToken()));
+  }
+
+  /** Forgets the tokens here and in the app's other tabs, then ends the Keycloak session in its logout page. */
+  async signOut(): Promise<void> {
+    const id = this.#tokens?.id;
+    this.#channel.postMessage("signed-out");
+    this.#end("signed-out");
+    const { server } = await this.#discover().catch((error: unknown) => {
+      throw failure(error);
+    });
+    if (server.end_session_endpoint === undefined) throw new SignInError("not_configured");
+    // Posted: the ID token must not end up in the browser's history or a server's log.
+    this.#post(server.end_session_endpoint, {
+      client_id: CLIENT.client_id,
+      ...(id === undefined ? {} : { id_token_hint: id }),
+      post_logout_redirect_uri: window.location.origin + SIGNED_OUT_PATH,
+    });
+  }
+
+  async #accessToken(): Promise<string> {
+    const tokens = this.#tokens;
+    if (tokens === undefined) throw new SignInError("expired");
+    if (Date.now() < tokens.expiresAt - REFRESH_BEFORE_MS) return tokens.access;
+    try {
+      return await this.#refresh(tokens.access);
+    } catch (error) {
+      // Keycloak did not answer, but this token still works for a moment.
+      if (this.#tokens === tokens && Date.now() < tokens.expiresAt) return tokens.access;
+      throw error;
+    }
+  }
+
+  /** A token newer than `stale`. */
+  async #refresh(stale: string): Promise<string> {
+    if (this.#tokens !== undefined && this.#tokens.access !== stale) return this.#tokens.access;
+    this.#refreshing ??= this.#requestRefresh().finally(() => {
+      this.#refreshing = undefined;
+    });
+    return this.#refreshing;
+  }
+
+  async #requestRefresh(): Promise<string> {
+    const before = this.#tokens;
+    if (before?.refresh === undefined) {
+      this.#end("expired");
+      throw new SignInError("expired");
+    }
+    let answer: oauth.TokenEndpointResponse;
+    try {
+      const { server, insecure } = await this.#discover();
+      const response = await oauth.refreshTokenGrantRequest(
+        server,
+        CLIENT,
+        oauth.None(),
+        before.refresh,
+        http(insecure),
+      );
+      answer = await oauth.processRefreshTokenResponse(server, CLIENT, response);
+    } catch (error) {
+      const failed = failure(error);
+      if (failed.reason !== "refused") throw failed;
+      if (this.#tokens === before) this.#end("expired");
+      throw new SignInError("expired", { cause: error });
+    }
+    if (this.#tokens !== before) throw new SignInError("expired"); // signed out meanwhile
+    return this.#keep(answer).access;
+  }
+
+  #keep(answer: oauth.TokenEndpointResponse): Tokens {
+    const tokens: Tokens = {
+      access: answer.access_token,
+      expiresAt: Date.now() + (answer.expires_in ?? 0) * 1000,
+      refresh: answer.refresh_token,
+      id: answer.id_token ?? this.#tokens?.id,
+    };
+    this.#tokens = tokens;
+    const organization = organizationOf(tokens.access);
+    if (organization !== undefined) sessionStorage.setItem(ORGANIZATION_KEY, organization);
+    return tokens;
+  }
+
+  #end(end: SessionEnd): void {
+    if (end === "signed-out") sessionStorage.removeItem(ORGANIZATION_KEY);
+    if (this.#tokens === undefined) return;
+    this.#tokens = undefined;
+    for (const listener of this.#listeners) listener(end);
+  }
+
+  async #discover(): Promise<{ server: oauth.AuthorizationServer; insecure: boolean }> {
+    if (this.#provider !== undefined) return this.#provider;
+    const { issuer } = await this.#config();
+    if (!URL.canParse(issuer)) throw new SignInError("not_configured");
+    const url = new URL(issuer);
+    const insecure = url.protocol === "http:" && isLoopback(url);
+    if (url.protocol !== "https:" && !insecure) throw new SignInError("not_configured");
+    const response = await oauth.discoveryRequest(url, http(insecure));
+    this.#provider = { server: await oauth.processDiscoveryResponse(url, response), insecure };
+    return this.#provider;
+  }
+}
+
+/** The app's session, one per tab. */
+export const session = new Session();

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../../design-system";
-import { ApiError, downloadUrl, getExport, requestExport, type ExportFormat } from "./api";
+import { ApiError, downloadExport, getExport, requestExport, type ExportFormat } from "./api";
 import { errorMessage } from "./messages";
 
 /** How often a queued export is asked about, and for how long. */
@@ -12,15 +12,7 @@ export const POLL_LIMIT = 150; // five minutes
 type State = { kind: "idle" } | { kind: "working" } | { kind: "failed"; code: string };
 
 /** Exports the run's forecast as CSV or XLSX: request it, wait until it is ready, then download it. */
-export function ExportButton({
-  runId,
-  navigate = (url) => {
-    window.location.assign(url);
-  },
-}: {
-  runId: string;
-  navigate?: (url: string) => void;
-}) {
+export function ExportButton({ runId }: { runId: string }) {
   const intl = useIntl();
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -43,8 +35,8 @@ export function ExportButton({
         made = await getExport(made.id);
       }
       if (made.status !== "ready") throw new ApiError(made.error_code ?? "export_failed");
-      navigate(downloadUrl(made.id));
-      setState({ kind: "idle" });
+      await downloadExport(made);
+      if (alive.current) setState({ kind: "idle" });
     } catch (error) {
       if (alive.current)
         setState({ kind: "failed", code: error instanceof ApiError ? error.code : "unexpected" });

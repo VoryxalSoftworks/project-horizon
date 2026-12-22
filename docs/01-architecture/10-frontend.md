@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -29,7 +29,8 @@
 
 ```
 apps/web/src/
-├── app/              # shell, routing, providers, auth
+├── app/              # shell, routing, providers
+├── auth/             # sign-in, session, who is signed in
 ├── design-system/    # tokens, components, icons
 ├── features/
 │   ├── planning/     # grid, adjustments, comments, locks
@@ -46,6 +47,23 @@ apps/web/src/
 Features import shared code from `design-system` and `lib`, never from each other (ESLint boundaries rule).
 
 The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
+
+### 2.1 Sign-in and route guards
+
+The app signs users in at the environment's Keycloak ([security §2](08-multi-tenancy-and-security.md#2-identity)) with OIDC Authorization Code + PKCE (`auth/session.ts`, on `oauth4webapi`). Nothing of the app renders before `GET /v1/me` has said who is signed in.
+
+| Topic | Rule |
+|---|---|
+| Tokens | In the tab's memory only: never in localStorage, sessionStorage, a cookie or a URL. sessionStorage holds the sign-in in progress (state, nonce, PKCE verifier, page to return to) until its callback, and the alias of the organization last used. |
+| Reload, new tab | The app goes through Keycloak, whose session cookie answers without a password: 30 minutes idle, 10 hours at most. |
+| Refresh | When a call needs it: 30 s before the token ends, and once after a 401. All callers share one refresh, since a refresh token works once. No timer, so an idle user's session goes idle. |
+| End of the session | When Keycloak refuses the refresh, or the API a fresh token, the app offers to sign in again and returns to the same page. While Keycloak is only unreachable, the session is kept. |
+| Sign-out | Forgets the tokens in every tab of the app, then ends the Keycloak session. |
+| Several organizations | A first token that the API refuses with 401 leads to one more request with the `organization` scope, where Keycloak lets the user choose. A second 401 is final: the account has no organization here. |
+| Guards | Each route names who it is open to (`staticData.openTo`): a permission, or everyone signed in. The shell checks it against the permissions of `GET /v1/me` before the screen mounts and hides the navigation entries that are not open. A route that names nobody is shown to nobody, and a test fails for it. The API still enforces every permission. |
+| Downloads | Fetched with the token and then saved: a link the browser opens itself carries no token. The API redirects to the object store, which must allow the app's origin (CORS). |
+
+The issuer is the environment's, not the build's: the app reads it from `/config.json`, which the `web` chart renders from `web.signIn.issuer`. The dev server uses the local stack's Keycloak, unless the local API runs with a development tenant ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)); the production build has no such exception.
 
 ## 3. The planning grid
 
@@ -89,7 +107,7 @@ WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation 
 
 ## 7. Delivery
 
-- Today the `web` role of the `horizon` chart serves the built assets on every substrate: unprivileged nginx in the cluster (`infra/docker/web.Dockerfile`), hashed files cached for a year and `index.html` never, behind the environment's gateway, which routes `/api` to the API on the same origin. That is the only option on `oci-compact`, which has no CDN.
+- Today the `web` role of the `horizon` chart serves the built assets on every substrate: unprivileged nginx in the cluster (`infra/docker/web.Dockerfile`), hashed files cached for a year, `index.html` and `config.json` (§2.1) never, behind the environment's gateway, which routes `/api` to the API on the same origin. That is the only option on `oci-compact`, which has no CDN.
 - Production target, once `aws-managed` has its edge (CloudFront and WAF, M1.6): built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache. The chart's `web` role then stays for the environments without a CDN.
 - Feature flags fetched at boot (`GET /v1/feature-flags`, `useFlag` in `app/flags.tsx`); UI hides features the tenant is not entitled to or that are off (the API still enforces). A flag is off until they load and when they can't be read.
 - Front-end errors and Web Vitals sent to Sentry and our telemetry pipeline (no plan values in error payloads).

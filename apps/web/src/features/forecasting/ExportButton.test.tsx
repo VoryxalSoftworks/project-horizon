@@ -27,13 +27,35 @@ function exported(status: string, error_code: string | null = null): Export {
 }
 
 function stubApi(answers: (request: Request) => Response) {
-  const fetch = vi.fn((request: Request) => Promise.resolve(answers(request)));
+  const fetch = vi.fn((request: Request) =>
+    // The API answers 307 to the file, which `fetch` follows: what arrives is the file.
+    Promise.resolve(request.url.endsWith("/download") ? new Response("a;b") : answers(request)),
+  );
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
 
+/** Files the page saved: jsdom has neither object URLs nor downloads. */
+let saved: { name: string; text: Promise<string> }[];
+
 describe("ExportButton", () => {
   beforeEach(() => {
+    saved = [];
+    const blobs = new Map<string, Blob>();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push({
+        name: this.download,
+        text: blobs.get(this.href)?.text() ?? Promise.resolve(""),
+      });
+    });
+    URL.createObjectURL = (blob: Blob) => {
+      const url = `blob:test/${String(blobs.size)}`;
+      blobs.set(url, blob);
+      return url;
+    };
+    URL.revokeObjectURL = vi.fn();
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });
   afterEach(() => {
@@ -47,8 +69,7 @@ describe("ExportButton", () => {
       polls += 1;
       return Response.json(exported(polls < 2 ? "queued" : "ready"));
     });
-    const navigate = vi.fn();
-    render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+    render(withIntl(<ExportButton runId={RUN_ID} />));
 
     fireEvent.change(screen.getByRole("combobox", { name: ptBR["review.export.format"] }), {
       target: { value: "xlsx" },
@@ -59,8 +80,13 @@ describe("ExportButton", () => {
     const posted = fetch.mock.calls[0]?.[0];
     expect(new URL(posted?.url ?? "").pathname).toBe(`/api/v1/forecast-runs/${RUN_ID}/exports`);
     expect(await posted?.clone().json()).toEqual({ kind: "forecast", format: "xlsx" });
-    expect(navigate).toHaveBeenCalledWith(
-      `${window.location.origin}/api/v1/exports/${EXPORT_ID}/download`,
+    await vi.waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    expect(saved[0]?.name).toBe(`forecast-${RUN_ID}.xlsx`);
+    expect(await saved[0]?.text).toBe("a;b");
+    expect(new URL(fetch.mock.calls.at(-1)?.[0].url ?? "").pathname).toBe(
+      `/api/v1/exports/${EXPORT_ID}/download`,
     );
   });
 
@@ -70,14 +96,13 @@ describe("ExportButton", () => {
         ? Response.json(exported("queued"), { status: 202 })
         : Response.json(exported("failed", "export_too_large")),
     );
-    const navigate = vi.fn();
-    render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+    render(withIntl(<ExportButton runId={RUN_ID} />));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
 
     expect(await screen.findByText(ptBR["review.error.export_too_large"])).toBeInTheDocument();
-    expect(navigate).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
   });
 
   it("finishes under StrictMode, whose trial unmount runs the effects twice", async () => {
@@ -86,24 +111,34 @@ describe("ExportButton", () => {
         status: request.method === "POST" ? 202 : 200,
       }),
     );
-    const navigate = vi.fn();
-    render(
-      <StrictMode>{withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />)}</StrictMode>,
-    );
+    render(<StrictMode>{withIntl(<ExportButton runId={RUN_ID} />)}</StrictMode>);
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
 
-    expect(navigate).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
     expect(await screen.findByRole("button", { name: ptBR["review.export.action"] })).toBeEnabled();
+  });
+
+  it("says so when the file can't be fetched", async () => {
+    vi.stubGlobal("fetch", (request: Request) =>
+      request.url.endsWith("/download")
+        ? Promise.reject(new TypeError("fetch failed"))
+        : Promise.resolve(Response.json(exported("ready"))),
+    );
+    render(withIntl(<ExportButton runId={RUN_ID} />));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
+    expect(await screen.findByText(ptBR["review.error.unreachable"])).toBeInTheDocument();
+    expect(saved).toEqual([]);
   });
 
   it("stops asking once the page is left", async () => {
     const fetch = stubApi((request) =>
       Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
     );
-    const navigate = vi.fn();
-    const { unmount } = render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+    const { unmount } = render(withIntl(<ExportButton runId={RUN_ID} />));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -112,20 +147,19 @@ describe("ExportButton", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS * 5);
 
     expect(fetch.mock.calls.length).toBe(asked);
-    expect(navigate).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
   });
 
   it("gives up after its time limit and says to try later", async () => {
     stubApi((request) =>
       Response.json(exported("queued"), { status: request.method === "POST" ? 202 : 200 }),
     );
-    const navigate = vi.fn();
-    render(withIntl(<ExportButton runId={RUN_ID} navigate={navigate} />));
+    render(withIntl(<ExportButton runId={RUN_ID} />));
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["review.export.action"] }));
     await vi.advanceTimersByTimeAsync(POLL_MS * (POLL_LIMIT + 1));
 
     expect(await screen.findByText(ptBR["review.error.export_timeout"])).toBeInTheDocument();
-    expect(navigate).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
   });
 });

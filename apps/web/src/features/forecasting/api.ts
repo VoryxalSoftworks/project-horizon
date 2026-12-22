@@ -4,7 +4,7 @@
  */
 import type { components } from "@horizon/api-client-ts";
 
-import { API_BASE, api } from "../../api/client";
+import { api } from "../../api/client";
 
 export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
@@ -80,9 +80,24 @@ export function getExport(exportId: string): Promise<Export> {
   return body(api.GET("/v1/exports/{export_id}", { params: { path: { export_id: exportId } } }));
 }
 
-/** Where the browser downloads a ready export: the API answers 307 to a link that lasts 60 seconds. */
-// The browser opens it itself and follows its redirect to storage, so it carries no Authorization header: it works
-// with the local development identity; the signed-in web app (#85) needs a way to send its caller.
-export function downloadUrl(exportId: string): string {
-  return `${API_BASE}/v1/exports/${encodeURIComponent(exportId)}/download`;
+/**
+ * Saves a ready export's file. Fetched, not opened as a link, which could not carry the caller's token: the API
+ * answers 307 to a link that lasts 60 seconds, and the browser drops the token on the way to the object store.
+ */
+export async function downloadExport(made: Export): Promise<void> {
+  const file = await body<Blob>(
+    api.GET("/v1/exports/{export_id}/download", {
+      params: { path: { export_id: made.id } },
+      parseAs: "blob",
+    }),
+  );
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${made.kind}-${made.run_id}.${made.format}`; // the file's name in the lake
+  link.click();
+  // Later: the browser may not have started reading it when `click` returns.
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }

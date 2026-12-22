@@ -18,8 +18,9 @@ const navigation = [
 ];
 
 const onLocaleChange = vi.fn();
+const onSignOut = vi.fn();
 
-async function renderShell(path = "/") {
+async function renderShell(path = "/", signOut: (() => void) | undefined = onSignOut) {
   const root = createRootRoute({
     component: () => (
       <AppShell
@@ -28,6 +29,9 @@ async function renderShell(path = "/") {
         onThemeChange={vi.fn()}
         locale="pt-BR"
         onLocaleChange={onLocaleChange}
+        userName="Ana Souza"
+        organization="Acme Foods"
+        onSignOut={signOut}
       >
         <h1>Página</h1>
       </AppShell>
@@ -86,6 +90,15 @@ describe("AppShell", () => {
     await renderShell();
     const version = await screen.findByText("Versão da API 1.2.3");
     expect(screen.getByRole("navigation")).toContainElement(version);
+  });
+
+  it("shows who is signed in, in which organization, and signs out", async () => {
+    await renderShell();
+    const banner = screen.getByRole("banner");
+    expect(banner).toHaveTextContent("Acme Foods");
+    expect(banner).toHaveTextContent(`${ptBR["shell.signedInAs"]} Ana Souza`);
+    fireEvent.click(screen.getByRole("button", { name: ptBR["auth.signOut"] }));
+    expect(onSignOut).toHaveBeenCalledOnce();
   });
 
   it("offers the theme choice", async () => {

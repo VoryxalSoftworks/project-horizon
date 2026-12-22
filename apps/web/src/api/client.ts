@@ -1,17 +1,18 @@
 /**
  * The web app's calls to the Horizon API, through the client generated from `api/openapi.yaml`.
  *
- * The API is under `/api`, which the dev server proxies (vite.config.ts). The deployed origin and the
- * signed-in caller come with #85.
+ * The API is under `/api` of the app's own origin: the dev server proxies it (vite.config.ts), and a deployed
+ * environment's gateway routes it. Every call carries the signed-in caller's token (auth/session.ts).
  */
 import { createApiClient } from "@horizon/api-client-ts";
 
-/** Where the API is; also the base of links the browser opens itself, such as a download. */
-export const API_BASE = `${window.location.origin}/api`;
+import { session } from "../auth/session";
+
+const API_BASE = `${window.location.origin}/api`;
 
 export const api = createApiClient({
   baseUrl: API_BASE,
-  fetch: (request) => globalThis.fetch(request), // looked up per call, so tests can stub it
+  fetch: (request) => session.fetch(request),
 });
 
 /** The API's version, or undefined when it can't be read. */

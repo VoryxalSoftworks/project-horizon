@@ -25,6 +25,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-router": "^1.171.0",
     "echarts": "^6.1.0",
+    "oauth4webapi": "^3.8.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-intl": "^12.2.3",

@@ -8,6 +8,11 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 replicaCount: 1
+signIn:
+  # The environment's Keycloak realm as access tokens name it: the api's HORIZON_OIDC_ISSUER, over https. The
+  # realm's client `horizon-web` needs the app's origin among its redirect URIs. Empty: nobody can sign in, and the
+  # app says so.
+  issuer: ""
 resources:
   requests: { cpu: 10m, memory: 32Mi }
   limits: { memory: 64Mi }

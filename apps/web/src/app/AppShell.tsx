@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useId, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
-import { ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
+import { Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
 import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 import { ApiVersion } from "./ApiVersion";
 
@@ -18,6 +18,12 @@ export interface AppShellProps {
   onThemeChange: (choice: ThemeChoice) => void;
   locale: Locale;
   onLocaleChange: (locale: Locale) => void;
+  /** The signed-in user's name, when the identity provider gave one. */
+  userName: string | null;
+  /** The organization the user works in. */
+  organization: string;
+  /** Undefined when there is no session to end (the development identity). */
+  onSignOut: (() => void) | undefined;
   children: ReactNode;
 }
 
@@ -47,6 +53,9 @@ export function AppShell({
   onThemeChange,
   locale,
   onLocaleChange,
+  userName,
+  organization,
+  onSignOut,
   children,
 }: AppShellProps) {
   const intl = useIntl();
@@ -74,6 +83,15 @@ export function AppShell({
           {intl.formatMessage({ id: "app.productName" })}
         </Link>
         <div className="flex items-center gap-3">
+          <p className="text-right text-xs">
+            <span className="block font-medium">{organization}</span>
+            {userName !== null && (
+              <span className="block text-fg-muted">
+                <span className="sr-only">{intl.formatMessage({ id: "shell.signedInAs" })} </span>
+                {userName}
+              </span>
+            )}
+          </p>
           <label htmlFor={languageId} className="sr-only">
             {intl.formatMessage({ id: "shell.language" })}
           </label>
@@ -102,6 +120,11 @@ export function AppShell({
               system: intl.formatMessage({ id: "theme.system" }),
             }}
           />
+          {onSignOut !== undefined && (
+            <Button size="sm" variant="secondary" onClick={onSignOut}>
+              {intl.formatMessage({ id: "auth.signOut" })}
+            </Button>
+          )}
         </div>
       </header>
       <div className="flex flex-1">
