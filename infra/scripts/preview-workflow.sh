@@ -32,6 +32,7 @@ case "${1:-}" in
     done
     backend python -m horizon.entrypoints.db_roles
     backend python tools/lake_local.py
+    backend python tools/keycloak_local.py  # the secret create-tenant manages organizations with
     (cd backend && HORIZON_ENVIRONMENT=ci uv run --no-sync alembic upgrade head)
     backend python -m horizon.entrypoints.clickhouse_migrate
     created="$(backend python -m horizon.entrypoints.admin create-tenant --slug preview --name "Preview")"
