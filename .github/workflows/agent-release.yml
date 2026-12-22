@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: write  # the GitHub release
