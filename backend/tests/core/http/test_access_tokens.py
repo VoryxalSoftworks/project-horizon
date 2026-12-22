@@ -120,6 +120,26 @@ def test_a_valid_token_names_the_tenant_user_and_api_roles() -> None:
     assert caller.tenant.tenant_id == TENANT  # type: ignore[union-attr]
 
 
+@pytest.mark.parametrize(
+    ("claim", "expected"),
+    [
+        ("Ana Souza", "Ana Souza"),
+        ("  Ana Souza ", "Ana Souza"),
+        (None, None),  # not asked for: the token was issued without the profile scope
+        ("   ", None),
+        (["Ana"], None),
+        ("x" * (access_tokens.MAX_NAME + 1), None),
+    ],
+)
+def test_the_name_is_optional_and_never_refuses_a_token(claim: object, expected: str | None) -> None:
+    provider = Provider()
+
+    (caller,) = verify_with(provider, bearer(provider.token(name=claim)))
+
+    assert isinstance(caller, Caller) and caller.display_name == expected
+    assert "Ana" not in repr(caller)  # personal data stays out of logs
+
+
 def _unsigned(claims: dict[str, Any], header: dict[str, Any]) -> str:
     def part(value: dict[str, Any]) -> str:
         return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()

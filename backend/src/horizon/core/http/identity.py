@@ -25,6 +25,8 @@ class RequestIdentity:
     tenant: TenantContext
     user_id: str  # the identity provider's subject: an opaque id, never an e-mail or a name
     roles: frozenset[str] = field(default_factory=frozenset)  # client roles of the API (08 §3)
+    # The user's name, when the token carries it. Personal data: only for the user themselves, never logged.
+    display_name: str | None = field(default=None, repr=False)
 
 
 @raises(Unauthenticated, IdentityUnavailable)
@@ -40,7 +42,7 @@ async def request_identity(request: Request) -> AsyncIterator[RequestIdentity]:
         if not isinstance(verifier, AccessTokenVerifier):
             raise Unauthenticated("a valid access token is required")
         caller = await verifier.verify(request.headers.get("authorization"))
-        identity = RequestIdentity(caller.tenant, caller.user_id, caller.roles)
+        identity = RequestIdentity(caller.tenant, caller.user_id, caller.roles, caller.display_name)
         request.state.identity = identity
     with use_tenant(identity.tenant):
         yield identity

@@ -47,6 +47,7 @@ from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
+from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.tenancy import api as tenancy
 
@@ -264,6 +265,7 @@ def create_app(
     app.include_router(billing.router)
     app.include_router(forecasting_router)
     app.include_router(tenancy.router)
+    app.include_router(identity.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

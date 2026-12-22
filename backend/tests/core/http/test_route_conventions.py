@@ -7,14 +7,15 @@ import uuid
 from collections.abc import Sequence
 
 from fastapi import Depends, FastAPI, WebSocket
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from http_support import as_caller, conventions_app
 
 from horizon.core.auditing import not_audited
-from horizon.core.http.conventions import api_router, convention_violations
+from horizon.core.http.conventions import api_router, calls, convention_violations
 from horizon.core.http.idempotency import idempotency, not_idempotent
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
-from horizon.core.http.permissions import require_permission
+from horizon.core.http.permissions import is_open, no_permission_needed, require_permission
 from horizon.core.permissions import Permission
 from horizon.core.settings import load_settings
 from horizon.entrypoints.api import create_app
@@ -24,6 +25,18 @@ READ = Depends(require_permission(Permission.DATA_READ))
 
 def test_the_api_follows_the_conventions() -> None:
     assert convention_violations(create_app(load_settings(), readiness_checks={})) == []
+
+
+def test_only_me_is_open_to_every_signed_in_user() -> None:
+    """A route added here answers callers with no role at all: say why in its declaration and in 08 §3."""
+    app = create_app(load_settings(), readiness_checks={})
+    open_routes = [
+        f"{method} {route.path}"
+        for route in iter_route_contexts(app.routes)
+        if hasattr(route.original_route, "dependant") and any(map(is_open, calls(route.dependant)))
+        for method in route.methods or ()
+    ]
+    assert open_routes == ["GET /v1/me"]
 
 
 def test_routes_missing_a_convention_are_listed() -> None:
@@ -86,7 +99,7 @@ def test_routes_missing_a_convention_are_listed() -> None:
         "GET /v1/seq: lists without CursorPage",
         "GET /v1/half: a CursorPage without page_params",
         "GET /v1/bare: not built with api_router (identity and rate limits)",
-        "GET /v1/bare: declares no permission (require_permission)",
+        "GET /v1/bare: declares neither a permission nor no_permission_needed(reason)",
         "GET /elsewhere: outside /v1",
         "APIWebSocketRoute /v1/socket: only API routes, built with api_router",
         "Mount /v1/sub: only API routes, built with api_router",
@@ -113,9 +126,23 @@ def test_a_route_without_a_permission_is_a_violation() -> None:
 
     app.include_router(router)
     assert convention_violations(app) == [
-        "GET /v1/open: declares no permission (require_permission)",
-        "DELETE /v1/things/{thing_id}: declares no permission (require_permission)",
+        "GET /v1/open: declares neither a permission nor no_permission_needed(reason)",
+        "DELETE /v1/things/{thing_id}: declares neither a permission nor no_permission_needed(reason)",
     ]
+
+
+def test_a_route_open_to_every_signed_in_user_declares_it() -> None:
+    app = conventions_app()
+    router = api_router()
+
+    @router.get("/me", dependencies=[Depends(no_permission_needed("it describes only the caller"))])
+    async def me() -> None: ...
+
+    @router.get("/both", dependencies=[READ, Depends(no_permission_needed("undecided"))])
+    async def both() -> None: ...
+
+    app.include_router(router)
+    assert convention_violations(app) == ["GET /v1/both: declares both a permission and no_permission_needed(reason)"]
 
 
 def test_api_routes_need_an_identity() -> None:
