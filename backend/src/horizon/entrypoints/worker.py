@@ -25,6 +25,7 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
+from horizon.core.outbox import Consumer
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
@@ -34,6 +35,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.idempotency_purge import IdempotencyPurgeWorkflow, purge_activities
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.outbox_dispatch import OutboxDispatchWorkflow, dispatch_activities
 from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.billing import api as billing
@@ -69,6 +71,11 @@ class Registration:
     max_concurrent_activities: int | None = None
 
 
+# Who consumes outbox events: modules add theirs here as they gain them. None consumes an event yet, so the
+# dispatcher marks each one delivered.
+CONSUMERS: Sequence[Consumer] = ()
+
+
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     """The billing queue's activities, with forecasting's active series count where ClickHouse is configured."""
     # Imported when this queue is served only: forecasting's code loads only where one of its queues needs it.
@@ -87,9 +94,12 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(
-        workflows=[SampleWorkflow, IdempotencyPurgeWorkflow],
+        workflows=[SampleWorkflow, IdempotencyPurgeWorkflow, OutboxDispatchWorkflow],
         activities=[greet],
-        activity_factories=[lambda resources: purge_activities(resources.unit_of_work)],
+        activity_factories=[
+            lambda resources: purge_activities(resources.unit_of_work),
+            lambda resources: dispatch_activities(resources.unit_of_work, CONSUMERS),
+        ],
     ),
     billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
     ingestion.INGEST_TASK_QUEUE: Registration(
