@@ -2,16 +2,17 @@ import { RouterProvider } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { AuthProvider } from "../auth/AuthProvider";
+import type { Session } from "../auth/session";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { FlagsProvider } from "./flags";
 import { createAppRouter } from "./router";
 
 /** The app: once the user is signed in (auth/AuthProvider.tsx), the router renders the shell (app/AppShell.tsx)
  * around the current screen, in the user's locale, with the tenant's feature flags (app/flags.tsx). */
-export function App() {
+export function App({ session }: { session?: Session }) {
   return (
     <I18nProvider>
-      <AuthProvider>
+      <AuthProvider {...(session === undefined ? {} : { session })}>
         <FlagsProvider>
           <Screens />
         </FlagsProvider>

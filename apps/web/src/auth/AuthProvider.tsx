@@ -1,4 +1,13 @@
-import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 
 import { AuthPage, type AuthPageKind } from "./AuthPage";
@@ -16,6 +25,8 @@ export interface Account {
   me: Me;
   /** Undefined for the development identity, which has no session to end. */
   signOut: (() => void) | undefined;
+  /** Leaves the app to work in another organization, back at `returnTo`; undefined for a user of only one. */
+  switchOrganization: ((returnTo: string) => void) | undefined;
 }
 
 type State = { kind: "starting" } | { kind: "signed-in"; me: Me } | { kind: AuthPageKind };
@@ -39,20 +50,10 @@ function opened(answer: Exclude<MeAnswer, { kind: "unauthenticated" }>): State {
   }
 }
 
-/** Reads who is signed in. A first 401 lets the user choose an organization; a second one is final. */
-async function openApp(session: Session, chosen: boolean): Promise<State> {
-  const answer = await readMe(session);
-  if (answer.kind !== "unauthenticated") return opened(answer);
-  if (chosen) return { kind: "no_organization" };
-  await session.signIn({ returnTo: currentPage(), chooseOrganization: true });
-  return { kind: "starting" };
-}
-
 /** Into the app from any page but the callback: with the session that is open, or by a new sign-in. */
 async function enter(session: Session, devServer: boolean): Promise<State> {
-  if (session.signedIn) return openApp(session, false);
-  if (devServer) {
-    // HORIZON_DEV_TENANT: the local API answers a request without a token as that tenant.
+  // HORIZON_DEV_TENANT: the local API answers a request without a token as that tenant.
+  if (session.signedIn || devServer) {
     const answer = await readMe(session);
     if (answer.kind !== "unauthenticated") return opened(answer);
   }
@@ -68,9 +69,12 @@ async function start(session: Session, devServer: boolean): Promise<State> {
   const callback = new URL(window.location.href);
   window.history.replaceState(null, "", "/"); // the code leaves the address before anything else runs
   try {
-    const { returnTo, chosen } = await session.complete(callback);
+    const { returnTo, leaving } = await session.complete(callback);
     window.history.replaceState(null, "", returnTo);
-    return await openApp(session, chosen);
+    if (leaving) return { kind: "starting" };
+    const answer = await readMe(session);
+    // Keycloak was just asked for the user's organizations, so asking again would not help.
+    return answer.kind === "unauthenticated" ? { kind: "no_organization" } : opened(answer);
   } catch (error) {
     // Trying again starts from the page asked for.
     if (error instanceof SignInError && error.returnTo !== undefined)
@@ -121,10 +125,42 @@ export function AuthProvider({
     });
   }, [session]);
 
+  const switchOrganization = useCallback(
+    (returnTo: string) => {
+      setState({ kind: "starting" }); // the app and all it loaded go before the page does
+      session.switchOrganization(returnTo).catch((error: unknown) => {
+        window.history.replaceState(null, "", returnTo);
+        setState(failed(error));
+      });
+    },
+    [session],
+  );
+
+  // Back from Keycloak can restore the page as it was left, with nothing under way any more. A layout effect, so
+  // that no other page, such as "signed out", is ever on screen with this listener.
+  const starting = state.kind === "starting";
+  useLayoutEffect(() => {
+    if (!starting) return;
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) run(enter(session, devServer));
+    };
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [starting, run, session, devServer]);
+
   const me = state.kind === "signed-in" ? state.me : undefined;
   const account = useMemo(
-    () => (me === undefined ? null : { me, signOut: session.signedIn ? signOut : undefined }),
-    [me, session, signOut],
+    () =>
+      me === undefined
+        ? null
+        : {
+            me,
+            signOut: session.signedIn ? signOut : undefined,
+            switchOrganization: session.severalOrganizations ? switchOrganization : undefined,
+          },
+    [me, session, signOut, switchOrganization],
   );
 
   if (account !== null) return <AccountContext value={account}>{children}</AccountContext>;
