@@ -25,6 +25,7 @@ from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints import worker as entrypoint
 from horizon.entrypoints.api import create_app
 from horizon.modules.ingestion import api as ingestion
@@ -72,7 +73,7 @@ def test_the_workflow_runs_through_the_api_in_under_two_minutes(
                     workflows=list(registration.workflows),
                     activities=activities,
                     activity_executor=executor,
-                    interceptors=[TenantGrantInterceptor(grants())],
+                    interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
                 )
                 await stack.enter_async_context(worker)
             http = await stack.enter_async_context(
