@@ -54,7 +54,9 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
     spec = _spec()
     for method, path, operation in _operations(spec):
         errors = {status: r for status, r in operation["responses"].items() if status[0] in "45"}
-        assert {"401", "403", "413", "429", "503"} <= errors.keys(), f"{method} {path}"
+        assert {"401", "413", "429", "503"} <= errors.keys(), f"{method} {path}"
+        # every route needs a permission, but the one open to every signed-in user
+        assert ("403" in errors) == (path != "/v1/me"), f"{method} {path}"
         for status, response in errors.items():
             assert list(response["content"]) == [PROBLEM_JSON], f"{method} {path} {status}"
             assert all(code.islower() for code in _codes(operation, status))

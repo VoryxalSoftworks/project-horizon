@@ -6,7 +6,8 @@ limits. Then each route declares the rest:
   `Depends(not_idempotent("reason"))`;
 - a `GET` that lists answers a `CursorPage`, never a bare list;
 - any method but `GET` is marked `audited(actions)` or `not_audited("reason")` (horizon.core.auditing);
-- every route needs a permission, `Depends(require_permission(Permission.X))` (horizon.core.http.permissions).
+- every route needs a permission, `Depends(require_permission(Permission.X))`, or says why every signed-in user
+  may call it, `Depends(no_permission_needed("reason"))` (horizon.core.http.permissions).
 
 `convention_violations(app)` lists the routes that miss any of this; a test runs it on the real app, so a new
 endpoint without the conventions fails CI.
@@ -28,7 +29,7 @@ from horizon.core.auditing import audited_actions
 from horizon.core.http.idempotency import idempotency
 from horizon.core.http.identity import request_identity
 from horizon.core.http.pagination import CursorPage
-from horizon.core.http.permissions import declared_permission
+from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.http.rate_limits import rate_limit
 
 PREFIX = "/v1"
@@ -85,8 +86,12 @@ def convention_violations(app: FastAPI) -> list[str]:
             found = set(calls(route.dependant))
             if request_identity not in found or rate_limit not in found:
                 problems.append(f"{where}: not built with api_router (identity and rate limits)")
-            if not any(declared_permission(call) is not None for call in found):
-                problems.append(f"{where}: declares no permission (require_permission)")
+            guarded = any(declared_permission(call) is not None for call in found)
+            open_to_all = any(is_open(call) for call in found)
+            if not guarded and not open_to_all:
+                problems.append(f"{where}: declares neither a permission nor no_permission_needed(reason)")
+            if guarded and open_to_all:
+                problems.append(f"{where}: declares both a permission and no_permission_needed(reason)")
             if (
                 method == "POST"
                 and idempotency not in found

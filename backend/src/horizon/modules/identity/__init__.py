@@ -1,1 +1,1 @@
-"""The identity module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The identity module: who the caller is and what they may do."""

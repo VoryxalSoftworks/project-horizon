@@ -4450,6 +4450,102 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /v1/me:
+    get:
+      tags:
+      - identity
+      summary: Read Me
+      description: 'The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
+
+        may call it, also one with no role, which gets no permissions.'
+      operationId: read_me_v1_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '404':
+          description: Tenant not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /healthz:
     get:
       summary: Healthz
@@ -4538,6 +4634,21 @@ components:
       - seasonal_naive_wape
       - seasonal_naive_bias
       title: AccuracyOut
+    ActiveTenantOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      title: ActiveTenantOut
     AgentIn:
       properties:
         name:
@@ -5494,6 +5605,42 @@ components:
       - options
       - grain
       title: MappingOut
+    MeOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+          description: 'The identity provider''s subject: opaque and stable'
+        display_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display Name
+          description: The user's name; null when the access token was issued without the `profile` scope
+        tenant:
+          $ref: '#/components/schemas/ActiveTenantOut'
+          description: The tenant the access token was issued for
+        roles:
+          items:
+            type: string
+          type: array
+          title: Roles
+          description: The caller's roles, in order
+        permissions:
+          items:
+            $ref: '#/components/schemas/Permission'
+          type: array
+          title: Permissions
+          description: Every permission those roles grant, in order
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      - display_name
+      - tenant
+      - roles
+      - permissions
+      title: MeOut
     Meter:
       type: string
       enum:
@@ -5600,6 +5747,36 @@ components:
       - period_start
       - value
       title: PeriodValue
+    Permission:
+      type: string
+      enum:
+      - users.manage
+      - sso.manage
+      - connectors.manage
+      - billing.manage
+      - audit.read
+      - usage.read
+      - feature_flags.manage
+      - data.read
+      - data.ingest
+      - data_quality.configure
+      - hierarchies.configure
+      - forecast_configs.configure
+      - forecast_runs.start
+      - forecast_schedules.manage
+      - sop_templates.configure
+      - planning_policies.configure
+      - overrides.edit
+      - consensus.edit
+      - events.manage
+      - inventory_policies.manage
+      - recommendations.manage
+      - input_measures.edit
+      - comments.write
+      - stages.approve
+      - plans.publish
+      title: Permission
+      description: '`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.'
     Problem:
       type: object
       description: RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed.

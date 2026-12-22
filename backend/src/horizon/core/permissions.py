@@ -1,9 +1,9 @@
 """What each role may do: the permission matrix of 08-multi-tenancy-and-security §3.
 
 Roles are the client roles of `horizon-api` that an access token carries (infra/keycloak/horizon-realm.json).
-Every `/v1` route needs one permission (`horizon.core.http.permissions.require_permission`), and a caller holds
-the permissions of all their roles. `permissions_for` is the one way to get them; `GET /v1/me` (#253) will answer
-with it. Data scopes and stage-based narrowing (08 §3) come later, on top of it.
+Every `/v1` route needs one permission (`horizon.core.http.permissions.require_permission`) or says why it needs
+none, and a caller holds the permissions of all their roles. `permissions_for` is the one way to get them;
+`GET /v1/me` answers with it. Data scopes and stage-based narrowing (08 §3) come later, on top of it.
 
 A test keeps `MATRIX` equal to the table in 08 §3, and `ROLES` equal to the realm's roles.
 """
@@ -24,7 +24,7 @@ VIEWER = "viewer"
 
 
 class Permission(StrEnum):
-    """`<what>.<verb>`. Stable: the web app and API clients will read them from `GET /v1/me` (#253)."""
+    """`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`."""
 
     # Tenant administration
     USERS_MANAGE = "users.manage"
