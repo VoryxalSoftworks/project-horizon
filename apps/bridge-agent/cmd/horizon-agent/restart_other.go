@@ -15,5 +15,5 @@ func restart() error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(exe, os.Args, os.Environ()) // #nosec G204 -- the agent's own binary
+	return syscall.Exec(exe, os.Args, os.Environ()) // #nosec G204 G702 -- the agent's own binary, with its own arguments
 }
