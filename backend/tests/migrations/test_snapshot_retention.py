@@ -346,7 +346,7 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
         owner = await connect(OWNER, migrated)
         try:
             columns = await owner.fetch(
-                "SELECT table_schema || '.' || table_name AS t FROM information_schema.columns "
+                "SELECT table_schema || '.' || table_name || '.' || column_name AS c FROM information_schema.columns "
                 "WHERE column_name LIKE '%snapshot_id%' AND table_schema NOT IN ('pg_catalog', 'information_schema')"
             )
             references = await owner.fetch(
@@ -359,11 +359,11 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
             )
         finally:
             await owner.close()
-        assert {row["t"] for row in columns} == {
-            "forecasting.runs",
-            "ingestion.demand_snapshot_files",
-            "ingestion.dq_readiness",
-            "ingestion.inventory_snapshot_files",  # inventory: its own snapshots
+        assert {row["c"] for row in columns} == {
+            "forecasting.runs.snapshot_id",
+            "ingestion.demand_snapshot_files.snapshot_id",
+            "ingestion.dq_readiness.snapshot_id",
+            "ingestion.inventory_snapshot_files.snapshot_id",  # inventory: its own snapshots
         }
         assert {row["t"] for row in references} == {
             "forecasting.runs",  # kept while referenced
