@@ -11,21 +11,23 @@ DATASET ?= synthetic-default
 
 COMPOSE := docker compose -f infra/docker/compose.yaml
 
-.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker web
+.PHONY: help setup up down reset migrate seed bench module test lint fmt check openapi api worker scheduler web
 
 help: ## List the targets
 	@uv run --no-project tools/make_help.py Makefile
 
-setup: ## Install dependencies from the lock files (backend, and web once it exists)
+setup: ## Install dependencies from the lock files; offers once to run your CI checks on this PC
 	uv sync --project backend --all-groups --locked
 ifneq ($(WEB_PACKAGES),)
 	pnpm install --frozen-lockfile
 endif
+	@uv run --no-project tools/runner/enrol.py
 
-up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles and the lake
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secret
 	$(COMPOSE) up -d --wait
 	$(UV) python -m horizon.entrypoints.db_roles
 	$(UV) tools/lake_local.py
+	$(UV) tools/keycloak_local.py
 
 down: ## Stop the local stack and keep its data
 	$(COMPOSE) down
@@ -73,6 +75,9 @@ api: ## Run the API with reload on http://localhost:8000
 
 worker: ## Run a Temporal worker against the local stack (run `make up` first); Ctrl+C stops it gracefully
 	$(UV) python -m horizon.entrypoints.worker
+
+scheduler: ## Run the scheduler of tenants' scheduled starts against the local stack (ADR-0020)
+	$(UV) python -m horizon.entrypoints.scheduler
 
 web: ## Run the web app's dev server on http://127.0.0.1:5173; it proxies /api to the API (make api)
 	pnpm --filter @horizon/web dev

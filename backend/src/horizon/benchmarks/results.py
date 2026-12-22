@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 FORMAT_VERSION = 1
+INTERMITTENT_PREFIX = "intermittent_"  # the metrics of the intermittent and lumpy series
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,7 @@ class Split:
     season_length: int
     series: int
     train_periods: int
+    intermittent_series: int | None = None  # intermittent or lumpy in the training window; None before it was kept
 
 
 @dataclass(frozen=True, slots=True)

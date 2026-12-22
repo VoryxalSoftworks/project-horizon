@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-14 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -246,12 +246,11 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
   - An insert may run for the batch profile's 600 s; the activity heartbeats every 30 s meanwhile. No answer from ClickHouse is retried; a memory limit is not.
   - A deployed worker that publishes runs refuses to start without ClickHouse, so a missing variable never publishes a run without its projections. Locally, without ClickHouse settings, runs publish without projections.
   - A load holds about two parts in memory (one sent, the next downloading): with 1M-row parts and 4 loads, size the pod for 8 parts.
+- **Replication:** with `HORIZON_CH_CLUSTER` set, the migrations make `Replicated*MergeTree` tables, created `ON CLUSTER` (the server's default replica path and name); without it (the local stack, CI) they stay single-node. A migration's checksum is that of its single-node text, so it is the same on every environment (`horizon.core.clickhouse_migrations`). Users, roles and row policies live in the cluster's replicated access storage. The settings each environment sets: [13 §3.1](13-hosting-substrates-and-sandbox.md#31-clickhouse-settings).
+- **Retention and re-drive:** §4.4.
 - **Not yet:**
-  - replication and `ON CLUSTER` DDL (with the cluster, #90);
   - `CREATE WORKLOAD` shares;
-  - the copilot user;
-  - forecast and history retention (§4.4). Partitions hold every tenant's rows, so per-tenant retention is a lightweight `DELETE` by a retention role, not a partition drop. History files of superseded snapshots stay until then;
-  - re-driving the load of a run whose load failed (an unprovisioned tenant, say): today a new run publishes instead.
+  - the copilot user.
 
 ### 4.1 Deployment
 
@@ -364,16 +363,19 @@ ORDER BY category_id, month;
 
 ### 4.4 Forecast retention (per run)
 
-The pin list lives in PostgreSQL (`forecasting.run.pinned_until`, set when a plan built on the run is published). ClickHouse partitions group runs by month started, so one partition always mixes pinned and unpinned runs, often from many tenants. **Dropping a partition is therefore never a retention mechanism by itself.**
+ClickHouse partitions group rows by month, and one partition holds many runs of many tenants. **Dropping a partition is therefore never a retention mechanism**: retention deletes run by run, for one tenant at a time.
 
-The weekly `ForecastRetentionWorkflow`:
+Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, from the run records PostgreSQL holds in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
 
-1. Reads from PostgreSQL the runs that are past retention **and** not pinned, for one tenant at a time, after taking a short advisory lock that blocks pinning those runs while the job runs (publishing waits for it, or re-checks and fails cleanly).
-2. Deletes exactly those runs: `ALTER TABLE forecast DELETE WHERE tenant_id = {t} AND run_id IN ({expired_runs})`. Partition pruning on `run_date` keeps the mutation to the few parts that hold them. Deletes are batched (≤ 500 runs per mutation) and run in the batch workload class (§4.5).
-3. Drops a whole partition only as an optimisation, and only when PostgreSQL confirms that **every** run in it is expired and unpinned (checked with `SELECT DISTINCT tenant_id, run_id FROM forecast WHERE _partition_id = …` against the pin list immediately before the drop).
-4. Records each deleted run in PostgreSQL. The run's lake outputs follow the same per-run rule, and pinned runs stay in the lake for the life of the contract, so a mistaken ClickHouse delete can always be reloaded from S3.
+The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
-A property test seeds partitions that mix pinned and expired runs and asserts that pinned rows survive every retention pass ([testing strategy](../03-engineering/testing-strategy.md)).
+1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run; plans, which pin the runs they are built on for the life of the contract, extend the pin when they exist. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
+2. Deletes those runs' `forecast` rows, then the `snapshot_files` rows of the snapshots no kept run uses, then the `demand_history` rows of the month files only those snapshots listed: a file a kept snapshot shares stays. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
+3. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
+
+The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way once plans pin runs; until then, only published runs are kept.
+
+**Re-drive.** `admin projection-redrive --tenant <id> --run <id>` starts the load of one completed run once more, as its own workflow on the projection queue (`ProjectionRedriveWorkflow`, `t-<tenant>:projection-redrive:<run>.<time>`), with a grant the operator command issues under the API's identity. The load is idempotent: what is in ClickHouse is not sent again. It refuses a run that is unknown, not completed or pruned, before anything starts. The request is audited by the operator (`projection.redrive_requested`) and the load by the workflow (`projection.reloaded`). It loads rows only: it does not publish the run.
 
 ### 4.5 Workload isolation
 
@@ -436,6 +438,6 @@ The first production cell is sized from the result of this test ([infrastructure
 ## 7. Data exports and sharing
 
 - Self-service exports (CSV, XLSX, Parquet) of any grid view or entity, produced as async jobs into `exports/` and downloaded through an API endpoint that checks the tenant and permission, then redirects to a pre-signed URL valid for 60 seconds ([security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store)).
-  - **Implemented** for forecast runs ([API design §4](09-api-design.md#4-bulk-data-endpoints)): `forecasting.exports` records each export under forced RLS (the API inserts and reads, the worker updates). A workflow on the `horizon-forecast-export` queue writes the file to `exports/{export_id}/` from the run's stored tables and the snapshot it names, so an export never changes. Workers of that queue run two exports per process; the per-tenant caps of [§4.5](#45-workload-isolation) are not enforced yet. The worker reads the run's panel and tables whole and builds the rows in blocks of 2,000 series, so the output is never held whole. The file is written to the worker's temporary disk, then sent to the lake: an export worker needs ephemeral disk for its largest export (about 2 GB of CSV for 100,000 series and 3 years of weeks). An XLSX that would not fit in one worksheet fails before the history is read. The API's credentials can read `exports/` only, and it signs the 60-second link.
+  - **Implemented** for forecast runs ([API design §4](09-api-design.md#4-bulk-data-endpoints)): `forecasting.exports` records each export under forced RLS (the API inserts and reads, the worker updates). A workflow on the `horizon-forecast-export` queue writes the file to `exports/{export_id}/` from the run's stored tables and the snapshot it names, so an export never changes. Workers of that queue run two exports per process; the per-tenant caps of [§4.5](#45-workload-isolation) are not enforced yet. The worker reads the run's panel and tables whole and builds the rows in blocks of 2,000 series, so the output is never held whole. The file is written to the worker's temporary disk, then sent to the lake: an export worker needs ephemeral disk for its largest export (about 2 GB of CSV for 100,000 series and 3 years of weeks). CSV, XLSX and Parquet (#36): a Parquet file has typed columns and one zstd row group per block. An XLSX that would not fit in one worksheet fails before the history is read; CSV and Parquet have no row limit. The API's credentials can read `exports/` only, and it signs the 60-second link.
 - **Scheduled exports** to a customer bucket (S3, Azure Blob, GCS, SFTP) for BI integration.
 - Phase 3: read-only **data share** (Iceberg tables with per-tenant credentials) for customers with a data lake.
