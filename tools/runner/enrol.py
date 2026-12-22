@@ -68,7 +68,11 @@ class NeedsPerson(Exception):
 
 
 class Unsupported(Exception):
-    """This machine cannot run jobs. An admin's PC runs this person's checks."""
+    """This machine cannot run jobs. `instead` says what runs this person's checks."""
+
+    def __init__(self, reason: str, instead: str = "An admin's PC runs your checks") -> None:
+        super().__init__(reason)
+        self.instead = instead
 
 
 def execute(command: list[str], timeout: float = 900) -> Result:
@@ -284,7 +288,9 @@ def ensure_allowed(pc: Machine) -> None:
         return pc.linux("gh", *command).stdout.strip()
 
     if ask("api", f"repos/{REPO}", "--jq", ".private") == "false":
-        raise Unsupported("the repository is public, and strangers' code must not reach this PC")
+        raise Unsupported(
+            "the repository is public, and strangers' code must not reach this PC", "GitHub's own runners run your checks"
+        )
     if ask("variable", "get", "HORIZON_PR_RUNNERS", "--repo", REPO) == "shared" and not ask(
         "variable", "get", "HORIZON_RUNNER", "--repo", REPO
     ):
@@ -355,7 +361,7 @@ def guarded(pc: Machine) -> str:
         print(f"NEEDS YOU: {step}. Then: {COMMAND} --auto. Until then an admin's PC runs your checks.")
         return "needs-person"
     except Unsupported as reason:
-        print(f"No CI runner on this machine: {reason}. An admin's PC runs your checks.")
+        print(f"No CI runner on this machine: {reason}. {reason.instead}.")
         return "unsupported"
 
 
