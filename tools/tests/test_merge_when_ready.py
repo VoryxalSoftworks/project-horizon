@@ -6,6 +6,7 @@ the network. Standard library and pytest only, so the CI `workbot` job runs them
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ REQUIRED = ["backend", "workbot", "horizon/approval"]
 
 def pr(**over) -> dict:
     base = {"number": 7, "title": "feat(x): y", "state": "open", "draft": False, "labels": [],
-            "base": {"ref": "main"}, "head": {"sha": SHA}}
+            "base": {"ref": "main", "repo": {"full_name": "o/r"}}, "head": {"sha": SHA, "repo": {"full_name": "o/r"}}}
     return {**base, **over}
 
 
@@ -115,8 +116,16 @@ def test_horizon_checks_count_only_as_statuses() -> None:
 # --------------------------------------------------------------------------- the client
 
 
-def ci_run(rid: int, conclusion: str | None = "success") -> dict:
-    return {"id": rid, "conclusion": conclusion}
+NOW = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.UTC)
+
+
+def ago(minutes: int) -> str:
+    return (NOW - dt.timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+
+def ci_run(rid: int, conclusion: str | None = "success", attempt: int = 1, minutes: int = 5, workflow: str = "ci") -> dict:
+    return {"id": rid, "conclusion": conclusion, "run_attempt": attempt, "run_started_at": ago(minutes),
+            "path": f".github/workflows/{workflow}.yml"}
 
 
 class FakeGitHub:
@@ -143,6 +152,10 @@ class FakeGitHub:
             return {"behind_by": self.behind_by}
         if re.fullmatch(rf"{self.r}/actions/workflows/ci\.yml/runs\?head_sha=\w{{40}}&event=pull_request", path):
             return {"workflow_runs": self.ci}
+        if re.fullmatch(rf"{self.r}/actions/workflows/quickstart\.yml/runs\?head_sha=\w{{40}}&event=pull_request", path):
+            return {"workflow_runs": []}
+        if re.fullmatch(rf"{self.r}/commits/\w{{40}}", path):
+            return {"commit": {"committer": {"date": ago(600)}}}
         if m := re.fullmatch(rf"{self.r}/actions/runs/(\d+)", path):
             return {"path": self.workflows.get(m.group(1), ".github/workflows/ci.yml")}
         if m := re.fullmatch(rf"{self.r}/pulls/(\d+)", path):
@@ -151,7 +164,8 @@ class FakeGitHub:
 
     def request(self, method: str, path: str, body=None):
         assert method == "PUT"
-        self.merged.append((path, body))
+        if path.endswith("/merge"):
+            self.merged.append((path, body))
         return {"merged": True}
 
 
@@ -199,7 +213,7 @@ def test_dry_run_merges_nothing() -> None:
 
 
 def test_one_pr_only() -> None:
-    other = pr(number=8, head={"sha": "b" * 40})
+    other = pr(number=8)
     gh = FakeGitHub([pr(), other], GREEN_RUNS, GREEN_STATUSES)
     mwr.run(gh, REQUIRED, number=7)
     assert [p for p, _ in gh.merged] == [f"{gh.r}/pulls/7/merge"]
@@ -231,6 +245,183 @@ def test_refused_merge_is_reported_not_raised(capsys) -> None:
     assert "Head branch was modified" in capsys.readouterr().out
 
 
+# --------------------------------------------------------------------------- updates and restarts (issue #367)
+
+
+class Queue:
+    """Open pull requests by number: how far behind, how their checks ended, and what the robot did to them."""
+
+    r = "/repos/o/r"
+
+    def __init__(self) -> None:
+        self.prs: dict[int, dict] = {}
+        self.behind: dict[int, int] = {}
+        self.runs: dict[tuple[int, str], list[dict]] = {}
+        self.commit_age: dict[int, int] = {}
+        self.conflicts: set[int] = set()
+        self.done: list[str] = []
+
+    def add(self, number: int, behind: int = 0, ci: str | None = "success", **over) -> None:
+        head = {"sha": f"{number:040d}", "repo": {"full_name": over.pop("repo", "o/r")}}
+        self.prs[number] = pr(number=number, head=head, **over)
+        self.behind[number], self.commit_age[number] = behind, 600
+        self.runs[number, "ci.yml"] = [ci_run(number, ci)]
+
+    def paginate(self, path: str):
+        if path.startswith(f"{self.r}/pulls?"):
+            return iter(list(self.prs.values()))
+        number = int(path.split("/")[5])
+        ended = [run["conclusion"] for run in self.runs[number, "ci.yml"][-1:]]
+        state = {"status": "completed", "conclusion": ended[0]} if ended and ended[0] else {"status": "queued", "conclusion": None}
+        return iter([run("backend", **state), run("workbot")])
+
+    def get(self, path: str):
+        if match := re.fullmatch(rf"{self.r}/pulls/(\d+)", path):
+            return self.prs[int(match[1])]
+        if match := re.search(r"compare/main\.\.\.(\d{40})", path):
+            return {"behind_by": self.behind[int(match[1])]}
+        if match := re.search(r"/commits/(\d{40})/status", path):
+            return {"statuses": GREEN_STATUSES}
+        if match := re.search(r"/commits/(\d{40})$", path):
+            return {"commit": {"committer": {"date": ago(self.commit_age[int(match[1])])}}}
+        match = re.search(r"/actions/workflows/([\w.]+)/runs\?head_sha=(\d{40})&event=(\w+)", path)
+        assert match, path
+        assert match[3] == ("pull_request_target" if match[1] == "workbot.yml" else "pull_request")
+        return {"workflow_runs": self.runs.get((int(match[2]), match[1]), [])}
+
+    def request(self, method: str, path: str, body=None):
+        if path.endswith("/merge"):
+            number = int(path.split("/")[5])
+            del self.prs[number]
+            self.behind = {n: by + 1 for n, by in self.behind.items()}
+            self.done.append(f"merge {number}")
+        elif path.endswith("/update-branch"):
+            number = int(path.split("/")[5])
+            assert (method, body) == ("PUT", {"expected_head_sha": f"{number:040d}"})
+            if number in self.conflicts:
+                raise mwr.GitHubError(422, "merge conflict between base and head")
+            self.done.append(f"update {number}")
+        else:
+            match = re.fullmatch(rf"{self.r}/actions/runs/(\d+)/rerun-failed-jobs", path)
+            assert method == "POST" and match, path
+            self.done.append(f"restart {match[1]}")
+
+    def robot(self, **options) -> list[str]:
+        assert mwr.run(self, REQUIRED, now=NOW, rerun=self, **options) == 0
+        return self.done
+
+
+@pytest.fixture
+def queue() -> Queue:
+    return Queue()
+
+
+def test_the_oldest_ready_pull_request_that_is_only_behind_is_updated(queue: Queue) -> None:
+    for number in (9, 7, 8):
+        queue.add(number, behind=3)
+    assert queue.robot() == ["update 7"]
+
+
+def test_a_merge_is_followed_by_the_next_update(queue: Queue) -> None:
+    queue.add(7)
+    queue.add(8)  # up to date and green too: the merge of 7 leaves it behind
+    queue.add(9, behind=2)
+    assert queue.robot() == ["merge 7", "update 8"]
+
+
+def test_nothing_is_updated_while_another_is_being_checked(queue: Queue, capsys) -> None:
+    queue.add(7, behind=1)
+    queue.add(8, ci=None)
+    assert queue.robot() == [] and "#8 is being checked" in capsys.readouterr().out
+
+
+def test_an_updated_branch_whose_checks_have_not_started_counts_as_being_checked(queue: Queue) -> None:
+    queue.add(7, behind=1)
+    queue.add(8)
+    queue.runs[8, "ci.yml"], queue.commit_age[8] = [], 1
+    assert queue.robot() == []
+
+
+def test_a_check_that_never_ends_holds_nobody_up(queue: Queue) -> None:
+    queue.add(7, behind=1)
+    queue.add(8, ci=None)
+    queue.runs[8, "ci.yml"] = [ci_run(8, None, minutes=61)]  # waits for a runner that does not come
+    queue.add(9)
+    queue.runs[9, "ci.yml"] = []  # an old commit that never got a run
+    assert queue.robot() == ["update 7"]
+
+
+@pytest.mark.parametrize("over", [{"draft": True}, {"labels": [{"name": "merge:hold"}]}, {"repo": "someone/fork"}])
+def test_what_is_not_the_robots_to_move_is_not_updated_and_holds_nobody_up(queue: Queue, over: dict) -> None:
+    queue.add(7, behind=1, **over)
+    queue.add(8, behind=1)
+    assert queue.robot() == ["update 8"]
+
+
+def test_a_draft_or_a_held_one_being_checked_holds_nobody_up(queue: Queue) -> None:
+    queue.add(6, ci=None, draft=True)
+    queue.add(7, ci=None, labels=[{"name": "merge:hold"}])
+    queue.add(8, behind=1)
+    assert queue.robot() == ["update 8"]
+
+
+def test_a_conflict_gives_its_turn_to_the_next(queue: Queue, capsys) -> None:
+    queue.add(7, behind=1)
+    queue.add(8, behind=1)
+    queue.conflicts.add(7)
+    assert queue.robot() == ["update 8"] and "#7: not updated" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ended", ["failure", "cancelled", "timed_out"])
+def test_a_first_failure_is_restarted_and_a_second_is_left_for_a_person(queue: Queue, ended: str) -> None:
+    queue.add(7, ci=ended)
+    assert queue.robot() == ["restart 7"]
+    queue.runs[7, "ci.yml"] = [ci_run(7, ended, attempt=2)]
+    queue.add(8, behind=1)
+    assert queue.robot() == ["restart 7", "update 8"]  # and it holds nobody up
+
+
+def test_only_the_newest_run_is_restarted(queue: Queue) -> None:
+    queue.add(7)
+    queue.runs[7, "ci.yml"] = [ci_run(1, "cancelled"), ci_run(2, None)]  # the first one was replaced
+    queue.runs[7, "quickstart.yml"] = [ci_run(3, "failure", workflow="quickstart")]
+    assert queue.robot() == ["restart 3"]
+
+
+def test_every_failed_workbot_run_is_restarted(queue: Queue) -> None:
+    """Each event has its own run and check: a later one that passes leaves the failed one red."""
+    queue.add(7, ci=None)
+    queue.runs[7, "workbot.yml"] = [ci_run(4, "failure", workflow="workbot"), ci_run(5, workflow="workbot"),
+                                    ci_run(6, "failure", attempt=2, workflow="workbot")]
+    assert queue.robot() == ["restart 4"]
+
+
+def test_only_a_run_started_by_hand_looks_at_one_pull_request() -> None:
+    """GitHub keeps one waiting run: one that looked at a single pull request could replace one that looks at all."""
+    assert re.findall(r"^          PR: (.+)$", WORKFLOW.read_text(encoding="utf-8"), re.M) == ["${{ inputs.pr }}"]
+
+
+def test_one_pull_request_only_limits_updates_and_restarts(queue: Queue) -> None:
+    queue.add(6, ci="failure")
+    queue.add(7, behind=1)
+    queue.add(8, behind=1)
+    assert queue.robot(number=8) == ["update 8"]
+
+
+def test_a_dry_run_changes_nothing(queue: Queue, capsys) -> None:
+    queue.add(6, ci="failure")
+    queue.add(7, behind=1)
+    assert queue.robot(dry_run=True) == []
+    out = capsys.readouterr().out
+    assert "#7: would be updated" in out and "#6: ci failure, its failed jobs would run again" in out
+
+
+def test_nothing_is_restarted_without_a_client_for_it(queue: Queue) -> None:
+    queue.add(7, ci="failure")
+    mwr.run(queue, REQUIRED, now=NOW)
+    assert queue.done == []
+
+
 def test_required_checks_come_from_the_ruleset() -> None:
     required = mwr.required_contexts()
     assert {"backend", "workbot", "docs", "infra", "secrets", "preview",
@@ -250,7 +441,9 @@ def test_workflow_uses_app_token() -> None:
     assert scopes == {"contents": "write", "pull-requests": "write", "workflows": "write",
                       "issues": "write", "checks": "read", "statuses": "read", "actions": "read"}
     assert "python tools/governance/merge_when_ready.py" in wf
-    assert re.search(r"^permissions:\n  contents: read\n\n", wf, re.M)  # GITHUB_TOKEN can't merge
+    # GITHUB_TOKEN can't merge: it only restarts failed checks.
+    assert re.search(r"^permissions:\n  contents: read\n  actions: write[^\n]*\n\n", wf, re.M)
+    assert "RERUN_TOKEN: ${{ github.token }}" in wf
 
 
 def test_workflow_triggers() -> None:
@@ -262,17 +455,19 @@ def test_workflow_triggers() -> None:
     assert not re.search(r"^  (check_suite|status):", wf, re.M)  # never fire for Actions checks / GITHUB_TOKEN statuses
 
 
-def test_a_run_starts_only_when_a_pull_request_may_have_turned_green() -> None:
+def test_a_run_starts_only_when_a_pull_request_may_move_on() -> None:
     """A run costs a minute, a skipped job nothing. What the condition leaves out must be unable to turn one green."""
     wf = WORKFLOW.read_text(encoding="utf-8")
     condition = " ".join(re.search(r"^  merge:\n(?:    #.*\n)*    if: >-\n((?:      .+\n)+)", wf, re.M).group(1).split())
     assert condition.startswith(
-        "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' && "
+        "vars.HORIZON_MERGE_ROBOT != 'off' && ( "  # the switch that stops all of it
+        "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped' && "
         "github.event.workflow_run.event != 'push' && "
     )
     left_out = re.findall(r"!startsWith\(github\.event\.workflow_run\.display_title, '([\w ]+):'\)", condition)
     # Not `opened` or `synchronize`: on a documentation change `ci` can end before workbot posts its statuses.
-    assert set(left_out) == {"pull_request_target closed", "issues opened", "issues assigned", "issues unassigned"}
+    # Not `closed` either: after a merge by hand the next pull request is due.
+    assert set(left_out) == {"issues opened", "issues assigned", "issues unassigned"}
     workbot = (ROOT / ".github" / "workflows" / "workbot.yml").read_text(encoding="utf-8")
     assert '\nrun-name: "${{ github.event_name }} ${{ github.event.action }}: ' in workbot
     for event, action in (name.split() for name in left_out):
@@ -327,3 +522,9 @@ def test_ruleset_requires_no_review() -> None:
 def test_merge_hold_label_declared() -> None:
     labels = (ROOT / ".github" / "governance" / "governance.toml").read_text(encoding="utf-8")
     assert re.search(r'^"merge:hold" = \["[0-9a-f]{6}", "[^"]+"\]', labels, re.M)
+
+
+def test_docs_tell_people_how_to_stay_in_control() -> None:
+    for path in ("docs/02-adr/0019-merge-when-ready-workflow.md", "docs/03-engineering/work-management.md"):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert "`HORIZON_MERGE_ROBOT`" in text and "by hand" in text, path
