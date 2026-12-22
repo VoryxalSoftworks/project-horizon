@@ -14,8 +14,6 @@
 
 from __future__ import annotations
 
-import math
-import os
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,6 +25,7 @@ from chronos import BaseChronosPipeline
 
 from horizon.core.model_weights import Weights, verify
 from horizon.ml.baselines import Forecast
+from horizon.ml.cpus import available_cpus
 from horizon.ml.metrics import Matrix
 
 MAX_CONTEXT = 156
@@ -69,29 +68,6 @@ class Pretrained:
         point = made[:, :, levels.index(_MEDIAN)]
         bands = made[:, :, [levels.index(q) for q in nearest]]
         return Forecast(point=point, quantiles=bands)
-
-
-def available_cpus() -> int:
-    """The CPUs this process may use: its cgroup's quota where it has one (a pod's limit; cgroup v2, else v1),
-    else its affinity."""
-    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-    quota = _cgroup_quota()
-    return cpus if quota is None else max(1, min(cpus, math.ceil(quota)))
-
-
-def _cgroup_quota(root: Path = Path("/sys/fs/cgroup")) -> float | None:
-    """CPUs of the cgroup's quota, or None without one."""
-    try:
-        limit, period = (root / "cpu.max").read_text(encoding="ascii").split()
-        return None if limit == "max" else int(limit) / int(period)
-    except (OSError, ValueError):
-        pass
-    try:
-        limit = (root / "cpu" / "cpu.cfs_quota_us").read_text(encoding="ascii").strip()
-        period = (root / "cpu" / "cpu.cfs_period_us").read_text(encoding="ascii").strip()
-        return None if int(limit) <= 0 else int(limit) / int(period)  # -1: no quota
-    except (OSError, ValueError):
-        return None
 
 
 def _pipeline(weights: Weights, directory: Path, threads: int) -> BaseChronosPipeline:

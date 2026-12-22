@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date
 
 import numpy as np
@@ -9,6 +15,7 @@ import pyarrow as pa
 import pytest
 
 from horizon.ml import backtest as bt
+from horizon.ml import cpus, global_model
 from horizon.ml.backtest import GlobalInputs, GlobalModel
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.global_model import frames, lgbm
@@ -125,3 +132,74 @@ def test_a_global_model_is_trained_once_on_every_part(monkeypatch: pytest.Monkey
     made = bt.forecast_origin(whole, 50, settings, bt.with_benchmark({"g": GlobalModel(counted)}), CleansingSettings())
     assert calls == [30]
     assert made.models == ("seasonal_naive", "g") and made.point.shape == (2, 30, 4)
+
+
+@pytest.mark.parametrize(("available", "threads"), [(1, 1), (2, 2), (12, 4)])
+def test_training_uses_no_more_threads_than_the_processors(
+    monkeypatch: pytest.MonkeyPatch, available: int, threads: int
+) -> None:
+    asked: list[int] = []
+    regressor = global_model._regressor
+
+    def recorded(quantile: float, count: int) -> object:
+        asked.append(count)
+        return regressor(quantile, count)
+
+    monkeypatch.setattr(cpus, "available_cpus", lambda: available)
+    monkeypatch.setattr(global_model, "_regressor", recorded)
+    values, promotion = demand(series=5, periods=60)
+    run(values[:, :60], inputs(5, promotion, 60))
+    assert asked == [threads] * len(QUANTILES)
+
+
+def test_trainings_at_once_share_the_processors(monkeypatch: pytest.MonkeyPatch) -> None:
+    in_use, most = 0, 0
+    reserved = cpus.reserved
+
+    @contextmanager
+    def watched(threads: int) -> Iterator[int]:
+        nonlocal in_use, most
+        with reserved(threads) as given:
+            in_use += given
+            most = max(most, in_use)
+            yield given
+            in_use -= given
+
+    monkeypatch.setattr(cpus, "available_cpus", lambda: 2)
+    monkeypatch.setattr(global_model, "reserved", watched)
+    values, promotion = demand(series=20, periods=60)
+    known = inputs(20, promotion, 60)
+    alone = run(values[:, :60], known)
+    with ThreadPoolExecutor(3) as pool:
+        made = list(pool.map(lambda _: run(values[:, :60], known), range(3)))
+    assert most == 2
+    for one in made:
+        np.testing.assert_array_equal(one.quantiles, alone.quantiles)
+
+
+# In a process of its own: the suite may limit OpenMP to one thread (tests/conftest.py), and it reads that only once.
+COUNTS = """
+import hashlib
+import numpy as np
+from horizon.ml import cpus
+from horizon.ml.backtest import GlobalInputs
+from horizon.ml.global_model import lgbm
+rng = np.random.default_rng(7)
+values = rng.poisson(rng.lognormal(2, 1.2, (80, 1)), (80, 100)) * (rng.random((80, 100)) < 0.6) * 1.0
+known = GlobalInputs(np.zeros(80, dtype=np.int8), None, 100)
+for count in (1, 2, 3, 4):
+    cpus.available_cpus = lambda count=count: count
+    made = lgbm(values, horizon=4, season_length=52, quantiles=(0.1, 0.5, 0.9), inputs=known)
+    print(hashlib.sha256(made.quantiles.tobytes()).hexdigest())
+"""
+
+
+def test_the_number_of_threads_changes_no_forecast() -> None:
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("OMP_")}
+    environment["OMP_WAIT_POLICY"] = "passive"  # more threads than processors here: they must not spin
+    done = subprocess.run(  # noqa: S603 - argv is the test interpreter and the script above
+        [sys.executable, "-c", COUNTS], env=environment, capture_output=True, text=True, check=False, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    made = done.stdout.split()
+    assert len(made) == 4 and len(set(made)) == 1
