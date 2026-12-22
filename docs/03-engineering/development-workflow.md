@@ -24,9 +24,11 @@
 
 ## 3. CI pipeline (GitHub Actions)
 
-Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `migrations` (every migration on an empty PostgreSQL, then down one step and up again), `integration` (integration tests against PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak service containers, in three parts), `coverage` (one PR comment with the backend coverage of the unit and integration tests), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and also on macOS after the merge to `main`. The API contract is checked in these jobs: a `backend` test fails while `api/openapi.yaml` differs from the app, the `web` tests fail while the TypeScript client differs from the contract, and on pull requests `backend` runs [oasdiff](https://github.com/oasdiff/oasdiff) against the base branch's contract, failing a breaking change unless `info.version` (the backend's `__version__`) moves with it: major, or minor before 1.0. Regenerate both files with `make openapi`. Locally, `uv run --project backend tools/check.py` runs the same checks, except the comparison with the base branch. The table is the target pipeline; stages are added as the code they check appears.
+Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, pytest), `integration` (integration tests against PostgreSQL, ClickHouse, Valkey, MinIO, Temporal and Keycloak service containers, in two parts; among them, every migration on an empty PostgreSQL, then down one step and up again), `coverage` (one PR comment with the backend coverage of the unit and integration tests), `workbot` (the `tools/` tests), `docs` (links), `infra` (terraform fmt / validate, helm lint), `secrets` (gitleaks), `preview` (image deployed with the real chart to a kind cluster + smoke checks), plus the `horizon/dependencies` and `horizon/approval` statuses from workbot. `.github/workflows/quickstart.yml` runs the README quickstart when the files it depends on change: on Linux and Windows for every such PR, and on macOS after the merge to `main` (on Linux while the repository is private, where macOS minutes count tenfold). The API contract is checked in these jobs: a `backend` test fails while `api/openapi.yaml` differs from the app, the `web` tests fail while the TypeScript client differs from the contract, and on pull requests `backend` runs [oasdiff](https://github.com/oasdiff/oasdiff) against the base branch's contract, failing a breaking change unless `info.version` (the backend's `__version__`) moves with it: major, or minor before 1.0. Regenerate both files with `make openapi`. Locally, `uv run --project backend tools/check.py` runs the same checks, except the comparison with the base branch. The table is the target pipeline; stages are added as the code they check appears.
 
-**Which jobs a pull request runs.** `docs`, `secrets` and `workbot` always run. The `changes` job runs [`tools/ci_scope.py`](../../tools/ci_scope.py), which skips every other job whose result the changed files cannot affect: a documentation-only pull request runs four short jobs. A path that is on no list of the script runs everything, and so does a workflow change, an error, a push to `main` or a merge group. A skipped job counts as green for the required checks and `merge-when-ready`. When a job starts to read files of another area, take their path off that job's list.
+**Which jobs a pull request runs.** `docs`, `secrets` and `workbot` always run. The `changes` job runs [`tools/ci_scope.py`](../../tools/ci_scope.py), which skips every other job whose result the changed files cannot affect: a documentation-only pull request runs four short jobs. A path that is on no list of the script runs everything, and so does a workflow change, an error or a merge group. A skipped job counts as green for the required checks and `merge-when-ready`. When a job starts to read files of another area, take their path off that job's list.
+
+**Which jobs a push to `main` runs.** A pull request is up to date with `main` when it merges, so the merge commit holds the files its checks already tested. The same script skips a job that is proven for those files: the job succeeded in the pull request's last green `ci` run, or that run skipped it (the change cannot affect it) and `ci` passed on `main` at the parent commit. Every other case runs the job: a direct push, a pull request merged while red or behind `main`, other files, a parent that is not green, an API error. So a green `main` still proves every job, and a change to the docs cannot turn a broken `main` green.
 
 | Stage | Checks |
 |---|---|
@@ -39,6 +41,24 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 | ML (nightly + on `ml/` changes) | Benchmark gate ([testing §5](testing-strategy.md#5-ml-evaluation-gates)) |
 | Build | Multi-arch images, SBOM (Syft), cosign signature |
 | E2E (on `main`) | Playwright against `sandbox` (against `dev` once AWS delivery is enabled) |
+
+### What the checks cost
+
+GitHub's runners are free while the repository is public. In a private one every job counts, rounded up to a whole minute, against the minutes the plan includes (2,000 a month on Free), and Windows and macOS minutes count several times over. So a check earns its place by what it proves, and nothing runs twice for the same files.
+
+| Run | Before (2026-12-22) |
+|---|---|
+| `ci` on a pull request that touches everything | 42 to 45 |
+| `ci` on `main` after the merge | 42 to 45 |
+| `quickstart`, when its files change | 10 to 17 |
+| Scheduled robots, a month | about 3,600 |
+
+To keep it that way:
+
+- **One long job beats several short ones**: each job pays its own set-up and its own rounding.
+- **A test that is not about the models names one.** A forecast run computes every model unless its settings name some (`RUN_SETTINGS` in `backend/tests/migrations/test_forecast_runs.py`), which takes three times as long. One test keeps them all.
+- **Test names must not change from one process to the next** (no time, random value or set order in a parameter without an `id`): `pytest -n` refuses to start otherwise.
+- **A robot needs an event, not a clock.** `tools/tests/test_workflows.py` caps what the schedules may cost.
 
 ## 4. Releases
 
@@ -137,7 +157,7 @@ Logs are one JSON object per line on stdout, uvicorn's included. Each line carri
 
 Integration tests (`@pytest.mark.integration`) use the running local stack and are left out of the default run. Run them after `make up`: `uv run --directory backend pytest -m integration`.
 
-The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. It runs in three parts, each with a third of the test files (`pytest --part 1/3`), to stay under 10 minutes; add a part when one comes near that limit. The `coverage` job combines their coverage with that of the unit tests, which run in `backend`, and posts it as one PR comment, updated on every push. A fork PR gets only the job summary.
+The CI `integration` job runs the same tests against service containers that copy `compose.yaml`: the same images (tag and digest), credentials, commands and host ports. The settings therefore fall back to the same local defaults, with nothing set for CI. `tools/tests/test_local_stack.py` fails when the two drift, so a version bump in `compose.yaml` must change `ci.yml` in the same PR. It runs in two parts, each with half of the test files (`pytest --part 1/2`), to stay under 10 minutes; add a part when one comes near that limit. Within a part, as in `backend`, `pytest -n` runs one process per processor (four at most), whole files at a time (`--dist loadfile`). Every test makes its own databases, tenants and lake prefixes, and every process its own Temporal namespace, so tests must not count on being alone on the stack: a set-up that every process shares goes through `_first_to_set_up` in `backend/tests/conftest.py`. The `coverage` job combines their coverage with that of the unit tests, which run in `backend`, and posts it as one PR comment, updated on every push. A fork PR gets only the job summary.
 
 ### Synthetic data
 
