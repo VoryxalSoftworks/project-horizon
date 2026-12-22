@@ -17,7 +17,9 @@ recursive: the lags of later periods are the model's own forecasts. Quantiles ar
 and none is below zero.
 
 **Cost:** at most `MAX_ROWS` training rows, the latest periods of every series first, then a fixed sample. Training
-is deterministic (`deterministic`, a fixed seed and `THREADS` threads), so the same inputs give the same forecast.
+is deterministic (`deterministic` and a fixed seed), so the same inputs give the same forecast, whatever the number of
+threads: at most `MAX_THREADS`, and never more than the processors the process may use (`horizon.ml.cpus`). Trainings
+that do not fit in those processors take turns.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from mlforecast.lag_transforms import RollingMean, RollingStd
 
 from horizon.ml.backtest import GlobalInputs
 from horizon.ml.baselines import Forecast
+from horizon.ml.cpus import reserved
 from horizon.ml.metrics import Matrix
 
 METHOD = "lgbm-global-1"  # changes with any change to the numbers this module gives
@@ -41,7 +44,7 @@ NAME = "lgbm"
 MAX_ROWS = 2_000_000  # training rows at one origin
 MIN_PERIODS = 8  # per series, before the cap thins the series out
 SEED = 20261220
-THREADS = 4
+MAX_THREADS = 4  # more gain almost nothing
 
 
 def scale_of(history: Matrix, season_length: int) -> npt.NDArray[np.float64]:
@@ -132,20 +135,8 @@ def lgbm(
         return Forecast(np.empty((0, horizon)), np.empty((0, horizon, len(quantiles))))
     made = frames(history, inputs, horizon=horizon, season_length=season_length)
     levels = sorted({*quantiles, 0.5})
-    models = {_name(q): _regressor(q) for q in levels}
-    lags = sorted({1, 2, 3, 4, season_length})
-    forecaster = MLForecast(
-        models=models,
-        freq=1,
-        lags=lags,
-        lag_transforms={1: [RollingMean(4), RollingMean(13), RollingMean(season_length), RollingStd(13)]},
-        num_threads=1,
-    )
-    x, y = forecaster.preprocess(
-        made.history, static_features=["demand_class"], dropna=False, return_X_y=True, as_numpy=True
-    )
-    forecaster.fit_models(np.asarray(x)[made.train], np.asarray(y)[made.train])
-    found = forecaster.predict(horizon, X_df=made.ahead).sort(["unique_id", "ds"])
+    with reserved(MAX_THREADS) as threads:
+        found = _train_and_predict(made, levels, horizon=horizon, season_length=season_length, threads=threads)
     rows = found.get_column("unique_id").to_numpy().reshape(-1, horizon)[:, 0]
     out = np.zeros((len(history), horizon, len(levels)))
     for k, level in enumerate(levels):
@@ -155,7 +146,25 @@ def lgbm(
     return Forecast(point, out[:, :, [levels.index(q) for q in quantiles]])
 
 
-def _regressor(quantile: float) -> LGBMRegressor:
+def _train_and_predict(
+    made: Frames, levels: Sequence[float], *, horizon: int, season_length: int, threads: int
+) -> pl.DataFrame:
+    """The scaled forecast of each level, by series and period."""
+    forecaster = MLForecast(
+        models={_name(q): _regressor(q, threads) for q in levels},
+        freq=1,
+        lags=sorted({1, 2, 3, 4, season_length}),
+        lag_transforms={1: [RollingMean(4), RollingMean(13), RollingMean(season_length), RollingStd(13)]},
+        num_threads=1,
+    )
+    x, y = forecaster.preprocess(
+        made.history, static_features=["demand_class"], dropna=False, return_X_y=True, as_numpy=True
+    )
+    forecaster.fit_models(np.asarray(x)[made.train], np.asarray(y)[made.train])
+    return forecaster.predict(horizon, X_df=made.ahead).sort(["unique_id", "ds"])
+
+
+def _regressor(quantile: float, threads: int) -> LGBMRegressor:
     return LGBMRegressor(
         objective="quantile",
         alpha=quantile,
@@ -167,7 +176,7 @@ def _regressor(quantile: float) -> LGBMRegressor:
         subsample_freq=1,
         colsample_bytree=0.8,
         random_state=SEED,
-        n_jobs=THREADS,
+        n_jobs=threads,
         deterministic=True,
         force_row_wise=True,
         verbose=-1,

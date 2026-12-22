@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -198,7 +198,7 @@ The benchmark puts a period before a series' first sale outside the classificati
   - the run's calendar features of the series' location (below) in each period, the forecast periods included: they are known ahead, and only events known at the as-of date are in them (`horizon.ml.calendar.ahead`).
 - **Target:** the cleansed history divided by each series' scale, the mean of its known demand over the last season (over all of it when that is zero), so large and small series share one model. Forecasts are recursive: later lags are the model's own forecasts, each quantile's model its own, so the interval widens with the lead time and calibration (§9) sets it per lag.
 - **Where it runs:** the parts of the series are cleansed through the runner as for every model; the global model then trains once on all of them, in the worker's process (`backtest.GlobalModel`). Statistical models keep running part by part.
-- **Bounded cost and the same result on a retry:** at most 2 million training rows (the latest periods of every series, then a fixed sample), 4 threads, `deterministic` LightGBM and a fixed seed. A change of the series' order changes the rows LightGBM samples, so the result is the same for the same inputs, not for the same series in another order.
+- **Bounded cost and the same result on a retry:** at most 2 million training rows (the latest periods of every series, then a fixed sample), `deterministic` LightGBM and a fixed seed. It trains on as many threads as the process has CPUs (its cgroup quota in a pod), at most 4, and the number of threads does not change the forecast. Trainings at once in one process take turns when they do not fit in its CPUs (`horizon.ml.cpus`). A change of the series' order changes the rows LightGBM samples, so the result is the same for the same inputs, not for the same series in another order.
 - Not yet: item and location attributes, prices and other drivers, log or Tweedie targets, and a stored model (it is trained at each origin and not kept).
 - **Benchmark** (`synthetic-default`, 20,000 weekly series, 143 weeks of history, 13 forecast, without a calendar: the dataset has no events): **40 s** to train and forecast on four threads, against 71 s for ETS and 1.1 s for TSB. WAPE **0.67** against 0.81 (ETS), 0.80 (TSB) and 0.95 (seasonal naive); pinball loss 0.23 against 0.26, 0.24 and 0.32; coverage of the 80 % interval 0.85 before calibration. Its bias is **−0.34**: the median of intermittent demand is below its mean, so the point forecast sells less than the mean. The per-series choice weighs that through its absolute error; a mean point forecast (a Tweedie or L2 objective next to the quantiles) is the fix when bias matters to the tenant.
 
