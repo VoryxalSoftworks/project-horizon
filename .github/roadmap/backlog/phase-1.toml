@@ -432,20 +432,6 @@ acceptance = [
 ]
 prereqs = ["p1-forecast-run", "p0-audit"]
 
-# #314
-[[issue]]
-key = "p1-plan-export"
-milestone = "m1-planning"
-area = "integrations"
-title = "integrations: plan version exports (CSV, XLSX, Parquet)"
-outcome = "Planners export a plan version of any size as CSV, XLSX or Parquet, through the same export path as forecast runs: tenant-scoped, audited and expiring."
-acceptance = [
-  "A plan version is exported by a workflow into `exports/{id}/` and downloaded through a 60-second pre-signed link, in CSV, XLSX (within one worksheet) or Parquet",
-  "Plan exports are tenant-scoped (another tenant gets 404) and expire with the other exports after 7 days",
-  "Each request, completion, failure and download is audited, as for forecast run exports",
-]
-prereqs = ["p1-api-export", "p1-grid"]
-
 # #218
 [[issue]]
 key = "p1-snapshot-retention"
@@ -503,6 +489,20 @@ acceptance = [
   "Grid p95 < 300 ms on a 200 k-series tenant without load",
 ]
 prereqs = ["p1-plan-versions", "p0-design-system"]
+
+# #314
+[[issue]]
+key = "p1-plan-export"
+milestone = "m1-planning"
+area = "integrations"
+title = "integrations: plan version exports (CSV, XLSX, Parquet)"
+outcome = "Planners export a plan version of any size as CSV, XLSX or Parquet, through the same export path as forecast runs: tenant-scoped, audited and expiring."
+acceptance = [
+  "A plan version is exported by a workflow into `exports/{id}/` and downloaded through a 60-second pre-signed link, in CSV, XLSX (within one worksheet) or Parquet",
+  "Plan exports are tenant-scoped (another tenant gets 404) and expire with the other exports after 7 days",
+  "Each request, completion, failure and download is audited, as for forecast run exports",
+]
+prereqs = ["p1-api-export", "p1-grid"]
 
 [[issue]]
 key = "p1-adjustments"
