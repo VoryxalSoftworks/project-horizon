@@ -112,6 +112,19 @@ def test_a_user_signs_in_and_the_api_binds_their_tenant(admin: Admin) -> None:
     assert "email" not in token_claims and "name" not in token_claims  # no personal data unless asked for
 
 
+def test_the_profile_scope_names_the_user(admin: Admin) -> None:
+    user, other = admin.tenant_user(), admin.tenant_user()
+
+    with Browser() as browser:
+        named = browser.sign_in(user, scope="openid profile organization")
+
+    assert named.tokens is not None
+    with_profile, without = verify(named.tokens["access_token"], access_token(other))
+    assert isinstance(with_profile, Caller) and isinstance(without, Caller)
+    assert (with_profile.display_name, with_profile.tenant.tenant_id) == ("Synthetic User", user.tenant_id)
+    assert without.display_name is None
+
+
 def test_users_of_two_tenants_each_get_their_own(admin: Admin) -> None:
     first, second = admin.tenant_user(), admin.tenant_user()
 

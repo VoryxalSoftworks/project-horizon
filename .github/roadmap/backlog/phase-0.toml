@@ -1210,6 +1210,20 @@ acceptance = [
 ]
 prereqs = ["p0-web-scaffold"]
 
+# #253
+[[issue]]
+key = "p0-me"
+milestone = "m0-app"
+area = "platform"
+title = "platform: the signed-in caller's identity and permissions (GET /v1/me)"
+outcome = "The web app learns who is signed in, in which tenant, and what they may do, from one API call, so it can guard routes and hide actions the user can't take."
+acceptance = [
+  "`GET /v1/me` returns the caller's user id, display name, active tenant, roles and the permissions those roles grant under the RBAC matrix; declared in `api/openapi.yaml` and the generated TypeScript client",
+  "It needs only a valid access token; without one the API answers 401 in its standard error format",
+  "The response describes only the caller in their active tenant; a cross-tenant test proves it",
+]
+prereqs = ["p0-rbac", "p0-openapi-contract"]
+
 [[issue]]
 key = "p0-web-auth"
 milestone = "m0-app"
@@ -1221,7 +1235,7 @@ acceptance = [
   "Route guards driven by permissions from the API",
   "Tenant switcher for users in more than one tenant",
 ]
-prereqs = ["p0-design-system", "p0-keycloak", "p0-openapi-contract"]
+prereqs = ["p0-design-system", "p0-keycloak", "p0-openapi-contract", "p0-me"]
 
 [[issue]]
 key = "p0-data-ui"
