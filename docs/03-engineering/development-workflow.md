@@ -184,6 +184,15 @@ make bench DATASET=synthetic-tiny   # the CI sample: 200 series, about 1 s
 uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
 ```
 
+A pretrained model is scored from a local copy of its pinned weights, which is checked before it loads. The copy is fetched once from its source at the pinned revision (`horizon.ml.foundation`), and the same copy is what the operator publishes to the lake for runs:
+
+```bash
+uv run --project backend hf download amazon/chronos-bolt-small --revision 772f3d25d38aec6d914c8949dab4462e2d46f5d8 \
+    --include "*.json" "*.safetensors" --local-dir <directory>
+uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --pretrained chronos_bolt_small=<directory>
+uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
+```
+
 | Piece | Where |
 |---|---|
 | Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of every file the harness reads, per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage, downloaded once and checked against the same SHA-256 ([benchmarks/README.md](../../benchmarks/README.md#public-datasets)) |
