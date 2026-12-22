@@ -14,6 +14,7 @@ from conftest import Connect
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
+from temporalio import activity
 from temporalio.worker import Worker
 from test_ingestion import grants, new_tenant, runtime
 
@@ -26,7 +27,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge as purge
 from horizon.core.workflows.conventions import workflow_id
-from horizon.core.workflows.idempotency_purge import EVERY, workflow_key
+from horizon.core.workflows.idempotency_purge import EVERY, Purged, workflow_key
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.scheduler import starters
@@ -210,6 +211,25 @@ def test_a_tenant_s_first_grant_schedules_its_purge_once(migrated: str, tenants:
     stack(tenants, scenario)
 
 
+def test_no_role_may_run_the_trigger_s_function(migrated: str, connect: Connect) -> None:
+    async def main() -> None:
+        owner = await connect(OWNER, migrated)
+        try:
+            row = await owner.fetchrow(
+                "SELECT has_function_privilege('public', oid, 'EXECUTE') AS anyone, "
+                "has_function_privilege('api_rt', oid, 'EXECUTE') AS api, "
+                "has_function_privilege('worker_rt', oid, 'EXECUTE') AS worker, prosecdef, proconfig "
+                "FROM pg_proc WHERE oid = 'platform.grant_runs_due()'::regprocedure"
+            )
+        finally:
+            await owner.close()
+        assert row is not None
+        assert (row["anyone"], row["api"], row["worker"], row["prosecdef"]) == (False, False, False, True)
+        assert list(row["proconfig"]) == ["search_path=pg_catalog, pg_temp"]
+
+    asyncio.run(main())
+
+
 def test_a_record_is_written_for_a_tenant_that_is_gone(migrated: str, tenants: list[TenantContext]) -> None:
     """A run still going when its tenant is deleted: the record is kept, and no purge is scheduled."""
 
@@ -291,6 +311,27 @@ def test_a_purge_workflow_deletes_the_tenant_s_expired_rows_on_a_worker(
             run_id = (await handle.describe()).run_id
         assert await chains(worker, acme) == [run_id]  # the record of the purge's own grant, still live
         assert await chains(worker, globex) == ["expired"] * 4
+
+    stack(tenants, scenario)
+
+
+def test_the_workflow_goes_on_while_more_is_left_up_to_its_limit(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queue = f"test-purge-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(purge, "TASK_QUEUE", queue)
+
+    @activity.defn(name="grant_runs.purge")
+    async def always_more(arg: purge.GrantRunsPurgeInput) -> Purged:
+        return Purged(removed=1, batches=1, more=True)
+
+    async def scenario(api: UnitOfWork, worker: UnitOfWork, both: list[TenantContext]) -> None:
+        client = await connect_temporal(load_settings())
+        due = datetime(2026, 12, 17, 3, tzinfo=UTC)
+        async with Worker(client, task_queue=queue, workflows=[purge.GrantRunsPurgeWorkflow], activities=[always_more]):
+            await purge.purge_starter(client, grants())(both[0], purge.ITEM, due, due)
+            wid = workflow_id(str(both[0].tenant_id), purge.KIND, workflow_key(due))
+            assert await client.get_workflow_handle(wid).result() == purge.MAX_ACTIVITIES
 
     stack(tenants, scenario)
 

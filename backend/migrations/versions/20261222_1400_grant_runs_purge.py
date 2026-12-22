@@ -47,6 +47,11 @@ $$
 
 
 def upgrade() -> None:
+    # First, outside the revision's transaction: if the build fails, nothing else of the revision is there, and
+    # running it again replaces the invalid index it left. The purge reads each tenant's oldest records.
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS platform.grant_runs_expiry")
+        op.execute("CREATE INDEX CONCURRENTLY grant_runs_expiry ON platform.grant_runs (tenant_id, expires_at)")
     op.execute(DUE)
     op.execute("REVOKE ALL ON FUNCTION platform.grant_runs_due() FROM PUBLIC")
     op.execute(
@@ -57,11 +62,6 @@ def upgrade() -> None:
         "CREATE POLICY delete_expired ON platform.grant_runs AS RESTRICTIVE FOR DELETE USING (expires_at < now())"
     )
     op.execute("GRANT DELETE ON platform.grant_runs TO worker_rt")
-    with op.get_context().autocommit_block():
-        # The purge reads each tenant's oldest records.
-        op.execute(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS grant_runs_expiry ON platform.grant_runs (tenant_id, expires_at)"
-        )
 
 
 def downgrade() -> None:
