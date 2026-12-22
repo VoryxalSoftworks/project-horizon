@@ -20,6 +20,12 @@ from horizon.core.telemetry import configure_telemetry
 # importing horizon.entrypoints.api does it, so this is set before any test module is imported.
 os.environ["HORIZON_OTLP_ENDPOINT"] = ""
 
+# Tests in several processes (`pytest -n`) already use every processor. LightGBM's four threads in each of them would
+# spin waiting for one another, and a test of seconds would take minutes. OpenMP reads this when it loads, so it is set
+# before any test module is imported; the number of threads changes no forecast these tests check.
+if "PYTEST_XDIST_WORKER" in os.environ:
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--part", metavar="I/N", help="run only every Nth test file, from the Ith (CI splits the suite)")
