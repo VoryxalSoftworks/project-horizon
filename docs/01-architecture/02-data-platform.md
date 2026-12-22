@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -74,7 +74,7 @@ The **window replace** strategy (for example "re-send the last 8 weeks every day
 |---|---|---|
 | Schema / type conformance | Blocking | Quantity is not numeric |
 | Declared grain | Blocking | A weekly file has a date that is not a Monday, or a row without its location |
-| Referential integrity | Warning (auto-creates a placeholder) or blocking (configurable) | Sales row references an unknown item |
+| Referential integrity | Warning or blocking (configurable per tenant) | Sales row references an unknown item |
 | Duplicate business keys, or rows at the grain | Blocking | Same item, location and week twice |
 | Volume anomaly | Warning | Row count of the batch is 60 % below the trailing median |
 | Distribution shift | Warning | Total quantity of the week is outside 5 σ of the trailing 12 weeks |
@@ -100,9 +100,26 @@ For demand history the report also counts the periods of each series, between it
 - Each listed series carries its codes (item, location, …), so the tenant knows where to look. Only that tenant can read them, and no log has them.
 - While the grain is broken the counts are left out: they would mislead.
 
-Referential integrity, volume anomaly, distribution shift and freshness compare a batch with earlier committed data. They and the score below follow in [#211](https://github.com/VoryxalSoftworks/project-horizon/issues/211).
+#### Rules that compare with what the tenant has
 
-The DQ report also gives a **data readiness score** per tenant (coverage, history length, gaps, freshness). Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
+**Referential integrity** (`unknown_code`, one finding per key column) is checked on demand history and inventory. A code is known when a master data load put it there, active or not; a placeholder is not. A key whose master data is empty is not checked: there is nothing to compare with. It is a warning until a tenant admin makes it blocking (`PUT /v1/dq-settings`), and the choice applies to batches checked from then on. It applies to a first batch too. When it is a warning as the batch commits, the commit adds a placeholder to master data for each unknown code of the grain's keys, in the same transaction: an entity marked `placeholder`, named by its code, with neutral required values (unit `UN`, an active item, a `virtual` location), and a history row. Until a master data load of the code replaces its values and clears the mark, it is still reported as unknown and it does not count as an item with master data in the readiness score; a full load that leaves it out makes it inactive, like any code. A hierarchy may place a placeholder, as it may any entity. The codes are looked up before the commit takes any lock, and the commit takes the catalog lock of a dataset only when it has codes to add. A blocking setting makes none ([#246](https://github.com/VoryxalSoftworks/project-horizon/issues/246)).
+
+The other three compare a batch with the **committed** batches of the same dataset and grain. They are always warnings, and a first batch raises none. They are skipped while the grain is broken.
+
+| Rule | Finding | When |
+|---|---|---|
+| Volume anomaly | `volume_anomaly` | The batch has less than 40 % of the median row count of the last 8 committed batches |
+| Distribution shift | `distribution_shift` | The total of a period (`quantity`, or `on_hand` for inventory) is more than 5 σ from the mean of the 12 buckets before it, at least 4 of which have data. With σ = 0, any difference counts |
+| Freshness | `stale_data` | The newest period, committed or in the batch, is 2 or more buckets before the bucket of the day of ingestion. `count` is that distance |
+
+- A *bucket* is the grain's day, week or month.
+- Each checked batch leaves a small **profile** (rows, first and last period, total per period) in `ingestion.dq_batch_profiles`. The comparisons read profiles, never earlier files. Of those they read the totals only of batches with periods in the 12 buckets that newer batches did not replace, so sending the whole history every day costs one profile, not all of them. Totals follow the window replace of §2.4: a batch takes the place of every earlier period between its first and its last.
+- Inventory gets all three comparisons, on `on_hand`. Items, locations, customers and channels have no period, so only `volume_anomaly` applies to them. Hierarchy batches are not committed ([#242](https://github.com/VoryxalSoftworks/project-horizon/issues/242)), so nothing is compared with them.
+- Two batches checked at the same time do not see each other.
+- Daily increments after a large initial load raise `volume_anomaly` until the median follows.
+- A tenant that stops sending files raises nothing: the alert for that needs a scheduler and follows later.
+
+The **data readiness score** (§2.6) is per tenant. Onboarding uses it ([customer onboarding](../04-operations/customer-onboarding.md)).
 
 ### 2.3 File upload
 
@@ -123,11 +140,12 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
    - If any value doesn't fit, or the file has no data rows, the batch fails with counts and row numbers per column, never the values. The tenant then uploads a corrected file.
 5. **Validate.** The same workflow runs the rules of §2.2 on the staged table and stores the report. The batch becomes `validated` or `quarantined`. To correct a quarantined batch, the tenant uploads the file again, with a corrected file or mapping.
 
-6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers and channels in the catalog (§2.5). A hierarchy batch ends `validated` for now: the three hierarchy datasets load together, and a file holds one of them ([#242](https://github.com/VoryxalSoftworks/project-horizon/issues/242)).
+6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers, channels and hierarchies in the catalog (§2.5). A hierarchy file holds one of levels, nodes or leaves, and the three load together: a hierarchy batch waits, `validated`, until each of the three has one.
+7. **Profile.** After a demand history commit, the workflow reads the new snapshot for the readiness score (§2.6). If this fails the batch stays `committed`, and the next snapshot is profiled again.
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
-A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. For now the tenant uploads the file again; a way to resume is tracked separately.
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. Asking again (`complete_upload`, or `start_ingestion` with the same dataset and mapping) resumes it: when the attempt's workflow ended without completing, the API takes the next attempt with a compare-and-set on the row's `run_attempt` and starts it under its own workflow id (`<upload_id>.r<n>`, with its own grant). Of concurrent requests only one takes it, and the others start the same id, which runs once. A resumed stage workflow starts from the batch's state, so a validated batch goes on to its commit. A workflow that failed, timed out or was terminated counts as ended; one that completed does not, so a validated hierarchy batch waiting for the others is not resumed: the last of the three is, and its commit loads all three. An attempt that keeps failing is started at most 100 times. A finished upload or batch is never resumed.
 
 The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Load (step 5 of §2) follows in later work.
 
@@ -144,7 +162,16 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
 - **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
-Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/project-horizon/issues/218).
+**Retention** (§6; `horizon.modules.ingestion.application.retention`). After a batch commits a demand snapshot, its workflow applies the retention to that tenant and grain:
+
+- **Versions.** The newest 26 versions stay, and so does every version that a forecast run references. Older ones go, at most 50 per commit, so a backlog clears over the next commits. `forecasting.runs` has a foreign key to its snapshot, so a run registered while its snapshot is being removed makes one of the two fail, and a retry keeps the snapshot.
+- **Who removes them.** The rule is the database function `ingestion.remove_demand_snapshots`, which only `worker_rt` may execute. The runtime roles still cannot update or delete snapshot rows, so a worker can apply this rule and nothing else. The function refuses to keep fewer than 26 versions. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner could bypass RLS. It takes the grain's lock itself, the one a commit takes.
+- **Audit.** Each removal is a `demand_snapshot.removed` audit event, with the version and the number of its files to delete.
+- **Files.** A removed version's files are deleted once no remaining snapshot lists them, so a file that a newer version shares stays. On the versioned bucket a delete leaves a delete marker, and the earlier version stays for 7 days (§6).
+- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/`. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists the dataset once and deletes at most 5,000 files, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
+- **A new reference.** A table that starts to reference demand snapshots, such as a published plan, must be added to the function. A test fails until it is.
+
+Inventory snapshots have no retention yet.
 
 ### 2.5 Inventory and master data
 
@@ -155,7 +182,31 @@ A batch of items, locations, customers or channels is loaded into the catalog's 
 - **Send the whole list.** The file replaces the dataset. An active code that is not in it becomes inactive. Nothing is deleted, and a later file that has the code makes it active again.
 - **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time; nothing reads it as of a date yet.
 - **Order and retries.** Loads of a dataset apply one at a time, under a lock, and the one committed last wins. The rows, their history, the batch's state and the audit event are one transaction, so a retried commit applies once.
-- **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, stays `validated` and changes nothing.
+- **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, ends `failed` and changes nothing. Its problem has the rule (`attributes`), how many rows and the first row numbers, never a value. It keeps its row count and staged table.
+
+Hierarchies (01-domain-model §5) come as three files, `hierarchy_levels`, `hierarchy_nodes` and `hierarchy_leaves`, and load together:
+
+- **One set.** When a hierarchy batch is validated, the tenant's newest validated batch of each of the three is loaded as one set. Every hierarchy they name gets a new version, checked as a whole tree, and the three batches end `committed`. A tree equal to the latest version keeps that version. An older validated batch that a newer one of its dataset replaced stays `validated`, and nothing loads it.
+- **An incomplete set.** Until each of the three has a validated batch, nothing changes. The batch stays `validated` and its `waiting_for` names the ones missing.
+- **Order and retries.** Sets load one at a time per tenant, under a lock that is taken before the set is chosen again. The versions, the three batches' state and the audit event are one transaction, so a retried commit applies once.
+- **Refused trees.** A set whose tree is invalid, or whose leaves name codes the catalog does not have, changes nothing, and its batches stay `validated`.
+
+### 2.6 Data readiness score
+
+`GET /v1/data-readiness` scores each grain of the tenant's demand history from 0 to 100. The score is the mean of four parts, each from 0 to 1, with these weights:
+
+| Part | Weight | Value |
+|---|---|---|
+| `history_length` | 30 | Buckets from the first to the last period, over two years (104 weeks, 24 months or 730 days), at most 1 |
+| `coverage` | 25 | Active items of master data with at least one recorded period, over all active items |
+| `gaps` | 25 | `1 − 5 × missing / periods`, at least 0: a fifth of the periods missing leaves nothing |
+| `freshness` | 20 | 1 while the last period is at most 1 bucket old, then down by a third per bucket, to 0 |
+
+- A part that cannot be measured (`coverage` without active items) is `null`, and the others share its weight.
+- `periods` and `missing` count every series between its first and last row, as in §2.2.
+- The tenant's score is that of the grain committed last. Every grain is listed. Without a profiled snapshot there is no score.
+- The numbers are collected after each commit, one snapshot file at a time, holding one line per series, and stored in `ingestion.dq_readiness`. The API reads only those, never the lake. Freshness is measured when the score is read.
+- `coverage` is as of the last commit: a change in master data alone does not move it.
 
 ## 3. Lake layout
 
@@ -168,7 +219,8 @@ s3://horizon-lake-{env}-{region}/
     curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # rows of one month each (§2.4)
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
-        forecasts.parquet          # series_id, period, quantiles…
+        forecast/part-*.parquet    # one row per series and lag after the as-of date: chosen model, point, quantiles
+        output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
         selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
         backtest_scores/part-*.parquet  # WAPE, bias and MASE per window, model, scope and lag range
@@ -189,6 +241,25 @@ s3://horizon-lake-{env}-{region}/
 ## 4. Serving store: ClickHouse
 
 ClickHouse holds **projections** for interactive queries; it never decides what is published. PostgreSQL does, and a run becomes visible only after its projection is ready ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). The first local forecast (milestone M0.3) works without ClickHouse; projections arrive in M0.4.
+
+**Implemented** (#18), on one node:
+- **Schema.** Versioned migrations in `horizon/core/clickhouse_sql/` (`horizon.core.clickhouse_migrations`; `make migrate` applies them). `schema_migrations` records each file with its SHA-256, and a file changed after it was applied stops the runner.
+- **Tables.** `forecast` (per run), `demand_history` (per snapshot file) and `snapshot_files` (each projected snapshot's files). A month of history is a file shared by every later snapshot that kept it, so it is projected once, not once per snapshot. Keys are the grain's codes, and `series_id` is `cityHash64` of them, computed by ClickHouse, so forecast and history join on it. `qty_cleansed` belongs to a run (its corrections), not to a snapshot, so `demand_history` does not have it. `series_dim` and `plan_cell` come with planning.
+- **Tenant users and profiles** are those of [security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store) and §4.5 below. The `interactive` profile (readers): `priority` 1, 10 s, 8 threads, 1 GB, 1 M result rows, 20 queries per user. The `batch` profile (loaders): `priority` 10, 600 s, 4 threads, 1 GB, 1 query per user, so one load per tenant. Limits are `CONST` or `MAX`, so a client cannot lift them.
+- **Loads.** A completed run is loaded before it is published, on the `horizon-projection-load` queue (4 loads per process).
+  - The worker sends each Parquet part of the run's `forecast` table, and each file of its snapshot, as it is (checked against its SHA-256, never decoded), as the tenant's batch user. ClickHouse takes the tenant from the user.
+  - Each part is one insert of one block, so it is in ClickHouse whole or not at all.
+  - Rows carry their part's or file's SHA-256 (`source`). The tenant's reader counts the rows of each source first, and a part whose rows are all there is not sent again.
+  - An insert repeated after a lost answer is dropped by its deduplication token. The table remembers its last 10,000 inserts across tenants, so the token guards a quick retry only; the counts guard the rest.
+  - The tenant's reader then counts each source again against the lake's manifests, and `forecasting.run_projections` records the load. Publication waits for that row. A count that differs fails the load (`projection_mismatch`), and the run stays completed and unpublished.
+  - An insert may run for the batch profile's 600 s; the activity heartbeats every 30 s meanwhile. No answer from ClickHouse is retried; a memory limit is not.
+  - A deployed worker that publishes runs refuses to start without ClickHouse, so a missing variable never publishes a run without its projections. Locally, without ClickHouse settings, runs publish without projections.
+  - A load holds about two parts in memory (one sent, the next downloading): with 1M-row parts and 4 loads, size the pod for 8 parts.
+- **Replication:** with `HORIZON_CH_CLUSTER` set, the migrations make `Replicated*MergeTree` tables, created `ON CLUSTER` (the server's default replica path and name); without it (the local stack, CI) they stay single-node. A migration's checksum is that of its single-node text, so it is the same on every environment (`horizon.core.clickhouse_migrations`). Users, roles and row policies live in the cluster's replicated access storage. The settings each environment sets: [13 §3.1](13-hosting-substrates-and-sandbox.md#31-clickhouse-settings).
+- **Retention and re-drive:** §4.4.
+- **Not yet:**
+  - `CREATE WORKLOAD` shares;
+  - the copilot user.
 
 ### 4.1 Deployment
 
@@ -301,16 +372,19 @@ ORDER BY category_id, month;
 
 ### 4.4 Forecast retention (per run)
 
-The pin list lives in PostgreSQL (`forecasting.run.pinned_until`, set when a plan built on the run is published). ClickHouse partitions group runs by month started, so one partition always mixes pinned and unpinned runs, often from many tenants. **Dropping a partition is therefore never a retention mechanism by itself.**
+ClickHouse partitions group rows by month, and one partition holds many runs of many tenants. **Dropping a partition is therefore never a retention mechanism**: retention deletes run by run, for one tenant at a time.
 
-The weekly `ForecastRetentionWorkflow`:
+Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, from the run records PostgreSQL holds in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
 
-1. Reads from PostgreSQL the runs that are past retention **and** not pinned, for one tenant at a time, after taking a short advisory lock that blocks pinning those runs while the job runs (publishing waits for it, or re-checks and fails cleanly).
-2. Deletes exactly those runs: `ALTER TABLE forecast DELETE WHERE tenant_id = {t} AND run_id IN ({expired_runs})`. Partition pruning on `run_date` keeps the mutation to the few parts that hold them. Deletes are batched (≤ 500 runs per mutation) and run in the batch workload class (§4.5).
-3. Drops a whole partition only as an optimisation, and only when PostgreSQL confirms that **every** run in it is expired and unpinned (checked with `SELECT DISTINCT tenant_id, run_id FROM forecast WHERE _partition_id = …` against the pin list immediately before the drop).
-4. Records each deleted run in PostgreSQL. The run's lake outputs follow the same per-run rule, and pinned runs stay in the lake for the life of the contract, so a mistaken ClickHouse delete can always be reloaded from S3.
+The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
-A property test seeds partitions that mix pinned and expired runs and asserts that pinned rows survive every retention pass ([testing strategy](../03-engineering/testing-strategy.md)).
+1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run; plans, which pin the runs they are built on for the life of the contract, extend the pin when they exist. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
+2. Deletes those runs' `forecast` rows, then the `snapshot_files` rows of the snapshots no kept run uses, then the `demand_history` rows of the month files only those snapshots listed: a file a kept snapshot shares stays. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
+3. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
+
+The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way once plans pin runs; until then, only published runs are kept.
+
+**Re-drive.** `admin projection-redrive --tenant <id> --run <id>` starts the load of one completed run once more, as its own workflow on the projection queue (`ProjectionRedriveWorkflow`, `t-<tenant>:projection-redrive:<run>.<time>`), with a grant the operator command issues under the API's identity. The load is idempotent: what is in ClickHouse is not sent again. It refuses a run that is unknown, not completed or pruned, before anything starts. The request is audited by the operator (`projection.redrive_requested`) and the load by the workflow (`projection.reloaded`). It loads rows only: it does not publish the run.
 
 ### 4.5 Workload isolation
 
@@ -354,7 +428,7 @@ The first production cell is sized from the result of this test ([infrastructure
 - **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
 - Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
 - Large tenant tables are **partitioned**: `planning.adjustment` by `tenant_id` hash (16 partitions), `audit.events` by month. The audit months are created by migration, five years ahead, and the first and last are open-ended, so an insert always finds one and no job needs DDL rights. A migration adds the next months before the last one starts (November 2031).
-- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID.
+- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID. A module writes an event with `horizon.core.outbox.write_event` on the connection of its change; the event id is derived from what it is about, so a repeated step writes it once. The first event is `forecasting.run_completed`; the dispatcher is #271.
 
 ## 6. Data lifecycle and retention
 
@@ -364,7 +438,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots + every snapshot referenced by a forecast run or a published plan | Unreferenced snapshots are compacted. Not enforced yet (§2.4) |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced for demand snapshots after each commit (§2.4); plans do not reference snapshots yet. Inventory snapshots: not enforced yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
@@ -373,5 +447,6 @@ The first production cell is sized from the result of this test ([infrastructure
 ## 7. Data exports and sharing
 
 - Self-service exports (CSV, XLSX, Parquet) of any grid view or entity, produced as async jobs into `exports/` and downloaded through an API endpoint that checks the tenant and permission, then redirects to a pre-signed URL valid for 60 seconds ([security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store)).
+  - **Implemented** for forecast runs ([API design §4](09-api-design.md#4-bulk-data-endpoints)): `forecasting.exports` records each export under forced RLS (the API inserts and reads, the worker updates). A workflow on the `horizon-forecast-export` queue writes the file to `exports/{export_id}/` from the run's stored tables and the snapshot it names, so an export never changes. Workers of that queue run two exports per process; the per-tenant caps of [§4.5](#45-workload-isolation) are not enforced yet. The worker reads the run's panel and tables whole and builds the rows in blocks of 2,000 series, so the output is never held whole. The file is written to the worker's temporary disk, then sent to the lake: an export worker needs ephemeral disk for its largest export (about 2 GB of CSV for 100,000 series and 3 years of weeks). CSV, XLSX and Parquet (#36): a Parquet file has typed columns and one zstd row group per block. An XLSX that would not fit in one worksheet fails before the history is read; CSV and Parquet have no row limit. The API's credentials can read `exports/` only, and it signs the 60-second link.
 - **Scheduled exports** to a customer bucket (S3, Azure Blob, GCS, SFTP) for BI integration.
 - Phase 3: read-only **data share** (Iceberg tables with per-tenant credentials) for customers with a data lake.

@@ -184,6 +184,114 @@ acceptance = [
 ]
 prereqs = ["p0-self-hosted-light-runner"]
 
+# #331
+[[issue]]
+key = "p0-contributor-runners"
+milestone = "m0-local"
+area = "infra"
+title = "infra: each contributor's checks run on their own self-hosted runners"
+outcome = "The checks of a contributor's pull request run on that contributor's own PC. Installing, registering, updating and removing the runners, and routing the checks to them, are automatic after one confirmation on the PC, and no required check depends on a single person's machine being on."
+acceptance = [
+  "Every job of `ci` and `quickstart` on a pull request asks for the label of the PR author (`horizon-ci-<login>`) while the routing variable is on; pushes to `main`, bots, fork PRs, deploy, infra, workbot and merge-when-ready never ask for a contributor's label",
+  "`make setup` on Windows with WSL2 and Docker, or on Linux with Docker, asks once and then installs the runner service; a second run changes nothing, and declining leaves the PC untouched",
+  "The service registers one-job runners with the contributor's own `gh` login; no shared token is stored, printed or sent to a contributor",
+  "A contributor's PC refuses a job whose pull request was opened by someone else, before any step of the job runs",
+  "When the author's PC is offline or not enrolled, a repository admin's PC takes the job after 10 minutes; the shared pools run on every enrolled admin's PC, not on one",
+  "The service updates itself from `main`, and removes its runners and stops once its owner no longer has write access to the repository",
+  "The decision logic is unit-tested; the runbook covers enrolment, opting out, the risk, the one-time operator steps and switching back",
+  "On a pull request by each of two contributors, every `ci` job ran on that author's runner, shown by the runner names in the linked runs",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
+# #333
+[[issue]]
+key = "p0-runner-auto-enrol"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a contributor's AI agent sets up their CI runner on claim or pull request"
+outcome = "A contributor does nothing to get their own CI runner: when their AI agent claims an issue or opens a pull request, it sets up the runner on their PC, repairs it if it stopped, and tells them what it did. Pull requests go to their author's runner without an operator switching anything on."
+acceptance = [
+  "After a `/claim` comment or `gh pr create` in Claude Code, on Bash or PowerShell, a hook tells the agent to set up the runner when this PC has none or it stopped; `AGENTS.md` and the `/work` skill give the same rule to every other agent",
+  "`enrol.py --auto` asks nothing, installs what is missing inside WSL2 or Linux where it has the rights (systemd, `gh`, Docker), reuses the person's own GitHub login without printing it, and installs the service; a second run changes nothing",
+  "It ends with a short notice for the person: what was installed, the risk, and the command that removes it; `enrol.py --remove` removes the service and is remembered, and `--auto` never installs again after it or after an earlier \"no\"",
+  "What only a person can do (turning WSL2 on, a GitHub sign-in when there is none) is returned to the agent as one exact step, and never blocks the claim or the pull request",
+  "Pull requests go to their author's runner by default; the variable `HORIZON_PR_RUNNERS` set to `shared` turns that off",
+  "The runner survives a restart of the PC without anyone opening a terminal",
+  "The logic is unit-tested, and the runbook, CONTRIBUTING and AGENTS.md describe the automatic set-up",
+  "On a PC without the runner, one `/claim` by an agent ends with the runner online, shown by a linked run on it",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
+# #345
+[[issue]]
+key = "p0-runners-by-visibility"
+milestone = "m0-local"
+area = "infra"
+title = "infra: GitHub's runners while the repository is public, the contributors' PCs while it is private"
+outcome = "Nobody switches anything when the repository's visibility changes: while it is public every job runs on GitHub's own runners, which are free there, and no contributor's PC runs a job; while it is private jobs run on the contributors' PCs as before."
+acceptance = [
+  "While the repository is public, every job of every workflow asks for a GitHub-hosted runner, whatever the `HORIZON_*RUNNER*` variables say; while it is private, the present routing is unchanged",
+  "While the repository is public, the service on a PC starts no runner, removes its waiting ones and never moves jobs back to the PCs; if it cannot tell the visibility, it starts none; when the repository is private again, it goes on by itself",
+  "A PC can run one Docker job at a time (`HORIZON_RUNNER_DOCKER_JOBS=1`), and updates keep that setting",
+  "A test fails when a workflow gets a `runs-on` without the visibility condition, and the runbook describes both modes and what to check before making the repository public",
+  "One run of `ci` on GitHub's runners while public and, when the repository is private again, one on a contributor's PC are linked",
+]
+prereqs = ["p0-self-hosted-autoscale"]
+evidence = "acceptance"
+
+# #347
+[[issue]]
+key = "p0-bridge-agent-lint"
+milestone = "m0-local"
+area = "integrations"
+title = "integrations: the bridge-agent check fails on every pull request"
+outcome = "The `bridge-agent` check passes on `main` and on pull requests. Today it fails on every pull request, whatever the change is: golangci-lint v2.6 refuses the module's Go 1.27, and v2.16, which accepts it, reports 10 findings in `apps/bridge-agent`."
+acceptance = [
+  "The `bridge-agent` job uses golangci-lint v2.16, which accepts the Go version in `go.mod`",
+  "Every finding is either fixed in the code or, when it is a false positive, silenced on its own line with the reason; `apps/bridge-agent/.golangci.yml` is unchanged and gosec stays on",
+  "Enrolment, the identity file's permissions and access list, and the signature and checksum checks of updates are not weakened",
+  "`go vet ./...`, `go test ./...` and golangci-lint pass, shown by the pull request's own `bridge-agent` job",
+]
+prereqs = []
+
+# #335
+[[issue]]
+key = "p0-self-hosted-ci-green"
+milestone = "m0-local"
+area = "infra"
+title = "infra: every CI job can pass on the self-hosted runners"
+outcome = "Every `ci` and `quickstart` job can pass on the self-hosted runners. The runner image lacked `node`, which the Terraform wrapper needs, and the Docker compose plugin, so `infra`, `workbot` and `quickstart` failed on every pull request and `merge-when-ready` merged nothing."
+acceptance = [
+  "The runner image has `docker compose`, pinned by version and checked against its published checksum",
+  "`infra` runs Terraform without the wrapper, as `_infra.yml` already does",
+  "The slot's Docker daemon starts through `dind`, which prepares cgroup v2, so the `preview` job's kind cluster comes up",
+  "The integration suite runs in parts, each under the 10 minutes of testing-strategy §2, with no test left out and one coverage report",
+  "The generated TypeScript client matches `api/openapi.yaml` on `main`",
+  "Every `ci` and `quickstart` job passes on a self-hosted runner, shown by the pull request's own run",
+]
+prereqs = []
+
+
+# #338
+[[issue]]
+key = "p0-ci-less-work"
+milestone = "m0-local"
+area = "infra"
+title = "infra: pull requests run only the CI jobs their changes can affect"
+outcome = "A pull request runs only the `ci` jobs its changes can affect, and the integration tests finish inside their 10-minute limit on a contributor's own PC. A documentation-only pull request stops running the backend, web, infra and preview jobs, and no test runs twice for one commit."
+acceptance = [
+  "On a pull request, a `ci` job is skipped when every changed file is on that job's list of paths that cannot affect it. A path on no list, a change to a workflow, or a failure to work out the changes runs every job",
+  "Pushes to `main` and merge groups run every job",
+  "A skipped job counts as green for the required checks, `merge-when-ready` and workbot's evidence, and a job that has not been created yet never does",
+  "`docs`, `secrets` and `workbot` run on every pull request",
+  "The unit tests run once per commit, and the coverage comment still covers the whole backend (unit and integration tests)",
+  "Every integration test runs in exactly one job, each integration job keeps the 10-minute limit, and both pass on a self-hosted runner, shown by a linked run",
+  "`tools/tests/` covers the rules above, including that no path a backend test reads is on the list that skips the backend jobs",
+  "The pull request reports the job times of a documentation-only and a backend pull request, before and after",
+]
+prereqs = []
 
 # #153
 [[issue]]
@@ -853,6 +961,22 @@ acceptance = [
 prereqs = ["p0-cache", "p0-api-conventions"]
 
 
+# #340
+[[issue]]
+key = "p0-valkey-timing-tests"
+milestone = "m0-core"
+area = "platform"
+title = "platform: Valkey timing tests that do not depend on the machine's speed"
+outcome = "The timing tests of the Valkey command batcher give the same result on any machine, however slow or busy, and still fail when a slow or silent Valkey can delay a request beyond the promised bound."
+acceptance = [
+  "`test_a_slow_valkey_delays_a_request_less_than_a_second` measures Valkey's time and not this process's: its result does not depend on the machine's speed, and its limit is not raised",
+  "The other tests in `backend/tests/core/test_valkey.py` whose result depends on how fast the machine is are fixed the same way",
+  "Each fixed test still fails when the behaviour it covers is broken (no limit on the wait in the queue, no breaker, no limit on the warm-up)",
+  "The file passes repeatedly with every core busy and with random stalls of the event loop; the runs are shown in the PR",
+]
+prereqs = ["p0-valkey-budgets"]
+
+
 # #184
 [[issue]]
 key = "p0-grant-single-run"
@@ -1359,6 +1483,173 @@ acceptance = [
 ]
 evidence_details = "The issue timeline of the first App-merged PR after this change shows its linked issue closed by the merge. PR #241 (closes #84) is the failing case: #84 has no closed event until a human closed it."
 prereqs = ["p0-merge-when-ready"]
+
+# #246
+[[issue]]
+key = "p0-dq-placeholders"
+milestone = "m0-data"
+area = "data"
+title = "data: placeholder master data for codes that facts name and master data lacks"
+outcome = "When a fact batch names a code that the tenant's master data does not have, and unknown codes are a warning, the code gets a placeholder in master data. #211 only reports the codes."
+acceptance = [
+  "An unknown code of a committed fact batch gets one placeholder entity in master data, marked as a placeholder, when the tenant's severity is `warning`.",
+  "A later master data load of that code replaces the placeholder's values and clears the mark.",
+  "With severity `blocking`, no placeholder is made.",
+]
+prereqs = ["p0-dq-history", "p0-snapshot-datasets"]
+
+# #249
+[[issue]]
+key = "p0-test-temporal-isolation"
+milestone = "m0-local"
+area = "platform"
+title = "platform: concurrent integration runs share one Temporal task queue"
+outcome = "Two integration test runs against the same local stack don't interfere: today they share one Temporal task queue and fail each other's workflows."
+acceptance = [
+  "Two integration runs started at the same time against one local stack both pass.",
+  "No manual step is needed: each run gets its own task queue or namespace by itself.",
+]
+prereqs = ["p0-dq-history"]
+
+# #256
+[[issue]]
+key = "p0-sandbox-benchmark-data"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: sandbox read access to the public benchmark datasets"
+outcome = "The benchmark harness reads the public benchmark datasets in the sandbox lake bucket with the sandbox's own runtime identity, so `m5-ca1-weekly` runs on sandbox and not only on the local stack."
+acceptance = [
+  "The identity that runs benchmarks on sandbox may read (`s3:GetObject`, and `s3:ListBucket` on the prefix) only `benchmarks/public/*` in the lake bucket, with no write; tenant prefixes stay out of its reach",
+  "The canonical files of `m5-ca1-weekly` are uploaded under `benchmarks/public/m5-ca1-weekly/` in the sandbox bucket (a human step), and a run there matches the pinned sha256",
+  "The local-only administrator read in `horizon.benchmarks.datasets.open_lake` is replaced or documented as local-only, and `benchmarks/README.md` describes the sandbox run",
+]
+prereqs = ["p0-benchmark-m5", "p0-infra-sandbox"]
+
+# #261
+[[issue]]
+key = "p0-bench-default-pin"
+milestone = "m0-forecast"
+area = "forecasting"
+title = "benchmarks: synthetic-default no longer matches its pinned SHA-256"
+outcome = "`make bench` runs on the local benchmark dataset again: the pinned SHA-256 of `synthetic-default` matches what the generator writes, and a drift is caught by a check instead of by the next person who runs it."
+acceptance = [
+  "The cause of the change is named (the generator commit that changed the `default` profile's output), and the change is confirmed intended",
+  "`benchmarks/datasets.toml` pins the current SHA-256 of `synthetic-default`, the same on Linux and Windows",
+  "A check fails when a generator change moves the pin of any synthetic dataset, not only `synthetic-tiny` (for example a nightly job, or a test that compares the profiles' output hashes)",
+]
+prereqs = ["p0-benchmark-m5"]
+
+[[issue]]
+key = "p0-tenant-schedules"
+milestone = "m0-core"
+area = "platform"
+title = "platform: scheduled workflows for each tenant"
+outcome = "A tenant's workflow runs on a schedule (a weekly forecast run, the purge of expired idempotency keys) and every start gets its own grant for its own workflow id (ADR-0016). A Temporal Schedule starts each run under a new id, while a grant names one id and lives at most 7 days, so a schedule cannot carry a grant today."
+acceptance = [
+  "An ADR (or an amendment to ADR-0016) decides who issues the grant of a scheduled start and how a tenant's schedule is authorised, without giving workers the right to issue grants",
+  "A tenant's schedules are stored with the tenant (forced RLS) and created or changed by the API from a verified tenant context",
+  "Each due start gets a new workflow id and a grant issued for it, with the workflow's own time budget as its TTL; a missed start is started once, not once per missed period",
+  "Forecast runs are scheduled per tenant and scope with it, through `forecasting.api.start_forecast_run`",
+  "Integration tests: a schedule starts runs with new ids, pausing it stops them, and one tenant's schedule never starts another tenant's workflow",
+]
+prereqs = ["p0-tenant-grants", "p1-forecast-run"]
+
+[[issue]]
+key = "p0-outbox-dispatch"
+milestone = "m0-core"
+area = "platform"
+title = "platform: deliver outbox events"
+outcome = "Domain events written to `core.outbox` in the transaction of their change (the first is `forecasting.run_completed`) reach their consumers at least once, in order per tenant, and a delivered event is marked so it is not delivered again (02-data-platform §5)."
+acceptance = [
+  "A worker reads the pending events of each tenant in its tenant context (forced RLS, the worker is `NOBYPASSRLS`), oldest first, in bounded batches",
+  "Each event goes to the consumers registered for its topic; consumers are idempotent by `event_id`, and a test delivers an event twice with one effect",
+  "A consumer that fails is retried with backoff without holding back other tenants; an event that keeps failing is parked and counted, not lost",
+  "Dispatch lag (age of the oldest pending event) and parked events are metrics, with an alert threshold documented",
+  "Delivered events are removed after a retention period, in bounded deletes",
+]
+prereqs = ["p1-forecast-run"]
+
+[[issue]]
+key = "p0-scheduler-deploy"
+milestone = "m0-sandbox"
+area = "infra"
+title = "infra: deploy the scheduler of tenants' scheduled starts"
+outcome = "The scheduler (`python -m horizon.entrypoints.scheduler`, ADR-0020) runs in every deployed environment with the API's database identity and the grant key, so scheduled forecast runs start there; its lag and failure alerts are wired."
+acceptance = [
+  "A chart (or the runtime chart's values) deploys the scheduler with two replicas, the API's database role and the grant key service, and no ClickHouse administrator",
+  "SIGTERM lets a replica give back its leased rows before the pod stops (termination grace period above one tick)",
+  "Alerts on `horizon.scheduler.lag` above 10 minutes and on growing `horizon.scheduler.failures`, each with a runbook",
+]
+prereqs = ["p0-helm-platform", "p0-tenant-schedules"]
+
+[[issue]]
+key = "p0-due-work-hardening"
+milestone = "m0-core"
+area = "platform"
+title = "platform: harden the cross-tenant due-work index"
+outcome = "`core.due_work`, the one tenant table without RLS (ADR-0020), is written only where it must be, its leases do not depend on a replica's clock, and a tenant's rows go when the tenant goes."
+acceptance = [
+  "`api_rt` gets column-level grants on `core.due_work` (only the columns each statement needs), checked by the privilege matrix",
+  "Lease and due comparisons use the database's clock, so a replica with a skewed clock neither shortens nor stretches a lease",
+  "Erasing or offboarding a tenant deletes its due rows; a test shows none is left",
+]
+prereqs = ["p0-tenant-schedules"]
+
+[[issue]]
+key = "p0-clickhouse-projection-ops"
+milestone = "m0-core"
+area = "data"
+title = "data: operate ClickHouse serving projections (retention, re-drive, replication)"
+outcome = "Serving projections in ClickHouse (#18) stay bounded and recoverable: old runs' rows are removed, a failed load can be loaded again, and the tables replicate where the environment has more than one replica."
+acceptance = [
+  "Projections of runs no longer published or past retention are dropped in bounded deletes (by partition where possible)",
+  "An operator command re-drives a failed projection load for one run, idempotently, and is audited",
+  "Replicated table engines in environments with more than one ClickHouse replica; the local stack keeps single-node tables",
+  "Deployed environments document the ClickHouse URL, the tenant key service and the server settings the loads rely on",
+]
+prereqs = ["p0-clickhouse"]
+
+# #339
+[[issue]]
+key = "p0-api-client-regen"
+milestone = "m0-core"
+area = "platform"
+title = "platform: the TypeScript API client is stale against openapi.yaml"
+outcome = "The `web` check passes on `main` and on pull requests again. Today it fails on every pull request: `packages/api-client-ts/src/schema.ts` no longer matches `api/openapi.yaml`, because #297 added `/v1/events` to the contract without regenerating the client."
+acceptance = [
+  "`packages/api-client-ts/src/schema.ts` is regenerated from `api/openapi.yaml` with `pnpm --filter @horizon/api-client-ts run generate`, and nothing else in the client changes",
+  "`pnpm -r run test` passes, shown by the pull request's own `web` job",
+]
+prereqs = []
+
+# #287
+[[issue]]
+key = "p0-grant-claim-at-start"
+milestone = "m0-core"
+area = "security"
+title = "security: bind a grant to its run chain when the API starts the workflow"
+outcome = "A tenant grant is bound to its run chain as soon as the API starts the workflow, not only when its first activity runs. Until that activity runs, no chain owns the grant, and a copy started in that window from the honest run's history would own it. Found in the review of #184."
+acceptance = [
+  "`start_tenant_workflow` records the started run's `first_execution_run_id` for the grant in `platform.grant_runs` right after the start, in the starter's tenant context; `api_rt` gets only the privileges it needs",
+  "A copy started after the honest start returns fails closed with a non-retryable `TenantGrantRejected`, even before the honest run's first activity; an integration test on the Temporal dev server proves it with a workflow that waits before its first activity",
+  "If the record fails after the start (database down), the start still succeeds and the first activity records the chain as today; a test shows it",
+  "08 §4.1 and `horizon.core.workflows.runs` no longer describe the window",
+]
+prereqs = ["p0-grant-single-run"]
+
+# #288
+[[issue]]
+key = "p0-grant-runs-purge"
+milestone = "m0-core"
+area = "platform"
+title = "platform: purge the records of expired tenant grants"
+outcome = "Records of expired tenant grants are deleted. `platform.grant_runs` keeps one row per grant that ran an activity; a row is useless once its `expires_at` has passed, but nothing deletes it, so the table grows with every workflow ever started."
+acceptance = [
+  "Rows whose `expires_at` has passed are deleted in bounded batches, for every tenant, in each tenant's context (forced RLS), with the same mechanism as the purge of expired idempotency keys",
+  "A row is never deleted before its grant has expired; a test shows an expired row is deleted and a live one is kept",
+  "The privileges the purge needs are recorded in `backend/migrations/privileges.toml`",
+]
+prereqs = ["p0-grant-single-run", "p0-idempotency-purge"]
 
 # #260
 [[issue]]

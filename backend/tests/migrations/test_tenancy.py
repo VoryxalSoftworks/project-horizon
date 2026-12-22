@@ -4,12 +4,15 @@ local stack (issue #9). Run `make up` first, then `pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import UUID
 
 import asyncpg
+import httpx
 import pytest
+from organizations_support import InMemoryOrganizations
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
@@ -47,7 +50,9 @@ async def unit_of_work(**settings: str) -> AsyncIterator[UnitOfWork]:
 def test_a_tenant_is_created_and_read_in_its_own_context(migrated: str) -> None:
     async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant]:
         async with unit_of_work() as work:
-            created = await tenancy.create_tenant(work, slug="acme", name="  Acme Foods ", actor=ACTOR)
+            created = await tenancy.create_tenant(
+                work, slug="acme", name="  Acme Foods ", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
             return created, await tenancy.get_tenant(work, TenantContext(created.id))
 
     created, read = asyncio.run(scenario())
@@ -59,8 +64,12 @@ def test_a_tenant_is_created_and_read_in_its_own_context(migrated: str) -> None:
 def test_a_tenant_sees_only_its_own_row(migrated: str) -> None:
     async def scenario() -> tuple[list[UUID], UUID]:
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
-            await tenancy.create_tenant(work, slug="globex", name="Globex", actor=ACTOR)
+            acme = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
+            await tenancy.create_tenant(
+                work, slug="globex", name="Globex", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
             async with work.transaction(TenantContext(acme.id)) as connection:
                 return list((await connection.execute(select(tenants.c.id))).scalars()), acme.id
 
@@ -71,7 +80,9 @@ def test_a_tenant_sees_only_its_own_row(migrated: str) -> None:
 def test_another_tenants_id_is_not_found(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
             await tenancy.get_tenant(work, TenantContext(uuid7()))
 
     with pytest.raises(tenancy.TenantNotFound):
@@ -81,8 +92,12 @@ def test_another_tenants_id_is_not_found(migrated: str) -> None:
 def test_a_taken_slug_is_refused(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
-            await tenancy.create_tenant(work, slug="acme", name="Acme again", actor=ACTOR)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme again", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
 
     with pytest.raises(tenancy.TenantSlugTaken):
         asyncio.run(scenario())
@@ -93,7 +108,9 @@ def test_a_query_without_tenant_context_fails_closed(migrated: str, connect: Con
 
     async def scenario() -> int:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
         connection = await connect(API, migrated)
         try:
             with pytest.raises(asyncpg.InsufficientPrivilegeError, match="row-level security"):
@@ -111,7 +128,9 @@ def test_the_tenant_ends_with_the_transaction_on_a_pooled_connection(migrated: s
     async def scenario() -> list[str | None]:
         seen = []
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            acme = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
             async with work.transaction(TenantContext(acme.id)):
                 pass
             async with work.engine.connect() as connection:  # the same, only connection of the pool
@@ -131,7 +150,9 @@ def test_a_connection_the_server_closed_is_replaced_without_a_failure(migrated: 
 
     async def scenario() -> list[UUID]:
         async with unit_of_work() as work:
-            acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
+            acme = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+            )
             async with work.engine.connect() as connection:  # the pool's only connection
                 pid = await connection.scalar(text("SELECT pg_backend_pid()"))
             admin_connection = await connect(ADMIN, migrated)  # only a superuser may end another role's backend
@@ -166,6 +187,139 @@ def test_a_long_query_is_cancelled_by_the_statement_timeout(migrated: str) -> No
         asyncio.run(scenario())
 
 
+async def tenant_rows(work: UnitOfWork, tenant_id: UUID) -> int:
+    async with work.transaction(TenantContext(tenant_id)) as connection:
+        return int(await connection.scalar(select(func.count()).select_from(tenants)) or 0)
+
+
+def test_a_retry_after_the_organization_was_made_completes_the_tenant(migrated: str) -> None:
+    # A creation that failed after its organization: the organization holds the tenant id, the row is missing.
+    organizations = InMemoryOrganizations()
+    made_before = uuid7()
+    organizations.by_alias["acme"] = tenancy.Organization("org-1", "acme", made_before)
+
+    async def scenario() -> tuple[tenancy.Tenant, int]:
+        async with unit_of_work() as work:
+            tenant = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+            )
+            return tenant, await tenant_rows(work, made_before)
+
+    tenant, rows = asyncio.run(scenario())
+    assert (tenant.id, tenant.slug, rows) == (made_before, "acme", 1)
+    assert organizations.by_alias["acme"].id == "org-1"  # the organization is kept, not made again
+
+
+def test_a_retry_of_a_created_tenant_returns_it(migrated: str) -> None:
+    organizations = InMemoryOrganizations()
+
+    async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant, int]:
+        async with unit_of_work() as work:
+            first = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+            )
+            again = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+            )
+            return first, again, await tenant_rows(work, first.id)
+
+    first, again, rows = asyncio.run(scenario())
+    assert (again, rows) == (first, 1)
+    assert organizations.by_alias["acme"].tenant_id == first.id
+
+
+def test_the_slug_of_a_tenant_with_another_name_is_taken_and_its_organization_kept(migrated: str) -> None:
+    organizations = InMemoryOrganizations()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+            await tenancy.create_tenant(work, slug="acme", name="Other", actor=ACTOR, organizations=organizations)
+
+    with pytest.raises(tenancy.TenantSlugTaken, match="exists with another name"):
+        asyncio.run(scenario())
+    assert "acme" in organizations.by_alias and organizations.deleted == []
+
+
+def test_an_organization_that_names_no_tenant_is_refused(migrated: str) -> None:
+    organizations = InMemoryOrganizations()
+    organizations.by_alias["acme"] = tenancy.Organization("org-1", "acme", None)
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+
+    with pytest.raises(tenancy.OrganizationConflict):
+        asyncio.run(scenario())
+    assert organizations.deleted == []
+
+
+def test_an_organization_that_names_another_slugs_tenant_is_refused(migrated: str) -> None:
+    organizations = InMemoryOrganizations()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            globex = await tenancy.create_tenant(
+                work, slug="globex", name="Globex", actor=ACTOR, organizations=organizations
+            )
+            organizations.by_alias["acme"] = tenancy.Organization("org-2", "acme", globex.id)
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+
+    with pytest.raises(tenancy.OrganizationConflict):
+        asyncio.run(scenario())
+    assert organizations.deleted == []
+
+
+def test_a_slug_taken_without_an_organization_undoes_the_one_this_call_made(migrated: str) -> None:
+    # A tenant made before organizations existed: its slug has no organization yet.
+    earlier, now = InMemoryOrganizations(), InMemoryOrganizations()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier)
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=now)
+
+    with pytest.raises(tenancy.TenantSlugTaken):
+        asyncio.run(scenario())
+    assert (now.by_alias, now.deleted) == ({}, ["acme"])
+
+
+class RefusingDelete(InMemoryOrganizations):
+    async def delete(self, organization_id: str) -> None:
+        raise tenancy.IdentityProviderRefused("the identity provider's admin API refused DELETE with 403")
+
+
+def test_a_failed_undo_still_reports_the_taken_slug(migrated: str) -> None:
+    earlier, now = InMemoryOrganizations(), RefusingDelete()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier)
+            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=now)
+
+    with pytest.raises(tenancy.TenantSlugTaken):
+        asyncio.run(scenario())
+    assert "acme" in now.by_alias  # left, and logged
+
+
+def test_concurrent_creations_of_one_slug_make_one_tenant(migrated: str) -> None:
+    organizations = InMemoryOrganizations()
+
+    async def scenario() -> tuple[list[tenancy.Tenant], int]:
+        async with unit_of_work(pg_pool_size="2") as work:
+            made = await asyncio.gather(
+                *(
+                    tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+                    for _ in range(2)
+                )
+            )
+            return list(made), await tenant_rows(work, made[0].id)
+
+    made, rows = asyncio.run(scenario())
+    assert made[0] == made[1] and rows == 1
+    assert len(organizations.by_alias) == 1
+
+
 def test_the_tenants_table_is_isolated_by_its_own_id(migrated: str, connect: Connect) -> None:
     async def scenario() -> asyncpg.Record:
         connection = await connect(OWNER, migrated)
@@ -189,10 +343,24 @@ def test_the_tenants_table_is_isolated_by_its_own_id(migrated: str, connect: Con
     assert row["qual"] == row["checks"] == expected
 
 
-def test_the_admin_command_creates_a_tenant(migrated: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert admin.main(["create-tenant", "--slug", "acme", "--name", "Acme Foods"]) == 0
-    assert "tenant created:" in capsys.readouterr().out
-    assert admin.main(["create-tenant", "--slug", "acme", "--name", "Acme Foods"]) == 1
-    assert "tenant_slug_taken" in capsys.readouterr().err
+def test_the_admin_command_creates_a_tenant(
+    migrated: str, clickhouse_database: str, local_keycloak: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slug = f"t-{secrets.token_hex(5)}"  # the local Keycloak keeps organizations between runs
+    try:
+        assert admin.main(["create-tenant", "--slug", slug, "--name", "Acme Foods"]) == 0
+        assert "tenant created:" in (out := capsys.readouterr().out) and "ClickHouse users created" in out
+        assert admin.main(["create-tenant", "--slug", slug, "--name", "Another company"]) == 1
+        assert "tenant_slug_taken" in capsys.readouterr().err
+    finally:
+        asyncio.run(_delete_organization(slug))
     assert admin.main(["create-tenant", "--slug", "Not A Slug", "--name", "Acme Foods"]) == 1
     assert "invalid_slug" in capsys.readouterr().err
+
+
+async def _delete_organization(slug: str) -> None:
+    async with httpx.AsyncClient(timeout=10) as http:
+        organizations = tenancy.KeycloakOrganizations.from_settings(load_settings(), http)
+        found = await organizations.find(slug)
+        if found is not None:
+            await organizations.delete(found.id)

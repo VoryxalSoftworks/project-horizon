@@ -13,13 +13,17 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+import pyarrow as pa
 
-from horizon.benchmarks.datasets import load_panel, sha256_file, split
+from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha256_file, split
 from horizon.benchmarks.manifest import Manifest
-from horizon.benchmarks.results import FORMAT_VERSION, ModelResult, Result, Split
+from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, ModelResult, Result, Split
 from horizon.ml import metrics
 from horizon.ml.baselines import Forecast, seasonal_naive
+from horizon.ml.challengers import CHALLENGERS
+from horizon.ml.classification import INTERMITTENT, LUMPY, classify
 from horizon.ml.metrics import Matrix
+from horizon.ml.panel import MISSING, OBSERVED, Panel
 
 QUANTILES = (0.1, 0.5, 0.9)
 Model = Callable[[Matrix, int, int, Sequence[float]], Forecast]
@@ -29,8 +33,30 @@ def _seasonal_naive(history: Matrix, horizon: int, season_length: int, quantiles
     return seasonal_naive(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
 
 
-# Every model the suite scores. A challenger is added here with its own name; seasonal naive stays.
-MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive}
+def _positional(model: Callable[..., Forecast]) -> Model:
+    def run(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+    return run
+
+
+# Every model the suite scores: seasonal naive and every challenger the forecast runs compete with.
+MODELS: dict[str, Model] = {
+    "seasonal_naive": _seasonal_naive,
+    **{name: _positional(model) for name, model in CHALLENGERS.items()},
+}
+
+
+def _intermittent(history: Matrix) -> np.ndarray:
+    """Which series are intermittent or lumpy in the training window (04-forecasting-engine §3). A period
+    before a series' first sale is not yet launched, so it counts as unknown, not as a period without demand."""
+    started = np.maximum.accumulate(history > 0, axis=1)
+    state = np.where(started, OBSERVED, MISSING).astype(np.int8)
+    count, periods = history.shape
+    # Classification reads only the quantities and their states.
+    periods_axis = np.zeros(periods, dtype="datetime64[D]")
+    panel = Panel(pa.table({"row": np.arange(count)}), "week", periods_axis, history, state)
+    return np.isin(classify(panel).code, (INTERMITTENT, LUMPY))
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -52,12 +78,15 @@ def _host() -> dict[str, str | int]:
     }
 
 
-def run(manifest: Manifest, name: str, data_dir: Path) -> tuple[Result, Path]:
-    """Score every model on one dataset, write the result file and return it with its path."""
+def run(manifest: Manifest, name: str, data_dir: Path, open_storage: OpenStorage = open_lake) -> tuple[Result, Path]:
+    """Score every model on one dataset, write the result file and return it with its path.
+
+    `open_storage` is called only for a dataset in object storage that is not on disk yet."""
     dataset = manifest.get(name)
-    panel = load_panel(dataset, data_dir)
+    panel = load_panel(dataset, data_dir, open_storage)
     history, actual = split(panel, dataset)
 
+    subset = _intermittent(history)
     models: dict[str, ModelResult] = {}
     for model_name, model in MODELS.items():
         started = time.perf_counter()
@@ -72,6 +101,20 @@ def run(manifest: Manifest, name: str, data_dir: Path) -> tuple[Result, Path]:
             weight=panel.price,
             season_length=dataset.season_length,
         )
+        rows = subset  # scored apart too, since an aggregate score can hide a miss on them (04 §6)
+        if rows.any():  # none: no breakout, rather than scores of nothing that look like zeros
+            scores |= {
+                INTERMITTENT_PREFIX + metric: value
+                for metric, value in metrics.score(
+                    history[rows],
+                    actual[rows],
+                    forecast.point[rows],
+                    forecast.quantiles[rows],
+                    QUANTILES,
+                    weight=panel.price[rows],
+                    season_length=dataset.season_length,
+                ).items()
+            }
         models[model_name] = ModelResult(metrics=scores, seconds=round(seconds, 6))
 
     # The repository the manifest is in, wherever the manifest sits inside it.
@@ -96,6 +139,7 @@ def run(manifest: Manifest, name: str, data_dir: Path) -> tuple[Result, Path]:
             season_length=dataset.season_length,
             series=int(history.shape[0]),
             train_periods=int(history.shape[1]),
+            intermittent_series=int(subset.sum()),
         ),
         quantiles=QUANTILES,
         models=models,

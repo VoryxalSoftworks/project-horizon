@@ -14,6 +14,7 @@ from fastapi import Depends, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import ACTION
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -45,8 +46,10 @@ class AuditEventOut(BaseModel):
 
     id: UUID
     occurred_at: datetime
-    actor_type: Literal["user", "system", "operator"]
-    actor_id: str = Field(description="The user's id in the identity provider, the workflow's id, or the command")
+    actor_type: Literal["user", "system", "operator", "agent"]
+    actor_id: str = Field(
+        description="The user's id in the identity provider, the workflow's id, the command, or the agent's id"
+    )
     action: str = Field(description="For example upload.requested")
     target_type: str
     target_id: str
@@ -67,6 +70,7 @@ EARLIEST, LATEST = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo
 
 
 @router.get("/audit-events", dependencies=[Depends(require_permission(Permission.AUDIT_READ))])
+@raises()
 async def read_audit_events(
     identity: Identity,
     database: Database,

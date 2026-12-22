@@ -1,6 +1,6 @@
 """Public interface of the ingestion module: file uploads, saved column mappings and batches (issue #16), and
-the data quality report of each batch (issue #17), demand snapshots (issue #149) and inventory snapshots
-(issue #216).
+the data quality report of each batch (issue #17), demand snapshots (issue #149), inventory snapshots
+(issue #216), and the rules that compare with what the tenant has plus the data readiness score (issue #211).
 
 This is the only file other modules and entrypoints may import (repository-structure §2). Every service
 takes a `TenantContext` from a verified credential (ADR-0016).
@@ -17,8 +17,17 @@ The flow:
    and reads the same rows later. A validated batch of items, locations, customers or channels replaces that
    dataset in the catalog, which keeps the history, and ends `committed`. A hierarchy batch ends `validated`.
 7. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
+8. `set_severity` says whether codes missing from master data warn or block, and `get_readiness` scores the
+   tenant's demand history, per grain.
 
-`router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`), for the caller's verified tenant.
+Bridge Agents (issue #103) use the same flow through the ingestion gateway (`horizon_gateway`), which makes the
+tenant context from the agent's certificate: `authenticate_agent` checks the agent's record, `request_agent_upload`
+asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `create_agent` gives a
+tenant admin a pending agent and its one-time code, `enrol_agent` spends the code for the agent's first certificate
+and `rotate_certificate` signs the next (#34). `register_agent` and `revoke_agent` manage the records.
+
+`router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
+for the caller's verified tenant.
 """
 
 from collections.abc import Callable, Sequence
@@ -26,8 +35,26 @@ from typing import Any, Protocol
 
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.ingestion.application.quality import get_report, list_series
-from horizon.modules.ingestion.application.snapshots import get_inventory_snapshot, get_snapshot, read_snapshot
+from horizon.modules.ingestion.application.agents import (
+    Issuer,
+    agent_actor,
+    authenticate_agent,
+    create_agent,
+    enrol_agent,
+    heartbeat,
+    register_agent,
+    request_agent_upload,
+    revoke_agent,
+    rotate_certificate,
+)
+from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
+from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
+from horizon.modules.ingestion.application.snapshots import (
+    get_inventory_snapshot,
+    get_snapshot,
+    latest_demand_snapshot,
+    read_snapshot,
+)
 from horizon.modules.ingestion.application.uploads import (
     SavedMapping,
     UploadTicket,
@@ -40,6 +67,18 @@ from horizon.modules.ingestion.application.uploads import (
     request_upload_in,
     save_mapping,
     start_ingestion,
+)
+from horizon.modules.ingestion.domain.agents import (
+    Agent,
+    AgentNotFound,
+    AgentQuotas,
+    AgentRefused,
+    AgentStatus,
+    EnrolmentCode,
+    InvalidAgent,
+    IssuedCertificate,
+    NewAgent,
+    QuotaExceeded,
 )
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
@@ -57,6 +96,7 @@ from horizon.modules.ingestion.domain.errors import (
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import Finding, SeriesCounts, Severity, Totals
+from horizon.modules.ingestion.domain.readiness import Part, Readiness, ReadinessStats
 from horizon.modules.ingestion.domain.snapshots import (
     DemandSnapshot,
     InventorySnapshot,
@@ -70,10 +110,12 @@ from horizon.modules.ingestion.domain.uploads import (
     BatchStatus,
     FileFormat,
     Rejection,
+    Run,
     Upload,
     UploadStatus,
 )
 from horizon.modules.ingestion.http.router import router
+from horizon.modules.ingestion.infrastructure.history_tables import SnapshotReadiness
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
 from horizon.modules.ingestion.workflows.uploads import (
@@ -100,10 +142,37 @@ class WorkerResources(Protocol):
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
     activities = IngestionActivities(resources.unit_of_work, resources.storage)
-    return (activities.inspect, activities.stage, activities.validate, activities.commit)
+    return (
+        activities.inspect,
+        activities.stage,
+        activities.validate,
+        activities.commit,
+        activities.profile,
+        activities.retain,
+    )
 
 
 __all__ = [
+    "Agent",
+    "AgentNotFound",
+    "AgentQuotas",
+    "AgentRefused",
+    "AgentStatus",
+    "EnrolmentCode",
+    "InvalidAgent",
+    "IssuedCertificate",
+    "Issuer",
+    "NewAgent",
+    "QuotaExceeded",
+    "agent_actor",
+    "authenticate_agent",
+    "create_agent",
+    "enrol_agent",
+    "heartbeat",
+    "register_agent",
+    "request_agent_upload",
+    "revoke_agent",
+    "rotate_certificate",
     "INGEST_TASK_QUEUE",
     "MAX_CONCURRENT_FILES",
     "UPLOAD_URL_TTL",
@@ -116,21 +185,27 @@ __all__ = [
     "DemandSnapshot",
     "FileFormat",
     "Finding",
+    "GrainReadiness",
     "IngestionError",
     "InvalidHeader",
     "InvalidMapping",
     "InventorySnapshot",
     "MappingNotFound",
     "MappingOptions",
+    "Part",
     "Problem",
+    "Readiness",
+    "ReadinessStats",
     "Rejection",
     "ReportNotFound",
+    "Run",
     "SavedMapping",
     "SeriesCounts",
     "Severity",
     "Snapshot",
     "SnapshotFile",
     "SnapshotNotFound",
+    "SnapshotReadiness",
     "StoredReport",
     "TemporalStarter",
     "Totals",
@@ -146,9 +221,12 @@ __all__ = [
     "complete_upload",
     "find_mapping",
     "get_batch",
+    "get_readiness",
+    "get_severity",
     "get_inventory_snapshot",
     "get_report",
     "get_snapshot",
+    "latest_demand_snapshot",
     "get_upload",
     "list_series",
     "read_snapshot",
@@ -156,6 +234,7 @@ __all__ = [
     "request_upload_in",
     "router",
     "save_mapping",
+    "set_severity",
     "start_ingestion",
     "worker_activities",
 ]

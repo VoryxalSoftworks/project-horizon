@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0004](0004-postgresql-system-of-record.md) |
+| **Status** | Accepted. Amends [ADR-0004](0004-postgresql-system-of-record.md). Amended by [ADR-0021](0021-operator-tenant-context.md) |
 | **Date** | 2026-12-10 |
 | **Related** | [Security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation) · [ADR-0013](0013-copilot-semantic-layer.md) |
 
@@ -30,3 +30,5 @@ The original design enforced isolation in two layers: an application filter and 
 
 - Positive: a missing filter fails closed in every store; a wrong context can only come from three small, reviewed modules; a compromised runtime holds only its own permissions.
 - Negative: more roles, users and secrets to provision and rotate (automated in tenant provisioning); a per-tenant ClickHouse connection pool in the query layer; the privilege matrix must be kept current and is checked nightly.
+- Update (2026-12-13, #18): ClickHouse tenant passwords are derived by the key service (an HMAC of the user name and a version) instead of stored per tenant in a secrets store, and one HTTP connection pool serves every tenant, with the credentials on each request. Batch writers are per tenant (`t_{tenant}_batch`), and a check constraint keeps their inserts to their own tenant ([security §4.2](../01-architecture/08-multi-tenancy-and-security.md#42-isolation-layers-per-store)).
+- Update (2026-12-13, #270): scheduled starts are issued by a scheduler process under the API's identity, from schedules stored with their tenant; `core.due_work`, a table of ids and times only, is the one tenant table read across tenants ([ADR-0020](0020-scheduled-tenant-starts.md)).

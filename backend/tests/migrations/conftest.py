@@ -14,6 +14,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 
+from horizon.core.clickhouse import ClickHouse, Credentials, admin_credentials, identifier
+from horizon.core.clickhouse_migrations import migrate
 from horizon.core.db_roles import ADMIN, bootstrap_database, local_password, local_passwords
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
@@ -123,3 +125,51 @@ def tenants() -> Iterator[list[TenantContext]]:
         for page in admin.get_paginator("list_object_versions").paginate(Bucket=settings.s3_bucket, Prefix=root):
             for entry in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
                 admin.delete_object(Bucket=settings.s3_bucket, Key=entry["Key"], VersionId=entry["VersionId"])
+
+
+async def _drop_clickhouse(clickhouse: ClickHouse, admin: Credentials, database: str) -> None:
+    """The database and everything named after it: its tenants' users, row policies, roles and profiles."""
+    roles = [f"{database}_reader", f"{database}_batch", f"{database}_retention"]
+    users = await clickhouse.query(
+        admin,
+        "SELECT DISTINCT user_name FROM system.role_grants WHERE granted_role_name IN {roles:Array(String)}",
+        {"roles": roles},
+    )
+    for row in users:
+        await clickhouse.execute(admin, f"DROP USER IF EXISTS {identifier(str(row['user_name']))}", in_database=False)
+    policies = await clickhouse.query(
+        admin, "SELECT short_name, table FROM system.row_policies WHERE database = {db:String}", {"db": database}
+    )
+    for row in policies:
+        name, table = identifier(str(row["short_name"])), identifier(str(row["table"]))
+        await clickhouse.execute(admin, f"DROP ROW POLICY IF EXISTS {name} ON {database}.{table}", in_database=False)
+    for role in roles:
+        await clickhouse.execute(admin, f"DROP ROLE IF EXISTS {role}", in_database=False)
+    for profile in (f"{database}_interactive", f"{database}_batch", f"{database}_retention"):
+        await clickhouse.execute(admin, f"DROP SETTINGS PROFILE IF EXISTS {profile}", in_database=False)
+    await clickhouse.execute(admin, f"DROP DATABASE IF EXISTS {database}", in_database=False)
+
+
+@pytest.fixture
+def clickhouse_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A throwaway ClickHouse database at the latest migration, which HORIZON_CH_DATABASE then names, with its
+    roles and profiles. Dropped after the test with every user of its roles."""
+    name = f"horizon_t_{uuid.uuid4().hex[:12]}"
+    monkeypatch.setenv("HORIZON_CH_DATABASE", name)
+    settings = load_settings(local_database_role=ADMIN)
+    admin = admin_credentials(settings)
+    assert admin is not None
+
+    async def run(work: Callable[[ClickHouse], Awaitable[object]]) -> None:
+        clickhouse = ClickHouse.from_settings(settings)
+        assert clickhouse is not None
+        try:
+            await work(clickhouse)
+        finally:
+            await clickhouse.aclose()
+
+    asyncio.run(run(lambda clickhouse: migrate(clickhouse, admin)))
+    try:
+        yield name
+    finally:
+        asyncio.run(run(lambda clickhouse: _drop_clickhouse(clickhouse, admin, name)))

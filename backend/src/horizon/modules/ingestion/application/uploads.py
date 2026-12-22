@@ -7,7 +7,7 @@ The file's bytes never pass through here: the tenant sends them to the lake with
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -22,6 +22,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
+from horizon.modules.ingestion.application.master_data import with_waiting_for
 from horizon.modules.ingestion.domain.errors import (
     AlreadyIngested,
     BatchNotFound,
@@ -36,6 +37,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
+    Run,
     Upload,
     UploadStatus,
     check_upload,
@@ -46,12 +48,29 @@ from horizon.modules.ingestion.infrastructure import tables
 
 
 class WorkflowStarter(Protocol):
-    """Starts the module's workflows for a tenant (workflows/starter.py). Starting one that already runs or ran
-    for the same upload does nothing."""
+    """Starts the module's workflows for a tenant (workflows/starter.py), one workflow id per attempt. Starting an
+    attempt that already runs or ran starts nothing and says how it went."""
 
-    async def start_inspection(self, context: TenantContext, upload_id: UUID) -> None: ...
+    async def start_inspection(self, context: TenantContext, upload_id: UUID, attempt: int) -> Run: ...
 
-    async def start_staging(self, context: TenantContext, upload_id: UUID, batch_id: UUID) -> None: ...
+    async def start_staging(self, context: TenantContext, upload_id: UUID, batch_id: UUID, attempt: int) -> Run: ...
+
+
+async def _start_or_resume(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    start: Callable[[int], Awaitable[Run]],
+    next_attempt: Callable[[AsyncConnection, int], Awaitable[int | None]],
+    attempt: int,
+) -> None:
+    """Start the current attempt; when it already ended without a result, take the next one and start it. Of two
+    concurrent requests only one takes the next attempt; the other starts the same id, which runs once."""
+    if await start(attempt) is not Run.ENDED:
+        return
+    async with unit_of_work.transaction(context) as conn:
+        current = await next_attempt(conn, attempt)
+    if current is not None and current > attempt:  # None: the row got its result meanwhile
+        await start(current)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +152,17 @@ async def request_upload_in(
 async def complete_upload(
     unit_of_work: UnitOfWork, starter: WorkflowStarter, context: TenantContext, upload_id: UUID
 ) -> Upload:
-    """The tenant says the file is sent: start inspecting it (size, type, checksum, header). Idempotent."""
+    """The tenant says the file is sent: start inspecting it (size, type, checksum, header). Idempotent; asking
+    again after an inspection that ended without a result (it ran out of retries) resumes it once."""
     upload = await get_upload(unit_of_work, context, upload_id)
     if upload.status is UploadStatus.AWAITING_FILE:
-        await starter.start_inspection(context, upload_id)
+        await _start_or_resume(
+            unit_of_work,
+            context,
+            lambda attempt: starter.start_inspection(context, upload_id, attempt),
+            lambda conn, seen: tables.next_upload_attempt(conn, upload_id, seen),
+            upload.run_attempt,
+        )
     return upload
 
 
@@ -248,17 +274,29 @@ async def start_ingestion(
             )
     if (batch.dataset, batch.mapping_id) != (dataset, mapping_id):
         raise AlreadyIngested("the upload is already ingested as another dataset or with another mapping")
-    if batch.status is BatchStatus.STAGING:  # also restarts a start that failed after the batch was recorded
-        await starter.start_staging(context, upload_id, batch.id)
+    # Also restarts a start that failed after the batch was recorded, and resumes a stage workflow that ended
+    # without a result (it ran out of retries) from the batch's state.
+    if batch.status in _STAGE_WAITING:
+        batch_id = batch.id
+        await _start_or_resume(
+            unit_of_work,
+            context,
+            lambda attempt: starter.start_staging(context, upload_id, batch_id, attempt),
+            lambda conn, seen: tables.next_batch_attempt(conn, batch_id, seen),
+            batch.run_attempt,
+        )
     return batch
+
+
+_STAGE_WAITING = frozenset({BatchStatus.STAGING, BatchStatus.STAGED, BatchStatus.VALIDATED})
 
 
 async def get_batch(unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID) -> Batch:
     async with unit_of_work.transaction(context) as conn:
         batch = await tables.read_batch(conn, batch_id)
-    if batch is None:
-        raise BatchNotFound("no such batch")
-    return batch
+        if batch is None:
+            raise BatchNotFound("no such batch")
+        return await with_waiting_for(conn, batch)
 
 
 async def _inspected(unit_of_work: UnitOfWork, context: TenantContext, upload_id: UUID) -> Upload:

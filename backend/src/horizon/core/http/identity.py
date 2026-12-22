@@ -15,7 +15,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from horizon.core.http.access_tokens import AccessTokenVerifier
-from horizon.core.http.errors import Unauthenticated
+from horizon.core.http.errors import IdentityUnavailable, Unauthenticated, raises
 from horizon.core.tenancy import TenantContext, use_tenant
 
 
@@ -26,6 +26,7 @@ class RequestIdentity:
     roles: frozenset[str] = field(default_factory=frozenset)  # client roles of the API (08 §3)
 
 
+@raises(Unauthenticated, IdentityUnavailable)
 async def request_identity(request: Request) -> AsyncIterator[RequestIdentity]:
     """The caller's identity, bound as the request's tenant; `401 unauthenticated` without a valid token."""
     identity = getattr(request.state, "identity", None)

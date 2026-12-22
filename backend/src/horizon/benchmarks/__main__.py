@@ -1,4 +1,4 @@
-"""Command line: `python -m horizon.benchmarks run|compare|list`."""
+"""Command line: `python -m horizon.benchmarks run|compare|list|prepare-m5`."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from horizon.benchmarks.compare import compare
+from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
-from horizon.benchmarks.results import Result
+from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
 from horizon.benchmarks.runner import run
 
 
@@ -23,11 +24,14 @@ def _run(args: argparse.Namespace) -> int:
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
-        f"{split.horizon} test periods from {split.test_start}"
+        f"{split.horizon} test periods from {split.test_start}, {split.intermittent_series} intermittent or lumpy"
     )
     for name, model in result.models.items():
-        scores = "  ".join(f"{metric} {_number(value)}" for metric, value in model.metrics.items())
-        print(f"  {name} ({model.seconds:.2f} s): {scores}")
+        whole = {m: v for m, v in model.metrics.items() if not m.startswith(INTERMITTENT_PREFIX)}
+        apart = {m.removeprefix(INTERMITTENT_PREFIX): v for m, v in model.metrics.items() if m not in whole}
+        print(f"  {name} ({model.seconds:.2f} s): " + "  ".join(f"{m} {_number(v)}" for m, v in whole.items()))
+        if apart:
+            print("    intermittent and lumpy: " + "  ".join(f"{m} {_number(v)}" for m, v in apart.items()))
     print(f"written to {path}")
     if result.commit == "unknown":
         print("warning: not in a git repository, so the result records no commit", file=sys.stderr)
@@ -49,6 +53,16 @@ def _compare(args: argparse.Namespace) -> int:
 def _list(args: argparse.Namespace) -> int:
     for name, dataset in load_manifest(args.manifest).datasets.items():
         print(f"{name}  [{dataset.source}]  {dataset.description}")
+    return 0
+
+
+def _prepare_m5(args: argparse.Namespace) -> int:
+    prepared = prepare(args.source, args.out, store=args.store)
+    print(
+        f"{args.store}: {prepared.series} series ({prepared.never_sold} items never sold, left out), weeks "
+        f"{prepared.first_period} to {prepared.last_period}, written to {args.out.resolve()}"
+    )
+    print(f'sha256 = "{prepared.sha256}"')
     return 0
 
 
@@ -77,6 +91,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     list_parser = commands.add_parser("list", parents=[manifest], help="list the datasets of the manifest")
     list_parser.set_defaults(handler=_list)
+
+    m5_parser = commands.add_parser("prepare-m5", help="turn the public M5 files into one store's weekly dataset")
+    m5_parser.add_argument("source", type=Path, help="directory with the M5 calendar, sales and price files")
+    m5_parser.add_argument("out", type=Path, help="directory for the canonical files to upload")
+    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1)")
+    m5_parser.set_defaults(handler=_prepare_m5)
 
     args = parser.parse_args(argv)
     try:

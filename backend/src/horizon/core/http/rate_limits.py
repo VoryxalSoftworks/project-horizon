@@ -33,7 +33,7 @@ from redis.asyncio import Redis
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from horizon.core.http.errors import RateLimited
+from horizon.core.http.errors import RateLimited, raises
 from horizon.core.http.identity import Identity, RequestIdentity
 from horizon.core.valkey import CommandBatcher, Script, ValkeyUnavailable
 
@@ -154,6 +154,7 @@ def cost(tokens: int) -> dict[str, int]:
     return {COST_KEY: tokens}
 
 
+@raises(RateLimited)
 async def rate_limit(request: Request, identity: Identity) -> None:
     """Spend the route's cost from the caller's buckets; `429 rate_limited` when either is short."""
     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)

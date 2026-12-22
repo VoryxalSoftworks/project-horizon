@@ -43,6 +43,13 @@ def test_checked_in_manifest_lists_the_synthetic_suite() -> None:
     assert tiny.test_start == date(2026, 8, 31) and tiny.horizon == 13 and tiny.season_length == 52
 
 
+def test_checked_in_manifest_lists_the_public_subset() -> None:
+    m5 = load_manifest(MANIFEST).get("m5-ca1-weekly")
+    assert (m5.source, m5.bucket, m5.season_length, m5.horizon) == ("object-storage", "week", 52, 13)
+    assert m5.uri == "s3://horizon-lake-local/benchmarks/public/m5-ca1-weekly/"
+    assert m5.license is not None and "CC BY 4.0" in m5.license
+
+
 def test_valid_entry_loads(tmp_path: Path) -> None:
     manifest = load_manifest(write(tmp_path, VALID.format(sha=SHA)))
     assert manifest.get("tiny").sha256 == SHA
@@ -98,6 +105,44 @@ sha256 = "{sha}"
     with pytest.raises(ManifestError, match="s3://") as error:
         load_manifest(write(tmp_path, "format_version = 1\n" + entry.format(sha=SHA)))
     assert "license" in str(error.value)
+
+
+PUBLIC = """
+format_version = 1
+
+[datasets.public]
+description = "a public dataset"
+source = "object-storage"
+uri = "s3://horizon-lake-local/benchmarks/public/public/"
+license = "CC BY 4.0"
+bucket = "week"
+season_length = 52
+test_start = 2016-03-28
+horizon = 4
+sha256 = "{sha}"
+"""
+
+
+def test_object_storage_entry_loads(tmp_path: Path) -> None:
+    public = load_manifest(write(tmp_path, PUBLIC.format(sha=SHA))).get("public")
+    assert (public.source, public.bucket, public.license) == ("object-storage", "week", "CC BY 4.0")
+    assert public.uri == "s3://horizon-lake-local/benchmarks/public/public/"
+
+
+def test_object_storage_entry_needs_a_period(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="missing field 'bucket'"):
+        load_manifest(write(tmp_path, PUBLIC.format(sha=SHA).replace('bucket = "week"\n', "")))
+
+
+def test_object_storage_uri_names_a_prefix(tmp_path: Path) -> None:
+    text = PUBLIC.format(sha=SHA).replace("public/public/", "public/data.csv")
+    with pytest.raises(ManifestError, match="prefix"):
+        load_manifest(write(tmp_path, text))
+
+
+def test_object_storage_entry_names_its_licence(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="license"):
+        load_manifest(write(tmp_path, PUBLIC.format(sha=SHA).replace('"CC BY 4.0"', '" "')))
 
 
 def test_format_version_is_checked(tmp_path: Path) -> None:

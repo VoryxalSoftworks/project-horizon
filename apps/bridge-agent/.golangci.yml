@@ -1,0 +1,12 @@
+# golangci-lint v2 (coding-standards §5): the default linters plus gosec, and gofmt.
+version: "2"
+linters:
+  default: standard
+  enable:
+    - gosec
+  exclusions:
+    presets:
+      - std-error-handling  # unchecked Close / Remove / Fprint, the usual false positives
+formatters:
+  enable:
+    - gofmt

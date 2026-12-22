@@ -15,22 +15,26 @@ import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Protocol
 
 from temporalio.worker import Worker
 
+from horizon.core.clickhouse import ClickHouse, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
+from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.worker")
@@ -47,28 +51,102 @@ class Resources:
 
     unit_of_work: UnitOfWork
     storage: ObjectStorage
+    code_version: str = "unknown"  # the commit the image was built from (settings.commit)
+    # ClickHouse and the tenants' identities there, where it is configured (HORIZON_CH_*): runs are projected.
+    clickhouse: ClickHouse | None = None
+    identities: TenantIdentities | None = None
 
 
 @dataclass(frozen=True)
 class Registration:
     workflows: Sequence[type]
     activities: Sequence[Callable[..., Any]] = ()
-    # Activities built around the worker's resources; a queue without them opens no database or lake client.
+    # Activities built around the worker's resources; a queue without them opens no lake or ClickHouse client.
     activity_factories: Sequence[Callable[[Resources], Sequence[Callable[..., Any]]]] = ()
     # The most activities one process runs at once, below HORIZON_WORKER_MAX_CONCURRENT_ACTIVITIES, for a queue
     # whose activities are heavy. The rest wait in Temporal, where no timeout of an attempt runs.
     max_concurrent_activities: int | None = None
 
 
+def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    """The billing queue's activities, with forecasting's active series count where ClickHouse is configured."""
+    # Imported when this queue is served only: forecasting's code loads only where one of its queues needs it.
+    from horizon.modules.forecasting.application.usage import active_series  # noqa: PLC0415 - no ml: see the module
+
+    clickhouse, identities = resources.clickhouse, resources.identities
+    if clickhouse is None or identities is None:
+        return billing.worker_activities(resources.unit_of_work, None)
+
+    async def count(context: TenantContext, day: date) -> int:
+        return await active_series(resources.unit_of_work, clickhouse, identities, context, day)
+
+    return billing.worker_activities(resources.unit_of_work, count)
+
+
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(workflows=[SampleWorkflow], activities=[greet]),
+    billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
         activity_factories=[ingestion.worker_activities],
         max_concurrent_activities=ingestion.MAX_CONCURRENT_FILES,
     ),
 }
+
+# Queues whose code needs the `ml` dependency group: imported only by a worker that serves them, so a worker
+# image without the group still runs the others.
+FORECAST_TASK_QUEUE = "horizon-forecast"
+FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
+FORECAST_EXPORT_QUEUE = "horizon-forecast-export"
+EXPORTS_AT_ONCE = 2  # exports per process (02-data-platform §4.5): they never take the workers runs need
+PROJECTION_QUEUE = "horizon-projection-load"
+
+
+def _forecast() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    return Registration(workflows=forecasting.WORKFLOWS, activity_factories=[forecasting.worker_activities])
+
+
+def _forecast_compute() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    # One run holds a tenant's panel in memory: one compute at a time per process.
+    return Registration(workflows=(), activity_factories=[forecasting.compute_activities], max_concurrent_activities=1)
+
+
+def _forecast_export() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    return Registration(
+        workflows=forecasting.EXPORT_WORKFLOWS,
+        activity_factories=[forecasting.export_activities],
+        max_concurrent_activities=EXPORTS_AT_ONCE,
+    )
+
+
+def _projection() -> Registration:
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
+    return Registration(
+        workflows=forecasting.PROJECTION_WORKFLOWS,
+        activity_factories=[forecasting.projection_activities],
+        max_concurrent_activities=forecasting.LOADS_AT_ONCE,
+    )
+
+
+LAZY_REGISTRY: dict[str, Callable[[], Registration]] = {
+    FORECAST_TASK_QUEUE: _forecast,
+    FORECAST_COMPUTE_QUEUE: _forecast_compute,
+    FORECAST_EXPORT_QUEUE: _forecast_export,
+    PROJECTION_QUEUE: _projection,
+}
+
+
+def registration_of(task_queue: str) -> Registration:
+    return REGISTRY[task_queue] if task_queue in REGISTRY else LAZY_REGISTRY[task_queue]()
 
 
 class _Runnable(Protocol):
@@ -112,7 +190,10 @@ def _stop_on_signals(stop: asyncio.Event) -> None:
 
 
 async def run_worker(settings: Settings, task_queue: str) -> None:
-    registration = REGISTRY[task_queue]
+    registration = registration_of(task_queue)
+    # The run workflow publishes after the projection load, and the load needs ClickHouse.
+    check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
+    refuse_job_credentials(settings)  # the provisioner manages every organization
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
@@ -122,9 +203,18 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     slots = settings.worker_max_concurrent_activities
     if registration.max_concurrent_activities is not None:
         slots = min(slots, registration.max_concurrent_activities)
+    # Every worker opens the database: each grant's first activity records the run chain it drives (runs.py).
+    unit_of_work = UnitOfWork(create_database_engine(settings))
     resources: Resources | None = None
     if registration.activity_factories:
-        resources = Resources(UnitOfWork(create_database_engine(settings)), ObjectStorage.from_settings(settings))
+        projected = settings.clickhouse_configured
+        resources = Resources(
+            unit_of_work,
+            ObjectStorage.from_settings(settings),
+            settings.commit,
+            ClickHouse.from_settings(settings) if projected else None,
+            TenantIdentities.from_settings(settings) if projected else None,
+        )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
     try:
@@ -136,7 +226,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
                 workflows=registration.workflows,
                 activities=activities,
                 activity_executor=executor,
-                interceptors=[TenantGrantInterceptor(grants)],
+                interceptors=[TenantGrantInterceptor(grants, GrantRuns.in_postgres(unit_of_work))],
                 graceful_shutdown_timeout=timedelta(seconds=settings.worker_shutdown_seconds),
                 max_concurrent_activities=slots,
                 max_concurrent_workflow_tasks=settings.worker_max_concurrent_workflow_tasks,
@@ -146,14 +236,16 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             logger.info("worker started", extra={"task_queue": task_queue, "namespace": settings.temporal_namespace})
             await serve(worker, stop)
     finally:
+        await unit_of_work.engine.dispose()
         if resources is not None:
-            await resources.unit_of_work.engine.dispose()
             resources.storage.close()
+            if resources.clickhouse is not None:
+                await resources.clickhouse.aclose()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horizon.entrypoints.worker")
-    parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted(REGISTRY))
+    parser.add_argument("--task-queue", default=DEFAULT_TASK_QUEUE, choices=sorted([*REGISTRY, *LAZY_REGISTRY]))
     args = parser.parse_args(argv)
     try:
         settings = load_settings(local_database_role=WORKER)

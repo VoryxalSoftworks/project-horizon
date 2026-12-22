@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from horizon.core.http.errors import Forbidden
+from horizon.core.http.errors import Forbidden, raises
 from horizon.core.http.identity import Identity
 from horizon.core.permissions import Permission, permissions_for
 
@@ -21,6 +21,7 @@ def require_permission(permission: Permission) -> PermissionCheck:
     if not isinstance(permission, Permission):
         raise ValueError(f"require_permission needs a Permission, not {permission!r}")
 
+    @raises(Forbidden)
     async def check(identity: Identity) -> None:
         if permission not in permissions_for(identity.roles):
             raise Forbidden(f"your roles do not grant {permission}")

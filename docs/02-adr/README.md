@@ -21,7 +21,10 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0013](0013-copilot-semantic-layer.md) | Copilot queries through a semantic layer, never raw SQL | Accepted | 2026-12-09 |
 | [0014](0014-separate-ingestion-gateway.md) | Run the Bridge ingestion gateway as a separate service | Accepted | 2026-12-10 |
 | [0015](0015-isolated-forecast-compute-per-run.md) | Isolated forecast compute: one tenant per Ray cluster, one cluster per run | Accepted | 2026-12-10 |
-| [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted | 2026-12-10 |
+| [0016](0016-tenant-context-and-least-privilege-credentials.md) | Mint tenant context in few places; least-privilege, tenant-bound credentials | Accepted, amended by 0021 | 2026-12-10 |
 | [0017](0017-zero-cost-sandbox-on-a-portable-platform-contract.md) | Make a zero-cost `sandbox` the first environment, built on a portable platform contract | Accepted | 2026-12-10 |
 | [0018](0018-reject-stale-plan-edits.md) | Reject stale absolute plan edits | Accepted | 2026-12-10 |
 | [0019](0019-merge-when-ready-workflow.md) | Squash-merge green pull requests by workflow | Accepted | 2026-12-12 |
+| [0020](0020-scheduled-tenant-starts.md) | Start scheduled tenant workflows from a scheduler under the API's identity | Accepted | 2026-12-13 |
+| [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted | 2026-12-17 |
+| [0022](0022-agent-enrolment-and-agent-ca.md) | Enrol Bridge Agents with one-time codes and sign their certificates at the gateway | Accepted | 2026-12-20 |

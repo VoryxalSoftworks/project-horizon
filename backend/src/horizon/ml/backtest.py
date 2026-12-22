@@ -54,7 +54,7 @@ class Runner(Protocol):
     one by one, and `ThreadPoolExecutor(n).map` on several cores: most of the time is in numpy, which lets other
     threads run. A cluster's runner takes its place later (04-forecasting-engine §12)."""
 
-    def __call__(self, function: Callable[[Panel], Origin], parts: Iterable[Panel], /) -> Iterable[Origin]: ...
+    def __call__[Part, Done](self, function: Callable[[Part], Done], parts: Iterable[Part], /) -> Iterable[Done]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +163,18 @@ def with_benchmark(models: Mapping[str, Model]) -> dict[str, Model]:
 
 def choose_benchmark(errors: RollingErrors) -> Indices:
     return np.full(len(errors.demand), errors.models.index(BENCHMARK), dtype=np.int64)
+
+
+def choose_lowest_error(errors: RollingErrors) -> Indices:
+    """For each series, the model with the lowest absolute error at the decision lag over the rolling origins.
+
+    Seasonal naive stays where nothing beats it: on a tie, on a series with no scored period (nothing to
+    choose by), and where a model has no error to compare (NaN)."""
+    benchmark = errors.models.index(BENCHMARK)
+    absolute = np.where(np.isfinite(errors.absolute_error), errors.absolute_error, np.inf)
+    best = np.argmin(absolute, axis=1)
+    beats = absolute[np.arange(len(best)), best] < absolute[:, benchmark]
+    return np.where(beats & (errors.scored > 0), best, benchmark).astype(np.int64)
 
 
 def before_holdout(panel: Panel, settings: BacktestSettings) -> Panel:
@@ -376,9 +388,8 @@ def _forecast_part(
 
 
 def _until(panel: Panel, cut: int) -> Panel:
-    return Panel(panel.series, panel.bucket, panel.periods[:cut], panel.quantity[:, :cut], panel.state[:, :cut])
+    return panel.until(cut)
 
 
 def _rows(panel: Panel, rows: slice) -> Panel:
-    series = panel.series.slice(rows.start, rows.stop - rows.start)
-    return Panel(series, panel.bucket, panel.periods, panel.quantity[rows], panel.state[rows])
+    return panel.rows(rows)

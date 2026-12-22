@@ -10,11 +10,13 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     Column,
+    ColumnElement,
     Date,
     DateTime,
     Integer,
     MetaData,
     RowMapping,
+    SmallInteger,
     Table,
     Text,
     Uuid,
@@ -55,6 +57,7 @@ uploads = Table(
     Column("rejection", Text),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("run_attempt", SmallInteger, nullable=False),
 )
 
 column_mappings = Table(
@@ -88,6 +91,7 @@ batches = Table(
     Column("problems", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True)),
+    Column("run_attempt", SmallInteger, nullable=False),
 )
 
 # The tables that refer to batches are in their own modules; this one is only what a batch says about itself.
@@ -162,7 +166,40 @@ def _upload(row: RowMapping) -> Upload:
         header_signature=row["header_signature"],
         rejection=None if row["rejection"] is None else Rejection(row["rejection"]),
         created_at=row["created_at"],
+        run_attempt=row["run_attempt"],
     )
+
+
+# An upload waits for its inspection while `awaiting_file`; a batch for its stage workflow while one of these.
+# The last attempt (the column's CHECK): an attempt that keeps failing is not started again past it.
+MAX_ATTEMPTS = 100
+_BATCH_WAITING = (BatchStatus.STAGING.value, BatchStatus.STAGED.value, BatchStatus.VALIDATED.value)
+
+
+async def next_upload_attempt(conn: AsyncConnection, upload_id: UUID, seen: int) -> int | None:
+    """Take the attempt after `seen` for the upload's inspection, if no other request took it: the upload's
+    current attempt while it still waits for its inspection, None once it has a result."""
+    waiting = (uploads.c.id == upload_id) & (uploads.c.status == UploadStatus.AWAITING_FILE.value)
+    return await _next_attempt(conn, uploads, waiting, seen)
+
+
+async def next_batch_attempt(conn: AsyncConnection, batch_id: UUID, seen: int) -> int | None:
+    """As `next_upload_attempt`, for a batch's stage workflow."""
+    waiting = (batches.c.id == batch_id) & batches.c.status.in_(_BATCH_WAITING)
+    return await _next_attempt(conn, batches, waiting, seen)
+
+
+async def _next_attempt(conn: AsyncConnection, of: Table, waiting: ColumnElement[bool], seen: int) -> int | None:
+    taken = await conn.execute(
+        update(of)
+        .where(waiting, of.c.run_attempt == seen, of.c.run_attempt < MAX_ATTEMPTS)
+        .values(run_attempt=of.c.run_attempt + 1)
+        .returning(of.c.run_attempt)
+    )
+    attempt = taken.scalar_one_or_none()
+    if attempt is None:  # another request took it, or the row has its result: read which
+        attempt = (await conn.execute(select(of.c.run_attempt).where(waiting))).scalar_one_or_none()
+    return None if attempt is None else int(attempt)
 
 
 # ---- column mappings -------------------------------------------------------------------------------------- #
@@ -267,6 +304,18 @@ async def read_batch(conn: AsyncConnection, batch_id: UUID) -> Batch | None:
     return None if row is None else _batch(row)
 
 
+async def latest_validated(conn: AsyncConnection, datasets: Sequence[str]) -> dict[str, Batch]:
+    """The tenant's newest `validated` batch of each of `datasets` that has one."""
+    rows = (
+        await conn.execute(
+            _SELECT_BATCH.where(batches.c.dataset.in_(datasets), batches.c.status == BatchStatus.VALIDATED.value)
+            .order_by(batches.c.dataset, batches.c.created_at.desc(), batches.c.id.desc())
+            .distinct(batches.c.dataset)
+        )
+    ).mappings()
+    return {row["dataset"]: _batch(row) for row in rows}
+
+
 async def read_batch_mapping(conn: AsyncConnection, batch_id: UUID) -> Mapping[str, object]:
     return (await conn.execute(select(batches.c.mapping).where(batches.c.id == batch_id))).scalar_one()  # type: ignore[no-any-return]
 
@@ -303,11 +352,17 @@ async def mark_committed(conn: AsyncConnection, batch_id: UUID) -> None:
         raise RuntimeError("a batch being committed was not validated")
 
 
-async def mark_failed(conn: AsyncConnection, batch_id: UUID, problems: Sequence[Mapping[str, object]]) -> bool:
-    """False when another attempt already decided."""
+async def mark_failed(
+    conn: AsyncConnection,
+    batch_id: UUID,
+    problems: Sequence[Mapping[str, object]],
+    *,
+    from_status: BatchStatus = BatchStatus.STAGING,
+) -> bool:
+    """Mark a batch in `from_status` failed. False when another attempt already decided."""
     result = await conn.execute(
         update(batches)
-        .where(batches.c.id == batch_id, batches.c.status == BatchStatus.STAGING.value)
+        .where(batches.c.id == batch_id, batches.c.status == from_status.value)
         .values(status=BatchStatus.FAILED.value, problems=[dict(p) for p in problems], finished_at=func.now())
     )
     return result.rowcount == 1
@@ -329,4 +384,5 @@ def _batch(row: RowMapping) -> Batch:
         created_at=row["created_at"],
         finished_at=row["finished_at"],
         snapshot_id=row["snapshot_id"],
+        run_attempt=row["run_attempt"],
     )

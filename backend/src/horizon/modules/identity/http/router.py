@@ -12,6 +12,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, Field
 
 from horizon.core.auditing import audited
+from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import IdentityUnavailable
 from horizon.core.http.identity import Identity
@@ -20,10 +21,12 @@ from horizon.core.http.resources import Database
 from horizon.core.permissions import Permission, Role
 from horizon.modules.audit.api import Caller
 from horizon.modules.identity.application.members import ROLES_CHANGED, RoleDirectory, change_roles
+from horizon.modules.identity.domain.errors import MemberNotFound, RolesShared
 
 router = api_router(tags=["identity"])
 
 
+@raises(IdentityUnavailable)
 def _directory(request: Request) -> RoleDirectory:
     found: RoleDirectory | None = getattr(request.app.state, "role_directory", None)
     if found is None:
@@ -45,6 +48,7 @@ class MemberRolesOut(BaseModel):
 
 @router.put("/members/{user_id}/roles", dependencies=[Depends(require_permission(Permission.USERS_MANAGE))])
 @audited(ROLES_CHANGED)
+@raises(MemberNotFound, RolesShared)
 async def set_member_roles(
     user_id: UUID, body: MemberRolesIn, identity: Identity, actor: Caller, database: Database, directory: Directory
 ) -> MemberRolesOut:

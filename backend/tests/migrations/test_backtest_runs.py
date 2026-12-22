@@ -54,7 +54,10 @@ RESUMED = {(14, 1), (18, 3), (22, 5), (26, 8)}  # cuts with one model of two wri
 
 
 def inputs(snapshot_id: uuid.UUID) -> forecasting.BacktestInputs:
-    return forecasting.BacktestInputs(snapshot_id, as_of=week(WEEKS), window=WEEKS, settings=SETTINGS)
+    no_events = forecasting.CleansingSettings(respect_events=False)  # without the run's calendar step (#231)
+    return forecasting.BacktestInputs(
+        snapshot_id, as_of=week(WEEKS), window=WEEKS, settings=SETTINGS, cleansing=no_events
+    )
 
 
 def mean(history: Matrix, *, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
@@ -257,5 +260,35 @@ def test_another_tenant_reads_and_backtests_nothing_of_it(migrated: str, tenants
             await forecasting.read_backtest(storage, globex, run_id, week(26), "seasonal_naive")
         with pytest.raises(ingestion.SnapshotNotFound):
             await forecasting.backtest_series(work, storage, globex, run_id, inputs(snapshot.id))
+
+    run(tenants, scenario)
+
+
+def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history())
+        run_id = uuid.uuid4()
+        await forecasting.backtest_series(
+            work,
+            storage,
+            acme,
+            run_id,
+            inputs(snapshot.id),
+            models=forecasting.CHALLENGERS,
+            choose=forecasting.choose_lowest_error,
+        )
+        names = ("seasonal_naive", "ets", "tsb", "croston", "sba", "adida")  # a table per model and origin
+        *origins, selection, scores = await everything(storage, acme, run_id, models=names)
+
+        for table in origins:
+            rows = table.to_pylist()
+            assert {r["model"] for r in rows} == set(names)
+            assert all(r["forecast"] >= 0 and r["p10"] <= r["p50"] <= r["p90"] for r in rows)
+        chosen = {r["item_code"]: r["model"] for r in selection.to_pylist()}
+        assert set(chosen) == {"A", "B", "C"} and set(chosen.values()) <= set(names)
+        windows = {(s["window"], s["model"]) for s in scores.to_pylist()}
+        assert {("holdout", "chosen"), *(("rolling", name) for name in names)} <= windows
 
     run(tenants, scenario)

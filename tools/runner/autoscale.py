@@ -1,4 +1,8 @@
-"""Autoscaler for the self-hosted CI runners (docs/04-operations/self-hosted-runner.md, issue #221).
+"""Autoscaler for the self-hosted CI runners (docs/04-operations/self-hosted-runner.md, issues #221 and #331).
+
+It runs on every contributor's PC with that person's `gh` login. Everyone's PC serves the checks of its owner's own
+pull requests (label `horizon-ci-<login>`). A repository admin's PC also serves the shared pools, and rescues the
+checks of an author whose own PC is not answering.
 
 Every pool is a set of numbered slots. A slot of a Docker pool is two containers: a Docker-in-Docker daemon
 (`hz-<label>-<n>-dind`) and a runner joined to its network (`hz-<label>-<n>-runner`), so a job's service
@@ -15,7 +19,9 @@ unavailable (GitHub refuses to start a job, as it does when the spending limit i
 queued too long) the autoscaler fails over: it sets `HORIZON_RUNNER` and `HORIZON_RUNNER_LIGHT` to the local
 labels and re-runs the jobs that could not start. Switching back to hosted is an operator's decision.
 
-Standard library only. GitHub is reached through the operator's `gh` login and Docker through its CLI; no token is
+The service updates itself from `main`, and removes its runners and stops once its owner loses write access.
+
+Standard library only. GitHub is reached through the owner's `gh` login and Docker through its CLI; no token is
 stored or printed. `decide()` holds the policy and is unit-tested; the rest is plumbing.
 
     python3 autoscale.py --repo OWNER/REPO [--once] [--dry-run]
@@ -28,9 +34,13 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import subprocess
+import tarfile
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -58,6 +68,18 @@ LOCAL_VARIABLES = {
     "HORIZON_RUNNER_LIGHT": "horizon-wsl-light",
 }
 
+CONTRIBUTOR_PREFIX = "horizon-ci-"  # + the login of the pull request's author (.github/workflows/ci.yml)
+MAX_DOCKER_JOBS = 2  # on one PC, over all its pools: three saturated a 4-core PC until WSL stopped answering
+DOCKER_JOBS_SETTING = "HORIZON_RUNNER_DOCKER_JOBS"  # a slower PC's own limit, in ~/.config/horizon/ci-runner.conf
+RESCUE_AFTER_S = 600  # an admin's PC takes a contributor's job queued this long…
+ABSENT_S = 120  # …when none of the author's own runners has been online for this long
+CHECK_ACCESS_EVERY_S = 600
+LOST_ACCESS_CHECKS = 3  # checks in a row that find no write access before the service removes itself
+MAINTAIN_EVERY_S = 3600  # self-update, and registrations left by people who are gone
+GH_CALL_S = 0.9  # seconds a pass lasts per API call it makes: GitHub allows a login 5,000 calls an hour
+HOME = Path.home() / "horizon-runner"  # where infra/runner/install.sh puts this file
+SOURCES = ("infra/runner", "tools/runner")  # a commit on `main` that touches these is an update
+
 
 @dataclass(frozen=True)
 class Pool:
@@ -74,15 +96,28 @@ class Pool:
     dind_idle_timeout_s: int = (
         900  # a daemon whose slot has had no runner this long is stopped
     )
+    owner: str = ""  # whose PC this is: part of every name, so two PCs never clash on a runner's name
+    key: str = ""  # the pool's short name in container names; the label when empty
+
+    @property
+    def author(self) -> str:
+        """The only pull request author this pool works for; empty for the shared pools."""
+        prefixed = self.label.startswith(CONTRIBUTOR_PREFIX)
+        return self.label.removeprefix(CONTRIBUTOR_PREFIX) if prefixed else ""
 
 
-POOLS = (
-    # Two at most: three saturated a 4-core PC until WSL stopped answering.
-    Pool("horizon-wsl", max_slots=2),
-    Pool(
-        "horizon-wsl-light", max_slots=2, min_idle=1, docker=False, mem_per_job_mb=300
-    ),
-)
+SHARED_POOLS = (
+    Pool("horizon-wsl", max_slots=2, key="wsl"),
+    Pool("horizon-wsl-light", max_slots=2, min_idle=1, docker=False, mem_per_job_mb=300, key="light"),
+)  # fmt: skip
+
+
+def pools_for(owner: str, admin: bool) -> tuple[Pool, ...]:
+    """The pools a PC serves, most important first: its owner's own checks, then the shared pools of an admin."""
+    own = Pool(f"{CONTRIBUTOR_PREFIX}{owner}", max_slots=2, owner=owner, key="ci")
+    shared = tuple(replace(pool, owner=owner) for pool in SHARED_POOLS) if admin else ()
+    return (own, *shared)
+
 
 RunnerState = Literal["none", "starting", "idle", "busy"]
 
@@ -115,9 +150,17 @@ class Decision:
 
 
 def decide(
-    pool: Pool, queued: int, slots: list[Slot], resources: Resources, now: float
+    pool: Pool,
+    queued: int,
+    slots: list[Slot],
+    resources: Resources,
+    now: float,
+    room: int | None = None,
 ) -> Decision:
-    """What to do for one pool, given its queued jobs, its slots and the machine's headroom."""
+    """What to do for one pool, given its queued jobs, its slots and the machine's headroom.
+
+    `room` is how many more Docker jobs the PC may run over all its pools; None means no such limit.
+    """
     decision = Decision()
     waiting = [s for s in slots if s.runner in ("starting", "idle")]
     active = [s for s in slots if s.runner != "none"]
@@ -135,6 +178,8 @@ def decide(
         allowed = max(allowed, 1)
     # Warm runners are cheap and exist to answer at once, so load never holds them back.
     allowed = max(allowed, pool.min_idle - len(waiting))
+    if room is not None:
+        allowed = min(allowed, max(room, 0))
     for slot in free[: min(wanted, allowed)]:
         decision.start.append(slot.index)
 
@@ -160,6 +205,17 @@ def decide(
     return decision
 
 
+def docker_job_limit(environment: Mapping[str, str]) -> int:
+    """How many Docker jobs this PC runs at once: its own setting, from 1 to MAX_DOCKER_JOBS."""
+    setting = environment.get(DOCKER_JOBS_SETTING, "")
+    return min(max(int(setting), 1), MAX_DOCKER_JOBS) if setting.isdecimal() else MAX_DOCKER_JOBS
+
+
+def epoch(timestamp: str) -> float:
+    """GitHub's `2026-12-21T21:46:29Z` as a Unix time (Python 3.10 cannot read the Z)."""
+    return dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+
+
 def is_hosted(job: dict[str, object]) -> bool:
     labels = job.get("labels")
     return isinstance(labels, list) and any(
@@ -183,7 +239,7 @@ def is_stuck(job: dict[str, object], now: float) -> bool:
         is_hosted(job) and job.get("status") == "queued" and isinstance(created, str)
     ):
         return False
-    return now - dt.datetime.fromisoformat(created).timestamp() >= STUCK_AFTER_S
+    return now - epoch(created) >= STUCK_AFTER_S
 
 
 def hosted_trouble(
@@ -201,9 +257,47 @@ def hosted_trouble(
     return blocked, stuck
 
 
+def rescue_label(
+    jobs: dict[str, list[float]],
+    online: set[str],
+    served: set[str],
+    absent_since: dict[str, float],
+    now: float,
+) -> str | None:
+    """The contributor label whose oldest job waited too long while its author's own PC did not answer.
+
+    `online` holds the names of the runners online now and `served` the labels this PC serves anyway.
+    `absent_since` is the caller's memory between passes: when each author was first seen without a runner.
+    """
+    overdue = []
+    for label, queued_at in jobs.items():
+        if not label.startswith(CONTRIBUTOR_PREFIX) or label in served:
+            continue
+        own_runners = f"hz-{label.removeprefix(CONTRIBUTOR_PREFIX)}-ci-"
+        if any(runner.lower().startswith(own_runners) for runner in online):
+            absent_since.pop(label, None)
+            continue
+        absent = now - absent_since.setdefault(label, now)
+        if absent >= ABSENT_S and now - min(queued_at) >= RESCUE_AFTER_S:
+            overdue.append((min(queued_at), label))
+    for label in set(absent_since) - set(jobs):
+        del absent_since[label]
+    return min(overdue)[1] if overdue else None
+
+
+def departed(runners: dict[str, dict[str, object]], members: set[str]) -> list[str]:
+    """Offline runners whose PC belongs to someone who is no longer a collaborator."""
+    gone = []
+    for runner_name, runner in runners.items():
+        match = re.fullmatch(r"hz-(.+)-(?:ci|wsl|light|rescue)-\d+-runner", runner_name)
+        if match and runner.get("status") == "offline" and match.group(1).lower() not in members:
+            gone.append(runner_name)
+    return gone
+
+
 def name(pool: Pool, index: int, part: str) -> str:
-    """Container and volume names: hz-horizon-wsl-2-runner, hz-horizon-wsl-2-work, …"""
-    return f"hz-{pool.label}-{index}-{part}"
+    """Container and volume names: hz-octocat-ci-2-runner, hz-octocat-ci-2-work, …"""
+    return "-".join(filter(None, ("hz", pool.owner, pool.key or pool.label, str(index), part)))
 
 
 def dind_command(pool: Pool, index: int) -> list[str]:
@@ -212,7 +306,8 @@ def dind_command(pool: Pool, index: int) -> list[str]:
         "-v", f"{name(pool, index, 'docker')}:/var/lib/docker",
         "-v", f"{name(pool, index, 'work')}:{WORK}",
         "-v", f"{name(pool, index, 'sock')}:{SOCKET_DIR}",
-        "--entrypoint", "dockerd", DIND_IMAGE,
+        # `dind` prepares cgroup v2 for containers that run systemd (the preview job's kind node), then runs dockerd.
+        "--entrypoint", "dind", DIND_IMAGE, "dockerd",
         f"--host=unix://{SOCKET_DIR}/docker.sock", f"--group={DOCKER_GID}",
     ]  # fmt: skip
 
@@ -233,6 +328,9 @@ def runner_command(pool: Pool, index: int, jitconfig: str) -> list[str]:
             "-v", f"{name(pool, index, 'sock')}:{SOCKET_DIR}",
             "-e", f"DOCKER_HOST=unix://{SOCKET_DIR}/docker.sock",
         ]  # fmt: skip
+    if pool.author:
+        # infra/runner/job_guard.py refuses a job of anyone else's pull request before its first step.
+        command += ["-e", f"HORIZON_PR_AUTHOR={pool.author}"]
     return [*command, IMAGE, "./run.sh", "--jitconfig", jitconfig]
 
 
@@ -263,6 +361,16 @@ def succeeds(command: list[str]) -> bool:
     return subprocess.run(command, capture_output=True, check=False).returncode == 0
 
 
+def delete_runner(repo: str, runner: dict[str, object]) -> bool:
+    return succeeds(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/runners/{runner['id']}"])
+
+
+def runs_a_job(container: str) -> bool:
+    """Whether a runner container is on a job, without asking GitHub: the runner starts a worker for each job."""
+    result = subprocess.run(["docker", "top", container], capture_output=True, text=True, check=False)
+    return "Runner.Worker" in result.stdout
+
+
 def run(command: list[str], *, check: bool = True) -> str:
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if check and result.returncode != 0:
@@ -273,26 +381,71 @@ def run(command: list[str], *, check: bool = True) -> str:
     return result.stdout
 
 
+class ApiCalls:
+    """Counts a pass's API calls, so a long queue slows the polling down instead of using up the hourly limit."""
+
+    count = 0
+
+
+def pause(calls: int, interval: float, elapsed: float = 0.0) -> float:
+    """Seconds to wait after a pass that made `calls` API calls and took `elapsed` seconds."""
+    return max(max(interval, calls * GH_CALL_S) - elapsed, 1.0)
+
+
 def gh_json(*args: str) -> object:
+    ApiCalls.count += 1
     return json.loads(run(["gh", "api", *args]) or "null")
 
 
-def queued_jobs(repo: str) -> dict[str, int]:
-    """Queued jobs per runner label, across every queued or in-progress run."""
-    counts: dict[str, int] = {}
+def repo_role(repo: str) -> Literal["admin", "write", "none"] | None:
+    """The owner's access to the repository; None when GitHub could not be asked (offline, expired login)."""
+    ApiCalls.count += 1
+    result = subprocess.run(["gh", "api", f"repos/{repo}"], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        # A private repository answers 404 to people without access.
+        return "none" if "HTTP 404" in result.stderr else None
+    permissions = json.loads(result.stdout).get("permissions", {})
+    if permissions.get("admin"):
+        return "admin"
+    return "write" if permissions.get("push") else "none"
+
+
+def repo_private(repo: str) -> bool | None:
+    """Whether the repository is private now; None when GitHub gave no clear answer."""
+    ApiCalls.count += 1
+    result = subprocess.run(
+        ["gh", "api", f"repos/{repo}", "--jq", ".private"], capture_output=True, text=True, check=False
+    )
+    return {"true": True, "false": False}.get(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def sources_version(repo: str) -> str:
+    """The newest commit on `main` of each folder the service is installed from."""
+    commits = [gh_json(f"repos/{repo}/commits?sha=main&per_page=1&path={path}") for path in SOURCES]
+    return " ".join(str(found[0]["sha"]) for found in commits if isinstance(found, list) and found)
+
+
+def queued_jobs(repo: str) -> dict[str, list[float]]:
+    """When each queued job was queued, per runner label (lower case), across every queued or in-progress run."""
+    waiting: dict[str, list[float]] = {}
+    run_ids = []
     for status in ("queued", "in_progress"):
         runs = gh_json(f"repos/{repo}/actions/runs?status={status}&per_page=50")
-        for workflow_run in (
-            runs.get("workflow_runs", []) if isinstance(runs, dict) else []
-        ):
-            jobs = gh_json(
-                f"repos/{repo}/actions/runs/{workflow_run['id']}/jobs?filter=latest&per_page=100"
-            )
-            for job in jobs.get("jobs", []) if isinstance(jobs, dict) else []:
-                if job.get("status") == "queued":
-                    for label in job.get("labels", []):
-                        counts[label] = counts.get(label, 0) + 1
-    return counts
+        run_ids += [found["id"] for found in runs.get("workflow_runs", [])] if isinstance(runs, dict) else []
+
+    def jobs_of(run_id: int) -> object:
+        return gh_json(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+
+    # Side by side: one after the other, a queue of 25 runs took half a minute to read.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        answers = list(pool.map(jobs_of, run_ids))
+    for jobs in answers:
+        for job in jobs.get("jobs", []) if isinstance(jobs, dict) else []:
+            if job.get("status") == "queued":
+                queued_at = epoch(job["created_at"])
+                for label in job.get("labels", []):
+                    waiting.setdefault(label.lower(), []).append(queued_at)
+    return waiting
 
 
 def registered_runners(repo: str) -> dict[str, dict[str, object]]:
@@ -333,8 +486,15 @@ def resources() -> Resources:
 @dataclass
 class Autoscaler:
     repo: str
-    pools: tuple[Pool, ...] = POOLS
+    pools: tuple[Pool, ...] = ()  # set from the owner's role (pools_for)
     dry_run: bool = False
+    owner: str = ""
+    admin: bool = False
+    private: bool | None = None  # the repository's visibility, when GitHub last told
+    access_misses: int = 0
+    checked_access_at: float = 0.0
+    maintained_at: float = field(default_factory=time.time)
+    absent_since: dict[str, float] = field(default_factory=dict)
     idle_since: dict[str, float] = field(default_factory=dict)
     free_since: dict[str, float] = field(default_factory=dict)
     local: bool = False  # jobs are routed to the local pools (HORIZON_RUNNER is set)
@@ -342,6 +502,127 @@ class Autoscaler:
     to_rerun: dict[int, bool] = field(
         default_factory=dict
     )  # run id → re-run the whole run (it was cancelled)
+
+    def check_access(self, now: float) -> bool:
+        """Follow the owner's role. False once they have had no write access for several checks in a row."""
+        if self.checked_access_at and now - self.checked_access_at < CHECK_ACCESS_EVERY_S:
+            return self.access_misses < LOST_ACCESS_CHECKS
+        role = repo_role(self.repo)
+        if role is None:
+            if not self.pools:
+                raise RuntimeError("GitHub did not answer: is `gh` logged in?")
+            return True  # keep the last known role; ask again on the next pass
+        if not self.owner:
+            user = gh_json("user")
+            self.owner = str(user["login"]) if isinstance(user, dict) else ""
+        self.checked_access_at = now
+        if role == "none":
+            self.access_misses += 1
+            log.warning("no write access to %s (check %d of %d)", self.repo, self.access_misses, LOST_ACCESS_CHECKS)
+            return self.access_misses < LOST_ACCESS_CHECKS
+        self.access_misses = 0
+        self.admin = role == "admin"
+        self.pools = pools_for(self.owner, self.admin)
+        return True
+
+    def may_run_jobs(self) -> bool | None:
+        """Only for a private repository: strangers can open pull requests on a public one (issue #345).
+
+        None when GitHub does not say now but the repository was private before: start nothing and remove nothing.
+        """
+        answer = repo_private(self.repo)
+        if answer is None:
+            log.warning("GitHub did not say whether %s is private: starting no runner", self.repo)
+            return None if self.private else False
+        if answer != self.private:
+            log.info("%s is %s", self.repo, "private: taking jobs" if answer else "public: GitHub's runners take the jobs")
+        self.private = answer
+        return answer
+
+    def stand_by(self, now: float) -> None:
+        """Remove this PC's waiting runners; one on a job finishes it. The service stays up and up to date."""
+        runners = registered_runners(self.repo)
+        self.drop_unserved((), containers(), runners)
+        self.try_to_maintain(runners, now)
+
+    def leave(self) -> None:
+        """Let running jobs finish, then remove everything this service created and disable it."""
+        mine = [c for c in containers() if c.startswith(f"hz-{self.owner}-")] if self.owner else []
+        if any(c.endswith("-runner") and runs_a_job(c) for c in mine):
+            return
+        log.warning("access to %s is gone: removing the runners and stopping", self.repo)
+        if self.dry_run:
+            return
+        if mine:
+            run(["docker", "rm", "-f", *mine], check=False)
+            volumes = run(["docker", "volume", "ls", "-q", "--filter", f"name=^hz-{self.owner}-"], check=False)
+            if volumes.split():
+                run(["docker", "volume", "rm", *volumes.split()], check=False)
+        run(["systemctl", "--user", "disable", "--now", "--no-block", "horizon-runners.service"], check=False)
+
+    def maintain(self, runners: dict[str, dict[str, object]], now: float) -> None:
+        """Hourly: drop the registrations of people who left (admins), and update from `main` between jobs."""
+        if now - self.maintained_at < MAINTAIN_EVERY_S:
+            return
+        if self.admin:
+            ApiCalls.count += 1
+            people = f"repos/{self.repo}/collaborators?per_page=100"
+            members = set(run(["gh", "api", "--paginate", people, "--jq", ".[].login"]).lower().split())
+            for runner_name in departed(runners, members) if members else []:
+                log.info("removing %s: its owner left", runner_name)
+                if not self.dry_run:
+                    delete_runner(self.repo, runners[runner_name])
+        if (HOME / "pinned").exists():
+            self.maintained_at = now
+            return
+        latest = sources_version(self.repo)
+        installed = HOME / "version"
+        if latest and (not installed.exists() or installed.read_text(encoding="utf-8").strip() != latest):
+            if any(r.get("busy") for n, r in runners.items() if n.startswith(f"hz-{self.owner}-")):
+                return  # try again on the next pass
+            self.maintained_at = now  # a failed update waits an hour, too
+            self.update(latest)
+        self.maintained_at = now
+
+    def try_to_maintain(self, runners: dict[str, dict[str, object]], now: float) -> None:
+        try:
+            self.maintain(runners, now)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError):
+            log.exception("maintenance failed; trying again in an hour")
+            self.maintained_at = now
+
+    def update(self, version: str) -> None:
+        log.info("updating from main (%s)", version)
+        if self.dry_run:
+            return
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "main.tar.gz"
+            with archive.open("wb") as target:
+                subprocess.run(["gh", "api", f"repos/{self.repo}/tarball/main"], stdout=target, check=True)
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            (root,) = (path for path in Path(folder).iterdir() if path.is_dir())
+            # The last thing install.sh does is restart this service.
+            environment = {**os.environ, "HORIZON_RUNNER_VERSION": version}
+            subprocess.run(["bash", str(root / "infra/runner/install.sh")], env=environment, check=True)
+
+    def rescue_pool(
+        self,
+        jobs: dict[str, list[float]],
+        states: dict[str, str],
+        runners: dict[str, dict[str, object]],
+        now: float,
+    ) -> Pool:
+        """One slot for the checks of authors whose own PC is not answering. It keeps its label while it is in use."""
+        pool = Pool(CONTRIBUTOR_PREFIX, max_slots=1, owner=self.owner, key="rescue")
+        online = {n for n, r in runners.items() if r.get("status") == "online"}
+        label = rescue_label(jobs, online, {p.label.lower() for p in self.pools}, self.absent_since, now)
+        runner_name = name(pool, 1, "runner")
+        if states.get(runner_name) == "running":
+            labels = runners.get(runner_name, {}).get("labels")
+            in_use = [str(found["name"]) for found in labels] if isinstance(labels, list) else []
+            label = next((found for found in in_use if found.startswith(CONTRIBUTOR_PREFIX)), label)
+        return replace(pool, label=label or CONTRIBUTOR_PREFIX)
 
     def check_hosted(self, now: float) -> None:
         """Fail over to the local pools when hosted runners are unavailable; re-run what could not start."""
@@ -352,7 +633,7 @@ class Autoscaler:
             ["gh", "variable", "get", "HORIZON_RUNNER", "--repo", self.repo]
         )
         if not self.local:
-            since = dt.datetime.fromtimestamp(now - 1800, dt.UTC).strftime(
+            since = dt.datetime.fromtimestamp(now - 1800, dt.timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
             runs = gh_json(
@@ -464,11 +745,36 @@ class Autoscaler:
                     run(clean_command(pool, index), check=False)
                 states.pop(runner_name)
 
-    def start(self, pool: Pool, index: int, states: dict[str, str]) -> None:
+    def drop_unserved(
+        self, pools: tuple[Pool, ...], states: dict[str, str], runners: dict[str, dict[str, object]]
+    ) -> None:
+        """Remove this PC's slots outside `pools`: its owner was an admin, or the repository is public.
+
+        A running job finishes first.
+        """
+        served = {name(p, i, "") for p in pools for i in range(1, p.max_slots + 1)}
+        mine = {c.rpartition("-")[0] for c in states if c.startswith(f"hz-{self.owner}-")}
+        for slot in sorted(mine - served):
+            runner_name = f"{slot}-runner"
+            if self.dry_run or (states.get(runner_name) == "running" and runs_a_job(runner_name)):
+                continue
+            if runner_name in runners and not delete_runner(self.repo, runners[runner_name]):
+                continue  # GitHub refuses when the runner has just taken a job
+            log.info("removing %s: this PC does not serve its pool now", slot)
+            for part in ("runner", "dind"):
+                if states.pop(f"{slot}-{part}", None):
+                    run(["docker", "rm", "-f", f"{slot}-{part}"], check=False)
+
+    def start(
+        self, pool: Pool, index: int, states: dict[str, str], runners: dict[str, dict[str, object]]
+    ) -> None:
         runner_name = name(pool, index, "runner")
         log.info("starting %s", runner_name)
         if self.dry_run:
             return
+        if runner_name in runners:
+            # The PC went off with this runner registered: GitHub refuses a second one with the same name.
+            delete_runner(self.repo, runners[runner_name])
         run(clean_command(pool, index), check=False)
         if pool.docker and states.get(name(pool, index, "dind")) != "running":
             run(["docker", "rm", "-f", name(pool, index, "dind")], check=False)
@@ -508,15 +814,7 @@ class Autoscaler:
         if self.dry_run or registered is None:
             return
         # GitHub refuses to remove a runner that has just taken a job; then it stays and finishes the job.
-        if succeeds(
-            [
-                "gh",
-                "api",
-                "-X",
-                "DELETE",
-                f"repos/{self.repo}/actions/runners/{registered['id']}",
-            ]
-        ):
+        if delete_runner(self.repo, registered):
             run(["docker", "rm", "-f", runner_name], check=False)
 
     def stop_dind(self, pool: Pool, index: int) -> None:
@@ -526,12 +824,28 @@ class Autoscaler:
 
     def step(self) -> None:
         now = time.time()
-        self.check_hosted(now)
+        if not self.check_access(now):
+            self.leave()
+            return
+        may_run = self.may_run_jobs()
+        if not may_run:
+            if may_run is False:
+                self.stand_by(now)
+            return
+        if self.admin:
+            self.check_hosted(now)
         queued = queued_jobs(self.repo)
         runners = registered_runners(self.repo)
+        self.try_to_maintain(runners, now)
         states = containers()
         machine = resources()
-        for pool in self.pools:
+        pools = self.pools
+        if self.admin:
+            pools = (*pools, self.rescue_pool(queued, states, runners, now))
+        self.drop_unserved(pools, states, runners)
+        docker_runners = {name(p, i, "runner") for p in pools if p.docker for i in range(1, p.max_slots + 1)}
+        room = docker_job_limit(os.environ) - sum(states.get(runner) == "running" for runner in docker_runners)
+        for pool in pools:
             if not self.local:
                 pool = replace(
                     pool, min_idle=0
@@ -539,17 +853,23 @@ class Autoscaler:
             self.tidy(pool, states)
             decision = decide(
                 pool,
-                queued.get(pool.label, 0),
+                len(queued.get(pool.label.lower(), [])),
                 self.slots(pool, states, runners, now),
                 machine,
                 now,
+                room if pool.docker else None,
             )
             for index in decision.retire:
                 self.retire(pool, index, runners)
             for index in decision.stop_dind:
                 self.stop_dind(pool, index)
             for index in decision.start:
-                self.start(pool, index, states)
+                try:
+                    self.start(pool, index, states, runners)
+                except RuntimeError as error:
+                    log.error("%s did not start: %s", name(pool, index, "runner"), error)
+                    continue  # the other pools still get their turn
+                room -= pool.docker
                 machine = Resources(
                     machine.mem_available_mb - pool.mem_per_job_mb,
                     machine.load1,
@@ -575,13 +895,15 @@ def main() -> None:
     )
     scaler = Autoscaler(args.repo, dry_run=args.dry_run)
     while True:
+        ApiCalls.count = 0
+        started = time.monotonic()
         try:
             scaler.step()
         except Exception:
             log.exception("pass failed; retrying")
         if args.once:
             return
-        time.sleep(args.interval)
+        time.sleep(pause(ApiCalls.count, args.interval, time.monotonic() - started))
 
 
 if __name__ == "__main__":

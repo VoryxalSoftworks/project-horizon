@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -20,11 +20,17 @@ from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataReje
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
+    add_placeholders,
     deactivate_missing,
     insert_hierarchy_version,
     lock_entities,
+    lock_hierarchies,
+    missing_codes,
+    read_codes,
     read_entities,
     read_hierarchy,
+    read_places,
+    unknown_location_codes,
     upsert_entities,
 )
 
@@ -54,19 +60,7 @@ async def load_master_data(
         raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
     for name, table in datasets.items():
         _check_contract(name, table)
-    named = {value for name in present for value in datasets[name].column("hierarchy").unique().to_pylist()}
-    split = {
-        hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
-        for hierarchy in HIERARCHIES
-        if hierarchy in named  # a hierarchy named in any of the three, so none of its rows is dropped unchecked
-    }
-    for hierarchy, tables in split.items():
-        check_hierarchy(
-            hierarchy,
-            tables["hierarchy_levels"].to_pylist(),
-            tables["hierarchy_nodes"].to_pylist(),
-            _leaves_per_node(tables["hierarchy_leaves"]),
-        )
+    split = _trees(datasets) if present else {}
 
     rows: dict[str, int] = {}
     versions: dict[str, int] = {}
@@ -75,6 +69,7 @@ async def load_master_data(
         async with unit_of_work.transaction(context) as connection:
             for name in ENTITY_TABLES:
                 if name in datasets:
+                    await lock_entities(connection, context.tenant_id, name)  # as a full load and placeholders do
                     rows[name] = await upsert_entities(connection, context.tenant_id, name, datasets[name])
             for hierarchy, tables in split.items():
                 versions[hierarchy], new = await insert_hierarchy_version(
@@ -121,6 +116,98 @@ async def replace_master_data_in(
     )
 
 
+async def find_missing_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, codes: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """The codes, by key column (`item_code`, …), that the tenant's master data has no row for, placeholders
+    included; a dataset with no entities lacks none. Columns that are no entity's code are left out. Takes no
+    lock, in its own transaction: codes are never removed from master data, so a code found here is a candidate
+    that `add_placeholders_in` checks again, and a code not found here never goes missing later."""
+    found: dict[str, list[str]] = {}
+    async with unit_of_work.transaction(context) as connection:
+        for dataset, (_, code) in ENTITY_TABLES.items():
+            if codes.get(code):
+                missing = await missing_codes(connection, dataset, codes[code])
+                if missing:
+                    found[code] = missing
+    return found
+
+
+async def add_placeholders_in(
+    connection: AsyncConnection, context: TenantContext, candidates: Mapping[str, list[str]], *, batch_id: UUID
+) -> dict[str, int]:
+    """Placeholders for the candidates of `find_missing_codes` that master data still lacks, in the caller's
+    transaction. A dataset with candidates is held as `lock_master_data_in` holds it, so a load and this never
+    interleave; one without is not held. Returns how many each dataset got, for the datasets that got any."""
+    added: dict[str, int] = {}
+    for dataset, (_, code) in ENTITY_TABLES.items():  # one order of locks for every caller
+        if not candidates.get(code):
+            continue
+        await lock_entities(connection, context.tenant_id, dataset)
+        missing = await missing_codes(connection, dataset, candidates[code])  # as of the lock
+        count = await add_placeholders(connection, context.tenant_id, dataset, missing, batch_id=batch_id)
+        if count:
+            added[dataset] = count
+    return added
+
+
+async def lock_hierarchies_in(connection: AsyncConnection, context: TenantContext) -> None:
+    """Hold the tenant's hierarchies for one load of levels, nodes and leaves until the caller's transaction
+    ends. Take it before deciding which batches still have to load."""
+    await lock_hierarchies(connection, context.tenant_id)
+
+
+async def replace_hierarchies_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    datasets: Mapping[str, pa.Table],
+    *,
+    batch_ids: Mapping[str, UUID],
+    batch_id: UUID,
+    actor: Actor,
+) -> dict[str, int]:
+    """Load levels, nodes and leaves together, in the caller's transaction, under `lock_hierarchies_in`: a new
+    version of every hierarchy they name, each checked as a whole tree (an unchanged tree keeps its version).
+    `batch_ids` names the batch each dataset came from, and the audit event goes to `batch_id`. Returns each
+    hierarchy's version. Raises InvalidDataset, InvalidHierarchy or MasterDataRejected."""
+    if set(datasets) != set(HIERARCHY_DATASETS):
+        raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
+    for name, table in datasets.items():
+        _check_contract(name, table)
+    versions: dict[str, int] = {}
+    try:
+        for hierarchy, tables in _trees(datasets).items():
+            versions[hierarchy], _ = await insert_hierarchy_version(
+                connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
+            )
+    except DBAPIError as error:
+        raise _rejected(error) from None
+    details: dict[str, str | int | None] = {name: str(batch_ids[name]) for name in HIERARCHY_DATASETS}
+    details |= {f"{hierarchy}_hierarchy_version": version for hierarchy, version in versions.items()}
+    await record(
+        connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
+    )
+    return versions
+
+
+def _trees(datasets: Mapping[str, pa.Table]) -> dict[str, dict[str, pa.Table]]:
+    """Levels, nodes and leaves split per hierarchy, each checked as one tree (InvalidHierarchy otherwise)."""
+    named = {value for name in HIERARCHY_DATASETS for value in datasets[name].column("hierarchy").unique().to_pylist()}
+    split = {
+        hierarchy: {name: _rows_of(datasets[name], hierarchy) for name in HIERARCHY_DATASETS}
+        for hierarchy in HIERARCHIES
+        if hierarchy in named  # a hierarchy named in any of the three, so none of its rows is dropped unchecked
+    }
+    for hierarchy, tables in split.items():
+        check_hierarchy(
+            hierarchy,
+            tables["hierarchy_levels"].to_pylist(),
+            tables["hierarchy_nodes"].to_pylist(),
+            _leaves_per_node(tables["hierarchy_leaves"]),
+        )
+    return split
+
+
 def _check_contract(name: str, table: pa.Table) -> None:
     report = validate(table, CONTRACTS[name])
     if not report.ok:
@@ -147,6 +234,33 @@ async def read_master_data(unit_of_work: UnitOfWork, context: TenantContext) -> 
     for name, tables in parts.items():
         result[name] = pa.concat_tables(tables) if tables else arrow_schema(CONTRACTS[name]).empty_table()
     return result
+
+
+async def unknown_location_codes_in(connection: AsyncConnection, codes: Sequence[str]) -> list[str]:
+    """The codes, in code order, that no location of the tenant bound to `connection` has (placeholders count as
+    known). In the caller's transaction, so a check and what it guards commit together."""
+    return await unknown_location_codes(connection, list(codes))
+
+
+async def read_location_places(
+    unit_of_work: UnitOfWork, context: TenantContext
+) -> dict[str, tuple[str | None, str | None]]:
+    """The state (UF) and IBGE municipality code of each location that has either, by location code."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_places(connection)
+
+
+async def read_known_codes(
+    unit_of_work: UnitOfWork, context: TenantContext, *, active_only: bool = False
+) -> dict[str, pa.StringArray]:
+    """The codes in the tenant's master data by key column (`item_code`, …), inactive entities included unless
+    `active_only`. Placeholders are not among them: a fact naming one still names an unknown code. A dataset
+    without any is an empty array."""
+    async with unit_of_work.transaction(context) as connection:
+        return {
+            code: await read_codes(connection, name, active_only=active_only)
+            for name, (_, code) in ENTITY_TABLES.items()
+        }
 
 
 def _leaves_per_node(leaves: pa.Table) -> dict[str, int]:

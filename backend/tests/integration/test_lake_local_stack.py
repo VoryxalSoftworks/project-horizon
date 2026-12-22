@@ -19,7 +19,7 @@ import pytest
 from botocore.exceptions import ClientError
 from mypy_boto3_s3 import S3Client
 
-from horizon.core.db_roles import ADMIN, API, WORKER
+from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
 from horizon.core.lake import CLASS_TAG, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings, local_lake_credentials
@@ -81,6 +81,20 @@ def test_the_api_writes_uploads_and_reads_exports_only(bucket: str, tenant: str)
     assert not allowed(lambda: api.get_object(Bucket=bucket, Key=f"{tenant}uploads/u/sales.csv"))
     assert not allowed(lambda: api.list_objects_v2(Bucket=bucket, Prefix=tenant))
     assert not allowed(lambda: api.delete_object(Bucket=bucket, Key=f"{tenant}uploads/u/sales.csv"))
+
+
+def test_the_gateway_identity_writes_only_uploads(bucket: str, tenant: str) -> None:
+    gateway, worker = client(INGEST), client(WORKER)
+    worker.put_object(Bucket=bucket, Key=f"{tenant}exports/e/report.csv", Body=b"a")
+
+    assert allowed(lambda: gateway.put_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv", Body=b"a"))
+    for data_class in ("raw", "curated", "features", "outputs", "exports"):
+        key = f"{tenant}{data_class}/x"
+        assert not allowed(lambda key=key: gateway.put_object(Bucket=bucket, Key=key, Body=b"a")), data_class
+    assert not allowed(lambda: gateway.get_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv"))
+    assert not allowed(lambda: gateway.get_object(Bucket=bucket, Key=f"{tenant}exports/e/report.csv"))
+    assert not allowed(lambda: gateway.list_objects_v2(Bucket=bucket, Prefix=tenant))
+    assert not allowed(lambda: gateway.delete_object(Bucket=bucket, Key=f"{tenant}uploads/u/source.csv"))
 
 
 def test_the_worker_stays_inside_tenant_prefixes(bucket: str, tenant: str) -> None:
@@ -169,6 +183,20 @@ def http_put(url: str, body: bytes, headers: Mapping[str, str]) -> int:
         return exc.code
 
 
+def http_get(url: str) -> tuple[int, bytes, str]:
+    """A GET with no credentials but the URL's signature: status, body and Content-Disposition."""
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - the local stack's endpoint
+            return int(response.status), response.read(), str(response.headers.get("Content-Disposition"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, b"", ""
+
+
+def worker_lake(tenant: str) -> TenantLake:
+    context = TenantContext(uuid.UUID(tenant.removeprefix("tenant=").rstrip("/")))
+    return TenantLake(ObjectStorage.from_settings(load_settings(local_database_role=WORKER)), context)
+
+
 def api_lake(tenant: str) -> TenantLake:
     context = TenantContext(uuid.UUID(tenant.removeprefix("tenant=").rstrip("/")))
     return TenantLake(ObjectStorage.from_settings(load_settings(local_database_role=API)), context)
@@ -212,3 +240,22 @@ def test_presigned_url_expires(tenant: str) -> None:
     time.sleep(2)
 
     assert http_put(put.url, body, put.headers) == 403
+
+
+def test_a_presigned_download_reads_one_export_until_it_expires(tenant: str) -> None:
+    export_id, body = uuid.uuid4(), b"item_code,forecast\nA,3\n"
+    asyncio.run(
+        worker_lake(tenant).write_file(
+            worker_lake(tenant).layout.exports(export_id), "f.csv", io.BytesIO(body), "text/csv"
+        )
+    )
+    lake = api_lake(tenant)
+
+    link = lake.presign_download(export_id, "f.csv", expires=timedelta(seconds=2))
+    status, read, disposition = http_get(link.url)
+    other = http_get(link.url.replace("/f.csv?", "/g.csv?"))[0]
+    time.sleep(3)
+
+    assert (status, read, disposition) == (200, body, 'attachment; filename="f.csv"')
+    assert other == 403
+    assert http_get(link.url)[0] == 403

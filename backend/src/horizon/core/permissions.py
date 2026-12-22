@@ -37,12 +37,16 @@ class Permission(StrEnum):
     CONNECTORS_MANAGE = "connectors.manage"
     BILLING_MANAGE = "billing.manage"
     AUDIT_READ = "audit.read"
+    USAGE_READ = "usage.read"
+    FEATURE_FLAGS_MANAGE = "feature_flags.manage"
     # Data
     DATA_READ = "data.read"
     DATA_INGEST = "data.ingest"
+    DATA_QUALITY_CONFIGURE = "data_quality.configure"
     # Planning configuration
     HIERARCHIES_CONFIGURE = "hierarchies.configure"
     FORECAST_CONFIGS_CONFIGURE = "forecast_configs.configure"
+    FORECAST_SCHEDULES_MANAGE = "forecast_schedules.manage"
     SOP_TEMPLATES_CONFIGURE = "sop_templates.configure"
     PLANNING_POLICIES_CONFIGURE = "planning_policies.configure"
     # Demand
@@ -70,6 +74,10 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.CONNECTORS_MANAGE,
                 P.BILLING_MANAGE,
                 P.AUDIT_READ,
+                P.USAGE_READ,
+                P.FEATURE_FLAGS_MANAGE,
+                P.FORECAST_SCHEDULES_MANAGE,
+                P.DATA_QUALITY_CONFIGURE,
                 P.DATA_INGEST,
                 P.DATA_READ,
             }
@@ -80,6 +88,8 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
                 P.FORECAST_CONFIGS_CONFIGURE,
                 P.SOP_TEMPLATES_CONFIGURE,
                 P.PLANNING_POLICIES_CONFIGURE,
+                P.FORECAST_SCHEDULES_MANAGE,
+                P.EVENTS_MANAGE,
                 P.DATA_INGEST,
                 P.DATA_READ,
             }

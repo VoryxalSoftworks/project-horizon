@@ -1,0 +1,134 @@
+// Package config holds the agent's settings and where it keeps its state.
+//
+// The data folder holds two files: agent.json (these settings, no secret) and identity.pem (the agent's private
+// key and its certificate chain, readable by the service account and administrators only).
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// File is the settings file's name in the data folder.
+const File = "agent.json"
+
+// Config is what agent.json holds.
+type Config struct {
+	// Gateway is the ingestion gateway's base URL, https://agents.<region>.…
+	Gateway string `json:"gateway"`
+	// CABundle is an optional PEM file of CAs that sign the gateway's server certificate, for networks that
+	// inspect TLS with their own CA. Empty: the system's roots.
+	CABundle string `json:"ca_bundle,omitempty"`
+	Update   Update `json:"update"`
+}
+
+// Update says when and to what the agent updates itself.
+type Update struct {
+	// ManifestURL is where the signed release manifest is read. Empty: the default release channel.
+	ManifestURL string `json:"manifest_url,omitempty"`
+	// Window is the local time range updates may be applied in, "02:00-05:00". Empty: any time.
+	Window string `json:"window,omitempty"`
+	// Pin keeps the agent on one version: only a release of exactly this version is applied.
+	Pin string `json:"pin,omitempty"`
+	// Disabled turns self-update off.
+	Disabled bool `json:"disabled,omitempty"`
+}
+
+// DefaultDir is the data folder when none is given.
+func DefaultDir() string {
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("ProgramData")
+		if base == "" {
+			base = `C:\ProgramData`
+		}
+		return filepath.Join(base, "Horizon Agent")
+	}
+	return "/var/lib/horizon-agent"
+}
+
+// Validate checks what the agent relies on.
+func (c Config) Validate() error {
+	u, err := url.Parse(c.Gateway)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("the gateway is an https:// URL, not %q", c.Gateway)
+	}
+	if c.Update.ManifestURL != "" && !strings.HasPrefix(c.Update.ManifestURL, "https://") {
+		return errors.New("the update manifest URL is https://")
+	}
+	if c.Update.Window != "" {
+		if _, _, err := ParseWindow(c.Update.Window); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Load reads agent.json from the data folder.
+func Load(dir string) (Config, error) {
+	var c Config
+	data, err := os.ReadFile(filepath.Join(dir, File)) // #nosec G304 -- the agent's own data folder
+	if err != nil {
+		return c, fmt.Errorf("read the settings (enrol first?): %w", err)
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		return c, fmt.Errorf("read %s: %w", File, err)
+	}
+	return c, c.Validate()
+}
+
+// Save writes agent.json to the data folder, replacing it whole.
+func Save(dir string, c Config) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteAtomic(filepath.Join(dir, File), append(data, '\n'), 0o644)
+}
+
+// WriteAtomic writes a file through a temporary one in the same folder and renames it over the target, so a
+// reader never sees half a file.
+func WriteAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name) // gone already after a successful rename
+	if err := tmp.Chmod(mode); err != nil && runtime.GOOS != "windows" {
+		return errors.Join(err, tmp.Close())
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return errors.Join(err, tmp.Close())
+	}
+	if err := tmp.Sync(); err != nil {
+		return errors.Join(err, tmp.Close())
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// ParseWindow reads "HH:MM-HH:MM" as minutes after midnight. The end may be before the start: the window
+// then runs past midnight.
+func ParseWindow(window string) (start, end int, err error) {
+	var h1, m1, h2, m2 int
+	if _, err := fmt.Sscanf(window, "%d:%d-%d:%d", &h1, &m1, &h2, &m2); err != nil {
+		return 0, 0, fmt.Errorf("an update window is HH:MM-HH:MM, not %q", window)
+	}
+	for _, v := range [][2]int{{h1, m1}, {h2, m2}} {
+		if v[0] < 0 || v[0] > 23 || v[1] < 0 || v[1] > 59 {
+			return 0, 0, fmt.Errorf("an update window is HH:MM-HH:MM, not %q", window)
+		}
+	}
+	return h1*60 + m1, h2*60 + m2, nil
+}

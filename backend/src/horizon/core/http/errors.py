@@ -2,7 +2,29 @@
 
 from __future__ import annotations
 
-from horizon.core.errors import HorizonError
+from collections.abc import Callable
+
+from horizon.core.errors import HorizonError, RetryLater
+
+
+def raises[F: Callable[..., object]](*errors: type[HorizonError]) -> Callable[[F], F]:
+    """Mark a route, or a dependency of routes, with the errors it answers; the API contract declares them
+    (horizon.core.http.contract). A route that answers none of its own says so with `raises()`."""
+
+    if not all(isinstance(error, type) and issubclass(error, HorizonError) for error in errors):
+        raise TypeError("raises takes HorizonError subclasses")
+
+    def mark(function: F) -> F:
+        function.__horizon_raises__ = tuple(errors)  # type: ignore[attr-defined]
+        return function
+
+    return mark
+
+
+def declared_errors(function: object) -> tuple[type[HorizonError], ...] | None:
+    """The errors `function` is marked with, () for `raises()`, None without a mark."""
+    marked: tuple[type[HorizonError], ...] | None = getattr(function, "__horizon_raises__", None)
+    return marked
 
 
 class ValidationFailed(HorizonError):
@@ -116,12 +138,11 @@ class IdempotentResponseTooLarge(HorizonError):
     title = "Internal error"
 
 
-class RateLimited(HorizonError):
+class RateLimited(RetryLater):
     code = "rate_limited"
     status = 429
     title = "Too many requests"
 
     def __init__(self, message: str, *, retry_after: int, headers: dict[str, str]) -> None:
-        super().__init__(message)
-        self.retry_after = retry_after
+        super().__init__(message, retry_after=retry_after)
         self.headers = headers

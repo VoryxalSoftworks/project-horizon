@@ -23,6 +23,8 @@ V1 = {
         "location_type": ("string", True),
         "region": ("string", False),
         "attributes": ("string", False),
+        "state": ("string", False),
+        "municipality_code": ("string", False),
     },
     "customers": {
         "customer_code": ("string", True),

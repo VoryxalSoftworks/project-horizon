@@ -1,8 +1,8 @@
 """The datasets manifest (`benchmarks/datasets.toml`): what each dataset is, where it lives, how it is split.
 
 Data is never in git. A synthetic dataset is regenerated from its profile and seed; any other dataset
-lives in object storage. Each entry pins a SHA-256 of its data and a frozen split (testing-strategy §5),
-so a result always names exactly what it measured.
+lives in object storage, as the same canonical files under one prefix. Each entry pins a SHA-256 of its
+data and a frozen split (testing-strategy §5), so a result always names exactly what it measured.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ Source = Literal["synthetic", "object-storage"]
 _REQUIRED = ("description", "source", "season_length", "test_start", "horizon", "sha256")
 _BY_SOURCE: dict[str, tuple[str, ...]] = {
     "synthetic": ("profile", "seed", "bucket"),
-    "object-storage": ("uri", "license"),
+    "object-storage": ("uri", "license", "bucket"),
 }
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # Names become directory names under the data directory: no separators, no dots.
@@ -45,7 +45,7 @@ class Dataset:
     sha256: str  # of the files the harness reads (runner.dataset_sha256 for synthetic data)
     profile: str | None = None
     seed: int | None = None
-    bucket: str | None = None
+    bucket: str | None = None  # the period of the data: week or month
     uri: str | None = None
     license: str | None = None
 
@@ -99,16 +99,17 @@ def _dataset(name: str, entry: dict[str, object]) -> Dataset:
         seed = entry.get("seed")
         if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
             errors.append(f"seed must be zero or positive, got {seed!r}")
-        bucket = entry.get("bucket")
-        if bucket not in ("week", "month"):
-            errors.append(f"bucket must be week or month, got {bucket!r}")
     else:
         uri = entry.get("uri")
         if not isinstance(uri, str) or not uri.startswith("s3://"):
-            errors.append(f"uri must be an object-storage URI (s3://bucket/key), got {uri!r}")
+            errors.append(f"uri must be an object-storage URI (s3://bucket/prefix/), got {uri!r}")
+        elif not uri.endswith("/") or uri.count("/") < 4:
+            errors.append(f"uri must name the prefix that holds the dataset's files (s3://bucket/prefix/), got {uri!r}")
         licence = entry.get("license")
         if not isinstance(licence, str) or not licence.strip():
             errors.append("license must name the dataset's licence")
+    if "bucket" in expected and entry.get("bucket") not in ("week", "month"):
+        errors.append(f"bucket must be week or month, got {entry.get('bucket')!r}")
     if errors:
         raise ManifestError(f"{name}: " + "; ".join(errors))
 

@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
+from organizations_support import InMemoryOrganizations
 
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API, WORKER
@@ -53,8 +54,12 @@ async def unit_of_work(role: str) -> AsyncIterator[UnitOfWork]:
 
 async def two_tenants() -> tuple[TenantContext, TenantContext]:
     async with unit_of_work(API) as work:
-        acme = await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR)
-        globex = await tenancy.create_tenant(work, slug="globex", name="Globex", actor=ACTOR)
+        acme = await tenancy.create_tenant(
+            work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+        )
+        globex = await tenancy.create_tenant(
+            work, slug="globex", name="Globex", actor=ACTOR, organizations=InMemoryOrganizations()
+        )
     return TenantContext(acme.id), TenantContext(globex.id)
 
 
@@ -278,3 +283,29 @@ def test_a_hierarchy_without_leaves_loads(migrated: str, synthetic: dict[str, pa
             return await catalog.load_master_data(work, acme, datasets, actor=ACTOR)
 
     assert asyncio.run(scenario()).hierarchy_versions["channel"] == 1
+
+
+def test_known_codes_are_every_code_of_the_tenant_only(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+    """Referential integrity asks what master data has (02-data-platform §2.2), inactive entities included."""
+
+    async def scenario() -> tuple[dict[str, pa.Array], dict[str, pa.Array], dict[str, pa.Array]]:
+        acme, globex = await two_tenants()
+        async with unit_of_work(WORKER) as work:
+            await catalog.load_master_data(work, acme, synthetic, actor=ACTOR)
+            async with work.transaction(acme) as connection:
+                await connection.exec_driver_sql(
+                    "UPDATE catalog.items SET active = false "
+                    "WHERE item_code = (SELECT min(item_code) FROM catalog.items)"
+                )
+            return (
+                await catalog.read_known_codes(work, acme),
+                await catalog.read_known_codes(work, acme, active_only=True),
+                await catalog.read_known_codes(work, globex),
+            )
+
+    every, active, theirs = asyncio.run(scenario())
+
+    assert set(every) == {"item_code", "location_code", "customer_code", "channel_code"}
+    assert sorted(every["item_code"].to_pylist()) == sorted(synthetic["items"].column("item_code").to_pylist())
+    assert len(active["item_code"]) == len(every["item_code"]) - 1
+    assert all(len(codes) == 0 for codes in theirs.values())
