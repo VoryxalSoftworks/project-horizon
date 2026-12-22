@@ -203,6 +203,10 @@ class Settings(BaseSettings):
     # The ingestion gateway (horizon_gateway, ADR-0014). The agent CA's certificates (PEM): None accepts no agent.
     # The edge verifies each agent's client certificate and forwards it, URL-encoded, in the named header.
     gateway_agent_ca: str | None = None
+    # The agent CA's private key (PEM), a secret of the gateway only: it signs agents' certificates at enrolment
+    # and rotation (ADR-0022). None: the gateway enrols and rotates nothing.
+    gateway_agent_ca_key: SecretStr | None = None
+    gateway_enrolments_per_minute: int = Field(default=10, gt=0, le=10_000)  # per source address, per process
     gateway_client_cert_header: str = Field(default="ssl-client-cert", pattern=r"^[a-z0-9-]{1,64}$")
     # Per tenant: uploads waiting for their file or still staging, and declared upload bytes a UTC day.
     gateway_open_uploads: int = Field(default=4, gt=0, le=1_000)
@@ -289,6 +293,12 @@ class Settings(BaseSettings):
                 raise ValueError(f"{ENV_PREFIX}KEY_SERVICE=local is only for the local environments")
             if self.local_key is None:
                 raise ValueError(f"{ENV_PREFIX}KEY_SERVICE=local needs {ENV_PREFIX}LOCAL_KEY")
+        return self
+
+    @model_validator(mode="after")
+    def _agent_ca_complete(self) -> Settings:
+        if self.gateway_agent_ca_key is not None and self.gateway_agent_ca is None:
+            raise ValueError(f"{ENV_PREFIX}GATEWAY_AGENT_CA_KEY needs {ENV_PREFIX}GATEWAY_AGENT_CA")
         return self
 
     @model_validator(mode="after")

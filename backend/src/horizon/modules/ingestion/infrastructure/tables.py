@@ -10,11 +10,13 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     Column,
+    ColumnElement,
     Date,
     DateTime,
     Integer,
     MetaData,
     RowMapping,
+    SmallInteger,
     Table,
     Text,
     Uuid,
@@ -55,6 +57,7 @@ uploads = Table(
     Column("rejection", Text),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("run_attempt", SmallInteger, nullable=False),
 )
 
 column_mappings = Table(
@@ -88,6 +91,7 @@ batches = Table(
     Column("problems", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True)),
+    Column("run_attempt", SmallInteger, nullable=False),
 )
 
 # The tables that refer to batches are in their own modules; this one is only what a batch says about itself.
@@ -162,7 +166,40 @@ def _upload(row: RowMapping) -> Upload:
         header_signature=row["header_signature"],
         rejection=None if row["rejection"] is None else Rejection(row["rejection"]),
         created_at=row["created_at"],
+        run_attempt=row["run_attempt"],
     )
+
+
+# An upload waits for its inspection while `awaiting_file`; a batch for its stage workflow while one of these.
+# The last attempt (the column's CHECK): an attempt that keeps failing is not started again past it.
+MAX_ATTEMPTS = 100
+_BATCH_WAITING = (BatchStatus.STAGING.value, BatchStatus.STAGED.value, BatchStatus.VALIDATED.value)
+
+
+async def next_upload_attempt(conn: AsyncConnection, upload_id: UUID, seen: int) -> int | None:
+    """Take the attempt after `seen` for the upload's inspection, if no other request took it: the upload's
+    current attempt while it still waits for its inspection, None once it has a result."""
+    waiting = (uploads.c.id == upload_id) & (uploads.c.status == UploadStatus.AWAITING_FILE.value)
+    return await _next_attempt(conn, uploads, waiting, seen)
+
+
+async def next_batch_attempt(conn: AsyncConnection, batch_id: UUID, seen: int) -> int | None:
+    """As `next_upload_attempt`, for a batch's stage workflow."""
+    waiting = (batches.c.id == batch_id) & batches.c.status.in_(_BATCH_WAITING)
+    return await _next_attempt(conn, batches, waiting, seen)
+
+
+async def _next_attempt(conn: AsyncConnection, of: Table, waiting: ColumnElement[bool], seen: int) -> int | None:
+    taken = await conn.execute(
+        update(of)
+        .where(waiting, of.c.run_attempt == seen, of.c.run_attempt < MAX_ATTEMPTS)
+        .values(run_attempt=of.c.run_attempt + 1)
+        .returning(of.c.run_attempt)
+    )
+    attempt = taken.scalar_one_or_none()
+    if attempt is None:  # another request took it, or the row has its result: read which
+        attempt = (await conn.execute(select(of.c.run_attempt).where(waiting))).scalar_one_or_none()
+    return None if attempt is None else int(attempt)
 
 
 # ---- column mappings -------------------------------------------------------------------------------------- #
@@ -347,4 +384,5 @@ def _batch(row: RowMapping) -> Batch:
         created_at=row["created_at"],
         finished_at=row["finished_at"],
         snapshot_id=row["snapshot_id"],
+        run_attempt=row["run_attempt"],
     )

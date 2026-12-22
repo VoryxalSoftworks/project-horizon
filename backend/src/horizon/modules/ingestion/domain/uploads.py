@@ -42,6 +42,22 @@ class UploadStatus(StrEnum):
     REJECTED = "rejected"  # see `rejection`
 
 
+class Run(StrEnum):
+    """What asking for an attempt's workflow found. Each attempt has its own workflow id, which runs once."""
+
+    STARTED = "started"  # this call started it
+    RUNNING = "running"
+    COMPLETED = "completed"  # it ended normally: its result is in the row, or the row waits on purpose
+    ENDED = "ended"  # it failed, timed out or was stopped without recording a result: a next attempt may resume
+
+
+def attempt_key(entity_id: object, attempt: int) -> str:
+    """The workflow key of an attempt: the first keeps the entity's id alone, so ids already used stay valid."""
+    if attempt < 1:
+        raise ValueError("attempts start at 1")
+    return str(entity_id) if attempt == 1 else f"{entity_id}.r{attempt}"
+
+
 class BatchStatus(StrEnum):
     STAGING = "staging"
     STAGED = "staged"  # the canonical table is in raw/; its data quality is being checked
@@ -119,6 +135,7 @@ class Upload:
     header_signature: str | None
     rejection: Rejection | None
     created_at: datetime
+    run_attempt: int = 1  # the attempt of its inspect workflow (each attempt has its own workflow id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,3 +157,4 @@ class Batch:
     # A validated hierarchy batch: the hierarchy datasets that have no validated batch yet, so the three
     # cannot load together. Filled when the batch is read for the tenant; empty otherwise.
     waiting_for: tuple[str, ...] = ()
+    run_attempt: int = 1  # the attempt of its stage workflow (each attempt has its own workflow id)
