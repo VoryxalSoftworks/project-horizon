@@ -258,6 +258,24 @@ describe("a user of several organizations", () => {
     expect((await follow()).leaving).toBe(false);
   });
 
+  it("lets the user choose, once, when the organization used last can't be signed in to", async () => {
+    await load();
+    provider.unnamed = "beta";
+    await newSession().signIn({ returnTo: PAGE });
+    const asked: (string | null)[] = [];
+    let leaving = true;
+    while (leaving && asked.length < 10) {
+      asked.push(lastScope());
+      ({ leaving } = await follow());
+    }
+    expect(asked).toEqual([
+      "openid profile organization:*",
+      "openid profile organization:beta",
+      "openid profile organization:*",
+      "openid profile organization",
+    ]);
+  });
+
   it("starts over when the user left the organization meanwhile", async () => {
     await load();
     await newSession().signIn({ returnTo: PAGE });

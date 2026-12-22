@@ -43,6 +43,8 @@ export interface FakeProvider {
   choice: string | undefined;
   /** Keycloak's session ended: the next sign-in asks for the password, and then offers no choice. */
   asksPassword: boolean;
+  /** An organization no token names on its own, though the user belongs to it. */
+  unnamed: string | undefined;
   /** The nonce of the sign-in in progress; `follow` sets it. */
   nonce: string | undefined;
   /** Forms sent to the token endpoint. */
@@ -72,7 +74,7 @@ export function fakeProvider(): FakeProvider {
         : provider.asksPassword
           ? undefined
           : provider.choice);
-    return provider.organizations.filter((alias) => alias === one);
+    return provider.organizations.filter((alias) => alias === one && alias !== provider.unnamed);
   }
 
   const provider: FakeProvider = {
@@ -81,6 +83,7 @@ export function fakeProvider(): FakeProvider {
     organizations: ["acme"],
     choice: undefined,
     asksPassword: false,
+    unnamed: undefined,
     nonce: undefined,
     tokenRequests: [],
     apiRequests: [],

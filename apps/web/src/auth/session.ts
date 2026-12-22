@@ -48,7 +48,7 @@ interface Pending {
   verifier: string;
   returnTo: string;
   ask: Ask;
-  /** Asked again after a token that named no organization. */
+  /** Asked again after a token that named no organization. Kept until the sign-in ends, so it can't go in circles. */
   again: boolean;
 }
 
@@ -250,7 +250,8 @@ export class Session {
       if (pending.ask === "every" && organizations.length > 1) {
         const lastUsed = sessionStorage.getItem(ORGANIZATION_KEY);
         const known = lastUsed !== null && organizations.includes(lastUsed);
-        await this.#leave(pending.returnTo, known ? "last-used" : "choose");
+        const ask = known && !pending.again ? "last-used" : "choose";
+        await this.#leave(pending.returnTo, ask, pending.again);
         return { returnTo: pending.returnTo, leaving: true };
       }
       if (pending.ask !== "every" && organizations.length === 0 && !pending.again) {
