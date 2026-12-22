@@ -17,7 +17,7 @@
 - `ingestion.retention_sweeps`: per tenant, when the lake was last swept for files that no snapshot lists.
 
 Revision ID: 7d2f9a4c6e81
-Revises: c3a9d5e7f214
+Revises: 6f3c1a9e4b28
 Create Date: 2026-12-16 12:00:00
 """
 
@@ -28,7 +28,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "7d2f9a4c6e81"
-down_revision: str | Sequence[str] | None = "c3a9d5e7f214"
+down_revision: str | Sequence[str] | None = "6f3c1a9e4b28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
