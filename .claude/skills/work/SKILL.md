@@ -18,7 +18,7 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
 5. **Plan.** Post one comment using the plan template in ai-workflow §4. Map every acceptance criterion to a test.
 6. **Gate.** For Tier 2–3, stop unless `plan:approved` is on the issue. Tell the operator in a few plain lines what the plan changes and its main risk, then ask: "Do you approve the plan of #N?" On their yes, apply the label for them as AGENTS.md rule 6 says.
 7. **Build.** `git switch -c feat/N-<slug> main`. For each criterion, write the failing test, then the code. Commit in small Conventional Commits with no AI trailers. Update docs in the same branch.
-8. **Verify.** Delegate to the `verifier` subagent. Fix what it reports. If the same failure survives 2 fixes, label `needs:human`, post the diagnosis and stop.
+8. **Verify.** Delegate to the `verifier` subagent. It checks what the branch changes; `ci` runs everything on the PR. Fix what it reports. If the same failure survives 2 fixes, label `needs:human`, post the diagnosis and stop.
 9. **Review.** Delegate to the `reviewer` subagent with the issue number. Fix every finding marked must-fix.
 10. **PR.** `git push -u origin HEAD`, then open the PR from `.github/PULL_REQUEST_TEMPLATE.md` with `gh pr create --title "<type>(<scope>): <summary>" --body-file <file>`. Include `Closes #N` and the acceptance → test mapping.
 11. **Follow-ups.** Each out-of-scope finding becomes a `kind:work` issue mapped to the roadmap (work-management §2 "Every work item is on the roadmap"): file it with `--milestone "<title>"` and a body ending in `<!-- roadmap:<key> -->`, and add the matching entry to `.github/roadmap/backlog/phase-N.toml` in this branch or a PR of its own.

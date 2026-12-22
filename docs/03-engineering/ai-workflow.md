@@ -24,7 +24,7 @@ Horizon is built mostly by AI agents. **Agents do the work and humans make the d
 |---|---|---|---|
 | **Operator** | A maintainer running Claude Code | Picks the milestone, starts sessions (`/work`), applies `plan:approved`, answers `needs:human`, adds `merge:hold` to review a PR first, comments `/accept` | Skips CI or the gates |
 | **Implementer** | The main Claude Code session | Claims, plans, writes tests and code, opens the PR, posts `/update` | Merges, deploys, applies infra, touches secrets |
-| **Verifier** | `verifier` subagent (Haiku) | Runs every check and returns only the failures | Edits files |
+| **Verifier** | `verifier` subagent (Haiku) | Runs the checks that the changes touch and returns only the failures | Edits files |
 | **Reviewer** | `reviewer` subagent (Sonnet); optionally the `ai-review` workflow on the PR | Checks the diff against the acceptance criteria and the review checklist | Approves PRs |
 | **Explorer** | Built-in Explore subagent | Wide code and doc searches; returns conclusions | Edits files |
 
@@ -69,7 +69,7 @@ flowchart LR
 | 4. Plan | One `/update` comment with the plan (template below). It also resets the 48-hour clock. | Plan of record |
 | 5. Gate | Tier 2–3: stop until the `plan:approved` label is on the issue | — |
 | 6. Build | Branch `feat/<n>-<slug>`. For each acceptance criterion, a failing test, then the code. Small commits. | Commits |
-| 7. Verify | The `verifier` subagent runs all checks. Fix and repeat; after the same failure survives 2 fixes, escalate (§7). | Green |
+| 7. Verify | The `verifier` subagent runs the checks that the changes touch (`tools/check.py --changed`); `ci` runs all of them on the PR. Fix and repeat; after the same failure survives 2 fixes, escalate (§7). | Green |
 | 8. Review | The `reviewer` subagent reads `git diff main...` against the issue. Fix the findings. | Clean review |
 | 9. PR | Push, then open the PR from the template: `Closes #N`, an acceptance → test mapping, and how it was tested | PR |
 | 10. Report | `/update` with the PR link. The issue moves to `status:in-review` automatically. Each follow-up issue filed along the way is mapped to the roadmap and its milestone. | — |

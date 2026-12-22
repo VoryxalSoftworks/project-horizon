@@ -94,7 +94,7 @@ def changed_files(root: Path = ROOT) -> list[str]:
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, encoding="utf-8").stdout.strip()
 
 
 def github(path: str) -> Any:

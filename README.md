@@ -223,7 +223,7 @@ Work is tracked as GitHub issues generated from the roadmap in `.github/roadmap/
    - **Tier 1** (docs, tests, a fix with a failing test): build right away.
    - **Tier 2** (a new endpoint, module, migration or dependency) and **Tier 3** (infra, security, tenancy, `.github/`, `tools/`, architecture docs): wait until a maintainer applies `plan:approved`. The `horizon/approval` check enforces it.
 3. **Build.** One issue, one branch (`feat/<n>-<slug>`), one PR with `Closes #n`. For each criterion, write the failing test, then the code. Use Conventional Commits.
-4. **Check.** `uv run --project backend tools/check.py` runs every check and prints only what fails. CI runs the same checks plus integration tests against the local stack's services.
+4. **Check.** `uv run --project backend tools/check.py --changed` checks what the branch changes and prints only what fails; without `--changed` it runs every check. CI runs the same checks plus integration tests against the local stack's services.
 5. **Merge.** People merge, approve plans and apply infrastructure. When the PR merges, workbot verifies the evidence and unblocks the issues that depend on this one.
 
 With Claude Code, `/work <n>` runs this loop and `/handoff` pauses it. The [AI contribution workflow](docs/03-engineering/ai-workflow.md) describes the roles and rules for agents. The full rules are in [CONTRIBUTING](CONTRIBUTING.md); the [documentation map](#documentation-map) above shows where the architecture and engineering docs live.
