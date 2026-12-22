@@ -21,3 +21,11 @@ class HorizonError(Exception):
     code: ClassVar[str] = "internal_error"
     status: ClassVar[int] = 500
     title: ClassVar[str] = "Internal error"
+
+
+class RetryLater(HorizonError):
+    """A refusal that passes: the response says when to ask again (`Retry-After`, in seconds)."""
+
+    def __init__(self, message: str, *, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, retry_after)

@@ -45,8 +45,10 @@ class AuditEventOut(BaseModel):
 
     id: UUID
     occurred_at: datetime
-    actor_type: Literal["user", "system", "operator"]
-    actor_id: str = Field(description="The user's id in the identity provider, the workflow's id, or the command")
+    actor_type: Literal["user", "system", "operator", "agent"]
+    actor_id: str = Field(
+        description="The user's id in the identity provider, the workflow's id, the command, or the agent's id"
+    )
     action: str = Field(description="For example upload.requested")
     target_type: str
     target_id: str

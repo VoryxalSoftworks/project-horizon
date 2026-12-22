@@ -250,3 +250,23 @@ def test_every_uv_sync_is_locked(pattern: str) -> None:
 def test_lock_file_committed() -> None:
     tracked = subprocess.run(["git", "ls-files", "backend/uv.lock"], cwd=ROOT, capture_output=True, text=True)
     assert tracked.stdout.strip() == "backend/uv.lock"
+
+
+def test_claude_hook_covers_claim_and_pr() -> None:
+    """Issue #333: after a claim or a new pull request, Claude Code is reminded to set up the person's CI runner."""
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    (group,) = settings["hooks"]["PostToolUse"]
+    assert group["matcher"] == "Bash|PowerShell"
+    commands = ("gh issue comment", "gh pr create")
+    conditions = {f"{tool}({command} *)" for tool in ("Bash", "PowerShell") for command in commands}
+    assert {hook["if"] for hook in group["hooks"]} == conditions
+    for hook in group["hooks"]:
+        assert [hook["command"], *hook["args"]][-1] == "--hook", "the hook only reminds; the agent runs --auto itself"
+        script = hook["args"][-2].replace("${CLAUDE_PROJECT_DIR}", str(ROOT))
+        assert Path(script).is_file()
+
+
+def test_every_agent_gets_the_runner_rule() -> None:
+    command = "uv run --no-project tools/runner/enrol.py --auto"
+    for path in ("AGENTS.md", ".claude/skills/work/SKILL.md"):
+        assert command in (ROOT / path).read_text(encoding="utf-8"), path

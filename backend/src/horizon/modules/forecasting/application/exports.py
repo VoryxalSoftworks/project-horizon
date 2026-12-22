@@ -74,7 +74,7 @@ async def request_export(
                 connection, context.tenant_id, actor, "export.requested", target=(EXPORT, export.id), details=details
             )
     if export.status is ExportStatus.FAILED:  # it failed in a way asking again repeats
-        raise ExportTooLarge("this run's export does not fit in one worksheet; export it as CSV")
+        raise ExportTooLarge("this run's export does not fit in one worksheet; export it as CSV or Parquet")
     if export.status is ExportStatus.QUEUED:
         await start(context, export.id)  # after the commit: the workflow finds the row. Again if a start was lost.
     return export

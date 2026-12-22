@@ -133,6 +133,34 @@ def test_the_migrations_are_numbered_once_each_and_name_the_database() -> None:
     )
 
 
+# The SHA-256 of 0001 as it was first applied: adding the replication placeholders must not change it.
+APPLIED_0001 = "cdf1c3a3d390aba3b34bfc908d24247f5981a46d31cfd0a010e22391583245a5"
+
+
+def test_one_node_makes_single_node_tables_and_keeps_applied_checksums() -> None:
+    found = load_migrations(database="horizon_x")
+
+    statements = [statement for m in found for statement in m.statements]
+    assert found[0].sha256 == APPLIED_0001
+    assert not any("Replicated" in s or "ON CLUSTER" in s or "${" in s for s in statements)
+
+
+def test_a_cluster_makes_replicated_tables_on_every_node_with_the_same_checksums() -> None:
+    one_node = load_migrations(database="horizon_x")
+    cluster = load_migrations(database="horizon_x", cluster="horizon")
+
+    tables = [s for m in cluster for s in m.statements if s.startswith("CREATE TABLE")]
+    assert [m.sha256 for m in cluster] == [m.sha256 for m in one_node]
+    assert len(tables) == 3
+    assert all(" ON CLUSTER horizon\n" in s and "ENGINE = Replicated" in s for s in tables)
+    assert not any("ON CLUSTER" in s for m in cluster for s in m.statements if not s.startswith("CREATE TABLE"))
+
+
+def test_a_cluster_name_is_an_identifier() -> None:
+    with pytest.raises(ValueError, match="ClickHouse name"):
+        load_migrations(database="horizon_x", cluster="horizon; DROP")
+
+
 @pytest.mark.parametrize("names", [["0001_a.sql", "0001_b.sql"], ["1_a.sql"], ["0001_A.sql"]])
 def test_a_misnamed_or_doubled_migration_is_refused(tmp_path: Path, names: list[str]) -> None:
     for name in names:

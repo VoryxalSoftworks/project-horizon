@@ -21,6 +21,16 @@ CODE_MAX_LENGTH = 64
 OBSERVATION_STATES = ("observed", "censored", "missing")
 DEMAND_TYPES = ("order", "shipment", "invoice", "pos")
 HIERARCHIES = ("product", "location", "customer", "channel")
+# Brazilian states (UF) and the first two digits of the IBGE code of their municipalities.
+STATE_CODES = {
+    "RO": "11", "AC": "12", "AM": "13", "RR": "14", "PA": "15", "AP": "16", "TO": "17",
+    "MA": "21", "PI": "22", "CE": "23", "RN": "24", "PB": "25", "PE": "26", "AL": "27", "SE": "28", "BA": "29",
+    "MG": "31", "ES": "32", "RJ": "33", "SP": "35",
+    "PR": "41", "SC": "42", "RS": "43",
+    "MS": "50", "MT": "51", "GO": "52", "DF": "53",
+}  # fmt: skip
+STATES = tuple(sorted(STATE_CODES))
+MUNICIPALITY_CODE = r"[1-5][0-9]{6}"  # IBGE: the state's two digits, four more and a check digit
 MAX_LEVELS = 8
 
 
@@ -42,6 +52,7 @@ class Column:
     code: bool = False  # a business code: 1 to 64 characters, no surrounding whitespace, no NUL
     minimum: float | None = None  # a numeric column's range, inclusive
     maximum: float | None = None
+    pattern: str | None = None  # a string column's values match this regular expression, whole
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +73,7 @@ class DatasetContract:
     key: tuple[str, ...] = ()  # business key of a master dataset; unique per upload
     fact: FactShape | None = None
     ordered: tuple[tuple[str, str], ...] = ()  # (earlier, later) date columns: later >= earlier when both set
+    places: tuple[str, str] | None = None  # (state, municipality code) columns: the code is in the state when both set
     _by_name: dict[str, Column] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -137,8 +149,17 @@ LOCATIONS = DatasetContract(
         Column("location_type", "string", True, "Kind of location", ("plant", "dc", "store", "virtual")),
         _text("region", "Region", required=False),
         _ATTRIBUTES,
+        Column("state", "string", False, "Brazilian state (UF), for its state holidays", STATES),
+        Column(
+            "municipality_code",
+            "string",
+            False,
+            "IBGE code of the municipality, 7 digits, for its municipal holidays",
+            pattern=MUNICIPALITY_CODE,
+        ),
     ),
     key=("location_code",),
+    places=("state", "municipality_code"),
 )
 CUSTOMERS = DatasetContract(
     "customers",

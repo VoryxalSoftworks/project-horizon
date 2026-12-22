@@ -44,6 +44,7 @@ dev = [
 ]
 # Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).
 ml = [
+    "holidays>=0.111",
     "numpy>=2.5.5",
     "polars>=2.2.0",
     "statsforecast>=2.1.1",
@@ -59,7 +60,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/horizon"]
+packages = ["src/horizon", "src/horizon_gateway"]
 exclude = ["src/horizon/modules/*/tests"]
 
 # Database migrations (backend/migrations/README.md). Run `alembic` from backend/, or `make migrate`.
@@ -88,14 +89,15 @@ testpaths = ["tests", "src/horizon/modules"]
 addopts = "-m 'not integration'"
 markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
 
-# `pytest --cov` (the CI `integration` job posts the report on the PR).
+# `pytest --cov`. The CI `coverage` job combines the data of several jobs, so paths are relative to backend/.
 [tool.coverage.run]
+relative_files = true
 source = ["horizon"]
 omit = ["*/horizon/modules/*/tests/*"]
 
 # Module boundaries from docs/03-engineering/repository-structure.md §2, checked by `lint-imports`.
 [tool.importlinter]
-root_packages = ["horizon"]
+root_packages = ["horizon", "horizon_gateway"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -133,10 +135,27 @@ source_modules = ["horizon.core"]
 forbidden_modules = ["horizon.modules"]
 
 [[tool.importlinter.contracts]]
+id = "gateway-imports-core-and-ingestion"
+name = "The gateway imports only core and ingestion's api.py (ADR-0014)"
+type = "forbidden"
+source_modules = ["horizon_gateway", "horizon_gateway.**"]
+forbidden_modules = [
+    "horizon.modules",
+    "horizon.entrypoints",
+    "horizon.connectors",
+    "horizon.ml",
+    "horizon.benchmarks",
+    "horizon.synthetic",
+]
+ignore_imports = ["horizon_gateway.** -> horizon.modules.ingestion.api"]
+allow_indirect_imports = true  # what ingestion's api.py itself imports is ingestion's own boundary
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "tenant-binding-guarded"
 name = "Tenants are bound only by the unit of work and tenant creation"
 type = "forbidden"
-source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.tenant_binding", "horizon.core.provisioning"]
 ignore_imports = [
     "horizon.core.unit_of_work -> horizon.core.tenant_binding",
@@ -148,10 +167,20 @@ allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+id = "operator-context-guarded"
+name = "Only operator commands make an operator's tenant context (ADR-0021)"
+type = "forbidden"
+source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+forbidden_modules = ["horizon.core.operator"]
+ignore_imports = ["horizon.entrypoints.admin -> horizon.core.operator"]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 id = "provider-sdks-in-platform"
 name = "Provider SDKs only in horizon.core.platform (ADR-0017)"
 type = "forbidden"
-source_modules = ["horizon.**"]  # every module and package, so a package import is caught too
+source_modules = ["horizon.**", "horizon_gateway.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["boto3", "botocore", "oci"]
 ignore_imports = [
     "horizon.core.platform -> boto3",

@@ -9,21 +9,25 @@ import re
 from pathlib import Path
 
 import horizon
+import horizon_gateway
 from horizon.core.errors import HorizonError
 
+APPS = {"horizon_gateway.app"}  # modules that build an app when imported, like the entrypoints
 DOC = Path(__file__).resolve().parents[4] / "docs" / "01-architecture" / "09-api-design.md"
 
 
 def every_error() -> list[type[HorizonError]]:
-    for module in pkgutil.walk_packages(horizon.__path__, "horizon."):
-        if not module.name.startswith("horizon.entrypoints"):  # entrypoints build apps when imported
-            importlib.import_module(module.name)
+    for package in (horizon, horizon_gateway):
+        for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+            if module.name not in APPS and not module.name.startswith("horizon.entrypoints"):
+                importlib.import_module(module.name)
     found: list[type[HorizonError]] = []
     pending = [HorizonError]
     while pending:
         error = pending.pop()
-        found.append(error)
-        pending.extend(error.__subclasses__())
+        if error not in found:  # a class with two error parents is reached twice
+            found.append(error)
+            pending.extend(error.__subclasses__())
     return found
 
 

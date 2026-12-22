@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -15,7 +16,7 @@ import pytest
 from horizon.core.canonical.contracts import DEMAND_HISTORY, Bucket, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.ml.classification import CLASSES, NO_DEMAND, SHORT_HISTORY, classify
-from horizon.ml.cleansing import OUTLIER, STOCKOUT, CleansingSettings, cleanse, training_target
+from horizon.ml.cleansing import EVENT, OUTLIER, STOCKOUT, CleansingSettings, cleanse, training_target
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder, blocks, complete_periods
 from horizon.synthetic import resolve, write_dataset
@@ -146,6 +147,65 @@ def test_an_outlier_is_capped_and_explained() -> None:
     assert found.recorded.tolist() == [2000.0, 1.0]
     np.testing.assert_array_equal(found.corrected, found.limit)
     assert 100 < found.expected[0] < 111 and 200 < found.limit[0] < 300 and 20 < found.limit[1] < 30
+
+
+def event_peaks() -> tuple[Panel, npt.NDArray[np.bool_]]:
+    """Two series. Injected event peaks at 20 and 70, an injected error at 45, and a dip at 30 in an event period."""
+    values = np.full((2, 100), 100.0)
+    values[:, 1::2] = 110.0
+    values[:, 20], values[:, 70], values[:, 45], values[:, 30] = 900.0, 1200.0, 1500.0, 1.0
+    explained = np.zeros_like(values, dtype=bool)
+    explained[:, [20, 30, 70]] = True
+    explained[1] = False  # the second series' location has no events
+    return panel(values), explained
+
+
+def test_a_peak_a_known_event_explains_is_kept_and_an_error_is_capped() -> None:
+    built, explained = event_peaks()
+    with_events = built.with_explained(explained)
+
+    found = cleanse(with_events, classify(with_events))
+    target = training_target(with_events, found)
+
+    first = found.series == 0
+    assert found.period[first].tolist() == [20, 30, 45, 70]
+    assert found.reason[first].tolist() == [EVENT, OUTLIER, OUTLIER, EVENT]
+    assert target[0, 20] == 900.0 and target[0, 70] == 1200.0  # kept as recorded
+    assert target[0, 45] < 300 and target[0, 30] > 20  # the error and the dip are capped
+    assert found.reason[~first].tolist() == [OUTLIER] * 4  # no event: every peak is capped
+    np.testing.assert_array_equal(found.corrected[found.reason == EVENT], found.recorded[found.reason == EVENT])
+
+
+def test_respect_events_off_caps_every_peak() -> None:
+    built, explained = event_peaks()
+    with_events = built.with_explained(explained)
+
+    found = cleanse(with_events, classify(with_events), CleansingSettings(respect_events=False))
+
+    assert EVENT not in found.reason.tolist()
+    assert found.period[found.series == 0].tolist() == [20, 30, 45, 70]
+
+
+def test_without_a_calendar_nothing_is_explained() -> None:
+    built, _ = event_peaks()
+
+    assert EVENT not in cleanse(built, classify(built)).reason.tolist()
+
+
+def test_the_explained_periods_must_fit_the_panel() -> None:
+    built, explained = event_peaks()
+
+    with pytest.raises(ValueError, match="shape"):
+        built.with_explained(explained[:, :10])
+
+
+def test_the_explained_periods_follow_the_panel_when_it_is_cut() -> None:
+    built, explained = event_peaks()
+    with_events = built.with_explained(explained)
+
+    assert with_events.until(50).explained is not None
+    np.testing.assert_array_equal(with_events.until(50).explained, explained[:, :50])
+    np.testing.assert_array_equal(with_events.rows(slice(1, 2)).explained, explained[1:2])
 
 
 def test_zeros_returns_and_steady_series_are_left_alone() -> None:

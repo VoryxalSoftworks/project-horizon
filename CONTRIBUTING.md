@@ -34,6 +34,12 @@ You get a reminder 12 hours before the deadline. If it passes, the claim is rele
 4. Keep PRs small; fill in the template; update docs in the same PR. Significant decisions need an ADR ([template](docs/02-adr/template.md)).
 5. When every check on the latest commit is green and the branch is up to date with `main`, the `merge-when-ready` workflow squash-merges the PR, usually within 15 minutes. No approval is needed. To keep a PR open, for a review or for timing, add the `merge:hold` label ([ADR-0019](docs/02-adr/0019-merge-when-ready-workflow.md)).
 
+### Your checks run on your PC
+
+The `ci` and `quickstart` checks of your pull requests run on your own PC. When your AI agent claims an issue or opens a pull request, it installs the service that does it, tells you so, and repairs it if it stops. If one step needs you, such as turning on WSL2, it says which. Working without an agent? `make setup` offers the same.
+
+The service runs code from your pull requests on your PC: read [the risk](docs/04-operations/self-hosted-runner.md#the-risk). To remove it for good, run `uv run --no-project tools/runner/enrol.py --remove`. Without it, or while your PC is off, an admin's PC runs your checks after 10 minutes.
+
 ### Optional: pre-commit
 
 [`.pre-commit-config.yaml`](.pre-commit-config.yaml) runs ruff (lint), the ruff formatter, gitleaks and an end-of-file fixer on every commit. It's optional: CI runs the same checks, so skipping the hooks never lets anything through. To enable them, run `uvx pre-commit install` once. To run them on every file, use `uvx pre-commit run --all-files`.

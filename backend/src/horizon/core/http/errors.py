@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from horizon.core.errors import HorizonError
+from horizon.core.errors import HorizonError, RetryLater
 
 
 def raises[F: Callable[..., object]](*errors: type[HorizonError]) -> Callable[[F], F]:
@@ -137,12 +137,11 @@ class IdempotentResponseTooLarge(HorizonError):
     title = "Internal error"
 
 
-class RateLimited(HorizonError):
+class RateLimited(RetryLater):
     code = "rate_limited"
     status = 429
     title = "Too many requests"
 
     def __init__(self, message: str, *, retry_after: int, headers: dict[str, str]) -> None:
-        super().__init__(message)
-        self.retry_after = retry_after
+        super().__init__(message, retry_after=retry_after)
         self.headers = headers
