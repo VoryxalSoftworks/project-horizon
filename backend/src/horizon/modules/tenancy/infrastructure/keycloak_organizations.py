@@ -1,5 +1,5 @@
 """The tenant's organization and its members in Keycloak, through the realm's admin API (ADR-0011): the adapter of
-tenant provisioning, of access revocation and of second-factor resets.
+tenant provisioning, of access revocation, of members' roles and of second-factor resets.
 
 It is the only code that calls Keycloak's admin API. It authenticates as the realm's confidential client
 `horizon-provisioner` with the client credentials grant; that client's service account holds only
@@ -20,6 +20,7 @@ from uuid import UUID
 
 import httpx
 
+from horizon.core.permissions import ROLES
 from horizon.core.settings import Settings, SettingsError
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
@@ -35,6 +36,9 @@ from horizon.modules.tenancy.domain.errors import (
 )
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
+# The internal id of the client `horizon-api`, whose client roles are the API's roles. The realm file fixes it: the
+# provisioning client may map its roles but, by design, not list the realm's clients to look the id up.
+ROLES_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
 # Credential types of a second factor: a reset deletes these and keeps the password.
 _SECOND_FACTORS = frozenset({"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"})
@@ -150,6 +154,39 @@ class KeycloakOrganizations:
         response = await self._request("POST", f"/users/{user_id}/logout", allowed=(404,))
         if response.status_code == 404:
             raise UserNotFound("the identity provider has no user with this id")
+
+    async def roles_of(self, user_id: UUID) -> frozenset[str]:
+        """The roles mapped to the user directly: the realm gives none through groups or composite roles."""
+        return frozenset(await self._roles(user_id, "")) & ROLES
+
+    async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
+        await self._map_roles("POST", user_id, roles, await self._roles(user_id, "/available"))
+
+    async def revoke_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
+        await self._map_roles("DELETE", user_id, roles, await self._roles(user_id, ""))
+
+    async def _roles(self, user_id: UUID, which: str) -> dict[str, str]:
+        """The user's roles of the API (`""`) or the ones they could be given (`"/available"`): name → id."""
+        found = _json(await self._role_mappings("GET", user_id, which))
+        if not isinstance(found, list):
+            raise IdentityProviderRefused("the identity provider answered a list request with something else")
+        return {
+            each["name"]: each["id"]
+            for each in found
+            if isinstance(each, dict) and isinstance(each.get("name"), str) and isinstance(each.get("id"), str)
+        }
+
+    async def _map_roles(self, method: str, user_id: UUID, roles: frozenset[str], known: Mapping[str, str]) -> None:
+        if roles - known.keys():
+            raise IdentityProviderRefused("the realm lacks a role of the permission matrix: re-import it")
+        await self._role_mappings(method, user_id, "", [{"id": known[name], "name": name} for name in sorted(roles)])
+
+    async def _role_mappings(self, method: str, user_id: UUID, which: str, json: object = None) -> httpx.Response:
+        path = f"/users/{user_id}/role-mappings/clients/{ROLES_CLIENT_ID}{which}"
+        response = await self._request(method, path, json=json, allowed=(404,))
+        if response.status_code == 404:  # the service found the user just before, by their organizations
+            raise IdentityProviderRefused("the user is gone, or the realm's horizon-api has another id: re-import it")
+        return response
 
     async def is_federated(self, user_id: UUID) -> bool:
         response = await self._request("GET", f"/users/{user_id}/federated-identity", allowed=(404,))
