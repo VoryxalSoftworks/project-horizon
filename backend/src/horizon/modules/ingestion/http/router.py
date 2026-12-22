@@ -29,8 +29,9 @@ from horizon.core.http.conventions import api_router
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Database, Lake, Workflows
-from horizon.core.http.roles import PLANNING_ADMIN, TENANT_ADMIN, require_any_role, require_roles
+from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.ingestion.application import agents, quality, readiness
 from horizon.modules.ingestion.application import uploads as service
@@ -53,7 +54,6 @@ from horizon.modules.ingestion.workflows.starter import TemporalStarter
 
 MB = 1024 * 1024
 MAX_COLUMNS = 64  # entries of a mapping: more than any dataset has
-WRITERS = (TENANT_ADMIN, PLANNING_ADMIN)
 
 router = api_router(tags=["ingestion"])
 
@@ -359,7 +359,7 @@ class DataReadinessOut(_Model):
     status_code=201,
     response_model=NewAgentOut,
     dependencies=[
-        Depends(require_roles(TENANT_ADMIN, action="create agents")),
+        Depends(require_permission(Permission.CONNECTORS_MANAGE)),
         Depends(not_idempotent("the answer carries a one-time code, which is never stored; a retry makes another")),
     ],
 )
@@ -384,7 +384,7 @@ async def create_agent(body: AgentIn, identity: Identity, actor: Caller, databas
     "/uploads",
     status_code=201,
     response_model=UploadTicketOut,
-    dependencies=[Depends(require_roles(*WRITERS, action="upload files"))],
+    dependencies=[Depends(require_permission(Permission.DATA_INGEST))],
 )
 @audited("upload.requested")
 @raises(UnsupportedFile)
@@ -427,7 +427,7 @@ async def create_upload(
     status_code=202,
     response_model=UploadOut,
     dependencies=[
-        Depends(require_roles(*WRITERS, action="complete uploads")),
+        Depends(require_permission(Permission.DATA_INGEST)),
         Depends(not_idempotent("safe to repeat: inspection starts once per upload")),
     ],
 )
@@ -438,13 +438,13 @@ async def complete_upload(upload_id: UUID, identity: Identity, database: Databas
     return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
 
 
-@router.get("/uploads/{upload_id}", dependencies=[Depends(require_any_role(action="read uploads"))])
+@router.get("/uploads/{upload_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(UploadNotFound)
 async def read_upload(upload_id: UUID, identity: Identity, database: Database) -> UploadOut:
     return UploadOut.of(await service.get_upload(database, identity.tenant, upload_id))
 
 
-@router.get("/uploads/{upload_id}/mappings/{dataset}", dependencies=[Depends(require_any_role(action="read mappings"))])
+@router.get("/uploads/{upload_id}/mappings/{dataset}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(UploadNotFound, UploadNotReady, MappingNotFound)
 async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, database: Database) -> MappingOut:
     """The tenant's mapping saved for this file's columns and `dataset`."""
@@ -456,7 +456,7 @@ async def read_mapping(upload_id: UUID, dataset: Dataset, identity: Identity, da
 
 @router.put(
     "/uploads/{upload_id}/mappings/{dataset}",
-    dependencies=[Depends(require_roles(*WRITERS, action="save mappings"))],
+    dependencies=[Depends(require_permission(Permission.DATA_INGEST))],
 )
 @audited("mapping.saved")
 @raises(UploadNotFound, UploadNotReady, InvalidMapping, InvalidGrain)
@@ -480,7 +480,7 @@ async def save_mapping(
     status_code=202,
     response_model=BatchOut,
     dependencies=[
-        Depends(require_roles(*WRITERS, action="ingest uploads")),
+        Depends(require_permission(Permission.DATA_INGEST)),
         Depends(not_idempotent("safe to repeat: one batch per upload")),
     ],
 )
@@ -497,20 +497,20 @@ async def ingest_upload(
     return BatchOut.of(batch)
 
 
-@router.get("/batches/{batch_id}", dependencies=[Depends(require_any_role(action="read batches"))])
+@router.get("/batches/{batch_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(BatchNotFound)
 async def read_batch(batch_id: UUID, identity: Identity, database: Database) -> BatchOut:
     return BatchOut.of(await service.get_batch(database, identity.tenant, batch_id))
 
 
-@router.get("/batches/{batch_id}/dq-report", dependencies=[Depends(require_any_role(action="read batches"))])
+@router.get("/batches/{batch_id}/dq-report", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(BatchNotFound, ReportNotFound)
 async def read_dq_report(batch_id: UUID, identity: Identity, database: Database) -> DqReportOut:
     """The batch's data quality report. 404 until the batch is checked, and for one that failed before."""
     return DqReportOut.of(*await quality.get_report(database, identity.tenant, batch_id))
 
 
-@router.get("/batches/{batch_id}/dq-report/series", dependencies=[Depends(require_any_role(action="read batches"))])
+@router.get("/batches/{batch_id}/dq-report/series", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises(BatchNotFound, ReportNotFound)
 async def list_dq_series(
     batch_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
@@ -520,14 +520,14 @@ async def list_dq_series(
     return CursorPage(items=[SeriesOut.of(one) for one in series], next_cursor=cursor)
 
 
-@router.get("/dq-settings", dependencies=[Depends(require_any_role(action="read data quality settings"))])
+@router.get("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def read_dq_settings(identity: Identity, database: Database) -> DqSettings:
     severity = await quality.get_severity(database, identity.tenant)
     return DqSettings(referential_integrity="blocking" if severity is Severity.BLOCKING else "warning")
 
 
-@router.put("/dq-settings", dependencies=[Depends(require_roles(TENANT_ADMIN, action="change data quality settings"))])
+@router.put("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_QUALITY_CONFIGURE))])
 @audited("dq_settings.changed")
 @raises()
 async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller, database: Database) -> DqSettings:
@@ -537,7 +537,7 @@ async def update_dq_settings(body: DqSettings, identity: Identity, actor: Caller
     return body
 
 
-@router.get("/data-readiness", dependencies=[Depends(require_any_role(action="read data readiness"))])
+@router.get("/data-readiness", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def read_data_readiness(identity: Identity, database: Database) -> DataReadinessOut:
     """How ready the tenant's demand history is for forecasting, and the parts of the score."""

@@ -36,7 +36,7 @@ from pydantic import Field, SecretStr, ValidationError, field_validator, model_v
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
-from horizon.core.http.roles import ROLES
+from horizon.core.permissions import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
 LOCAL_ENVIRONMENTS: frozenset[str] = frozenset({"local", "ci", "preview"})
