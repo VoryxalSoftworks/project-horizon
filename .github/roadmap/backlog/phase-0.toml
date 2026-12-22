@@ -241,6 +241,21 @@ acceptance = [
 prereqs = ["p0-self-hosted-autoscale"]
 evidence = "acceptance"
 
+# #347
+[[issue]]
+key = "p0-bridge-agent-lint"
+milestone = "m0-local"
+area = "integrations"
+title = "integrations: the bridge-agent check fails on every pull request"
+outcome = "The `bridge-agent` check passes on `main` and on pull requests. Today it fails on every pull request, whatever the change is: golangci-lint v2.6 refuses the module's Go 1.27, and v2.16, which accepts it, reports 10 findings in `apps/bridge-agent`."
+acceptance = [
+  "The `bridge-agent` job uses golangci-lint v2.16, which accepts the Go version in `go.mod`",
+  "Every finding is either fixed in the code or, when it is a false positive, silenced on its own line with the reason; `apps/bridge-agent/.golangci.yml` is unchanged and gosec stays on",
+  "Enrolment, the identity file's permissions and access list, and the signature and checksum checks of updates are not weakened",
+  "`go vet ./...`, `go test ./...` and golangci-lint pass, shown by the pull request's own `bridge-agent` job",
+]
+prereqs = []
+
 # #335
 [[issue]]
 key = "p0-self-hosted-ci-green"
