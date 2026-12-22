@@ -13,7 +13,8 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# Every job of a pull request runs on its author's own PC (label horizon-ci-<login>) unless HORIZON_PR_RUNNERS is
+# While the repository is public, every job of every workflow runs on GitHub's own runners (issue #345). While it is
+# private, every job of a pull request runs on its author's own PC (label horizon-ci-<login>) unless HORIZON_PR_RUNNERS is
 # `shared`. A push by someone else to the author's branch runs on the shared runners instead: docs/04-operations/self-hosted-runner.md. The expression is the same in every job (tools/tests/test_workflows.py).
 #
 # On a pull request a heavy job runs only if the changes can affect it (issue #338): `changes` works that out with
@@ -21,14 +22,13 @@ concurrency:
 # still posts a check run, concluded `skipped`, which counts as green. Pushes to main and merge groups run every job.
 jobs:
   changes:
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       backend: ${{ steps.scope.outputs.backend }}
       migrations: ${{ steps.scope.outputs.migrations }}
       integration: ${{ steps.scope.outputs.integration }}
       coverage: ${{ steps.scope.outputs.coverage }}
-      bridge-agent: ${{ steps.scope.outputs.bridge-agent }}
       web: ${{ steps.scope.outputs.web }}
       infra: ${{ steps.scope.outputs.infra }}
       preview: ${{ steps.scope.outputs.preview }}
@@ -42,7 +42,7 @@ jobs:
   backend:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +95,7 @@ jobs:
     # downgrade one step, upgrade again (backend/migrations/README.md). Same image as infra/docker/compose.yaml.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.migrations != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     services:
       postgres:
@@ -132,7 +132,7 @@ jobs:
     # The unit tests run in `backend` alone; `coverage` adds their data to the report.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -240,7 +240,7 @@ jobs:
     # One report of the unit tests and the two integration parts, in the job summary and in one comment on the PR.
     needs: [changes, backend, integration]
     if: ${{ !cancelled() && needs.changes.outputs.coverage != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -292,9 +292,7 @@ jobs:
   bridge-agent:
     # The Go Bridge Agent (apps/bridge-agent): the same checks `tools/check.py agent` runs, plus static builds of
     # every released platform.
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.bridge-agent != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -310,7 +308,7 @@ jobs:
       - run: go test ./...
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.6
+          version: v2.16  # built with a Go at least as new as go.mod asks for
           working-directory: apps/bridge-agent
       - name: Static builds
         env:
@@ -324,7 +322,7 @@ jobs:
     # The pnpm workspace (apps/*, packages/*): the same scripts `tools/check.py web` runs.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -340,7 +338,7 @@ jobs:
       - run: pnpm -r run build
 
   workbot:
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -351,7 +349,7 @@ jobs:
       - run: python -m pytest -q tools  # workbot, check.py and repository layout tests
 
   docs:
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -364,7 +362,7 @@ jobs:
   infra:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.infra != 'false' }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -402,7 +400,7 @@ jobs:
           python -m pytest -q tools/tests/test_helm_values.py
 
   secrets:
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -423,7 +421,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.preview != 'false' &&
       contains(fromJSON('["success", "skipped"]'), needs.backend.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.infra.result) }}
-    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

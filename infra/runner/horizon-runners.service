@@ -6,6 +6,8 @@ After=default.target
 
 [Service]
 Environment=HORIZON_RUNNER_REPO=VoryxalSoftworks/project-horizon
+# This PC's own settings, if any; updates leave the file alone.
+EnvironmentFile=-%h/.config/horizon/ci-runner.conf
 ExecStart=/usr/bin/python3 %h/horizon-runner/autoscale.py --repo ${HORIZON_RUNNER_REPO}
 Restart=always
 RestartSec=10

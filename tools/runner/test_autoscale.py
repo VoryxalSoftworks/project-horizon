@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import autoscale as a
@@ -334,6 +335,7 @@ def test_role_decides_the_pools(monkeypatch: pytest.MonkeyPatch, commands: list[
 def test_non_admin_never_rescues(monkeypatch: pytest.MonkeyPatch, commands: list[list[str]]) -> None:
     started: list[str] = []
     monkeypatch.setattr(a, "repo_role", lambda repo: "write")
+    monkeypatch.setattr(a, "repo_private", lambda repo: True)
     monkeypatch.setattr(a, "queued_jobs", lambda repo: {"horizon-ci-bia": [0.0], "horizon-wsl": [0.0]})
     monkeypatch.setattr(a, "registered_runners", lambda repo: {})
     monkeypatch.setattr(a, "containers", dict)
@@ -369,6 +371,7 @@ def test_failed_maintenance_does_not_stop_the_pass(
 
     started: list[str] = []
     monkeypatch.setattr(a, "repo_role", lambda repo: "write")
+    monkeypatch.setattr(a, "repo_private", lambda repo: True)
     monkeypatch.setattr(a, "sources_version", broken)
     monkeypatch.setattr(a, "queued_jobs", lambda repo: {"horizon-ci-ana": [0.0]})
     monkeypatch.setattr(a, "registered_runners", lambda repo: {})
@@ -430,3 +433,101 @@ def test_updates_between_jobs(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) ->
     (tmp_path / "pinned").touch()
     scaler.maintain({}, NOW + 20_000)
     assert updates == ["new"]
+
+
+def test_a_slow_pc_can_run_one_docker_job_at_a_time() -> None:
+    limits = {"": 2, "1": 1, "2": 2, "0": 1, "9": 2, "many": 2}
+    assert {value: a.docker_job_limit({a.DOCKER_JOBS_SETTING: value}) for value in limits} == limits
+    assert a.docker_job_limit({}) == a.MAX_DOCKER_JOBS
+    service = (Path(a.__file__).parents[2] / "infra/runner/horizon-runners.service").read_text(encoding="utf-8")
+    assert "EnvironmentFile=-%h/.config/horizon/ci-runner.conf" in service
+
+
+# ------------------------------------------------------------------ only while the repository is private (issue #345)
+
+
+@pytest.fixture
+def admin_pc(monkeypatch: pytest.MonkeyPatch, commands: list[list[str]]) -> dict[str, Any]:
+    """An admin's PC with jobs waiting for every pool; the test sets the visibility and the containers."""
+    world: dict[str, Any] = {"private": True, "states": {}, "runners": {}, "started": [], "on_a_job": set()}
+    monkeypatch.setattr(a, "repo_role", lambda repo: "admin")
+    monkeypatch.setattr(a, "repo_private", lambda repo: world["private"])
+    monkeypatch.setattr(a, "queued_jobs", lambda repo: {"horizon-ci-ana": [0.0], "horizon-wsl": [0.0]})
+    monkeypatch.setattr(a, "registered_runners", lambda repo: dict(world["runners"]))
+    monkeypatch.setattr(a, "containers", lambda: dict(world["states"]))
+    monkeypatch.setattr(a, "runs_a_job", lambda container: container in world["on_a_job"])
+    monkeypatch.setattr(a, "resources", lambda: ROOMY)
+    monkeypatch.setattr(a.Autoscaler, "start", lambda self, pool, *rest: world["started"].append(pool.label))
+    return world
+
+
+def test_a_public_repository_gets_no_runner(admin_pc: dict[str, Any], commands: list[list[str]]) -> None:
+    admin_pc["private"] = False
+    admin_pc["states"] = {
+        "hz-Ana-ci-1-runner": "running",
+        "hz-Ana-ci-1-dind": "running",
+        "hz-Ana-wsl-1-runner": "running",
+        "hz-bob-ci-1-runner": "running",
+    }
+    admin_pc["runners"] = {"hz-Ana-ci-1-runner": {**ONLINE, "id": 5}, "hz-Ana-wsl-1-runner": {**ONLINE, "id": 6}}
+    admin_pc["on_a_job"] = {"hz-Ana-wsl-1-runner"}
+    a.Autoscaler("o/r").step()
+    assert admin_pc["started"] == []
+    # No failover either: that would read and set the HORIZON_RUNNER variables. The running job finishes.
+    assert commands == [
+        ["gh", "api", "-X", "DELETE", "repos/o/r/actions/runners/5"],
+        ["docker", "rm", "-f", "hz-Ana-ci-1-runner"],
+        ["docker", "rm", "-f", "hz-Ana-ci-1-dind"],
+    ]
+
+
+def test_a_runner_that_has_just_taken_a_job_is_not_removed(
+    admin_pc: dict[str, Any], commands: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_pc["private"] = False
+    admin_pc["states"] = {"hz-Ana-ci-1-runner": "running"}
+    admin_pc["runners"] = {"hz-Ana-ci-1-runner": {**ONLINE, "id": 5}}
+    monkeypatch.setattr(a, "delete_runner", lambda repo, runner: False)
+    a.Autoscaler("o/r").step()
+    assert commands == []
+
+
+def test_goes_on_when_the_repository_is_private_again(admin_pc: dict[str, Any]) -> None:
+    scaler = a.Autoscaler("o/r")
+    admin_pc["private"] = False
+    scaler.step()
+    assert admin_pc["started"] == []
+    admin_pc["private"] = True
+    scaler.step()
+    assert "horizon-ci-Ana" in admin_pc["started"]
+
+
+def test_unknown_visibility_starts_nothing(admin_pc: dict[str, Any], commands: list[list[str]]) -> None:
+    admin_pc["states"] = {"hz-Ana-light-1-runner": "running"}
+    scaler = a.Autoscaler("o/r")
+    scaler.step()
+    admin_pc["started"].clear()
+    commands.clear()
+    admin_pc["private"] = None
+    scaler.step()
+    assert admin_pc["started"] == [] and commands == []  # it was private: the waiting runner stays
+    a.Autoscaler("o/r").step()  # never known: like public
+    assert admin_pc["started"] == []
+    assert commands == [["docker", "rm", "-f", "hz-Ana-light-1-runner"]]
+
+
+def test_a_standing_by_service_still_updates(admin_pc: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    kept: list[float] = []
+    monkeypatch.setattr(a.Autoscaler, "maintain", lambda self, runners, now: kept.append(now))
+    admin_pc["private"] = False
+    a.Autoscaler("o/r").step()
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "expected"), [(0, "true\n", True), (0, "false\n", False), (0, "", None), (1, "", None)]
+)
+def test_reads_the_visibility(monkeypatch: pytest.MonkeyPatch, code: int, output: str, expected: bool | None) -> None:
+    answer = a.subprocess.CompletedProcess([], code, output, "")
+    monkeypatch.setattr(a.subprocess, "run", lambda *args, **kwargs: answer)
+    assert a.repo_private("o/r") is expected

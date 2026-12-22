@@ -9,7 +9,7 @@ else runs it: a path on no list, a workflow change, an empty diff, a git error, 
 (a push to `main` or a merge group runs every job). When unsure, leave a path off the lists.
 
 A job skipped this way still posts a check run, concluded `skipped`, which the ruleset, merge-when-ready and
-workbot count as green. `docs`, `secrets` and `workbot` always run, so they are not listed here.
+workbot count as green. `docs`, `secrets`, `workbot` and `bridge-agent` always run, so they are not listed here.
 Standard library only: the runner has no project environment yet.
 """
 
@@ -46,7 +46,6 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "migrations": (BACKEND_SKIPS, BACKEND_READS),
     "integration": (BACKEND_SKIPS, BACKEND_READS),
     "coverage": (BACKEND_SKIPS, BACKEND_READS),
-    "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "api/*", "tools/*"), ()),
     "web": ((*PROSE, "backend/*", "infra/*", "tools/*"), ()),
     # tools/tests/test_helm_values.py, which this job runs, reads the settings class.
     "infra": ((*PROSE, *WEB, "backend/*", "api/*"), ("backend/src/horizon/core/settings.py",)),

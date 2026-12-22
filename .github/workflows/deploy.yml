@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     outputs:
       sandbox: ${{ steps.plan.outputs.sandbox }}
       dev: ${{ steps.plan.outputs.dev }}
@@ -60,7 +60,7 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.production != 'true'
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -172,7 +172,7 @@ jobs:
   promote:
     needs: plan
     if: needs.plan.outputs.production == 'true'
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read

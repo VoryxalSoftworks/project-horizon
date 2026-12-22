@@ -20,7 +20,7 @@ permissions:
 jobs:
   apply:
     name: apply (${{ inputs.environment }})
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     environment:
       name: infra-${{ inputs.environment }}
