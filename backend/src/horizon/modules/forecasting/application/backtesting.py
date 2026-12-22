@@ -9,6 +9,9 @@ The results are tables under the run's prefix in the lake, written in this order
    cannot change them.
 6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
 
+Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
+finds them with the demand and the balances before it.
+
 A table is finished or absent. A retry reads the finished ones and makes the others. One table per model keeps
 memory at one model's rows, however many models compete.
 """
@@ -51,12 +54,14 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
+from horizon.ml.stockouts import StockBuilder, mark_stockouts
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
     keyed_table,
     read_history,
+    read_inventory,
     read_run_table,
 )
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
@@ -134,6 +139,7 @@ class BacktestInputs:
     window: int  # periods of history, with the holdout
     settings: BacktestSettings
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+    inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
     def as_json(self, models: Sequence[str], choose: Choose) -> bytes:
         methods = {
@@ -142,7 +148,10 @@ class BacktestInputs:
             "cleansing": cleansing.METHOD,
             "global_model": global_model.METHOD,
         }
-        body = {**asdict(self), "methods": methods, "models": list(models), "choose": rule_name(choose)}
+        fields = asdict(self)
+        if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
+            del fields["inventory_snapshot_id"]
+        body = {**fields, "methods": methods, "models": list(models), "choose": rule_name(choose)}
         return json.dumps(body, default=str, sort_keys=True).encode()
 
 
@@ -185,7 +194,19 @@ async def backtest_series(
     if any(isinstance(model, GlobalModel) for model in zoo.values()):  # the calendar of every origin (#27)
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, 0))
 
-    async def origin_at(history: Panel, cut: int, shifts: Calibration | None = None) -> Origin:
+    if inputs.inventory_snapshot_id is not None:
+        inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
+        stock = StockBuilder(panel)
+        await read_inventory(storage, context, inventory, stock)
+        panel = panel.with_stock(stock.build())
+
+    async def marked(history: Panel) -> Panel:
+        """`history` with the stockouts found over all of its periods, which says what is scored."""
+        if history.stock is None:
+            return history
+        return (await asyncio.to_thread(mark_stockouts, history, inputs.cleansing))[0]
+
+    async def origin_at(history: Panel, judged: Panel, cut: int, shifts: Calibration | None = None) -> Origin:
         """The origin, with its quantiles when `shifts` is given: shifted before they are stored. Without, the
         quantiles stay in the lake: the rolling scores do not need them."""
         names = {model: _origin_name(history.periods[cut], model) for model in zoo}
@@ -201,7 +222,7 @@ async def backtest_series(
         missing = {model: zoo[model] for model in zoo if model not in points}
         if missing:
             made = await asyncio.to_thread(
-                backtest.forecast_origin, history, cut, settings, missing, inputs.cleansing, runner
+                backtest.forecast_origin, history, cut, settings, missing, inputs.cleansing, runner, judged
             )
             if shifts is not None:
                 made = _shifted(made, shifts, scopes.demand_class)
@@ -209,15 +230,16 @@ async def backtest_series(
                 await tables.write(names[model], await asyncio.to_thread(_table, made, number, history, settings))
                 points[model], spreads[model] = made.point[number], made.quantiles[number]
             scale = made.scale
-        recorded, scored = backtest.outcomes(history, cut, settings.horizon, series)
+        recorded, scored = backtest.outcomes(judged, cut, settings.horizon, series)
         point = np.stack([points[model] for model in zoo])
         spread = np.stack([spreads[model] for model in zoo]) if shifts is not None else np.empty((*point.shape, 0))
         return Origin(cut, tuple(zoo), series, point, spread, recorded, scored, scale)
 
     known = backtest.before_holdout(panel, settings)
     value, basis = await asyncio.to_thread(totals.by_series, panel.series)
-    scopes = await asyncio.to_thread(backtest.scopes_of, known, value)
-    rolling = [await origin_at(known, cut) for cut in cuts]
+    judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
+    scopes = await asyncio.to_thread(backtest.scopes_of, judged, value)
+    rolling = [await origin_at(known, judged, cut) for cut in cuts]
     errors = await asyncio.to_thread(backtest.rolling_errors, known, rolling, scopes, settings)
     if (chosen := await tables.finished(SELECTION)) is not None:
         choice = _choice(chosen, errors)
@@ -231,7 +253,7 @@ async def backtest_series(
         each = []  # one model at a time: memory holds the residuals of one
         for model in zoo:
             found = [
-                await asyncio.to_thread(_residuals, table, known, cut, settings, scopes.demand_class)
+                await asyncio.to_thread(_residuals, table, judged, cut, settings, scopes.demand_class)
                 for cut in cuts
                 if (table := await tables.finished(_origin_name(known.periods[cut], model))) is not None
             ]
@@ -241,7 +263,7 @@ async def backtest_series(
         shifts = calibration.combine(each)
         await tables.write(CALIBRATION, await asyncio.to_thread(_calibration_table, shifts))
 
-    final = await origin_at(panel, holdout, shifts)  # from here on nothing is chosen or calibrated
+    final = await origin_at(panel, await marked(panel), holdout, shifts)  # from here on nothing is chosen or calibrated
     scores = await asyncio.to_thread(_scores, rolling, final, scopes, settings, choice)
     await tables.write(SCORES, scores)
     logger.info(

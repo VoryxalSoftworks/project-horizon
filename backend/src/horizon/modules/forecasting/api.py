@@ -3,7 +3,8 @@
 `profile_series` classifies the series of a demand snapshot and corrects their outliers and stockouts for one
 forecast run (issue #24); given an inventory snapshot it also finds the stockouts that the demand does not mark
 (issue #230). `backtest_series` measures the models on the same history: rolling origins choose one
-per series, and a holdout that no choice has seen scores it (issue #25). `CHALLENGERS` (ETS and TSB, issue
+per series, and a holdout that no choice has seen scores it (issue #25); given an inventory snapshot, the
+stockouts it finds are neither scored nor trained on as recorded (issue #266). `CHALLENGERS` (ETS and TSB, issue
 #150; Croston, SBA and ADIDA, issue #99; Theta and the naive family, issue #26) compete with seasonal naive
 there, and `choose_lowest_error` picks one per series: a caller passes both, and the defaults stay seasonal naive
 alone.
