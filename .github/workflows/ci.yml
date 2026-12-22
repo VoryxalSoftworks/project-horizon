@@ -28,6 +28,7 @@ jobs:
       migrations: ${{ steps.scope.outputs.migrations }}
       integration: ${{ steps.scope.outputs.integration }}
       coverage: ${{ steps.scope.outputs.coverage }}
+      bridge-agent: ${{ steps.scope.outputs.bridge-agent }}
       web: ${{ steps.scope.outputs.web }}
       infra: ${{ steps.scope.outputs.infra }}
       preview: ${{ steps.scope.outputs.preview }}
@@ -283,7 +284,9 @@ jobs:
   bridge-agent:
     # The Go Bridge Agent (apps/bridge-agent): the same checks `tools/check.py agent` runs, plus static builds of
     # every released platform.
-    runs-on: ${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.bridge-agent != 'false' }}
+    runs-on: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
