@@ -38,7 +38,7 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.core.workflows import idempotency_purge, outbox_dispatch
+from horizon.core.workflows import grant_runs_purge, idempotency_purge, outbox_dispatch
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND
@@ -75,6 +75,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         billing.DAILY_KIND: daily_usage,
         RETENTION_KIND: retention,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
+        grant_runs_purge.KIND: grant_runs_purge.purge_starter(client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
     }
 

@@ -33,6 +33,7 @@ from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows import grant_runs_purge
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.idempotency_purge import IdempotencyPurgeWorkflow, purge_activities
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
@@ -96,10 +97,16 @@ def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(
-        workflows=[SampleWorkflow, IdempotencyPurgeWorkflow, OutboxDispatchWorkflow],
+        workflows=[
+            SampleWorkflow,
+            IdempotencyPurgeWorkflow,
+            grant_runs_purge.GrantRunsPurgeWorkflow,
+            OutboxDispatchWorkflow,
+        ],
         activities=[greet],
         activity_factories=[
             lambda resources: purge_activities(resources.unit_of_work),
+            lambda resources: grant_runs_purge.purge_activities(resources.unit_of_work),
             lambda resources: dispatch_activities(resources.unit_of_work, CONSUMERS),
         ],
     ),
