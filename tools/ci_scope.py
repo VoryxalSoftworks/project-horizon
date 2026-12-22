@@ -46,6 +46,7 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "migrations": (BACKEND_SKIPS, BACKEND_READS),
     "integration": (BACKEND_SKIPS, BACKEND_READS),
     "coverage": (BACKEND_SKIPS, BACKEND_READS),
+    "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "api/*", "tools/*"), ()),
     "web": ((*PROSE, "backend/*", "infra/*", "tools/*"), ()),
     # tools/tests/test_helm_values.py, which this job runs, reads the settings class.
     "infra": ((*PROSE, *WEB, "backend/*", "api/*"), ("backend/src/horizon/core/settings.py",)),
