@@ -26,7 +26,7 @@ from minio.credentials import StaticProvider
 from minio.error import MinioAdminException
 from minio.minioadmin import MinioAdmin
 
-from horizon.core.db_roles import ADMIN, API, WORKER
+from horizon.core.db_roles import ADMIN, API, INGEST, WORKER
 from horizon.core.lake import CLASS_TAG
 from horizon.core.settings import (
     LOCAL_BENCHMARK_LAKE_USER,
@@ -38,7 +38,7 @@ from horizon.core.settings import (
 )
 
 LAKE = Path(__file__).resolve().parents[1] / "infra/lake"
-RUNTIMES = {"api": API, "worker": WORKER}  # policy file → PostgreSQL role of the same process
+RUNTIMES = {"api": API, "worker": WORKER, "gateway": INGEST}  # policy file → PostgreSQL role of the same process
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 

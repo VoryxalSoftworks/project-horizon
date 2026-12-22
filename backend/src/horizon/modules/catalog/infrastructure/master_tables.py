@@ -76,7 +76,13 @@ ENTITY_TABLES: dict[str, tuple[Table, str]] = {
     ),
     "locations": (
         _entity(
-            "locations", "location_code", Column("name", Text), Column("location_type", Text), Column("region", Text)
+            "locations",
+            "location_code",
+            Column("name", Text),
+            Column("location_type", Text),
+            Column("region", Text),
+            Column("state", Text),
+            Column("municipality_code", Text),
         ),
         "location_code",
     ),
@@ -327,6 +333,28 @@ async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
             )
         )
     return pa.Table.from_batches(batches, schema=schema)
+
+
+async def unknown_location_codes(connection: AsyncConnection, codes: list[str]) -> list[str]:
+    """The codes, in code order, that no location of the tenant has, placeholders counted as known."""
+    statement = text(
+        """
+        SELECT u.code FROM unnest(CAST(:codes AS text[])) AS u(code)
+        WHERE NOT EXISTS (SELECT FROM catalog.locations AS e WHERE e.location_code = u.code)
+        ORDER BY u.code
+        """
+    )
+    return [row[0] for row in await connection.execute(statement, {"codes": sorted(set(codes))})]
+
+
+async def read_places(connection: AsyncConnection) -> dict[str, tuple[str | None, str | None]]:
+    """The state and municipality code of every location that has either, by location code."""
+    locations, _ = ENTITY_TABLES["locations"]
+    query = select(locations.c.location_code, locations.c.state, locations.c.municipality_code).where(
+        locations.c.state.is_not(None) | locations.c.municipality_code.is_not(None)
+    )
+    result = await connection.stream(query)
+    return {row[0]: (row[1], row[2]) async for row in result}
 
 
 async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: bool) -> pa.StringArray:

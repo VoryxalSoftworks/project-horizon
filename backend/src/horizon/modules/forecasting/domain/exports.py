@@ -30,7 +30,8 @@ class ExportKind(StrEnum):
 
 class ExportFormat(StrEnum):
     CSV = "csv"
-    XLSX = "xlsx"
+    XLSX = "xlsx"  # up to XLSX_ROWS rows, the header included
+    PARQUET = "parquet"  # typed columns, for BI tools and data lakes; no row limit, as CSV
 
 
 class ExportStatus(StrEnum):
@@ -42,6 +43,7 @@ class ExportStatus(StrEnum):
 CONTENT_TYPES = {
     ExportFormat.CSV: "text/csv",
     ExportFormat.XLSX: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ExportFormat.PARQUET: "application/vnd.apache.parquet",
 }
 
 
@@ -66,7 +68,7 @@ class ExportExpired(ForecastingError):
 
 
 class ExportTooLarge(ForecastingError):
-    """More rows than one worksheet holds. CSV has no such limit."""
+    """More rows than one worksheet holds. CSV and Parquet have no such limit."""
 
     code = "export_too_large"
     status = 422

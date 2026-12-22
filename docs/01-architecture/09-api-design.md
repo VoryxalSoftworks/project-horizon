@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-13 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -37,6 +37,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
+├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
@@ -88,21 +89,27 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 
 | Code | Status | Title | Defined in |
 |---|---|---|---|
+| `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
+| `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
 | `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
+| `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
+| `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
+| `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
 | `idempotency_key_reused` | 422 | Idempotency-Key reused with another request | `core.http.errors` |
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
 | `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
 | `internal_error` | 500 | Internal error | `core.errors` |
+| `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
 | `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
@@ -112,17 +119,25 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `invalid_idempotency_key` | 400 | Invalid Idempotency-Key | `core.http.errors` |
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
+| `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
 | `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
+| `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
+| `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
+| `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
+| `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
+| `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
+| `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
@@ -143,8 +158,13 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `unsupported_file` | 422 | Unsupported file | `modules.ingestion.domain.errors` |
 | `upload_not_found` | 404 | Upload not found | `modules.ingestion.domain.errors` |
 | `upload_not_ready` | 409 | Upload not ready | `modules.ingestion.domain.errors` |
+| `user_not_found` | 404 | User not found | `modules.tenancy.domain.errors` |
 | `validation_failed` | 422 | Request validation failed | `core.http.errors` |
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
+| `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
+| `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
+| `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
 
@@ -188,11 +208,11 @@ Request bodies are at most 1 MiB (`413 request_too_large`), checked before the b
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 
-1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv` or `xlsx`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
-2. `GET /v1/exports/{id}` returns the status: `queued`, then `ready` with the row count, size and SHA-256, or `failed` with `error_code`: `export_too_large` when an XLSX would not fit in one worksheet (1,048,575 rows under the header; CSV has no limit), or `export_failed` for any other failure.
+1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv`, `xlsx` or `parquet`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
+2. `GET /v1/exports/{id}` returns the status: `queued`, then `ready` with the row count, size and SHA-256, or `failed` with `error_code`: `export_too_large` when an XLSX would not fit in one worksheet (1,048,575 rows under the header; CSV and Parquet have no limit), or `export_failed` for any other failure.
 3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
 
-A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. Any role of the tenant may export, as any role reads forecasts.
+A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

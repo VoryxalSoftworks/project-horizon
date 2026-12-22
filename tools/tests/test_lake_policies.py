@@ -25,7 +25,7 @@ def object_prefixes(runtime: str, action: str) -> set[str]:
 
 
 def test_every_object_grant_is_under_a_tenant_data_class() -> None:
-    for runtime in ("api", "worker"):
+    for runtime in ("api", "worker", "gateway"):
         for statement in statements(runtime):
             assert statement["Effect"] == "Allow"
             for resource in statement["Resource"]:  # type: ignore[union-attr]
@@ -40,6 +40,12 @@ def test_the_api_writes_uploads_and_reads_exports() -> None:
     assert object_prefixes("api", "s3:PutObject") == {"uploads"}
     assert object_prefixes("api", "s3:GetObject") == {"exports"}
     assert object_prefixes("api", "s3:DeleteObject") == set()
+
+
+def test_the_gateway_only_writes_uploads() -> None:
+    assert object_prefixes("gateway", "s3:PutObject") == {"uploads"}
+    for action in ("s3:GetObject", "s3:DeleteObject", "s3:ListBucket"):
+        assert not any(action in s["Action"] for s in statements("gateway")), action  # type: ignore[operator]
 
 
 def test_the_worker_reaches_every_data_class_and_lists_only_tenant_prefixes() -> None:
@@ -63,7 +69,8 @@ def test_both_clouds_read_the_same_definitions() -> None:
         assert '"${path.module}/../../../lake/retention.json"' in text, module
         assert '"${path.module}/../../../lake/policies/${' in text, module
         assert 'toset(["api", "worker", "benchmark"])' in text, module
-    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker", "benchmark"}
+    # The gateway's identity is local only until its deployment adds it to both clouds (#103's follow-up).
+    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker", "benchmark", "gateway"}
 
 
 def test_the_benchmark_identity_reads_only_public_benchmarks() -> None:

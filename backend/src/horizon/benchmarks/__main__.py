@@ -10,7 +10,7 @@ from pathlib import Path
 from horizon.benchmarks.compare import compare
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
-from horizon.benchmarks.results import Result
+from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
 from horizon.benchmarks.runner import run
 
 
@@ -24,11 +24,14 @@ def _run(args: argparse.Namespace) -> int:
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
-        f"{split.horizon} test periods from {split.test_start}"
+        f"{split.horizon} test periods from {split.test_start}, {split.intermittent_series} intermittent or lumpy"
     )
     for name, model in result.models.items():
-        scores = "  ".join(f"{metric} {_number(value)}" for metric, value in model.metrics.items())
-        print(f"  {name} ({model.seconds:.2f} s): {scores}")
+        whole = {m: v for m, v in model.metrics.items() if not m.startswith(INTERMITTENT_PREFIX)}
+        apart = {m.removeprefix(INTERMITTENT_PREFIX): v for m, v in model.metrics.items() if m not in whole}
+        print(f"  {name} ({model.seconds:.2f} s): " + "  ".join(f"{m} {_number(v)}" for m, v in whole.items()))
+        if apart:
+            print("    intermittent and lumpy: " + "  ".join(f"{m} {_number(v)}" for m, v in apart.items()))
     print(f"written to {path}")
     if result.commit == "unknown":
         print("warning: not in a git repository, so the result records no commit", file=sys.stderr)

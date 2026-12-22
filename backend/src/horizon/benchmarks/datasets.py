@@ -25,7 +25,7 @@ import numpy as np
 import polars as pl
 
 from horizon.benchmarks.manifest import Dataset
-from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
+from horizon.core.platform.object_storage import ObjectAccessDenied, ObjectNotFound, ObjectStorage, ObjectStorageError
 from horizon.core.settings import LOCAL_BENCHMARK_LAKE_USER, load_settings
 from horizon.ml.metrics import Matrix
 from horizon.synthetic import resolve, write_dataset
@@ -48,7 +48,7 @@ class Storage(Protocol):
     @property
     def bucket(self) -> str: ...
 
-    async def get(self, key: str) -> memoryview: ...
+    async def download(self, key: str, path: Path) -> str: ...
 
     def close(self) -> None: ...
 
@@ -111,7 +111,8 @@ def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -
     """Download the pinned files under the entry's prefix once; download again if the local copy does not
     match. Data that does not match the manifest stops the run and never reaches the dataset's directory.
 
-    The files are downloaded into a staging directory of this run, hashed as they arrive (no second read)
+    The files are downloaded into a staging directory of this run, a part at a time so memory stays flat
+    whatever their size, hashed as they arrive (no second read)
     and moved into place only once they match: runs that share a data directory never see each other's
     partial files, and a failed download leaves the copy that was there.
 
@@ -131,15 +132,17 @@ def _stored_files(dataset: Dataset, data_dir: Path, open_storage: OpenStorage) -
         storage = open_storage()
         try:
             for name in PINNED_FILES:
-                try:
-                    data = asyncio.run(storage.get(prefix + name))
-                except ObjectNotFound:
-                    raise ValueError(f"{dataset.name}: no {name} under {prefix} in bucket {storage.bucket}") from None
-                digests[name] = hashlib.sha256(data).hexdigest()
                 path = staging / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-                del data  # one file in memory at a time
+                where = f"{dataset.name}: cannot read {name} under {prefix} in bucket {storage.bucket}"
+                try:
+                    digests[name] = asyncio.run(storage.download(prefix + name, path))  # straight to the file
+                except ObjectNotFound:
+                    raise ValueError(f"{dataset.name}: no {name} under {prefix} in bucket {storage.bucket}") from None
+                except ObjectAccessDenied:
+                    raise ValueError(f"{where}: access denied") from None
+                except ObjectStorageError as error:
+                    raise ValueError(f"{where}: {error}") from None
         finally:
             storage.close()
         actual = _listing_sha256(digests)
