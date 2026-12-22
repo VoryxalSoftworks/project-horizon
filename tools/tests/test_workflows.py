@@ -1,8 +1,9 @@
-"""Runner selection in the GitHub Actions workflows (issues #199, #331 and #333).
+"""Runner selection in the GitHub Actions workflows (issues #199, #331, #333 and #345).
 
-A pull request's checks run on its author's own PC unless `HORIZON_PR_RUNNERS` is `shared`. Every other job runs on a
-self-hosted runner named by the `HORIZON_RUNNER` repository variable; unset, on GitHub-hosted runners. Standard library and pytest only,
-so the CI `workbot` job runs these without installing the backend.
+While the repository is public, every job runs on GitHub-hosted runners. While it is private, a pull request's checks run
+on its author's own PC unless `HORIZON_PR_RUNNERS` is `shared`, and every other job on a self-hosted runner named by the
+`HORIZON_RUNNER` repository variable; unset, on GitHub-hosted runners. Standard library and pytest only, so the CI
+`workbot` job runs these without installing the backend.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ import ci_scope  # noqa: E402
 
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
-RUNNER = "${{ vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+# Read from the event GitHub sent, at the start of each run. Public, or missing: GitHub's own runners.
+PRIVATE = "github.event.repository.private"
+RUNNER = f"${{{{ {PRIVATE} && vars.HORIZON_RUNNER || 'ubuntu-latest' }}}}"
 # A pull request from a branch of this repository, opened by a person, who also made this push: never a fork, a bot,
 # someone else's commits, a push to main or a schedule.
 AUTHOR = "github.event.pull_request.user.login"
@@ -30,10 +33,12 @@ OWN = (
     "github.event.pull_request.user.type != 'Bot' && "
     f"github.event.sender.login == {AUTHOR}"
 )
-PR_RUNNER = f"${{{{ {OWN} && format('horizon-ci-{{0}}', {AUTHOR}) || vars.HORIZON_RUNNER || 'ubuntu-latest' }}}}"
+PR_RUNNER = (
+    f"${{{{ {PRIVATE} && ({OWN} && format('horizon-ci-{{0}}', {AUTHOR}) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}}}"
+)
 CONTRIBUTOR_WORKFLOWS = {"ci.yml", "quickstart.yml"}
 # Short jobs that start no containers (issue #207): a second runner takes them, so they never wait behind CI.
-LIGHT_RUNNER = "${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}"
+LIGHT_RUNNER = f"${{{{ {PRIVATE} && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}}}"
 LIGHT_WORKFLOWS = {"workbot.yml", "workbot-sweep.yml", "roadmap-progress.yml", "ai-review.yml", "merge-when-ready.yml"}
 MATRIX_RUNNER = "${{ matrix.os }}"  # quickstart: its matrix picks the runner (see below)
 
@@ -52,6 +57,18 @@ def runs_on_lines() -> list[tuple[str, int, str]]:
 def test_workflows_found() -> None:
     assert WORKFLOWS, ".github/workflows has no workflow files"
     assert runs_on_lines(), "no runs-on lines found"
+
+
+def test_no_job_reaches_a_pc_while_the_repository_is_public() -> None:
+    """Every runner choice starts with the visibility and falls back to GitHub's runners (issue #345)."""
+    for path in WORKFLOWS:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            choice = re.match(r"\s*(?:-\s+)?runs-on:(.*)", line)
+            if choice and choice.group(1).strip() != MATRIX_RUNNER:
+                assert choice.group(1).startswith(f" ${{{{ {PRIVATE} && "), f"{path.name}: {line.strip()}"
+                assert choice.group(1).endswith(" || 'ubuntu-latest' }}"), f"{path.name}: {line.strip()}"
+            elif not line.lstrip().startswith("#") and re.search(r"horizon-(ci|wsl)|vars\.HORIZON_\w*RUNNER", line):
+                assert re.match(rf"\s*os: \$\{{\{{ {re.escape(PRIVATE)} && \(", line), f"{path.name}: {line.strip()}"
 
 
 def test_linux_jobs_use_runner_variable() -> None:
@@ -105,16 +122,19 @@ def test_quickstart_matrix_skips_hosted_only_os() -> None:
     match = re.search(r"^\s*os:\s*\$\{\{(.+)\}\}\s*$", text, re.MULTILINE)
     assert match, "quickstart.yml has no matrix os expression"
     expression = match.group(1).strip()
-    own, _, rest = expression.partition("||")
-    assert own.strip() == f"{OWN} && fromJSON(format('[\"horizon-ci-{{0}}\"]', {AUTHOR}))"
-    first, _, fallback = rest.partition("||")
-    assert first.strip() == "vars.HORIZON_RUNNER && fromJSON(format('[\"{0}\"]', vars.HORIZON_RUNNER))"
+    pcs = (
+        f"{PRIVATE} && ({OWN} && fromJSON(format('[\"horizon-ci-{{0}}\"]', {AUTHOR})) || "
+        "vars.HORIZON_RUNNER && fromJSON(format('[\"{0}\"]', vars.HORIZON_RUNNER))) || "
+    )
+    assert expression.startswith(pcs)
+    fallback = expression.removeprefix(pcs)
+    assert "horizon" not in fallback.lower()
     assert "ubuntu-latest" in fallback and "windows-latest" in fallback
 
 
 # --------------------------------------------------------------------------- which ci jobs run (issue #338)
 
-ALWAYS = {"changes", "docs", "secrets", "workbot"}
+ALWAYS = {"changes", "docs", "secrets", "workbot", "bridge-agent"}
 
 
 def ci_jobs() -> dict[str, str]:

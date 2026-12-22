@@ -410,6 +410,15 @@ def repo_role(repo: str) -> Literal["admin", "write", "none"] | None:
     return "write" if permissions.get("push") else "none"
 
 
+def repo_private(repo: str) -> bool | None:
+    """Whether the repository is private now; None when GitHub gave no clear answer."""
+    ApiCalls.count += 1
+    result = subprocess.run(
+        ["gh", "api", f"repos/{repo}", "--jq", ".private"], capture_output=True, text=True, check=False
+    )
+    return {"true": True, "false": False}.get(result.stdout.strip()) if result.returncode == 0 else None
+
+
 def sources_version(repo: str) -> str:
     """The newest commit on `main` of each folder the service is installed from."""
     commits = [gh_json(f"repos/{repo}/commits?sha=main&per_page=1&path={path}") for path in SOURCES]
@@ -481,6 +490,7 @@ class Autoscaler:
     dry_run: bool = False
     owner: str = ""
     admin: bool = False
+    private: bool | None = None  # the repository's visibility, when GitHub last told
     access_misses: int = 0
     checked_access_at: float = 0.0
     maintained_at: float = field(default_factory=time.time)
@@ -514,6 +524,26 @@ class Autoscaler:
         self.admin = role == "admin"
         self.pools = pools_for(self.owner, self.admin)
         return True
+
+    def may_run_jobs(self) -> bool | None:
+        """Only for a private repository: strangers can open pull requests on a public one (issue #345).
+
+        None when GitHub does not say now but the repository was private before: start nothing and remove nothing.
+        """
+        answer = repo_private(self.repo)
+        if answer is None:
+            log.warning("GitHub did not say whether %s is private: starting no runner", self.repo)
+            return None if self.private else False
+        if answer != self.private:
+            log.info("%s is %s", self.repo, "private: taking jobs" if answer else "public: GitHub's runners take the jobs")
+        self.private = answer
+        return answer
+
+    def stand_by(self, now: float) -> None:
+        """Remove this PC's waiting runners; one on a job finishes it. The service stays up and up to date."""
+        runners = registered_runners(self.repo)
+        self.drop_unserved((), containers(), runners)
+        self.try_to_maintain(runners, now)
 
     def leave(self) -> None:
         """Let running jobs finish, then remove everything this service created and disable it."""
@@ -553,6 +583,13 @@ class Autoscaler:
             self.maintained_at = now  # a failed update waits an hour, too
             self.update(latest)
         self.maintained_at = now
+
+    def try_to_maintain(self, runners: dict[str, dict[str, object]], now: float) -> None:
+        try:
+            self.maintain(runners, now)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError):
+            log.exception("maintenance failed; trying again in an hour")
+            self.maintained_at = now
 
     def update(self, version: str) -> None:
         log.info("updating from main (%s)", version)
@@ -711,16 +748,19 @@ class Autoscaler:
     def drop_unserved(
         self, pools: tuple[Pool, ...], states: dict[str, str], runners: dict[str, dict[str, object]]
     ) -> None:
-        """Remove this PC's slots of pools it no longer serves: its owner was an admin. A running job finishes first."""
+        """Remove this PC's slots outside `pools`: its owner was an admin, or the repository is public.
+
+        A running job finishes first.
+        """
         served = {name(p, i, "") for p in pools for i in range(1, p.max_slots + 1)}
         mine = {c.rpartition("-")[0] for c in states if c.startswith(f"hz-{self.owner}-")}
         for slot in sorted(mine - served):
             runner_name = f"{slot}-runner"
             if self.dry_run or (states.get(runner_name) == "running" and runs_a_job(runner_name)):
                 continue
-            log.info("removing %s: this PC no longer serves its pool", slot)
-            if runner_name in runners:
-                delete_runner(self.repo, runners[runner_name])
+            if runner_name in runners and not delete_runner(self.repo, runners[runner_name]):
+                continue  # GitHub refuses when the runner has just taken a job
+            log.info("removing %s: this PC does not serve its pool now", slot)
             for part in ("runner", "dind"):
                 if states.pop(f"{slot}-{part}", None):
                     run(["docker", "rm", "-f", f"{slot}-{part}"], check=False)
@@ -787,15 +827,16 @@ class Autoscaler:
         if not self.check_access(now):
             self.leave()
             return
+        may_run = self.may_run_jobs()
+        if not may_run:
+            if may_run is False:
+                self.stand_by(now)
+            return
         if self.admin:
             self.check_hosted(now)
         queued = queued_jobs(self.repo)
         runners = registered_runners(self.repo)
-        try:
-            self.maintain(runners, now)
-        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError):
-            log.exception("maintenance failed; trying again in an hour")
-            self.maintained_at = now
+        self.try_to_maintain(runners, now)
         states = containers()
         machine = resources()
         pools = self.pools
