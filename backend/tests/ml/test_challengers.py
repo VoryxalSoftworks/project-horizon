@@ -129,7 +129,7 @@ def test_a_series_with_one_known_period(model: object) -> None:
 
 
 def test_models_are_named_and_picklable() -> None:
-    # Parts of the series may run in other processes (ml.backtest.Model).
+    # Parts of the series may run in other processes (ml.backtest.Model); a global model runs in this one.
     assert set(CHALLENGERS) == {
         "ets",
         "tsb",
@@ -141,10 +141,11 @@ def test_models_are_named_and_picklable() -> None:
         "drift",
         "mean",
         "window_mean",
+        "lgbm",
     }
     assert set(MODELS) == {*CHALLENGERS, "arima"}  # a run computes ARIMA only when it names it
     for model in MODELS.values():
-        assert pickle.loads(pickle.dumps(model)) is model  # noqa: S301 - made here
+        assert pickle.loads(pickle.dumps(model)) == model  # noqa: S301 - made here
 
 
 def test_needs_a_positive_horizon() -> None:

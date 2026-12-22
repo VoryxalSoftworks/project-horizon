@@ -19,10 +19,12 @@ from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha2
 from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, ModelResult, Result, Split
 from horizon.ml import metrics
+from horizon.ml.backtest import AnyModel, GlobalInputs, GlobalModel
 from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.challengers import MODELS as ALL
 from horizon.ml.classification import INTERMITTENT, LUMPY, classify
+from horizon.ml.global_model import lgbm
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
 
@@ -32,22 +34,6 @@ Model = Callable[[Matrix, int, int, Sequence[float]], Forecast]
 
 def _seasonal_naive(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
     return seasonal_naive(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
-
-
-def _positional(model: Callable[..., Forecast]) -> Model:
-    def run(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
-        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
-
-    return run
-
-
-# What the suite scores: seasonal naive and every challenger the forecast runs compete with, and on request
-# the models a run may name besides them (AutoARIMA, which costs too much to score on every change).
-MODELS: dict[str, Model] = {
-    "seasonal_naive": _seasonal_naive,
-    **{name: _positional(model) for name, model in CHALLENGERS.items()},
-}
-ALL_MODELS: dict[str, Model] = {**MODELS, **{name: _positional(m) for name, m in ALL.items() if name not in MODELS}}
 
 
 def _intermittent(history: Matrix) -> np.ndarray:
@@ -60,6 +46,33 @@ def _intermittent(history: Matrix) -> np.ndarray:
     periods_axis = np.zeros(periods, dtype="datetime64[D]")
     panel = Panel(pa.table({"row": np.arange(count)}), "week", periods_axis, history, state)
     return np.isin(classify(panel).code, (INTERMITTENT, LUMPY))
+
+
+def _lgbm(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+    """The global model with the demand classes and without a calendar: the datasets have no events."""
+    known = np.isfinite(history)
+    periods = np.arange(history.shape[1]).astype("datetime64[W]").astype("datetime64[D]")
+    series = pa.table({"series": np.arange(len(history))})
+    state = np.where(known, OBSERVED, MISSING).astype(np.int8)
+    classes = classify(Panel(series, "week", periods, history, state)).code
+    inputs = GlobalInputs(classes, None, history.shape[1])
+    return lgbm(history, horizon=horizon, season_length=season_length, quantiles=quantiles, inputs=inputs)
+
+
+def _scored(model: AnyModel) -> Model:
+    if isinstance(model, GlobalModel):  # the only one so far, with the inputs the datasets can give it
+        return _lgbm
+
+    def run(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        return model(history, horizon=horizon, season_length=season_length, quantiles=quantiles)
+
+    return run
+
+
+# What the suite scores: seasonal naive and every challenger the forecast runs compete with, and on request
+# the models a run may name besides them (AutoARIMA, which costs too much to score on every change).
+MODELS: dict[str, Model] = {"seasonal_naive": _seasonal_naive, **{n: _scored(m) for n, m in CHALLENGERS.items()}}
+ALL_MODELS: dict[str, Model] = {**MODELS, **{n: _scored(m) for n, m in ALL.items() if n not in MODELS}}
 
 
 def _git(root: Path, *args: str) -> str | None:

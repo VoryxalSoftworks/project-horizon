@@ -45,6 +45,8 @@ dev = [
 # Forecasting engine (horizon.ml), the benchmark harness and the forecast exports (XLSX).
 ml = [
     "holidays>=0.111",
+    "lightgbm>=4.6",
+    "mlforecast>=1.0",
     "numpy>=2.5.5",
     "polars>=2.2.0",
     "statsforecast>=2.1.1",
