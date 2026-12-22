@@ -46,7 +46,7 @@ The service runs code from your pull requests on your PC: read [the risk](docs/0
 
 ## 4. Done means proven
 
-Closing an issue is not enough: workbot checks its **completion evidence** (a merged PR with green checks, a successful named workflow run, or a maintainer's `/accept`). Only then does it get `evidence:verified` and unblock its dependents. Without evidence the issue is reopened.
+Closing an issue is not enough: workbot checks its **completion evidence** (a merged PR with green checks, on the PR itself or [later on `main`](docs/03-engineering/work-management.md#5-dependencies-and-completion-evidence), a successful named workflow run, or a maintainer's `/accept`). Only then does it get `evidence:verified` and unblock its dependents. Without evidence the issue is reopened.
 
 ## 5. Releases
 
