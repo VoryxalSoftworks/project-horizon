@@ -33,6 +33,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.projections import ProjectionPruned, redrive_run, request_redrive
@@ -257,7 +258,7 @@ def test_the_scheduler_starts_the_weekly_pass_and_an_operator_a_redrive(
             task_queue=forecasting.PROJECTION_TASK_QUEUE,
             workflows=list(forecasting.PROJECTION_WORKFLOWS),
             activities=[activities.project, activities.redrive, activities.prune],
-            interceptors=[TenantGrantInterceptor(grants())],
+            interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(x.work))],
         ):
             run_id = await x.completed_run()
             redrive = await start_redrive(client, grants(), x.acme, run_id, now=datetime.now(UTC))

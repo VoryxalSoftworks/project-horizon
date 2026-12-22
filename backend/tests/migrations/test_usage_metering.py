@@ -30,6 +30,7 @@ from horizon.core.temporal import connect as connect_temporal
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints import admin
 from horizon.entrypoints.api import create_app
 from horizon.entrypoints.scheduler import starters
@@ -285,7 +286,7 @@ def test_the_scheduler_runs_the_daily_job_for_the_day_that_ended(migrated: str, 
                 task_queue=billing.BILLING_TASK_QUEUE,
                 workflows=billing.WORKFLOWS,
                 activities=billing.worker_activities(work, count),
-                interceptors=[TenantGrantInterceptor(issuer)],
+                interceptors=[TenantGrantInterceptor(issuer, GrantRuns.in_postgres(work))],
             ):
                 early = await run_due(api_work.engine, starters(api_work, client, issuer), now=now)
                 tick = await run_due(api_work.engine, starters(api_work, client, issuer), now=now + timedelta(hours=1))

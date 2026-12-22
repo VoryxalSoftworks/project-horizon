@@ -29,6 +29,7 @@ from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.ingestion import api as ingestion
 from horizon_gateway.app import create_app
@@ -127,7 +128,7 @@ async def with_gateway(settings: Any, port: int, scenario: Any) -> None:  # noqa
             task_queue=ingestion.INGEST_TASK_QUEUE,
             workflows=list(ingestion.WORKFLOWS),
             activities=list(activities),
-            interceptors=[TenantGrantInterceptor(grants())],
+            interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
         ):
             serving = asyncio.create_task(server.serve())
             try:
