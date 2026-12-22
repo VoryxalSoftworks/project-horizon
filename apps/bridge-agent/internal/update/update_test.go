@@ -113,7 +113,7 @@ func TestABinaryIsReplacedOnlyWhenItsChecksumMatches(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(good) }))
 	defer server.Close()
 	exe := filepath.Join(t.TempDir(), "horizon-agent")
-	if err := os.WriteFile(exe, []byte("old agent"), 0o700); err != nil { // #nosec G306 -- a binary, which must be executable
+	if err := os.WriteFile(exe, []byte("old agent"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(good)
@@ -121,14 +121,14 @@ func TestABinaryIsReplacedOnlyWhenItsChecksumMatches(t *testing.T) {
 	if err := Apply(context.Background(), server.Client(), bad, exe); err == nil {
 		t.Fatal("a binary with the wrong checksum was applied")
 	}
-	if data, _ := os.ReadFile(exe); string(data) != "old agent" { // #nosec G304 -- the test's own file
+	if data, _ := os.ReadFile(exe); string(data) != "old agent" {
 		t.Fatal("a failed update changed the running binary")
 	}
 	ok := &Release{Version: "1.3.0", File: File{URL: server.URL, SHA256: hex.EncodeToString(sum[:])}}
 	if err := Apply(context.Background(), server.Client(), ok, exe); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(exe); string(data) != "new agent" { // #nosec G304 -- the test's own file
+	if data, _ := os.ReadFile(exe); string(data) != "new agent" {
 		t.Fatal("the new binary is not in place")
 	}
 	Clean(exe)

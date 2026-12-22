@@ -104,15 +104,15 @@ func WriteAtomic(path string, data []byte, mode os.FileMode) error {
 	name := tmp.Name()
 	defer os.Remove(name) // gone already after a successful rename
 	if err := tmp.Chmod(mode); err != nil && runtime.GOOS != "windows" {
-		_ = tmp.Close()
+		tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+		tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+		tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
