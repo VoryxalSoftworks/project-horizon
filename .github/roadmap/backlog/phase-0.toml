@@ -1666,6 +1666,24 @@ acceptance = [
 ]
 prereqs = ["p0-grant-single-run", "p0-idempotency-purge"]
 
+# #349
+[[issue]]
+key = "p0-workbot-main-evidence"
+milestone = "m0-local"
+area = "platform"
+title = "platform: workbot accepts a green main as completion evidence"
+outcome = "An issue whose code is on `main` and passes the full CI there can be closed with verified evidence, even if its pull request was merged by hand before its own checks finished. Today workbot looks only at the checks on the pull request's head commit. Those never turn green after the merge, so workbot reopens the issue every time it is closed."
+acceptance = [
+  "`merged-pr` evidence is also accepted when the commit that closed the issue is contained in a `main` commit whose `ci` run for the push succeeded. The commit is the merge commit of a merged PR that closes the issue, or a commit on `main` whose message closed it (code squashed in through another PR)",
+  "The check on the PR's head commit stays first and unchanged. The new path is tried only when it fails",
+  "The new path does not bypass the merge gates: it refuses while a prerequisite of the issue is not done, or while a Tier 2–3 change lacks `plan:approved`",
+  "A queued, failed or cancelled run, a run of another workflow, event or branch, and a commit that is not contained in the run's commit are all refused",
+  "The verified comment names the closing commit and links the `ci` run. The reopen comment says what is still missing on both paths",
+  "Tests without network cover each case above, and one test fails if `ci` stops running every job on a push to `main`",
+  "Work management §5, CONTRIBUTING and the work item form describe the new rule",
+]
+prereqs = []
+
 [[issue]]
 key = "p0-run-caps"
 milestone = "m0-sandbox"
