@@ -85,3 +85,12 @@ def test_import_scan_sees_from_imports_and_relative_imports() -> None:
     assert "horizon.synthetic" in imported_names("from horizon import synthetic", "horizon.modules.demo")
     assert "horizon.benchmarks.runner" in imported_names("from ..benchmarks import runner", "horizon.modules")
     assert "horizon.synthetic.output" in imported_names("from .output import write_dataset", "horizon.synthetic")
+
+
+def test_tests_import_the_keycloak_realm_through_the_shared_fixture() -> None:
+    """Two processes of `pytest -n` importing it at once fail; `local_keycloak` lets one do it (issue #356)."""
+    tests = Path(__file__).resolve().parent
+    direct = [
+        path.name for path in tests.rglob("test_*.py") if ".ensure_" + "realm(" in path.read_text(encoding="utf-8")
+    ]
+    assert direct == []
