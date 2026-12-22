@@ -37,7 +37,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.infrastructure.tables import MAX_ATTEMPTS
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND, BatchInput, UploadInput
@@ -252,8 +252,8 @@ async def _exists(client: Client, context: TenantContext, kind: str, key: str) -
 def test_an_inspection_that_ran_out_of_retries_resumes(migrated: str, sd2: bytes, tenants: list[TenantContext]) -> None:
     async def scenario(client: Client, queue: str, worker: Callable[[bool], Worker]) -> tuple[Any, ...]:
         acme = await new_tenant(tenants, "acme")
-        starter = ingestion.TemporalStarter(client, grants(), task_queue=queue)
         async with runtime(API) as (work, storage):
+            starter = ingestion.TemporalStarter(client, grants(), StartedRuns.in_postgres(work), task_queue=queue)
             upload_id = await requested(work, storage, acme, sd2)
             failing.add("ingestion.inspect")
             async with worker(True):
@@ -282,8 +282,8 @@ def test_a_stage_that_ran_out_of_retries_resumes_from_the_batch_state(
     async def scenario(client: Client, queue: str, worker: Callable[[bool], Worker]) -> tuple[Any, ...]:
         acme = await new_tenant(tenants, "acme")
         upload = await uploaded(acme, sd2)
-        starter = ingestion.TemporalStarter(client, grants(), task_queue=queue)
         async with runtime(API) as (work, _):
+            starter = ingestion.TemporalStarter(client, grants(), StartedRuns.in_postgres(work), task_queue=queue)
             await ingestion.save_mapping(work, acme, upload.id, SD2_MAPPING, actor=ACTOR)
             failing.add("ingestion.commit")  # staged and validated, then the commit fails until retries run out
             async with worker(True):

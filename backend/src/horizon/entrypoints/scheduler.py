@@ -39,6 +39,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge, idempotency_purge, outbox_dispatch
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
@@ -56,23 +57,24 @@ LAG_ALERT_SECONDS = 600  # documented alert threshold (12-observability): starts
 
 def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> dict[str, Starter]:
     """Each kind of due work and what starts it."""
+    runs = StartedRuns.in_postgres(unit_of_work)
 
     async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID) -> None:
-        await start_forecast_run(client, grants, context, manifest, run_id=run_id)
+        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id)
 
     async def forecast_run(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
         return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now)
 
     async def daily_usage(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one daily usage row
-        return await billing.start_due_usage(client, grants, context, due_at, now)
+        return await billing.start_due_usage(client, grants, runs, context, due_at, now)
 
     async def retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         del item_id  # a tenant has one retention row
-        return await start_due_retention(client, grants, context, due_at, now)
+        return await start_due_retention(client, grants, runs, context, due_at, now)
 
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
-        return await audit.start_due_audit(client, grants, context, item_id, due_at, now)
+        return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
 
     return {
         SCHEDULE_KIND: forecast_run,
@@ -80,7 +82,7 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
-        grant_runs_purge.KIND: grant_runs_purge.purge_starter(client, grants),
+        grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
     }
 

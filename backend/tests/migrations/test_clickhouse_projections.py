@@ -40,7 +40,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
@@ -518,7 +518,13 @@ def test_a_run_is_loaded_then_published_by_its_workflow(
 ) -> None:
     async def scenario(x: Loading, client: Any, queue: str) -> None:  # noqa: ANN401
         run_id = await forecasting.start_forecast_run(
-            client, grants(), x.acme, manifest(x.snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(x.work),
+            x.acme,
+            manifest(x.snapshot.id),
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         handle = client.get_workflow_handle(workflow_id(str(x.acme.tenant_id), forecasting.RUN_KIND, str(run_id)))
 
@@ -536,7 +542,13 @@ def test_a_failed_load_leaves_the_pointer_where_it_was(
 ) -> None:
     async def scenario(x: Loading, client: Any, queue: str) -> None:  # noqa: ANN401
         run_id = await forecasting.start_forecast_run(
-            client, grants(), x.acme, manifest(x.snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(x.work),
+            x.acme,
+            manifest(x.snapshot.id),
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         handle = client.get_workflow_handle(workflow_id(str(x.acme.tenant_id), forecasting.RUN_KIND, str(run_id)))
 

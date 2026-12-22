@@ -33,6 +33,7 @@ from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.ingestion.api import AgentQuotas
 from horizon_gateway.authority import AgentAuthority
 from horizon_gateway.identity import AgentCertificates
@@ -69,8 +70,9 @@ def create_app(
                     stack.callback(storage.close)
                     app.state.object_storage = storage
                 grants = tenant_grants_from_settings(settings)
-                if settings.temporal_configured and grants is not None:
-                    app.state.tenant_workflows = TenantWorkflows(await connect(settings, lazy=True), grants)
+                if settings.temporal_configured and grants is not None and app.state.unit_of_work is not None:
+                    runs = StartedRuns.in_postgres(app.state.unit_of_work)
+                    app.state.tenant_workflows = TenantWorkflows(await connect(settings, lazy=True), grants, runs)
                 app.state.readiness_checks = checks
                 yield
         finally:

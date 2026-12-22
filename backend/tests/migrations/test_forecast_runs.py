@@ -34,7 +34,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
@@ -372,11 +372,18 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
     ) -> None:
         plan = manifest(snapshot.id)
         run_id = await forecasting.start_forecast_run(
-            client, grants(), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+            client, grants(), StartedRuns.in_postgres(work), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
         )
         assert (
             await forecasting.start_forecast_run(
-                client, grants(), acme, plan, run_id=run_id, task_queue=queue, compute_queue=queue + COMPUTE
+                client,
+                grants(),
+                StartedRuns.in_postgres(work),
+                acme,
+                plan,
+                run_id=run_id,
+                task_queue=queue,
+                compute_queue=queue + COMPUTE,
             )
             == run_id
         )
@@ -402,7 +409,13 @@ def test_a_cancelled_run_is_marked_and_the_previous_run_stays_published(
         async with runtime(WORKER) as (_, storage):
             previous = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
         run_id = await forecasting.start_forecast_run(
-            client, grants(), acme, manifest(snapshot.id), task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(work),
+            acme,
+            manifest(snapshot.id),
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         await asyncio.wait_for(made.started.wait(), 30)
 
@@ -422,7 +435,7 @@ def test_a_run_that_cannot_register_fails_with_its_own_cause(migrated: str, tena
     ) -> None:
         plan = manifest(uuid.uuid4())  # no such snapshot
         run_id = await forecasting.start_forecast_run(
-            client, grants(), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+            client, grants(), StartedRuns.in_postgres(work), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
         )
         with pytest.raises(WorkflowFailureError) as failed:
             await handle_of(client, acme, run_id).result()

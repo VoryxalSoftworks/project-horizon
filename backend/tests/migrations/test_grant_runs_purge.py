@@ -18,7 +18,7 @@ from temporalio import activity
 from temporalio.worker import Worker
 from test_ingestion import grants, new_tenant, runtime
 
-from horizon.core.db_roles import API, AUDITOR, OWNER, WORKER
+from horizon.core.db_roles import API, AUDITOR, INGEST, OWNER, WORKER
 from horizon.core.grants import CLOCK_SKEW, TenantGrants
 from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
@@ -29,7 +29,7 @@ from horizon.core.workflows import grant_runs_purge as purge
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.idempotency_purge import EVERY, Purged, workflow_key
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.entrypoints.scheduler import starters
 
 pytestmark = pytest.mark.integration
@@ -227,6 +227,24 @@ def test_a_grant_the_audit_worker_records_schedules_the_purge_too(migrated: str,
     stack(tenants, scenario)
 
 
+@pytest.mark.parametrize("role", [API, INGEST])
+def test_a_grant_a_starter_records_schedules_the_purge_too(
+    role: str, migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: UnitOfWork, worker: UnitOfWork, both: list[TenantContext]) -> None:
+        acme = both[0]
+        grant = await grants().issue(acme, workflow_id(str(acme.tenant_id), "test", "a"), HOUR)
+        async with runtime(role) as (starter_work, _):
+            await StartedRuns.in_postgres(starter_work).record(acme, grant, "started")
+        async with api.engine.connect() as connection:
+            found = await connection.execute(text("SELECT tenant_id FROM core.due_work WHERE kind = :kind"), _kind())
+            assert [row[0] for row in found] == [acme.tenant_id]
+        assert (await purge.purge_expired(worker, acme)).removed == 0  # the grant is still live
+        assert await chains(worker, acme) == ["started"]
+
+    stack(tenants, scenario)
+
+
 def test_no_role_may_run_the_trigger_s_function(migrated: str, connect: Connect) -> None:
     async def main() -> None:
         owner = await connect(OWNER, migrated)
@@ -320,7 +338,7 @@ def test_a_purge_workflow_deletes_the_tenant_s_expired_rows_on_a_worker(
             activities=list(purge.purge_activities(worker)),
             interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(worker))],
         ):
-            await purge.purge_starter(client, grants())(acme, purge.ITEM, due, due)
+            await purge.purge_starter(api, client, grants())(acme, purge.ITEM, due, due)
             wid = workflow_id(str(acme.tenant_id), purge.KIND, workflow_key(due))
             handle = client.get_workflow_handle(wid)
             assert await handle.result() == 4
@@ -345,7 +363,7 @@ def test_the_workflow_goes_on_while_more_is_left_up_to_its_limit(
         client = await connect_temporal(load_settings())
         due = datetime(2026, 12, 17, 3, tzinfo=UTC)
         async with Worker(client, task_queue=queue, workflows=[purge.GrantRunsPurgeWorkflow], activities=[always_more]):
-            await purge.purge_starter(client, grants())(both[0], purge.ITEM, due, due)
+            await purge.purge_starter(api, client, grants())(both[0], purge.ITEM, due, due)
             wid = workflow_id(str(both[0].tenant_id), purge.KIND, workflow_key(due))
             assert await client.get_workflow_handle(wid).result() == purge.MAX_ACTIVITIES
 

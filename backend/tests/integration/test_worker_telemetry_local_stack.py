@@ -26,7 +26,7 @@ from horizon.core.temporal import connect, runtime_telemetry
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.core.workflows.sample import SampleInput, SampleWorkflow, greet
 
 pytestmark = pytest.mark.integration
@@ -52,6 +52,15 @@ def memory_runs() -> GrantRuns:
     return GrantRuns(record)
 
 
+def unrecorded() -> StartedRuns:
+    """The starter's record of the run it started: none here, as there is no database."""
+
+    async def insert(_context: TenantContext, _grant: TenantGrant, _digest: bytes, _chain: str) -> None:
+        return None
+
+    return StartedRuns(insert)
+
+
 def grants() -> TenantGrants:
     built = tenant_grants_from_settings(load_settings())
     assert built is not None
@@ -72,6 +81,7 @@ async def run_sample(client: Client, queue: str, context: TenantContext) -> None
     handle = await start_tenant_workflow(
         client,
         grants(),
+        unrecorded(),
         context,
         SampleWorkflow.run,
         lambda grant: SampleInput(grant=grant, subject="world"),

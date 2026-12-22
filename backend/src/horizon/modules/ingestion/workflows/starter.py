@@ -13,6 +13,7 @@ from horizon.core.grants import TenantGrants
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.ingestion.domain.uploads import Run, attempt_key
 from horizon.modules.ingestion.workflows.uploads import (
     INGEST_TASK_QUEUE,
@@ -36,9 +37,12 @@ class TemporalStarter:
     each start is idempotent per upload, asking again is safe.
     """
 
-    def __init__(self, client: Client, grants: TenantGrants, *, task_queue: str = INGEST_TASK_QUEUE) -> None:
+    def __init__(
+        self, client: Client, grants: TenantGrants, runs: StartedRuns, *, task_queue: str = INGEST_TASK_QUEUE
+    ) -> None:
         self._client = client
         self._grants = grants
+        self._runs = runs
         self._task_queue = task_queue
 
     async def start_inspection(self, context: TenantContext, upload_id: UUID, attempt: int) -> Run:
@@ -50,6 +54,7 @@ class TemporalStarter:
             start_tenant_workflow(
                 self._client,
                 self._grants,
+                self._runs,
                 context,
                 InspectUploadWorkflow.run,
                 lambda grant: UploadInput(grant=grant, upload_id=str(upload_id)),
@@ -68,6 +73,7 @@ class TemporalStarter:
             start_tenant_workflow(
                 self._client,
                 self._grants,
+                self._runs,
                 context,
                 StageBatchWorkflow.run,
                 lambda grant: BatchInput(grant=grant, batch_id=str(batch_id)),

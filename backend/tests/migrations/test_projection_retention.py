@@ -33,7 +33,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.projections import ProjectionPruned, redrive_run, request_redrive
@@ -261,12 +261,16 @@ def test_the_scheduler_starts_the_weekly_pass_and_an_operator_a_redrive(
             interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(x.work))],
         ):
             run_id = await x.completed_run()
-            redrive = await start_redrive(client, grants(), x.acme, run_id, now=datetime.now(UTC))
+            redrive = await start_redrive(
+                client, grants(), StartedRuns.in_postgres(api), x.acme, run_id, now=datetime.now(UTC)
+            )
             loaded = await client.get_workflow_handle(redrive).result()
 
             due = datetime.now(UTC) + LATER
-            following = await start_due_retention(client, grants(), x.acme, due, due)
-            again = await start_due_retention(client, grants(), x.acme, due, due)  # the same week: nothing new
+            following = await start_due_retention(client, grants(), StartedRuns.in_postgres(api), x.acme, due, due)
+            again = await start_due_retention(
+                client, grants(), StartedRuns.in_postgres(api), x.acme, due, due
+            )  # the same week: nothing new
             pruned_workflow = f"t-{x.acme.tenant_id}:{RETENTION_KIND}:{due.date().isoformat()}"
             pruned = await client.get_workflow_handle(pruned_workflow).result()
 

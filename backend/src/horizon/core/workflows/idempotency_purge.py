@@ -45,6 +45,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE, RETRY_POLICY, TenantScoped, start_tenant_workflow
+    from horizon.core.workflows.runs import StartedRuns
 
 logger = logging.getLogger("horizon.idempotency_purge")
 
@@ -198,6 +199,7 @@ type Starter = Callable[[TenantContext, str, datetime, datetime], Awaitable[date
 
 def purge_starter(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> Starter:
     """The scheduler's starter of the kind (`horizon.core.schedules.Starter`); `unit_of_work` is the API's."""
+    runs = StartedRuns.in_postgres(unit_of_work)
 
     async def start(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         if item_id != ITEM:
@@ -210,6 +212,7 @@ def purge_starter(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants
                 await start_tenant_workflow(
                     client,
                     grants,
+                    runs,
                     context,
                     IdempotencyPurgeWorkflow.run,
                     lambda grant: PurgeInput(grant=grant),

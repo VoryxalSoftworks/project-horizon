@@ -102,6 +102,7 @@ from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
+from horizon.core.workflows.runs import StartedRuns
 from horizon.ml.foundation import PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
@@ -194,11 +195,13 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
     try:
         client = await connect(settings)
         context = operator_context(tenant_id)
+        unit_of_work = UnitOfWork(engine)
+        runs = StartedRuns.in_postgres(unit_of_work)
         return await request_redrive(
-            UnitOfWork(engine),
+            unit_of_work,
             context,
             run_id,
-            lambda: start_redrive(client, grants, context, run_id, now=datetime.now(UTC)),
+            lambda: start_redrive(client, grants, runs, context, run_id, now=datetime.now(UTC)),
             actor=Actor.operator("projection-redrive"),
         )
     finally:

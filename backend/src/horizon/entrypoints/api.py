@@ -44,6 +44,7 @@ from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
@@ -52,6 +53,11 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.api")
+
+
+# The records of started runs have a pool of their own: a request may start its workflow while it holds a connection
+# of the main pool, and must not wait for a second one there (enough such requests would all wait for each other).
+START_RECORDS_POOL = {"pg_pool_size": 2, "pg_pool_max_overflow": 0}
 
 
 @asynccontextmanager
@@ -137,13 +143,16 @@ async def _serving(settings: Settings) -> AsyncIterator[Serving | None]:
         await clickhouse.aclose()
 
 
-async def _tenant_workflows(settings: Settings) -> TenantWorkflows | None:
-    """What starts tenant workflows, or None without Temporal, a grant key or a tenant key pattern (the payload
-    codec). The client connects on first use, so the API starts while Temporal is down; readiness shows it."""
+async def _tenant_workflows(settings: Settings, start_records: UnitOfWork | None) -> TenantWorkflows | None:
+    """What starts tenant workflows, or None without Temporal, the database, a grant key or a tenant key pattern
+    (the payload codec). The client connects on first use, so the API starts while Temporal is down;
+    readiness shows it."""
     grants = tenant_grants_from_settings(settings)
     if not settings.temporal_configured or grants is None or settings.tenant_key_pattern is None:
         return None
-    return TenantWorkflows(await connect(settings, lazy=True), grants)
+    if start_records is None:  # nothing to start work for, nor to record the start in
+        return None
+    return TenantWorkflows(await connect(settings, lazy=True), grants, StartedRuns.in_postgres(start_records))
 
 
 def _workflows_check(workflows: TenantWorkflows | None, *, timeout: float) -> ReadinessCheck:
@@ -218,6 +227,7 @@ def create_app(
             async with (
                 dependency_checks(settings) as checks,
                 _unit_of_work(settings) as unit_of_work,
+                _unit_of_work(settings.model_copy(update=START_RECORDS_POOL)) as start_records,
                 _rate_limiter(settings) as rate_limiter,
                 _token_verifier(settings) as token_verifier,
                 _tenant_cache(settings) as tenant_cache,
@@ -225,7 +235,7 @@ def create_app(
                 _serving(settings) as serving,
             ):
                 app.state.serving = serving
-                tenant_workflows = await _tenant_workflows(settings)
+                tenant_workflows = await _tenant_workflows(settings, start_records)
                 app.state.tenant_cache = tenant_cache
                 app.state.object_storage = object_storage
                 app.state.tenant_workflows = tenant_workflows

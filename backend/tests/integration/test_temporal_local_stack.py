@@ -30,7 +30,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.codec import ENCODING, TENANT
 from horizon.core.workflows.conventions import TENANT_ID, start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.core.workflows.sample import SampleInput, SampleResult, SampleWorkflow, greet
 
 pytestmark = pytest.mark.integration
@@ -45,6 +45,15 @@ def memory_runs() -> GrantRuns:
         return owners.setdefault(digest, chain)
 
     return GrantRuns(record)
+
+
+def unrecorded() -> StartedRuns:
+    """The starter's record of the run it started: none here, as there is no database."""
+
+    async def insert(_context: TenantContext, _grant: TenantGrant, _digest: bytes, _chain: str) -> None:
+        return None
+
+    return StartedRuns(insert)
 
 
 def local_grants(clock: Callable[[], float] = time.time) -> TenantGrants:
@@ -81,6 +90,7 @@ def test_sample_workflow_round_trip_binds_the_granted_tenant() -> None:
         handle = await start_tenant_workflow(
             client,
             local_grants(),
+            unrecorded(),
             context,
             SampleWorkflow.run,
             lambda grant: SampleInput(grant=grant, subject="world"),
@@ -157,6 +167,7 @@ def test_a_workflow_id_runs_once() -> None:
             return await start_tenant_workflow(
                 client,
                 local_grants(),
+                unrecorded(),
                 context,
                 SampleWorkflow.run,
                 lambda grant: SampleInput(grant=grant, subject="world"),
@@ -198,6 +209,7 @@ def test_temporal_stores_only_ciphertext() -> None:
         handle = await start_tenant_workflow(
             client,
             local_grants(),
+            unrecorded(),
             context,
             SampleWorkflow.run,
             lambda grant: SampleInput(grant=grant, subject=secret),
@@ -245,6 +257,7 @@ def test_another_tenants_payload_never_reaches_a_workflow() -> None:
         honest = await start_tenant_workflow(
             client,
             local_grants(),
+            unrecorded(),
             acme,
             SampleWorkflow.run,
             lambda grant: SampleInput(grant=grant, subject="acme's input"),

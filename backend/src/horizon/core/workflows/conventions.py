@@ -8,8 +8,8 @@
   it, so a tenant's workflows can be listed and never collide with another tenant's. An honest start of an id
   runs once (reject-duplicate policy), except for a workflow that must run one at a time per tenant (the outbox
   dispatcher, `reuse_id`): its fixed id runs again once the previous run has closed, and Temporal refuses a
-  second open run. Each start gets a grant of its own, and the worker holds every start to it: a grant drives
-  only the first run chain that used it (runs.py). Continue-as-new keeps the id and the chain, so the grant
+  second open run. Each start gets a grant of its own and records the run chain it started; the worker holds
+  the grant to that chain (runs.py). Continue-as-new keeps the id and the chain, so the grant
   carries over; a child workflow has its own id and so needs its own grant, which only the API can issue: tenant
   workflows start no child workflows yet.
 - Activities get a start-to-close timeout and the default retry policy unless they have a reason not to.
@@ -21,7 +21,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from temporalio.client import Client, WorkflowHandle
 from temporalio.common import (
@@ -36,14 +36,19 @@ from temporalio.common import (
 from horizon.core.grants import DEFAULT_TTL, TenantGrant, TenantGrants
 from horizon.core.tenancy import TenantContext
 
+if TYPE_CHECKING:  # workflow modules import this one in the sandbox: keep the database out of it
+    from horizon.core.workflows.runs import StartedRuns
+
 
 @dataclass(frozen=True, slots=True)
 class TenantWorkflows:
-    """What starts tenant workflows: a client of the Temporal server and the grants that sign each start. The
-    API and the ingestion gateway each hold one; only their identities may start workflows (08 §4.1)."""
+    """What starts tenant workflows: a client of the Temporal server, the grants that sign each start, and
+    the record of the runs started. The API and the ingestion gateway each hold one; only their identities may
+    start workflows (08 §4.1)."""
 
     client: Client
     grants: TenantGrants
+    runs: StartedRuns
 
 
 # Must be registered (type Keyword) on every namespace: the Compose dev server registers it at start; sandbox's
@@ -94,6 +99,7 @@ def workflow_id(tenant_id: str, kind: str, key: str) -> str:
 async def start_tenant_workflow[Input: TenantScoped, Result](
     client: Client,
     grants: TenantGrants,
+    runs: StartedRuns,
     context: TenantContext,
     run: Callable[[Any, Input], Awaitable[Result]] | str,  # the workflow's run method, or its type name
     build: Callable[[TenantGrant], Input],
@@ -111,13 +117,16 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
     `ttl` must cover the whole workflow: activities refuse an expired grant. An id that already ran is refused
     (`WorkflowAlreadyStartedError`), so each start uses a new key. With `reuse_id`, only an id that is running is
     refused: the workflow runs one at a time under a fixed key.
+
+    Before it returns, `runs` records the run's chain for the grant, so a copy of the grant drives no other start.
+    A record that fails does not fail the start (runs.py).
     """
     tenant_id = str(context.tenant_id)
     id_ = workflow_id(tenant_id, kind, key)
     arg = build(await grants.issue(context, id_, ttl))
     if arg.grant.workflow_id != id_:
         raise ValueError("build must put the grant it is given in the input")
-    return await client.start_workflow(
+    handle = await client.start_workflow(
         run,
         arg,
         id=id_,
@@ -127,3 +136,5 @@ async def start_tenant_workflow[Input: TenantScoped, Result](
         id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
         execution_timeout=execution_timeout,
     )
+    await runs.record(context, arg.grant, handle.first_execution_run_id)
+    return handle

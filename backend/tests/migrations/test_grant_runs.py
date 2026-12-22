@@ -25,7 +25,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import WORKER
+from horizon.core.db_roles import API, INGEST, WORKER
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -33,7 +33,7 @@ from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped, start_tenant_workflow
 from horizon.core.workflows.interceptor import REJECTED, TenantGrantInterceptor
-from horizon.core.workflows.runs import GrantRuns
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("migrated")]
 
@@ -45,6 +45,7 @@ class ChainInput(TenantScoped):
     label: str
     continues: int = 0  # how many times the workflow continues as new
     fail_first: bool = False  # the first attempt of each activity fails, and the retry succeeds
+    wait_first: bool = False  # wait for the `release` signal before the first activity
     hold: bool = False  # wait for the `release` signal after the first activity
     local: bool = False  # run the step as a local activity
 
@@ -73,6 +74,8 @@ class ChainWorkflow:
     @workflow.run
     async def run(self, arg: ChainInput) -> str:
         retry = RetryPolicy(initial_interval=timedelta(milliseconds=100), maximum_attempts=3)
+        if arg.wait_first:
+            await workflow.wait_condition(lambda: self._released)
         if arg.local:
             await workflow.execute_local_activity(
                 step, arg, start_to_close_timeout=timedelta(seconds=30), retry_policy=retry
@@ -93,8 +96,8 @@ def grants() -> TenantGrants:
 
 
 @asynccontextmanager
-async def worker_database() -> AsyncIterator[UnitOfWork]:
-    engine = create_database_engine(load_settings(local_database_role=WORKER))
+async def database(role: str, **settings: Any) -> AsyncIterator[UnitOfWork]:  # noqa: ANN401
+    engine = create_database_engine(load_settings(local_database_role=role).model_copy(update=settings))
     try:
         yield UnitOfWork(engine)
     finally:
@@ -105,12 +108,14 @@ async def worker_database() -> AsyncIterator[UnitOfWork]:
 class Stack:
     client: Client
     queue: str
-    work: UnitOfWork
+    work: UnitOfWork  # the worker's
+    starter: UnitOfWork  # the API's
 
-    async def start(self, context: TenantContext, **fields: Any) -> Any:  # noqa: ANN401 - a workflow handle
+    async def start(self, context: TenantContext, *, starter: UnitOfWork | None = None, **fields: Any) -> Any:  # noqa: ANN401 - a workflow handle
         return await start_tenant_workflow(
             self.client,
             grants(),
+            StartedRuns.in_postgres(starter or self.starter),
             context,
             ChainWorkflow.run,
             lambda grant: ChainInput(grant=grant, **fields),
@@ -132,7 +137,8 @@ def with_stack(scenario: Callable[[Stack], Awaitable[Any]]) -> Any:  # noqa: ANN
     async def run() -> Any:  # noqa: ANN401
         client = await connect(load_settings())
         async with (
-            worker_database() as work,
+            database(WORKER) as work,
+            database(API) as starter,
             Worker(
                 client,
                 task_queue=queue,
@@ -142,7 +148,7 @@ def with_stack(scenario: Callable[[Stack], Awaitable[Any]]) -> Any:  # noqa: ANN
                 workflow_runner=UnsandboxedWorkflowRunner(),
             ),
         ):
-            return await scenario(Stack(client, queue, work))
+            return await scenario(Stack(client, queue, work, starter))
 
     return asyncio.run(run())
 
@@ -259,6 +265,96 @@ def test_the_record_is_isolated_per_tenant() -> None:
         return await stack.recorded(other)
 
     assert with_stack(scenario) == []
+
+
+def test_a_start_records_its_chain_before_any_activity() -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(stack: Stack) -> tuple[str, list[str], bool]:
+        handle = await stack.start(context, label="honest", wait_first=True)
+        recorded = await stack.recorded(context)
+        issued = (await _input_of(stack.client, handle.id)).grant
+        async with stack.work.transaction(context) as connection:
+            expires_at = (await connection.execute(text("SELECT expires_at FROM platform.grant_runs"))).scalar_one()
+        assert ran == []
+        await handle.signal(ChainWorkflow.release)
+        await handle.result()  # the first activity finds its own chain
+        assert await stack.recorded(context) == recorded
+        return handle.first_execution_run_id, recorded, expires_at.timestamp() == issued.expires_at
+
+    first_run, recorded, same_expiry = with_stack(scenario)
+
+    assert recorded == [first_run] and same_expiry
+    assert [label for label, _ in ran] == ["honest"]
+
+
+def test_a_copy_started_before_the_first_activity_fails_closed() -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(stack: Stack) -> ApplicationError:
+        honest = await stack.start(context, label="honest", wait_first=True)
+        copied = await _input_of(stack.client, honest.id)
+        with pytest.raises(WorkflowFailureError) as failed:
+            await stack.client.execute_workflow(
+                ChainWorkflow.run,
+                replace(copied, label="attacker", wait_first=False),
+                id=honest.id,
+                task_queue=stack.queue,
+                id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
+            )
+        assert await stack.recorded(context) == [honest.first_execution_run_id]
+        return rejection(failed.value)
+
+    cause = with_stack(scenario)
+
+    assert cause.type == REJECTED and cause.non_retryable
+    assert "another run" in str(cause)
+    assert ran == []  # neither the honest run, terminated before its first activity, nor the copy
+
+
+def test_a_start_whose_record_fails_is_recorded_by_the_first_activity(caplog: pytest.LogCaptureFixture) -> None:
+    context = TenantContext(uuid.uuid4())
+
+    async def scenario(stack: Stack) -> tuple[str, list[str], list[str]]:
+        async with database(API, pg_host="127.0.0.1", pg_port=1) as down:
+            handle = await stack.start(context, starter=down, label="honest", wait_first=True)
+        before = await stack.recorded(context)
+        await handle.signal(ChainWorkflow.release)
+        await handle.result()
+        return handle.first_execution_run_id, before, await stack.recorded(context)
+
+    first_run, before, after = with_stack(scenario)
+
+    assert before == [] and after == [first_run]
+    assert [label for label, _ in ran] == ["honest"]
+    assert "the started run was not recorded" in caplog.text
+
+
+@pytest.mark.parametrize("role", [API, INGEST])
+def test_a_starter_may_only_insert_its_own_tenant_s_record(role: str) -> None:
+    acme, other = TenantContext(uuid.uuid4()), TenantContext(uuid.uuid4())
+    insert = text(
+        "INSERT INTO platform.grant_runs (tenant_id, grant_digest, first_run_id, expires_at)"
+        " VALUES (:tenant, :digest, 'forged', now())"
+    )
+
+    async def main() -> None:
+        async with database(role) as work:
+            async with work.transaction(acme) as connection:
+                await connection.execute(insert, {"tenant": acme.tenant_id, "digest": bytes(32)})
+            with pytest.raises(DBAPIError, match="row-level security"):
+                async with work.transaction(acme) as connection:
+                    await connection.execute(insert, {"tenant": other.tenant_id, "digest": bytes(32)})
+            for statement in (
+                "SELECT first_run_id FROM platform.grant_runs",
+                "UPDATE platform.grant_runs SET first_run_id = 'forged'",
+                "DELETE FROM platform.grant_runs",
+            ):
+                with pytest.raises(DBAPIError, match="permission denied"):
+                    async with work.transaction(acme) as connection:
+                        await connection.execute(text(statement))
+
+    asyncio.run(main())
 
 
 async def _input_of(client: Client, workflow_id: str) -> ChainInput:

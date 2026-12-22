@@ -1,6 +1,6 @@
 """The daily purge of the records of expired tenant grants (08 §4.1, ADR-0020).
 
-`platform.grant_runs` holds a row per grant that ran an activity (runs.py). An expired grant drives nothing, so its
+`platform.grant_runs` holds a row per grant that started a run (runs.py). An expired grant drives nothing, so its
 row is useless. The mechanism is that of the idempotency key purge (idempotency_purge.py):
 
 - **When.** A tenant's first record also writes its row in `core.due_work` (kind `grant-runs-purge`): a trigger does
@@ -44,6 +44,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE, RETRY_POLICY, TenantScoped, start_tenant_workflow
     from horizon.core.workflows.idempotency_purge import Purged, next_due, workflow_key
+    from horizon.core.workflows.runs import StartedRuns
 
 logger = logging.getLogger("horizon.grant_runs_purge")
 
@@ -157,9 +158,10 @@ class GrantRunsPurgeWorkflow:
 
 
 def purge_starter(
-    client: Client, grants: TenantGrants
+    unit_of_work: UnitOfWork, client: Client, grants: TenantGrants
 ) -> Callable[[TenantContext, str, datetime, datetime], Awaitable[datetime | None]]:
-    """The scheduler's starter of the kind (`horizon.core.schedules.Starter`)."""
+    """The scheduler's starter of the kind (`horizon.core.schedules.Starter`); `unit_of_work` is the API's."""
+    runs = StartedRuns.in_postgres(unit_of_work)
 
     async def start(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         if item_id != ITEM:
@@ -168,6 +170,7 @@ def purge_starter(
             await start_tenant_workflow(
                 client,
                 grants,
+                runs,
                 context,
                 GrantRunsPurgeWorkflow.run,
                 lambda grant: GrantRunsPurgeInput(grant=grant),
