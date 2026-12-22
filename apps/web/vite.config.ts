@@ -15,8 +15,7 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     proxy: {
-      // `/api/healthz` reaches the API's `/healthz`. In deployed environments the API has its own
-      // origin, so the prefix exists only in development.
+      // `/api/healthz` reaches the API's `/healthz`, as through a deployed environment's gateway.
       "/api": {
         target: apiTarget(process.env),
         changeOrigin: true,

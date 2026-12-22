@@ -16,11 +16,32 @@ You need Node 24 or later and pnpm. Corepack ships with Node and installs the pn
 
 `uv run --project backend tools/check.py web` runs lint, type-check and tests, the same as the CI `web` job, which also builds.
 
-The dev server proxies `/api/*` to the local API (`make api`) and drops the prefix, so `/api/healthz` reaches `/healthz`. The target is `http://127.0.0.1:8000`; set `HORIZON_API_URL` to use another one. Deployed environments serve the API on its own origin, so `/api` exists only in development.
+The dev server proxies `/api/*` to the local API (`make api`) and drops the prefix, so `/api/healthz` reaches `/healthz`. The target is `http://127.0.0.1:8000`; set `HORIZON_API_URL` to use another one. In a deployed environment the gateway routes `/api` to the API on the same origin.
 
 ## API client
 
-Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-client-ts`](../../packages/api-client-ts/README.md): the types come from `api/openapi.yaml`, so don't write `fetch` calls by hand.
+Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-client-ts`](../../packages/api-client-ts/README.md): the types come from `api/openapi.yaml`, so don't write `fetch` calls by hand. The client sends the signed-in user's token and refreshes it when needed.
+
+## Sign-in and permissions
+
+`src/auth/` signs the user in at Keycloak and keeps the session ([10 Frontend §2.1](../../docs/01-architecture/10-frontend.md#21-sign-in-and-route-guards) has the rules).
+
+- **A route** says who may open it: `staticData: { openTo: "data.read" }`, or `"everyone"` who is signed in. Its entry in `navigation` says the same. `guards.test.tsx` fails for a route that doesn't.
+- **An action** the user may not take is hidden with `useCan()` from `src/auth/AuthProvider.tsx`; `useAccount()` gives the user and their tenant. The API enforces every permission on its own.
+- **Tests** use `fakeProvider()` (`src/test/provider.ts`), a Keycloak and an API behind `fetch`, and `meFixture()` for the user.
+
+### Signing in locally
+
+Without Keycloak: start the API with `HORIZON_DEV_TENANT=<tenant id>`. The dev server then runs as that tenant, with the roles of `HORIZON_DEV_ROLES`, and there is nothing to sign out of.
+
+With Keycloak, on the local stack (`make up`, `make migrate`), and the API started without `HORIZON_DEV_TENANT`:
+
+1. Create a tenant: `uv run --directory backend python -m horizon.entrypoints.admin create-tenant --slug acme --name "Acme Foods"`.
+2. In Keycloak's admin console (<http://127.0.0.1:8080>, realm `horizon`), add a user with an e-mail marked as verified, a first and a last name and a password, and make them a member of the organization `acme`.
+3. Give them a role, with the ids of the tenant and of the user: `uv run --directory backend python -m horizon.entrypoints.admin set-member-roles --tenant <id> --user <id> --role planning-admin`.
+4. Open <http://127.0.0.1:5173> and sign in. The first sign-in sets up a one-time code in an authenticator app.
+
+To try the production build, write `{"issuer": "http://127.0.0.1:8080/realms/horizon"}` to `dist/config.json` after `vite build`. A deployed environment gets the file from the `web` chart (`web.signIn.issuer`).
 
 ## Design system
 

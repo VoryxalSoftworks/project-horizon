@@ -1228,14 +1228,26 @@ prereqs = ["p0-rbac", "p0-openapi-contract"]
 key = "p0-web-auth"
 milestone = "m0-app"
 area = "frontend"
-title = "frontend: sign-in, session and tenant switching"
-outcome = "Users sign in through Keycloak from the web app, stay signed in safely, and switch between tenants they belong to."
+title = "frontend: sign-in and session"
+outcome = "Users sign in through Keycloak from the web app and stay signed in safely."
 acceptance = [
   "OIDC authorisation code with PKCE; tokens never stored in localStorage",
-  "Route guards driven by permissions from the API",
-  "Tenant switcher for users in more than one tenant",
+  "Route guards driven by permissions from the API (`GET /v1/me`)",
 ]
 prereqs = ["p0-design-system", "p0-keycloak", "p0-openapi-contract", "p0-me"]
+
+[[issue]]
+key = "p0-tenant-switcher"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: switch between the tenants a user belongs to"
+outcome = "Users who belong to more than one tenant switch between them in the web app without signing out, and never see one tenant's data while working in another."
+acceptance = [
+  "The shell shows a tenant switcher only to users who belong to more than one tenant",
+  "Switching signs in to the chosen tenant through the sign-in tenant choice and reloads the screen's data; nothing from the previous tenant stays on screen or in the query cache",
+  "Tests cover a one-tenant and a two-tenant user",
+]
+prereqs = ["p0-web-auth", "p0-tenant-choice-at-login"]
 
 [[issue]]
 key = "p0-data-ui"
