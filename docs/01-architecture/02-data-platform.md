@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-19 |
+| **Last reviewed** | 2026-12-21 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -145,7 +145,7 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
-A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. For now the tenant uploads the file again; a way to resume is tracked separately.
+A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. Asking again (`complete_upload`, or `start_ingestion` with the same dataset and mapping) resumes it: when the attempt's workflow ended without completing, the API takes the next attempt with a compare-and-set on the row's `run_attempt` and starts it under its own workflow id (`<upload_id>.r<n>`, with its own grant). Of concurrent requests only one takes it, and the others start the same id, which runs once. A resumed stage workflow starts from the batch's state, so a validated batch goes on to its commit. A workflow that failed, timed out or was terminated counts as ended; one that completed does not, so a validated hierarchy batch waiting for the others is not resumed: the last of the three is, and its commit loads all three. An attempt that keeps failing is started at most 100 times. A finished upload or batch is never resumed.
 
 The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Load (step 5 of §2) follows in later work.
 
@@ -162,7 +162,16 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Integrity.** The list of files, with the row count and SHA-256 of each, is in PostgreSQL (`ingestion.demand_snapshots`, `ingestion.demand_snapshot_files`). A reader refuses a file that does not match. The runtime roles may insert and read these rows, never update or delete them.
 - **Concurrency.** Snapshots of a grain are added one at a time, under a lock held only for the transaction that records them, never while files are written. A batch whose months did not change meanwhile keeps the files it wrote; otherwise it merges again, so no rows are lost. Files that no snapshot lists, left by such an attempt, are never read.
 
-Nothing deletes a snapshot or its files yet. The retention of §6 is tracked in [#218](https://github.com/VoryxalSoftworks/project-horizon/issues/218).
+**Retention** (§6; `horizon.modules.ingestion.application.retention`). After a batch commits a demand snapshot, its workflow applies the retention to that tenant and grain:
+
+- **Versions.** The newest 26 versions stay, and so does every version that a forecast run references. Older ones go, at most 50 per commit, so a backlog clears over the next commits. `forecasting.runs` has a foreign key to its snapshot, so a run registered while its snapshot is being removed makes one of the two fail, and a retry keeps the snapshot.
+- **Who removes them.** The rule is the database function `ingestion.remove_demand_snapshots`, which only `worker_rt` may execute. The runtime roles still cannot update or delete snapshot rows, so a worker can apply this rule and nothing else. The function refuses to keep fewer than 26 versions. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner could bypass RLS. It takes the grain's lock itself, the one a commit takes.
+- **Audit.** Each removal is a `demand_snapshot.removed` audit event, with the version and the number of its files to delete.
+- **Files.** A removed version's files are deleted once no remaining snapshot lists them, so a file that a newer version shares stays. On the versioned bucket a delete leaves a delete marker, and the earlier version stays for 7 days (§6).
+- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/`. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists the dataset once and deletes at most 5,000 files, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
+- **A new reference.** A table that starts to reference demand snapshots, such as a published plan, must be added to the function. A test fails until it is.
+
+Inventory snapshots have no retention yet.
 
 ### 2.5 Inventory and master data
 
@@ -429,7 +438,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots + every snapshot referenced by a forecast run or a published plan | Unreferenced snapshots are compacted. Not enforced yet (§2.4) |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced for demand snapshots after each commit (§2.4); plans do not reference snapshots yet. Inventory snapshots: not enforced yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |

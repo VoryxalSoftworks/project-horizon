@@ -33,6 +33,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
+├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
@@ -111,6 +112,7 @@ Every error response is `application/problem+json` (`horizon.core.http.problems`
 | `internal_error` | 500 | Internal error | `core.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
+| `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
 | `invalid_dataset` | 422 | Invalid dataset | `modules.catalog.domain.errors` |
 | `invalid_grain` | 422 | Invalid grain | `core.canonical.contracts` |

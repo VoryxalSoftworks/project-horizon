@@ -12,6 +12,10 @@ Here, on every request:
    certificate's SHA-256 (`ingestion.authenticate_agent`): a revoked agent, or a certificate rotation replaced,
    acts for nobody.
 
+Enrolment (#34, ADR-0022) is the one request without a certificate: `enrolment_context` makes the context of the
+tenant a one-time code names. Nothing is trusted from it yet: the code's secret must match a pending agent of that
+tenant, under RLS, before the gateway signs anything (`ingestion.enrol_agent`).
+
 Every refusal is the same `agent_refused` (401). **Trust boundary:** a certificate is not a secret, so a request
 that reached the gateway without passing the edge could carry someone else's. Only the edge may reach the
 gateway (its NetworkPolicy), and the edge replaces any header of that name that a client sends.
@@ -29,7 +33,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.x509.verification import PolicyBuilder, Store, VerificationError
 
-from horizon.modules.ingestion.api import AgentRefused
+from horizon.core.tenancy import TenantContext
+from horizon.modules.ingestion.api import AgentRefused, EnrolmentCode
 
 MAX_HEADER = 16_384  # a leaf and two intermediates, URL-encoded, with room to spare
 _SUBJECT = re.compile(
@@ -41,6 +46,11 @@ _SUBJECT = re.compile(
 def agent_uri(tenant_id: UUID, agent_id: UUID) -> str:
     """The URI SAN an agent's certificate carries (enrolment, #34, signs it)."""
     return f"urn:horizon:agent:{tenant_id}:{agent_id}"
+
+
+def enrolment_context(code: EnrolmentCode) -> TenantContext:
+    """The tenant an enrolment code names, to look the code up in, under RLS. Not proof of anything by itself."""
+    return TenantContext(code.tenant_id)
 
 
 @dataclass(frozen=True, slots=True)

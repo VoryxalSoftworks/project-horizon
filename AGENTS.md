@@ -22,7 +22,7 @@ How AI contributes here: [docs/03-engineering/ai-workflow.md](docs/03-engineerin
 | Do | Command (from the repo root) |
 |---|---|
 | Install | `uv sync --project backend --all-groups` |
-| All checks, failures only | `uv run --project backend tools/check.py [backend\|tools\|web\|infra\|docs]` |
+| All checks, failures only | `uv run --project backend tools/check.py [backend\|tools\|web\|infra\|docs\|agent]` |
 | One test file first | `uv run --project backend pytest -q -x backend/tests/<file>` |
 | Run the API | `uv run --project backend uvicorn horizon.entrypoints.api:app --reload --app-dir backend/src` |
 

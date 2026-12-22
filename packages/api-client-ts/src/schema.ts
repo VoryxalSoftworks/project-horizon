@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent
+         * @description A pending Bridge Agent and its one-time enrolment code, valid for 24 hours. Only a tenant admin: an agent
+         *     sends data for the whole tenant.
+         */
+        post: operations["create_agent_v1_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/uploads": {
         parameters: {
             query?: never;
@@ -457,6 +478,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentIn */
+        AgentIn: {
+            /**
+             * Name
+             * @description The tenant's own name for the agent, such as the plant or server it runs on
+             */
+            name: string;
+        };
         /** AuditEventOut */
         AuditEventOut: {
             /**
@@ -961,6 +990,29 @@ export interface components {
             /** Warnings */
             warnings: components["schemas"]["WarningOut"][];
         };
+        /** NewAgentOut */
+        NewAgentOut: {
+            /**
+             * Agent Id
+             * Format: uuid
+             */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /**
+             * Enrolment Code
+             * @description Give it to `horizon-agent enrol`. Shown once; it works once
+             */
+            enrolment_code: string;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description The code stops working after this
+             */
+            expires_at: string;
+        };
         /** OptionsIn */
         OptionsIn: {
             /**
@@ -1247,6 +1299,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_agent_v1_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAgentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_upload_v1_uploads_post: {
         parameters: {
             query?: never;

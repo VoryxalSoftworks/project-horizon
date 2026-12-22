@@ -349,6 +349,21 @@ class ObjectStorage:
         listing = await asyncio.to_thread(self._client.list_objects_v2, Bucket=self.bucket, Prefix=key, MaxKeys=1)
         return any(item["Key"] == key for item in listing.get("Contents", []))
 
+    async def list_keys(self, prefix: str) -> list[str]:
+        """Every key under `prefix`, one listing page (1,000 keys) after another."""
+        return await asyncio.to_thread(self._list, prefix)
+
+    def _list(self, prefix: str) -> list[str]:
+        found: list[str] = []
+        for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            found.extend(item["Key"] for item in page.get("Contents", []))
+        return found
+
+    async def delete(self, key: str) -> None:
+        """Delete the object at `key`; a key with no object is not an error. On a versioned bucket this adds a
+        delete marker, and the bucket's lifecycle removes the earlier version later."""
+        await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=key)
+
     def close(self) -> None:
         self._client.close()
 

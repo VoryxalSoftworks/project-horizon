@@ -3,14 +3,14 @@
 The one command for people, agents and `make check`:
 
     uv run --project backend tools/check.py            # every area
-    uv run --project backend tools/check.py backend    # one area: backend, tools, web, infra, docs
+    uv run --project backend tools/check.py backend    # one area: backend, tools, web, infra, docs, agent
 
 Exit code 0 when every check that could run passed. A check whose tool is not installed
-(terraform, docker, lychee, pnpm) is reported as skipped; CI always runs it.
+(terraform, docker, lychee, pnpm, go, golangci-lint) is reported as skipped; CI always runs it.
 
 The list grows with each new area. A check may carry a guard: `web` runs only once the pnpm workspace
 has a package (apps/*, packages/*), and then runs each package's `lint`, `typecheck` and `test`
-scripts. The Go bridge agent adds its area the same way when it arrives.
+scripts. `agent` checks the Go Bridge Agent (apps/bridge-agent): vet, tests and golangci-lint.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
+AGENT = ROOT / "apps" / "bridge-agent"
 TAIL = 30  # lines of output shown for a failing check
 
 
@@ -61,6 +62,11 @@ CHECKS: dict[str, list[tuple[str, list[str], Path, Guard]]] = {
     ],
     "docs": [
         ("links", ["lychee", "--offline", "--no-progress", "./**/*.md"], ROOT, always),
+    ],
+    "agent": [
+        ("go-vet", ["go", "vet", "./..."], AGENT, always),
+        ("go-test", ["go", "test", "./..."], AGENT, always),
+        ("golangci-lint", ["golangci-lint", "run"], AGENT, always),  # gofmt and gosec included
     ],
 }
 
