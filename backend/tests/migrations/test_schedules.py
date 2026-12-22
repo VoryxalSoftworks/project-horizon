@@ -77,7 +77,10 @@ class Scheduling:
 
     async def due(self) -> list[dict[str, Any]]:
         async with self.api_work.engine.connect() as connection:
-            found = await connection.execute(text("SELECT * FROM core.due_work ORDER BY tenant_id, item_id"))
+            # The schedules' rows: a completed run's event makes an outbox row too (#271).
+            found = await connection.execute(
+                text("SELECT * FROM core.due_work WHERE kind <> 'outbox-dispatch' ORDER BY tenant_id, item_id")
+            )
             return [dict(row) for row in found.mappings()]
 
 
