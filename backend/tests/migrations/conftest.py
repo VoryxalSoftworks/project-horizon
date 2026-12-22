@@ -206,7 +206,7 @@ class FileStack:
 
 
 @pytest.fixture(scope="module")
-def file_stack(migrated_template: str, local_lake: None, temporal_namespace: str) -> Iterator[FileStack]:
+def file_stack(migrated_template: str, local_lake: None, file_temporal_namespace: str) -> Iterator[FileStack]:
     """Databases and tenants the tests of one file share, for a scenario too slow to build for each of them.
 
     HORIZON_* names them only while the file's own module fixtures run: each test starts from the local defaults
@@ -216,7 +216,7 @@ def file_stack(migrated_template: str, local_lake: None, temporal_namespace: str
         for variable in list(os.environ):
             if variable.upper().startswith("HORIZON_") and variable != "HORIZON_OTLP_ENDPOINT":
                 monkeypatch.delenv(variable)
-        monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", temporal_namespace)
+        monkeypatch.setenv("HORIZON_TEMPORAL_NAMESPACE", file_temporal_namespace)
         with (
             _migrated_copy(monkeypatch, migrated_template) as database,
             _projection_database(monkeypatch) as projections,

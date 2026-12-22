@@ -16,9 +16,9 @@ from dataclasses import dataclass
 
 import asyncpg
 import pytest
-from test_clickhouse_projections import Serving, run_with_serving
+from test_clickhouse_projections import ACCESS_DENIED, Serving, run_with_serving
 
-from horizon.core.clickhouse import ClickHouseError, identifier
+from horizon.core.clickhouse import ClickHouseError, Credentials, identifier
 from horizon.core.db_roles import ADMIN, API, OWNER, RUNTIME_ROLES, WORKER
 from horizon.core.tenant_tables import CROSS_TENANT_INDEX, TENANT_SETTING, tenant_isolation_statements
 
@@ -341,13 +341,21 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
 # ---- ClickHouse ------------------------------------------------------------------------------------------- #
 
 
+NO_TENANT = {"schema_migrations"}  # which migrations ran
+
+
 async def serving_tables(s: Serving, database: str) -> list[str]:
+    """Every table and view but `NO_TENANT`; each must hold its rows' tenant in `tenant_id`."""
     rows = await s.clickhouse.query(
         s.admin,
-        "SELECT DISTINCT table FROM system.columns WHERE database = {db:String} AND name = 'tenant_id' ORDER BY table",
+        "SELECT t.name AS table, (t.database, t.name) IN "
+        "(SELECT database, table FROM system.columns WHERE name = 'tenant_id') AS keyed "
+        "FROM system.tables t WHERE t.database = {db:String} ORDER BY table",
         {"db": database},
     )
-    return [str(row["table"]) for row in rows]
+    found = {str(row["table"]): bool(row["keyed"]) for row in rows if row["table"] not in NO_TENANT}
+    assert all(found.values()), f"give the table a tenant_id, or list it in NO_TENANT with what it holds: {found}"
+    return list(found)
 
 
 async def sweep_serving(s: Serving, tables: Sequence[str], acme: uuid.UUID, globex: uuid.UUID) -> list[str]:
@@ -357,18 +365,24 @@ async def sweep_serving(s: Serving, tables: Sequence[str], acme: uuid.UUID, glob
         name = identifier(table)
         seen = f"SELECT count() AS n FROM {name} WHERE tenant_id = {{acme:UUID}}"  # noqa: S608 - from the catalog
         assert await s.count(acme, seen, {"acme": acme}) > 0, f"{table} has no row to find"
-        if await s.count(globex, seen, {"acme": acme}):
-            leaks.append(f"read {table}")
-        if await writes(s, table, globex, acme):
-            leaks.append(f"insert {table}")
+        for user in (await s.identities.reader(globex), await s.identities.batch(globex)):
+            try:
+                [row] = await s.clickhouse.query(user, seen, {"acme": acme})
+            except ClickHouseError as error:
+                assert error.code == ACCESS_DENIED, error
+            else:
+                if int(str(row["n"])):
+                    leaks.append(f"read {table}")
+            if await writes(s, table, user, acme):
+                leaks.append(f"insert {table}")
     return leaks
 
 
-async def writes(s: Serving, table: str, by: uuid.UUID, of: uuid.UUID) -> bool:
-    """Whether `by`'s batch user can insert a row of `of`. Every other column takes its type's default."""
+async def writes(s: Serving, table: str, by: Credentials, of: uuid.UUID) -> bool:
+    """Whether the user `by` can insert a row of `of`. Every other column takes its type's default."""
     try:
         await s.clickhouse.execute(
-            await s.identities.batch(by),
+            by,
             f"INSERT INTO {identifier(table)} (tenant_id) VALUES ({{of:UUID}})",  # noqa: S608 - from the catalog
             {"of": of},
         )
@@ -383,7 +397,7 @@ def test_no_tenant_user_reaches_another_tenants_projection(clickhouse_database: 
         tables = await serving_tables(s, clickhouse_database)
         assert tables
         for table in tables:
-            assert await writes(s, table, acme, acme), table
+            assert await writes(s, table, await s.identities.batch(acme), acme), table
 
         assert await sweep_serving(s, tables, acme, globex) == []
 

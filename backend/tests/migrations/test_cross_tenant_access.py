@@ -13,7 +13,7 @@ globex's does not, so a wrong path or a wrong input never passes as isolation. `
 other half: the databases' own policies.
 
 Plans are not in the code yet. What a tenant publishes today is a forecast run, so that is the publication tried here;
-a planning route or activity fails the suite until it is described.
+planning routes and activities join the sweeps when they are added.
 
 Run `make up` first, then `pytest -m integration`."""
 
@@ -28,7 +28,7 @@ import re
 import sys
 import typing
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import MISSING, dataclass, field, fields, replace
 from datetime import UTC, date, datetime
@@ -57,7 +57,7 @@ from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
 from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
-from horizon.core.db_roles import ADMIN, AUDITOR, INGEST, WORKER, local_password
+from horizon.core.db_roles import ADMIN, INGEST, WORKER, local_password
 from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.permissions import ROLES
@@ -116,6 +116,10 @@ QUERIES: dict[str, dict[str, str]] = {
 }
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
+    "GET /healthz": "the process is up",
+    "GET /readyz": "the names and states of the dependencies",
+    "GET /version": "the build",
+    "GET /openapi.json": "the contract",
     "POST /agent/v1/enrol": "test_agent_enrolment.py: another tenant's code is refused like a wrong one",
     "POST /agent/v1/certificate": "test_agent_enrolment.py: it takes a signing request and no id",
 }
@@ -147,12 +151,12 @@ class Surface:
     headers: Mapping[TenantContext, Mapping[str, str]]
 
     def routes(self) -> list[str]:
-        """`METHOD /path` of every route under a version prefix, hidden ones included."""
+        """`METHOD /path` of every route, hidden ones included."""
         found = {
             f"{method} {context.path}"
             for context in iter_route_contexts(self.app.routes)
             for method in (context.methods or ("WEBSOCKET",))
-            if "/v1/" in (context.path or "") and method not in ("HEAD", "OPTIONS")
+            if method not in ("HEAD", "OPTIONS")
         }
         return sorted(found)
 
@@ -347,12 +351,13 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     opened.push_async_callback(cache.aclose)
 
     jobs = {}
-    for role in (WORKER, AUDITOR):
+    queues = [worker.registration_of(queue) for queue in (*worker.REGISTRY, *worker.LAZY_REGISTRY)]
+    for role in sorted({registration.database_role for registration in queues}):
         role_work, role_storage = (work, storage) if role == WORKER else await opened.enter_async_context(runtime(role))
         resources = worker.Resources(
             role_work, role_storage, "test", projections.clickhouse, projections.identities, audit_lock_days=1
         )
-        jobs.update({job.name: job for job in registered(role, resources)})
+        jobs.update({job.name: job for job in registered(queues, role, resources)})
 
     world = World(acme, globex, admin, work, storage, bucket, projections, cache, grants(), jobs)
     world.surfaces = [
@@ -363,11 +368,10 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     return world
 
 
-def registered(role: str, resources: worker.Resources) -> Iterator[Job]:
+def registered(queues: Sequence[worker.Registration], role: str, resources: worker.Resources) -> Iterator[Job]:
     """Every activity of the queues that `role` serves."""
     runs = GrantRuns.in_postgres(resources.unit_of_work)
-    for queue in (*worker.REGISTRY, *worker.LAZY_REGISTRY):
-        registration = worker.registration_of(queue)
+    for registration in queues:
         if registration.database_role != role:
             continue
         for fn in (*registration.activities, *(a for make in registration.activity_factories for a in make(resources))):
@@ -688,7 +692,7 @@ def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
         return {route: (await w.request(api, route, tenant)).json() for route in reads}
 
     async def values(tenant: TenantContext) -> dict[str, bytes]:
-        """The cached values of `tenant` by resource."""
+        """The keys of `tenant`'s cached values by resource."""
         found = {}
         async for key in w.cache.scan_iter(match=f"t:{{{tenant.tenant_id}}}:c:*"):
             resource, slot = key.decode().split(":c:", 1)[1].split(":", 1)
@@ -696,20 +700,41 @@ def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
                 found[resource] = key
         return found
 
+    async def until(done: Callable[[], Awaitable[bool]]) -> bool:
+        """Whether `done` within a few reads: a busy machine makes the API skip its cache now and then."""
+        for _ in range(20):
+            await read(w.acme)
+            await read(w.globex)
+            if await done():
+                return True
+            await asyncio.sleep(0.25)
+        return False
+
     async def scenario() -> None:
-        await read(w.acme)  # warm, then the other tenant asks for the same
+        async for key in w.cache.scan_iter(match="t:*:c:*"):  # one value per resource, none of an older generation
+            await w.cache.delete(key)
         clean = await read(w.globex)
+
+        async def warm() -> bool:
+            return set(await values(w.globex)) == set(await values(w.acme)) == declared_resources()
+
+        assert await until(warm), uncovered("cache resource", "read it through a GET route, or warm it here")
         mine, theirs = await values(w.globex), await values(w.acme)
-        assert set(mine) == set(theirs) == declared_resources(), uncovered(
-            "cache resource", "read it through a GET route, or warm it here"
-        )
         keys = [key.decode() async for key in w.cache.scan_iter()]
         assert [key for key in keys if not TENANT_KEY.match(key)] == [], "every key names its tenant first"
         for resource, key in mine.items():
             assert not w.reveals_acme((await w.cache.get(key)).decode()), resource
 
-        for resource, key in mine.items():  # acme's value under globex's key: read as a miss
-            await w.cache.set(key, await w.cache.get(theirs[resource]), ex=30)
+        # acme's value under globex's key is a miss: globex reads its own, which then takes the key back.
+        poison = {key: await w.cache.get(theirs[resource]) for resource, key in mine.items()}
+        for key, value in poison.items():
+            await w.cache.set(key, value, ex=60)
+        assert await read(w.globex) == clean
+
+        async def replaced() -> bool:
+            return all([await w.cache.get(key) not in (value, None) for key, value in poison.items()])
+
+        assert await until(replaced), "the API answers from a value that names another tenant"
         assert await read(w.globex) == clean
 
     runner.run(scenario())
