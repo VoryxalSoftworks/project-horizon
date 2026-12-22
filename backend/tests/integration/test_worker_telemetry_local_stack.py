@@ -20,12 +20,13 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.runtime import Runtime
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
-from horizon.core.grants import TenantGrants, tenant_grants_from_settings
+from horizon.core.grants import TenantGrant, TenantGrants, tenant_grants_from_settings
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect, runtime_telemetry
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow, workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleInput, SampleWorkflow, greet
 
 pytestmark = pytest.mark.integration
@@ -40,6 +41,17 @@ class BrokenWorkflow:
         raise RuntimeError("broken on purpose")
 
 
+def memory_runs() -> GrantRuns:
+    """The run chain record in memory: these tests run no database. tests/migrations/test_grant_runs.py runs it
+    in PostgreSQL."""
+    owners: dict[bytes, str] = {}
+
+    async def record(_context: TenantContext, _grant: TenantGrant, digest: bytes, chain: str) -> str:
+        return owners.setdefault(digest, chain)
+
+    return GrantRuns(record)
+
+
 def grants() -> TenantGrants:
     built = tenant_grants_from_settings(load_settings())
     assert built is not None
@@ -52,7 +64,7 @@ def worker(client: Client, queue: str) -> Worker:
         task_queue=queue,
         workflows=[SampleWorkflow],
         activities=[greet],
-        interceptors=[TenantGrantInterceptor(grants())],
+        interceptors=[TenantGrantInterceptor(grants(), memory_runs())],
     )
 
 
