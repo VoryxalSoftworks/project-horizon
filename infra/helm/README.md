@@ -6,7 +6,7 @@
 |---|---|
 | `charts/api` | The `api` runtime role: Deployment and Service, the workload caps (`limits`, required when deployed). |
 | `charts/worker` | The `worker` runtime role: one Deployment, one container per Temporal task queue (`queues`), a grace period longer than `shutdownSeconds`. |
-| `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service. |
+| `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service, and the ConfigMap served as `/config.json`: `signIn.issuer`, the Keycloak realm users sign in at. |
 | `templates/migrations.yaml` | The migration Job, a `pre-install,pre-upgrade` hook: `alembic upgrade head`, then the ClickHouse migrations, with the api image and the migration role's Secret (`migrations.envFrom`), which no runtime pod mounts. |
 
 Values: `infra/environments/<env>/horizon.values.yaml` (`global.environment`, pull secrets, `migrations`), then `api.values.yaml`, `worker.values.yaml` and `web.values.yaml`, each under its role's key. A deployed environment needs a digest for every image and the migration Secret, or the chart refuses to render. The `sandbox` requests must fit the Horizon row of the [capacity budget](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget). Render it the way `_deploy.yml` deploys it:

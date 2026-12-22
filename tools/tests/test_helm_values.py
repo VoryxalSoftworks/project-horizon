@@ -10,6 +10,7 @@ infra job sets it).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -100,6 +101,26 @@ def test_every_environment_renders_every_role(env: str) -> None:
     assert ("Service", "horizon-api") in manifests
     assert ("Service", "horizon-web") in manifests
     assert ("Job", "horizon-migrations") in manifests
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_web_app_learns_its_identity_provider_from_the_values(env: str) -> None:
+    issuer = "https://id.example.com/realms/horizon"
+    manifests = rendered(env, f"--set=web.signIn.issuer={issuer}")
+    unset = rendered(env)
+
+    assert _web_config(manifests) == {"issuer": issuer}
+    assert _web_config(unset) == {"issuer": ""}  # the app says that sign-in isn't configured
+    deployment = manifests[("Deployment", "horizon-web")]
+    assert "mountPath: /usr/share/nginx/html/config.json" in deployment
+    checksum = re.compile(r"checksum/config: (\w+)")
+    assert checksum.findall(deployment) != checksum.findall(unset[("Deployment", "horizon-web")])  # pods restart
+
+
+def _web_config(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
+    found = re.search(r"config\.json: \|\n\s+(\{.*\})", manifests[("ConfigMap", "horizon-web")])
+    assert found is not None
+    return dict(json.loads(found.group(1)))
 
 
 @pytest.mark.parametrize("env", DEPLOYED)

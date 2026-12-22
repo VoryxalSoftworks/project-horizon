@@ -1,0 +1,9 @@
+# What the built app can't know: read from /config.json when it starts (apps/web/src/auth/config.ts).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "horizon.role.name" . }}
+  labels: {{- include "horizon.role.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{ dict "issuer" .Values.signIn.issuer | toJson }}

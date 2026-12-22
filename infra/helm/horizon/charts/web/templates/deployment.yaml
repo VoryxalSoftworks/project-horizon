@@ -10,6 +10,9 @@ spec:
   template:
     metadata:
       labels: {{- include "horizon.role.labels" . | nindent 8 }}
+      annotations:
+        # A file mounted by subPath is not updated in a running pod: a changed config starts new ones.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -33,5 +36,8 @@ spec:
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            - { name: config, mountPath: /usr/share/nginx/html/config.json, subPath: config.json, readOnly: true }
       volumes:
         - { name: tmp, emptyDir: {} }
+        - name: config
+          configMap: { name: {{ include "horizon.role.name" . }} }
