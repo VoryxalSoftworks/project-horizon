@@ -20,6 +20,7 @@ from test_demand_snapshots import committed, rows_of
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import committed as committed_master_data
 
 from horizon.core.db_roles import WORKER
 from horizon.core.lake import InvalidLakePath, TenantLake
@@ -27,6 +28,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.forecasting import api as forecasting
+from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.application.quality import validate_batch
 from horizon.modules.ingestion.application.snapshots import commit_batch
@@ -248,5 +250,75 @@ def test_without_inventory_results_are_unchanged(migrated: str, tenants: list[Te
         assert b"inventory" not in inputs(snapshot.id).as_json()
         with pytest.raises(forecasting.RunInputsChanged):
             await forecasting.profile_series(work, storage, acme, alone, asked)
+
+    run(tenants, scenario)
+
+
+# ---- items that are no longer sold (#361) ------------------------------------------------------------------ #
+
+GONE = 22  # the first week in which A has no stock and no sales
+
+
+def history_until(gone: int = GONE) -> bytes:
+    rows = [f"A,{week(n)},{0 if n >= gone else 10 + n % 2}\nB,{week(n)},{0 if n % 3 else 6}" for n in range(WEEKS)]
+    return ("\n".join(["sku,week,qty", *rows]) + "\n").encode()
+
+
+def master_data(status: str) -> bytes:
+    return f"sku,name,unit,status\nA,Anvil,UN,{status}\nB,Bolt,UN,active\n".encode()
+
+
+EMPTY = [("A", week(n), 0) for n in range(GONE, WEEKS)]
+
+
+async def stockouts_of(storage: ObjectStorage, context: TenantContext, run_id: uuid.UUID) -> list[date]:
+    rows = (await forecasting.read_corrections(storage, context, run_id)).to_pylist()
+    return [row["period_start"] for row in rows if row["reason"] == "stockout"]
+
+
+def test_a_discontinued_item_keeps_its_recorded_demand(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        for status, expected in (("active", [day for _, day, _ in EMPTY]), ("discontinued", [])):
+            await committed_master_data(acme, master_data(status))
+            run_id = uuid.uuid4()
+            await forecasting.profile_series(work, storage, acme, run_id, asked)
+            assert await stockouts_of(storage, acme, run_id) == expected
+            profiles = (await forecasting.read_profiles(storage, acme, run_id)).to_pylist()
+            assert [p["censored_periods"] for p in profiles] == [len(expected), 0]
+
+    run(tenants, scenario)
+
+
+def test_a_retry_reads_the_items_the_run_recorded(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        await committed_master_data(acme, master_data("discontinued"))
+        run_id, real = uuid.uuid4(), TenantLake.write_table
+
+        async def only_the_items(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
+            if "last_day_sold" not in table.column_names:
+                raise ConnectionError
+            return await real(lake, prefix, table)  # type: ignore[arg-type]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(TenantLake, "write_table", only_the_items)
+            with pytest.raises(ConnectionError):
+                await forecasting.profile_series(work, storage, acme, run_id, asked)
+        await committed_master_data(acme, master_data("active"))  # sold again, after the run read it
+        names = await forecasting.profile_series(work, storage, acme, run_id, asked)
+        assert names == ["items_not_sold", "corrections", "profiles"]
+        assert await stockouts_of(storage, acme, run_id) == []
+
+        alone = uuid.uuid4()
+        assert await forecasting.profile_series(work, storage, acme, alone, inputs(snapshot.id)) == names[1:]
+        with pytest.raises(InvalidLakePath, match="no finished table"):  # nothing read, nothing recorded
+            await read_run_table(storage, acme, alone, "items_not_sold")
 
     run(tenants, scenario)

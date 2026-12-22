@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
@@ -27,6 +28,7 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     lock_hierarchies,
     missing_codes,
     read_codes,
+    read_ended_items,
     read_entities,
     read_hierarchy,
     read_places,
@@ -248,6 +250,14 @@ async def read_location_places(
     """The state (UF) and IBGE municipality code of each location that has either, by location code."""
     async with unit_of_work.transaction(context) as connection:
         return await read_places(connection)
+
+
+async def read_items_no_longer_sold(unit_of_work: UnitOfWork, context: TenantContext, as_of: date) -> pa.Table:
+    """The tenant's items that were no longer sold at `as_of`: `item_code`, and `last_day_sold` or null. An item is no
+    longer sold when its `end_date` has passed, when it is inactive (missing from the last full load), or when it is
+    discontinued without a date. One that is discontinued from a later day on is still sold."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_ended_items(connection, as_of)
 
 
 async def read_known_codes(

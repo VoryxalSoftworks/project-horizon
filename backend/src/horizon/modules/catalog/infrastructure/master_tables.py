@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from collections.abc import Iterator
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -25,7 +26,9 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    case,
     func,
+    or_,
     select,
     text,
 )
@@ -367,6 +370,27 @@ async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: 
     result = await connection.stream(query)
     chunks = [pa.array([row[0] for row in part], pa.string()) async for part in result.partitions(BATCH_ROWS)]
     return pa.concat_arrays(chunks) if chunks else pa.array([], pa.string())
+
+
+async def read_ended_items(connection: AsyncConnection, as_of: date) -> pa.Table:
+    """The items no longer sold at `as_of`, by code, with the last day sold where it is known. Placeholders are left
+    out: nobody loaded them, so they say nothing about sales."""
+    items, _ = ENTITY_TABLES["items"]
+    ended = items.c.end_date < as_of
+    stopped = ~items.c.active | ((items.c.lifecycle_status == "discontinued") & items.c.end_date.is_(None))
+    query = (
+        select(items.c.item_code, case((ended, items.c.end_date)))
+        .where(items.c.placeholder.is_(False), or_(ended, stopped))
+        .order_by(items.c.item_code)
+    )
+    fields: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field("last_day_sold", pa.date32())]
+    schema = pa.schema(fields)
+    result = await connection.stream(query)
+    batches = [
+        pa.RecordBatch.from_pylist([{"item_code": row[0], "last_day_sold": row[1]} for row in part], schema=schema)
+        async for part in result.partitions(BATCH_ROWS)
+    ]
+    return pa.Table.from_batches(batches, schema=schema)
 
 
 def content_digest(*tables: pa.Table) -> str:
