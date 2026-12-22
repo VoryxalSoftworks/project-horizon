@@ -1,5 +1,5 @@
-"""`GET /v1/me` across tenants (issue #253): signed tokens through the real app, on a migrated throwaway database
-where RLS decides which tenant's record can be read.
+"""`GET /v1/me` across tenants (issue #253): signed tokens through the real app, on a migrated throwaway database.
+Only the token chooses the tenant whose record is read; that RLS hides the others is proved in `test_tenancy.py`.
 
 Run `make up` first, then `pytest -m integration`."""
 

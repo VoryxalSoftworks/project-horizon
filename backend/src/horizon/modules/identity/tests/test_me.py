@@ -76,6 +76,10 @@ def test_a_token_with_no_role_is_answered(app: FastAPI) -> None:
     assert (response.json()["roles"], response.json()["permissions"]) == ([], [])
 
 
+def test_the_name_stays_out_of_logs() -> None:
+    assert "Ana" not in repr(RequestIdentity(TENANT, "4f1c-user", frozenset(), "Ana Souza"))
+
+
 def test_a_token_without_a_name_has_none(app: FastAPI) -> None:
     assert me(app, "viewer").json()["display_name"] is None
 
