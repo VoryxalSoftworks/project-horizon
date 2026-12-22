@@ -10,7 +10,7 @@ privilege on `core.outbox`: it still reads ids and times only, and cannot change
 event delivered.
 
 Revision ID: 3f9b6d1e8a47
-Revises: a4d9c2e7f315
+Revises: 7d3c1a9e5b82
 Create Date: 2026-12-22 16:00:00
 """
 
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "3f9b6d1e8a47"
-down_revision: str | Sequence[str] | None = "a4d9c2e7f315"
+down_revision: str | Sequence[str] | None = "7d3c1a9e5b82"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

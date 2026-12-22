@@ -178,7 +178,7 @@ Agents follow the same flow as people, with a narrower identity and a fuller aud
 - **Identity.** Each agent runs as a GitHub App (preferred; short-lived installation tokens, permissions: contents write, issues write, pull requests write, no administration, no environments) or as a machine user in `horizon-agents`. App logins are listed in `agent_logins` in `.github/workbot.toml`. Never use a person's token.
 - **Structured work.** Agents pick only `status:ready` items, claim with `/claim`, post `/update` in the format of §4 at least every 48 hours, and open PRs that say `Closes #n`. PRs from agents are labelled `agent-authored`.
 - **Audit.** Every claim, update, release, expiry and gate decision is a comment, a label event or a commit status on GitHub; the claim lock commit records who claimed and when.
-- **Limits.** Agents never approve PRs, merge by hand, push tags, run `infra-*` workflows or approve deployments. The `merge-when-ready` App merges green PRs (§6); a human maintainer releases. `horizon-agents` is not a code owner, so an agent's review cannot satisfy code-owner review.
+- **Limits.** Agents never approve PRs, push tags, run `infra-*` workflows or approve deployments. They merge by hand only after a maintainer's yes in the chat to that PR ([AGENTS.md rule 6](../../AGENTS.md)). The `merge-when-ready` App merges green PRs (§6); a human maintainer releases. `horizon-agents` is not a code owner, so an agent's review cannot satisfy code-owner review.
 
 ## 8. Verification
 

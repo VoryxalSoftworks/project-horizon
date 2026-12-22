@@ -457,7 +457,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
-| Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
+| Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
 
 ## 7. Data exports and sharing

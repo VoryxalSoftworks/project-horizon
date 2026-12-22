@@ -20,6 +20,7 @@ from temporalio.api.enums.v1 import EventType
 from temporalio.api.workflowservice.v1 import ResetWorkflowExecutionRequest
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+from temporalio.converter import WorkflowSerializationContext
 from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -261,13 +262,14 @@ def test_the_record_is_isolated_per_tenant() -> None:
 
 
 async def _input_of(client: Client, workflow_id: str) -> ChainInput:
-    """The input a workflow started with, as anyone allowed to read the namespace's history sees it."""
+    """The input a workflow started with, as someone with the namespace's history and the tenant's key reads it."""
     async for event in client.get_workflow_handle(workflow_id).fetch_history_events():
         if event.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
             (payload,) = event.workflow_execution_started_event_attributes.input.payloads
             break
     else:
         raise AssertionError("no start event")
-    (arg,) = await client.data_converter.decode([payload], [ChainInput])
+    converter = client.data_converter.with_context(WorkflowSerializationContext(client.namespace, workflow_id))
+    (arg,) = await converter.decode([payload], [ChainInput])
     assert isinstance(arg, ChainInput)
     return arg

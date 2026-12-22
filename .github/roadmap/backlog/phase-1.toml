@@ -165,6 +165,34 @@ acceptance = [
 ]
 prereqs = ["p1-stockout-detection", "p1-backtesting"]
 
+# #353
+[[issue]]
+key = "p1-run-inventory-stockouts"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: forecast runs use an inventory snapshot"
+outcome = "A forecast run uses the stockouts that inventory finds in every step. Profiling (#230) and backtests (#266) accept an inventory snapshot, but `RunManifest` has none, so no run passes one, and the final forecast (`horizon.ml.forecast`) trains only with the stockouts that the tenant's file marks."
+acceptance = [
+  "A run records in its manifest the inventory snapshot it uses, or that it has none, and passes it to profiling, the backtest and the final forecast. A repeated run with the same manifest gives the same results.",
+  "The final forecast trains on the expected demand of the periods found this way, as the backtest does, and a test proves it.",
+  "Runs without an inventory snapshot give the same results as before.",
+]
+prereqs = ["p1-backtest-inventory-stockouts"]
+
+# #354
+[[issue]]
+key = "p1-long-inventory-stockouts"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: long stockouts are found from inventory"
+outcome = "Long stockouts are found from inventory. A period is marked only when it sold less than its expected demand (#230), and that expected demand comes from the recorded history, zeros included. Once the zeros fill most of the running median's window the expected demand is zero too, and nothing is marked. On a steady weekly item (10 to 11 units a week) with zero sales and no stock, up to 6 weeks in a row are found and 7 or more are not found at all. Next to the as-of date or a backtest's origin only 3 of 4 weeks, 2 of 5 and 1 of 6 are found."
+acceptance = [
+  "A stockout of 26 weeks in a steady weekly series with inventory balances is found in full, in the middle of the history and next to its end, and a test proves it.",
+  "A period without stock that sold at least its expected demand is still not marked.",
+  "Series with no inventory data give the same results as before.",
+]
+prereqs = ["p1-stockout-detection"]
+
 [[issue]]
 key = "p1-models-statistical"
 milestone = "m1-forecasting"
