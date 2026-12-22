@@ -22,6 +22,8 @@ After the merges it does what a person would otherwise do by hand (issue #367):
       GitHub refuses to update (a conflict) gives its turn to the next
     restart: a first attempt of `ci`, `quickstart` or `workbot` that failed or timed out has its failed jobs
       run again. A second failure is left for a person
+    notice: a pull request with a conflict or a second failure gets the label `needs:human` and one comment with
+      a request ready for an AI agent (issue #374). Both are cleared when the problem is gone
 Merging by hand stays possible at any time: the next run carries on from the new `main`.
 
 Run by .github/workflows/merge-when-ready.yml with a GitHub App token, so the merge starts `ci`,
@@ -52,6 +54,9 @@ OWN_WORKFLOW = ".github/workflows/merge-when-ready.yml"
 OWN_JOB = "merge"
 CI_WORKFLOW = "ci.yml"
 CHECKS = (CI_WORKFLOW, "quickstart.yml")  # the workflows that test a head commit; a newer run replaces an older one
+HUMAN_LABEL = "needs:human"
+NOTICE = "<!-- merge-when-ready:notice -->"  # finds the robot's own comment again
+SOLVED = f"{NOTICE}\nSolved: this pull request no longer waits for a person."
 WORKBOT = "workbot.yml"  # one run per event of the pull request, and each must be green
 CHECKING_FOR = dt.timedelta(hours=1)  # a run that takes longer, for example without a runner, holds nobody up
 HOLD_LABEL = "merge:hold"
@@ -204,6 +209,75 @@ def restart_failed(gh: Any, rerun: Any, prs: list[dict], dry_run: bool) -> list[
     return lines
 
 
+def why_stuck(gh: Any, pr: dict, reasons: list[str]) -> tuple[str, str] | None:
+    """What a person has to settle, and what to ask an agent for. None: nothing. Both come from fixed sentences:
+    nothing written in the pull request may end up in a request that an agent will follow."""
+    if any(reason.startswith(BEHIND) for reason in reasons):
+        if gh.get(f"{gh.r}/pulls/{pr['number']}").get("mergeable") is False:  # None: GitHub is still working it out
+            return ("It conflicts with `main`.",
+                    "It conflicts with main. Merge main into its branch and resolve the conflict, keeping what both "
+                    "sides meant.")
+    sha = pr["head"]["sha"]
+    runs = [run for workflow in CHECKS if (run := newest_run(gh, sha, workflow))]
+    for broken in [*runs, *runs_of(gh, sha, WORKBOT, "pull_request_target")]:
+        if broken["conclusion"] in BROKEN and broken["run_attempt"] > 1:
+            url = f"https://github.com{gh.r.removeprefix('/repos')}/actions/runs/{broken['id']}"
+            return (f"Its checks failed again after a restart: {url}",
+                    f"Its checks failed twice: {url}. Read the log of the failed jobs, find the cause and fix it. "
+                    "Do not skip or weaken a test to make it pass.")
+    return None
+
+
+def notice(gh: Any, pr: dict, what: str, request: str) -> str:
+    return f"""{NOTICE}
+**This pull request needs a person.** {what}
+
+The decision is yours, the work can be your AI agent's. Paste this into it:
+
+```text
+Pull request #{pr["number"]} of {gh.r.removeprefix("/repos/")} cannot merge by itself. {request}
+Work in a separate worktree on the pull request's own branch, and run the checks that AGENTS.md names.
+Then tell me in a few plain lines what was wrong, what you changed and the main risk, and push to that branch once
+I say yes. If there is more than one reasonable way out, ask me first.
+```
+
+The label `{HUMAN_LABEL}` goes away by itself once this is settled."""
+
+
+def tell_people(gh: Any, waiting: list[tuple[dict, list[str]]], number: int | None, dry_run: bool) -> list[str]:
+    """Keep the label and the one comment of each stuck pull request up to date; what was done, for the log."""
+    lines = []
+    for pr, reasons in waiting:
+        n, labels = pr["number"], {label["name"] for label in pr.get("labels", [])}
+        if number not in (None, n) or pr.get("draft") or HOLD_LABEL in labels:
+            continue
+        issue = f"{gh.r}/issues/{n}"
+        try:
+            stuck = why_stuck(gh, pr, reasons)
+            if stuck is None and HUMAN_LABEL not in labels:
+                continue
+            own = next((c for c in gh.paginate(f"{issue}/comments")
+                        if c["body"].startswith(NOTICE) and c["user"]["type"] == "Bot"), None)
+            body = notice(gh, pr, *stuck) if stuck else SOLVED
+            # Already said, or a `needs:human` that is not the robot's. A label a person took off stays off.
+            if own["body"].strip() == body if own else stuck is None:
+                continue
+            lines.append(f"#{n}: {'needs a person: ' + stuck[0] if stuck else 'no longer needs a person'}")
+            if dry_run:
+                continue
+            if stuck:
+                gh.request("POST", f"{issue}/labels", {"labels": [HUMAN_LABEL]})
+            else:
+                gh.request("DELETE", f"{issue}/labels/{HUMAN_LABEL.replace(':', '%3A')}")
+            if own:
+                gh.request("PATCH", f"{gh.r}/issues/comments/{own['id']}", {"body": body})
+            else:
+                gh.request("POST", f"{issue}/comments", {"body": body})
+        except GitHubError as exc:
+            lines.append(f"#{n}: notice not written ({exc})")
+    return lines
+
+
 def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bool = False,
         rerun: Any = None, now: dt.datetime | None = None) -> int:
     """Merge what is ready, then update one branch and restart failed checks. ``rerun`` is the client that may
@@ -236,6 +310,7 @@ def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bo
     done = update_next(gh, waiting, number, now, dry_run)
     if rerun is not None:
         done += restart_failed(gh, rerun, [pr for pr, _ in waiting if number in (None, pr["number"])], dry_run)
+    done += tell_people(gh, waiting, number, dry_run)
     for line in done:
         print(line)
     lines += done
