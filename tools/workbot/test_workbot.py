@@ -885,3 +885,36 @@ def test_merged_pr_counts_handle_check_it_cannot_prove_is_own(gh, change):
     gh.check_runs["sha44"][-1].update(change)
     ok, why = make_bot(gh).verify_evidence(gh.issues[1])
     assert not ok and "failing or pending: handle" in why
+
+
+# ------------------------------------------------------------------- the client
+
+
+class FailingGitHub(wb.GitHub):
+    def __init__(self, *answers) -> None:
+        super().__init__("token", "o/r")
+        self.answers = list(answers)
+
+    def request(self, method, path, body=None):
+        answer = self.answers.pop(0)
+        if isinstance(answer, int):
+            raise wb.GitHubError(answer, "")
+        return answer
+
+
+def test_a_read_is_tried_again_when_github_fails(monkeypatch):
+    waits = []
+    monkeypatch.setattr(wb.time, "sleep", waits.append)
+    assert FailingGitHub(503, 500, {"ok": 1}).get("/x") == {"ok": 1}
+    assert waits == [1, 3]
+    gh = FailingGitHub(503, 503, 503, 503, {"never": 1})
+    with pytest.raises(wb.GitHubError, match="503"):
+        gh.get("/x")
+
+
+def test_a_refusal_and_a_write_are_not_tried_again(monkeypatch):
+    monkeypatch.setattr(wb.time, "sleep", lambda _: pytest.fail("waited"))
+    with pytest.raises(wb.GitHubError, match="404"):
+        FailingGitHub(404, {"ok": 1}).get("/x")
+    with pytest.raises(wb.GitHubError, match="503"):
+        FailingGitHub(503, {"ok": 1}).post("/x", {})

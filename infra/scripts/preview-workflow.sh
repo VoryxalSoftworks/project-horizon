@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The forecasting workflow on the preview (#152, docs/01-architecture/11-infrastructure.md §4): the local stack's
 # services for the kind cluster, then a synthetic extract through upload, snapshot, run, holdout and export.
-#   preview-workflow.sh services     start the services, join them to the kind network, migrate, create a tenant
+#   preview-workflow.sh cluster      create the kind cluster
+#   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
+#   preview-workflow.sh join         join the services to the cluster's network
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
-#   preview-workflow.sh down         stop the services and drop their data
+#   preview-workflow.sh down         delete the cluster, stop the services and drop their data
 # Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator).
 set -euo pipefail
 project=horizon-preview
@@ -15,6 +17,15 @@ compose() { docker compose -p "$project" -f infra/docker/compose.yaml "$@"; }
 backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 
 case "${1:-}" in
+  cluster)
+    kind delete cluster --name preview  # a run killed before its `down` leaves one; without one this does nothing
+    kind create cluster --name preview --wait 60s
+    ;;
+  join)
+    for service in "${services[@]}"; do
+      docker network connect --alias "$service" kind "$project-$service-1"
+    done
+    ;;
   services)
     # A run killed before its `down` (a lost runner) leaves containers and volumes: start clean.
     compose down -v --remove-orphans
@@ -27,9 +38,6 @@ case "${1:-}" in
       fi
     done
     compose up -d --wait "${services[@]}"
-    for service in "${services[@]}"; do
-      docker network connect --alias "$service" kind "$project-$service-1"
-    done
     backend python -m horizon.entrypoints.db_roles
     backend python tools/lake_local.py
     backend python tools/keycloak_local.py  # the secret create-tenant manages organizations with
@@ -64,11 +72,12 @@ case "${1:-}" in
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     ;;
   down)
+    kind delete cluster --name preview || true
     compose down -v --remove-orphans
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 services | check <namespace> <api-release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

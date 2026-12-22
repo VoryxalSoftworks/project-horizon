@@ -276,6 +276,41 @@ acceptance = [
 prereqs = []
 evidence = "acceptance"
 
+# #367
+[[issue]]
+key = "p0-merge-queue"
+milestone = "m0-local"
+area = "infra"
+title = "infra: ready pull requests update, retry and merge by themselves"
+outcome = "A pull request that is ready reaches `main` without anyone updating its branch or restarting its checks. People keep full control: merging by hand still works at any moment, and nothing here blocks it."
+acceptance = [
+  "When a pull request waits only because it is behind `main`, `merge-when-ready` updates its branch, so its checks run again and it merges by itself. One at a time, the oldest first: the next is updated only when no other is up to date and still being checked",
+  "A pull request with a conflict, a draft, one labelled `merge:hold` and one from a fork are never updated, and none of them holds up the others",
+  "When the newest `ci` or `quickstart` run of an open pull request's head commit fails or times out, its failed jobs are restarted once. A second failure is left for a person, and does not hold up the others",
+  "Merging by hand stays possible at any time, whatever the checks say. After one, the robot carries on from the new `main`",
+  "Setting the repository variable `HORIZON_MERGE_ROBOT` to `off` stops the updates, the restarts and the merges, and the docs say so",
+  "ADR-0019 and work-management §6 describe the behaviour, and the rules are unit-tested",
+]
+prereqs = []
+evidence = "acceptance"
+
+# #374
+[[issue]]
+key = "p0-merge-notice"
+milestone = "m0-local"
+area = "infra"
+title = "infra: a stuck pull request says so, with a request ready for an AI agent"
+outcome = "A pull request that `merge-when-ready` cannot move on by itself says so where people look, and says it in a way that a person can hand to their AI agent."
+acceptance = [
+  "When an open pull request conflicts with `main`, or its checks failed again after the restart, the robot adds the label `needs:human` and one comment with the reason and a link to the failed run",
+  "The comment carries a request ready to paste into an AI agent: what is wrong, what to do, and to ask the person before any decision",
+  "There is one comment per pull request, updated when the reason changes. When the problem is gone, the robot removes the label and marks the comment as solved. It never removes a `needs:human` that someone else added",
+  "Drafts and pull requests with `merge:hold` get no notice. A dry run and `HORIZON_MERGE_ROBOT=off` write nothing",
+  "ai-workflow and ADR-0019 describe it, and say that `needs:human` asks for a person's decision, not for work without AI",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #347
 [[issue]]
 key = "p0-bridge-agent-lint"

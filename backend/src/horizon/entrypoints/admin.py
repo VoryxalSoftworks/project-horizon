@@ -13,7 +13,13 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
+    python -m horizon.entrypoints.admin outbox-parked --tenant <id> [--tenant <id> ...] [--tenants-file F]
+    python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
     python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
+    python -m horizon.entrypoints.admin audit-seal --tenant <id> [...] [--tenants-file F]
+    python -m horizon.entrypoints.admin audit-enroll --tenant <id> [...] [--tenants-file F]
+    python -m horizon.entrypoints.admin audit-check --tenant <id> [...] [--tenants-file F] --from YYYY-MM-DD
+        [--to YYYY-MM-DD]
 
 Creating a tenant first creates its organization in Keycloak (alias the slug, attribute `tenant_id`) as the
 realm's client `horizon-provisioner` (HORIZON_KEYCLOAK_PROVISIONER_SECRET), then the tenant row: the same command
@@ -25,6 +31,13 @@ HORIZON_CH_PASSWORD_VERSION, then, once every runtime has it, a pass with `--ret
 explicitly, or one id per line in `--tenants-file`: the operator's own tenant inventory, since the tenants table is
 readable one tenant at a time (forced RLS).
 
+`audit-seal` seals the tenants' closed audit days that have no digest yet, and `audit-check` compares a period of
+their log with the digests (08 §10). Both run as the audit worker: its database role (`audit_rt`) and the audit
+bucket's identity. The operator names the tenants, as for `clickhouse-identities`. `audit-check` prints one line
+per finding, as `<tenant> <day> <kind> [<event id>]`, and exits with 1 when it finds anything. A tenant that
+fails is named on stderr, the others still run, and the command exits with 1. The audit worker does both every day
+for an enrolled tenant: creating a tenant enrols it, and `audit-enroll` does it for tenants made before.
+
 `clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
 
 Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
@@ -33,6 +46,10 @@ Creating a tenant also enrols it in the weekly projection retention pass (issue 
 `projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
+
+`outbox-parked` prints how many outbox events of each tenant are parked, as `<tenant> <count>`. Once the cause is
+fixed, `outbox-redrive` makes one tenant's parked events (or those of one topic) pending again and its dispatcher
+due; a consumer that took an event before makes no second effect. It is audited per topic, with the count (#303).
 
 `deactivate-user` disables a user in Keycloak, `remove-member` removes them from one tenant's organization; both
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
@@ -59,7 +76,7 @@ import argparse
 import asyncio
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -75,15 +92,18 @@ from horizon.core.clickhouse import (
     provision_tenant,
 )
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import ADMIN
+from horizon.core.db_roles import ADMIN, AUDITOR
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
+from horizon.core.outbox import TOPIC
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
 from horizon.ml.foundation import PRETRAINED
+from horizon.modules.audit import api as audit
 from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
@@ -117,6 +137,7 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
             )
         await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         return tenant
     finally:
         await engine.dispose()
@@ -155,6 +176,15 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
         await engine.dispose()
 
 
+async def _enroll_audit(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
+    engine = create_database_engine(settings)
+    try:
+        for tenant_id in tenant_ids:
+            await audit.enroll(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+    finally:
+        await engine.dispose()
+
+
 async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
     """Start the re-drive; returns its workflow id. Raises `SettingsError` without the grant key."""
     grants = tenant_grants_from_settings(settings)
@@ -171,6 +201,36 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
             lambda: start_redrive(client, grants, context, run_id, now=datetime.now(UTC)),
             actor=Actor.operator("projection-redrive"),
         )
+    finally:
+        await engine.dispose()
+
+
+async def _redrive_outbox(settings: Settings, tenant_id: UUID, topic: str | None) -> dict[str, int]:
+    """Re-drive the tenant's parked outbox events, audited per topic in the same transaction."""
+    engine = create_database_engine(settings)
+    context = operator_context(tenant_id)
+    try:
+        async with UnitOfWork(engine).transaction(context) as connection:
+            redriven = await redrive_parked(connection, context, topic)
+            for name, count in redriven.items():
+                await audit.record(
+                    connection,
+                    tenant_id,
+                    Actor.operator("outbox-redrive"),
+                    "outbox.redriven",
+                    target=("tenant", tenant_id),
+                    details={"topic": name, "count": count},
+                )
+        return redriven
+    finally:
+        await engine.dispose()
+
+
+async def _count_parked(settings: Settings, tenant_ids: Sequence[UUID]) -> list[tuple[UUID, int]]:
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work = UnitOfWork(engine)
+        return [(tenant_id, await parked_count(unit_of_work, operator_context(tenant_id))) for tenant_id in tenant_ids]
     finally:
         await engine.dispose()
 
@@ -249,6 +309,35 @@ async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_pre
             await provision_tenant(clickhouse, admin, identities, tenant_id, keep_previous=keep_previous)
     finally:
         await clickhouse.aclose()
+
+
+async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[date, date] | None) -> bool:
+    """Seal (`period` None) or check the tenants' audit days. True when every tenant ran and nothing was found."""
+    engine = create_database_engine(settings)
+    storage = ObjectStorage.from_settings(settings)
+    digests = audit.DigestStore(storage, lock_days=settings.audit_lock_days, versioned=settings.object_retention)
+    clean = True
+    try:
+        for tenant_id in tenant_ids:
+            context, now = operator_context(tenant_id), datetime.now(UTC)
+            try:
+                if period is None:
+                    result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)
+                    print(f"{tenant_id} sealed {len(result.sealed)} day(s), through {result.through or '-'}")
+                    continue
+                findings = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
+            except Exception as error:  # noqa: BLE001 - one tenant's failure must not stop the others
+                print(f"{tenant_id} failed: {type(error).__name__}", file=sys.stderr)
+                clean = False
+                continue
+            for finding in findings:
+                clean = False
+                event = "" if finding.event_id is None else f" {finding.event_id}"
+                print(f"{finding.tenant_id} {finding.day.isoformat()} {finding.kind.value}{event}")
+    finally:
+        await engine.dispose()
+        storage.close()
+    return clean
 
 
 def _admin_settings() -> Settings:
@@ -332,6 +421,42 @@ def _projection_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _topic(value: str) -> str:
+    if not TOPIC.fullmatch(value):
+        raise argparse.ArgumentTypeError("a topic is named like 'forecasting.run_completed'")
+    return value
+
+
+def _outbox_command(arguments: argparse.Namespace) -> int:
+    redrive = arguments.command == "outbox-redrive"
+    try:
+        tenant_ids = [arguments.tenant] if redrive else [*arguments.tenant, *_read_ids(arguments.tenants_file)]
+    except ValueError:
+        print(f"{arguments.command}: a line of the tenants file is not a tenant id", file=sys.stderr)
+        return 2
+    if not tenant_ids:
+        print(f"{arguments.command}: name tenants with --tenant or --tenants-file", file=sys.stderr)
+        return 2
+    try:
+        settings = load_settings()
+    except SettingsError as error:
+        print(f"configuration: {error}", file=sys.stderr)
+        return 2
+    if not settings.database_configured:
+        print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
+        return 2
+    if redrive:
+        redriven = asyncio.run(_redrive_outbox(settings, arguments.tenant, arguments.topic))
+        for topic, count in redriven.items():
+            print(f"{topic}: {count} event(s) pending again")
+        if not redriven:
+            print("no parked events to re-drive")
+        return 0
+    for tenant_id, count in asyncio.run(_count_parked(settings, tenant_ids)):
+        print(f"{tenant_id} {count}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -357,6 +482,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
     redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
+    parked = commands.add_parser("outbox-parked", help="print how many outbox events of each tenant are parked")
+    parked.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
+    parked.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    again = commands.add_parser("outbox-redrive", help="make a tenant's parked outbox events pending again")
+    again.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    again.add_argument("--topic", type=_topic, help="only the events of this topic")
     deactivate = commands.add_parser("deactivate-user", help="disable a user and end their sessions")
     deactivate.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
@@ -375,12 +506,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         "reset-second-factor", help="delete a local account's OTP and WebAuthn credentials and end its sessions"
     )
     reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
+    check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
+    due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")
+    for command in (seal, check, due):
+        command.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
+        command.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    check.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="first day, UTC")
+    check.add_argument("--to", dest="end", type=date.fromisoformat, help="last day, UTC (default: the last sealed)")
     arguments = parser.parse_args(argv)
 
     if arguments.command in ("set-plan", "billing-enroll"):
         return _billing_command(arguments)
     if arguments.command in ("projection-retention-enroll", "projection-redrive"):
         return _projection_command(arguments)
+    if arguments.command in ("outbox-parked", "outbox-redrive"):
+        return _outbox_command(arguments)
 
     if arguments.command == "publish-weights":
         try:
@@ -393,6 +534,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"{arguments.model}: {len(written)} file(s) uploaded, the others were there")
         return 0
+
+    if arguments.command in {"audit-seal", "audit-check", "audit-enroll"}:
+        try:
+            tenant_ids = [*arguments.tenant, *_read_ids(arguments.tenants_file)]
+        except ValueError:
+            print(f"{arguments.command}: a line of the tenants file is not a tenant id", file=sys.stderr)
+            return 2
+        if not tenant_ids:
+            print(f"{arguments.command}: name tenants with --tenant or --tenants-file", file=sys.stderr)
+            return 2
+        try:
+            enrolling = arguments.command == "audit-enroll"  # writes due work, which only the API's role may
+            settings = load_settings() if enrolling else load_settings(local_database_role=AUDITOR)
+        except SettingsError as error:
+            print(f"configuration: {error}", file=sys.stderr)
+            return 2
+        if enrolling:
+            asyncio.run(_enroll_audit(settings, tenant_ids))
+            print(f"daily audit due for {len(tenant_ids)} tenant(s)")
+            return 0
+        period = None if arguments.command == "audit-seal" else (arguments.start, arguments.end or date.max)
+        return 0 if asyncio.run(_audit(settings, tenant_ids, period)) else 1
 
     if arguments.command == "clickhouse-identities":
         try:

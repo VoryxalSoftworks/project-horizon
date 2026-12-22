@@ -21,7 +21,7 @@ def test_the_gateway_has_its_own_image_that_runs_only_the_gateway() -> None:
 def test_ci_builds_the_gateway_image_and_smoke_checks_it() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
-    assert re.search(r"for role in [\w ]*\bgateway\b[\w ]*; do\n\s+docker build -f \"infra/docker/\$role\.Dockerfile\"", workflow)
+    assert re.search(r"for role in [\w ]*\bgateway\b[\w ]*; do\n\s+start \"\$role\" docker build -f \"infra/docker/\$role\.Dockerfile\"", workflow)
     assert "/agent/v1/heartbeat" in workflow  # refused without a certificate
     assert "--read-only" in workflow
 
