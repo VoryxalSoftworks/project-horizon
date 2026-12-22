@@ -13,11 +13,11 @@ from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from horizon.core.http.identity import RequestIdentity
+from horizon.core.http.problems import install_problem_handlers
 from horizon.core.permissions import MATRIX, ROLES, permissions_for
-from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.entrypoints.api import create_app
+from horizon.modules.identity.api import router
 from horizon.modules.tenancy import api as tenancy
 
 TENANT = TenantContext(uuid.UUID("7c0d1f5e-0000-4000-8000-000000000253"))
@@ -44,7 +44,10 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
         return tenancy.Tenant(context.tenant_id, "acme", "Acme", "active", datetime(2026, 1, 1, tzinfo=UTC))
 
     monkeypatch.setattr(tenancy, "get_tenant", get_tenant)
-    app = create_app(load_settings(), readiness_checks={})
+    app = FastAPI()
+    install_problem_handlers(app)
+    app.state.rate_limiter = None
+    app.include_router(router)
     app.state.unit_of_work = object.__new__(UnitOfWork)  # never used: get_tenant is the stand-in
     return app
 
