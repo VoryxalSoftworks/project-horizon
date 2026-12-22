@@ -234,9 +234,9 @@ def forecast_origin(
         _forecast_part, cut=cut, settings=settings, models=local, cleansing=cleansing, keep_history=bool(trained)
     )
     done = list(runner(function, (_rows(panel, part) for part in parts)))
-    series = np.concatenate([part.origin.series + rows.start for part, rows in zip(done, parts, strict=True)])
-    point = np.concatenate([part.origin.point for part in done], axis=1)
-    spread = np.concatenate([part.origin.quantiles for part in done], axis=1)
+    series = np.concatenate([part.series + rows.start for part, rows in zip(done, parts, strict=True)])
+    point = np.concatenate([part.point for part in done], axis=1)
+    spread = np.concatenate([part.quantiles for part in done], axis=1)
     found = {name: (point[k], spread[k]) for k, name in enumerate(local)}
     if trained:
         history = np.concatenate([part.history for part in done])
@@ -267,7 +267,7 @@ def forecast_origin(
         np.stack([found[name][1] for name in models]) if models else np.empty((*shape, len(settings.quantiles))),
         recorded,
         scored,
-        np.concatenate([part.origin.scale for part in done]),
+        np.concatenate([part.scale for part in done]),
     )
 
 
@@ -453,7 +453,13 @@ def _with_chosen(origin: Origin, choice: Indices) -> Origin:
 
 @dataclass(frozen=True, slots=True)
 class _Done:
-    origin: Origin  # of the part's local models
+    """What a part of the series gives: its rows with a known period before the origin, and their forecasts by the
+    models that are not global."""
+
+    series: Indices  # rows of the part
+    point: npt.NDArray[np.float64]  # (model, series, lag)
+    quantiles: npt.NDArray[np.float64]  # (model, series, lag, quantile)
+    scale: Vector  # (series,): as in `Origin`
     history: Matrix  # (series, cut): the cleansed target, kept for a global model; empty otherwise
     demand_class: npt.NDArray[np.int8]  # (series,)
 
@@ -482,21 +488,16 @@ def _forecast_part(
         )
         for name, model in models.items()
     ]
-    recorded, scored = outcomes(part, cut, settings.horizon, series)
-    origin = Origin(
-        cut,
-        tuple(models),
+    return _Done(
         series,
         np.stack([made.point for made in forecasts]) if forecasts else np.empty((0, *shape)),
         np.stack([made.quantiles for made in forecasts])
         if forecasts
         else np.empty((0, *shape, len(settings.quantiles))),
-        recorded,
-        scored,
         naive_scale(history, season),
+        history if keep_history else np.empty((0, cut)),
+        classes.code[series],
     )
-    kept = history if keep_history else np.empty((0, cut))
-    return _Done(origin, kept, classes.code[series])
 
 
 def checked(name: str, made: Forecast, shape: tuple[int, int], quantiles: int) -> Forecast:

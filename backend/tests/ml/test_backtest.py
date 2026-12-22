@@ -185,6 +185,23 @@ def test_an_origin_finds_stockouts_with_the_balances_before_it_only() -> None:
         np.testing.assert_array_equal(one.scale, two.scale)
 
 
+def test_later_demand_does_not_decide_what_an_origin_finds() -> None:
+    values = np.where(np.arange(80) % 2, 11.0, 10.0)[None]
+    values[0, 53:57] = np.nan  # with few periods known before it, the level of period 59 leans on the later ones
+    values[0, 59] = 8.0
+    later = values.copy()
+    later[0, 60:] = 1.0  # over all of its periods, the 8 of period 59 is not below the expected demand
+    stock = np.full(values.shape, IN_STOCK, dtype=np.int8)
+    stock[0, 59] = OUT_OF_STOCK
+    one, two = panel(values).with_stock(stock), panel(later).with_stock(stock)
+    assert [mark_stockouts(whole, CLEANSING)[2].any() for whole in (one, two)] == [True, False]
+
+    before, after = forecast(one, 60), forecast(two, 60)
+    np.testing.assert_array_equal(before.point, after.point)
+    np.testing.assert_array_equal(before.quantiles, after.quantiles)
+    np.testing.assert_array_equal(before.scale, after.scale)
+
+
 def test_a_found_stockout_is_treated_as_one_the_tenant_marked() -> None:
     empty = (*range(52, 56), 61)  # before the origin, and one of the periods it forecasts
     demand, stock = with_empty_shelves(*empty)
