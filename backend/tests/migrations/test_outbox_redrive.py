@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import Connect
@@ -139,11 +139,11 @@ def test_a_redrive_makes_the_dispatcher_due(migrated: str, tenants: list[TenantC
         async with runtime(API) as (api, _):
             row = await due_row(api, acme)
             assert row is not None and row[1] is None
-            async with api.engine.connect() as connection:
-                assert (await connection.execute(text("SELECT now() >= :due"), {"due": row[0]})).scalar()
+            assert before <= row[0] <= datetime.now(UTC)  # the command's own clock
             assert await due_row(api, globex) is None
 
     acme, globex = asyncio.run(prepare())
+    before = datetime.now(UTC)
     assert redrive(acme) == 0
     asyncio.run(check())
 
