@@ -132,6 +132,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
+| `model_weights_unavailable` | 503 | Model weights unavailable | `modules.forecasting.domain.errors` |
 | `export_expired` | 410 | Export expired | `modules.forecasting.domain.exports` |
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |

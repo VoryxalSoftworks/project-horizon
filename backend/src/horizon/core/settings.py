@@ -163,6 +163,11 @@ class Settings(BaseSettings):
     # Connections of the process's one client. The worker runs up to worker_max_concurrent_activities at once.
     s3_max_connections: int = Field(default=64, gt=0, le=1_000)
 
+    # Where a worker keeps the pretrained models' weights it downloaded (horizon.core.model_weights), in a private
+    # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
+    # checked before use.
+    model_cache_dir: Path | None = None
+
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
     # OTLP/HTTP base URL; signals go to /v1/traces, /v1/metrics and /v1/logs. None: export nothing.

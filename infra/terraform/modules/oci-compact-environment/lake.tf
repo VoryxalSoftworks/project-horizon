@@ -34,7 +34,10 @@ locals {
     for runtime in local.lake_runtimes : runtime => flatten([
       for statement in local.lake_policy[runtime].Statement : [
         for resource in statement.Resource : {
-          pattern = "/*/${split("/", trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/"))[1]}/*/"
+          # `tenant=*/<class>/*` → "contains /<class>/"; a prefix outside the tenants (`models/*`) → "starts with".
+          pattern = (startswith(trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/"), "tenant=")
+            ? "/*/${split("/", trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/"))[1]}/*/"
+          : "/${trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/")}/")
           permissions = distinct(flatten([
             for action in statement.Action : lookup(local.lake_object_permissions, action, [])
           ]))

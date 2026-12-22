@@ -215,6 +215,19 @@ acceptance = [
 prereqs = ["p1-backtesting"]
 
 [[issue]]
+key = "p1-models-foundation-default"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: Chronos-Bolt small among the default challengers"
+outcome = "Chronos-Bolt small is one of the challengers every forecast run computes."
+acceptance = [
+  "Every environment's lake holds the pinned weights, and the worker's lake policy that reads `models/` is applied there",
+  "`chronos_bolt_small` is in the default challengers, and the run tests cover a default run with it",
+  "Runs registered before the change keep their configuration",
+]
+prereqs = ["p1-models-foundation"]
+
+[[issue]]
 key = "p1-champion"
 milestone = "m1-forecasting"
 area = "forecasting"

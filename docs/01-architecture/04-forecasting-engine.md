@@ -153,6 +153,32 @@ The benchmark puts a period before a series' first sale outside the classificati
 
 **Cost of a run:** for 100,000 weekly series with 264 weeks of history, every default challenger together takes about 18 min per forecast on one core, so about 1 h 50 min for a run's six forecasts. Theta and the naive family account for about 9 min of each forecast. Each origin writes one table per model, 11 instead of 6, and holds the point forecasts of every model, about 125 MB per origin for 100,000 series and 13 periods.
 
+**Implemented: pretrained models** (`horizon.ml.foundation`; #100): **Chronos-Bolt small** (`chronos_bolt_small`, 48 million parameters, Apache-2.0), zero-shot, through `chronos-forecasting` on PyTorch.
+
+- **Forecasts:**
+  - The model reads the last 156 periods of each series (three seasons of weeks); an unknown period is masked.
+  - Its quantiles come at the run's levels: interpolated between its own (0.1 to 0.9), and the nearest outside them. The point is the median.
+  - It runs on a GPU when torch sees one, and on the CPU otherwise, with as many threads as the process has CPUs (its cgroup quota in a pod).
+  - A run that names it forecasts at most 64 periods, in its horizon and its backtest's: beyond them the model repeats its batch nine times per further 64, about ten times the cost for 90 days.
+- **Weights:** `models/<name>/<revision>/` in the lake bucket, outside every tenant prefix ([data platform §3](02-data-platform.md#3-lake-layout)).
+  - The code pins the upstream revision and the SHA-256 of every file (`horizon.core.model_weights`). Safetensors and JSON only: no format that runs code when it loads.
+  - The operator publishes a version once (`python -m horizon.entrypoints.admin publish-weights`). The worker fetches it into a local cache and checks every file before loading it. `HORIZON_MODEL_CACHE_DIR` may be any directory, such as an `emptyDir` volume: the files go to a directory of the process's user id inside it, private to that user (0700), and a directory that another user owns or may write is refused. Weights of an older pin stay there until the volume goes, about 200 MB each.
+  - A run that names the model also names the weights' version in its configuration. Without the weights in the lake, with other bytes, or on a worker without the `foundation` group, the run fails with `model_weights_unavailable`, which no retry changes. A new pin makes finished runs of the old one unreadable for exports, as a change of method version does.
+- **Not a default challenger yet:** a run names it in its configuration's models (`RunSettings.challengers`). It becomes a default once every environment has its weights published (#298): until then, a run without them would fail.
+- **Scores** on `m5-ca1-weekly` (3,049 series, 264 weeks, one holdout of 13; `python -m horizon.benchmarks run m5-ca1-weekly --pretrained chronos_bolt_small=<directory>`):
+
+  | Model | WAPE | MASE | Pinball loss | 80 % coverage | Per 10,000 series, one thread |
+  |---|---|---|---|---|---|
+  | seasonal naive | 0.654 | 1.426 | 0.203 | 0.77 | 0.1 s |
+  | ETS | 0.442 | 1.076 | 0.143 | 0.79 | 39 s |
+  | TSB | 0.436 | 1.068 | 0.144 | 0.69 | 0.6 s |
+  | Chronos-Bolt small | 0.437 | 0.987 | 0.137 | 0.80 | 53 s |
+
+- **Memory:** about 200 MB for the model, once per process, plus about 40 bytes per series and period of context: 20,000 series held about 400 MB above the process's start, measured.
+- **Cost:** about 9 min per forecast of 100,000 weekly series on one core (the CPU wheels of PyTorch; four threads halve it), so about 53 min for the six forecasts of a run. That is inside the 5 h window (§12) next to the statistical zoo.
+  - The cost grows with the context: 260 periods instead of 143 cost about 1.8 times as much.
+- **Dependencies:** the `foundation` group (`chronos-forecasting`, `torch` from the PyTorch CPU index, so a Linux install pulls no CUDA). Only the worker and the benchmark install it, and only `horizon.ml.foundation.chronos` imports it. A GPU image chooses its own index (#90).
+
 **Why this mix:** published forecasting competitions (M4, M5) and our own design-partner backtests guide the default. For typical B2B weekly demand, well-tuned statistical models and gradient-boosted global models with good features are hard to beat. Foundation models are now competitive zero-shot and particularly useful where history is short. Ensembles of diverse models usually beat any single model. We keep the zoo open so the **backtest decides**, not opinion. See [ADR-0008](../02-adr/0008-forecasting-model-strategy.md).
 
 ### 5.1 Features for global models

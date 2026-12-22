@@ -11,7 +11,7 @@ from horizon.benchmarks.compare import compare
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
-from horizon.benchmarks.runner import run
+from horizon.benchmarks.runner import pretrained, run
 
 
 def _number(value: float | None) -> str:
@@ -20,7 +20,18 @@ def _number(value: float | None) -> str:
 
 def _run(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
-    result, path = run(manifest, args.dataset, args.data_dir, every_model=args.every_model)
+    extra = {}
+    for named in args.pretrained:
+        model, _, directory = named.partition("=")
+        if not directory:
+            print("run: --pretrained takes NAME=DIRECTORY", file=sys.stderr)
+            return 2
+        try:
+            extra[model] = pretrained(model, Path(directory))
+        except KeyError:
+            print(f"run: {model} is not a pretrained model", file=sys.stderr)
+            return 2
+    result, path = run(manifest, args.dataset, args.data_dir, every_model=args.every_model, extra=extra)
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
@@ -84,6 +95,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run_parser.add_argument(
         "--every-model", action="store_true", help="also score the models runs compute only on request (AutoARIMA)"
+    )
+    run_parser.add_argument(
+        "--pretrained",
+        action="append",
+        default=[],
+        metavar="NAME=DIRECTORY",
+        help="also score a pretrained model from a local copy of its pinned weights; repeatable",
     )
     run_parser.set_defaults(handler=_run)
 

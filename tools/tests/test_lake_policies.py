@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LAKE = ROOT / "infra/lake"
 CLASSES = {"uploads", "raw", "curated", "features", "outputs", "exports"}
+MODELS = "arn:aws:s3:::${bucket}/models/*"
 
 
 def statements(runtime: str) -> list[dict[str, object]]:
@@ -24,11 +25,14 @@ def object_prefixes(runtime: str, action: str) -> set[str]:
     return found
 
 
-def test_every_object_grant_is_under_a_tenant_data_class() -> None:
+def test_every_object_grant_is_under_a_tenant_data_class_or_reads_model_weights() -> None:
     for runtime in ("api", "worker", "gateway"):
         for statement in statements(runtime):
             assert statement["Effect"] == "Allow"
             for resource in statement["Resource"]:  # type: ignore[union-attr]
+                if resource == MODELS:  # public weights, the same for every tenant: read only
+                    assert (runtime, statement["Action"]) == ("worker", ["s3:GetObject"])
+                    continue
                 assert resource == "arn:aws:s3:::${bucket}" or re.fullmatch(
                     r"arn:aws:s3:::\$\{bucket\}/tenant=\*/(" + "|".join(CLASSES) + r")/\*", resource
                 ), (runtime, resource)
@@ -53,6 +57,12 @@ def test_the_worker_reaches_every_data_class_and_lists_only_tenant_prefixes() ->
         assert object_prefixes("worker", action) == CLASSES
     listing = [s for s in statements("worker") if "s3:ListBucket" in s["Action"]]  # type: ignore[operator]
     assert listing and all(s["Condition"] == {"StringLike": {"s3:prefix": ["tenant=*/*"]}} for s in listing)
+
+
+def test_only_the_worker_reads_model_weights_and_no_runtime_writes_them() -> None:
+    for runtime in ("api", "worker"):
+        granted = [s for s in statements(runtime) if MODELS in s["Resource"]]  # type: ignore[operator]
+        assert [s["Action"] for s in granted] == ([["s3:GetObject"]] if runtime == "worker" else [])
 
 
 def test_retention_covers_the_classes_that_expire() -> None:

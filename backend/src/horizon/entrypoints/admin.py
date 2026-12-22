@@ -11,6 +11,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
+    python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
 
 Creating a tenant first creates its organization in Keycloak (alias the slug, attribute `tenant_id`) as the
 realm's client `horizon-provisioner` (HORIZON_KEYCLOAK_PROVISIONER_SECRET), then the tenant row: the same command
@@ -37,6 +38,11 @@ record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, 
 is Keycloak's user id, the `sub` of their tokens. Every command here makes the context of a tenant it acts
 for with `horizon.core.operator.operator_context` (ADR-0021).
 
+`publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
+(`horizon.ml.foundation.PRETRAINED`), from a local copy of the upstream files at the pinned revision. It checks every
+file's SHA-256 first and writes only what is missing. It needs lake credentials that may write `models/`, which no
+runtime has: locally the administrator's, deployed the operator's.
+
 Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
 platform-admin role.
 """
@@ -53,6 +59,7 @@ from uuid import UUID
 
 import httpx
 
+from horizon.core import model_weights
 from horizon.core.clickhouse import (
     ClickHouse,
     ClickHouseError,
@@ -65,9 +72,11 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
+from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml.foundation import PRETRAINED
 from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
@@ -77,6 +86,14 @@ from horizon.modules.forecasting.workflows.retention_starter import start_redriv
 from horizon.modules.tenancy import api as tenancy
 
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
+
+
+async def _publish_weights(settings: Settings, name: str, source: Path) -> list[str]:
+    storage = ObjectStorage.from_settings(settings)
+    try:
+        return await model_weights.publish(storage, PRETRAINED[name], source)
+    finally:
+        storage.close()
 
 
 async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
@@ -196,8 +213,9 @@ async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_pre
         await clickhouse.aclose()
 
 
-def _clickhouse_settings() -> Settings:
-    """The administrator's settings: locally, only the `admin` role gets the ClickHouse administrator."""
+def _admin_settings() -> Settings:
+    """The administrator's settings: locally, only the `admin` role gets the ClickHouse administrator and the lake's
+    root user."""
     return load_settings(local_database_role=ADMIN)
 
 
@@ -306,12 +324,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     remove = commands.add_parser("remove-member", help="remove a user from a tenant and end their sessions")
     remove.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     remove.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    weights = commands.add_parser("publish-weights", help="upload a pretrained model's pinned weights to the lake")
+    weights.add_argument("model", choices=sorted(PRETRAINED), help="the model's name in the zoo")
+    weights.add_argument("--from", dest="source", type=Path, required=True, help="a local copy of its files")
     arguments = parser.parse_args(argv)
 
     if arguments.command in ("set-plan", "billing-enroll"):
         return _billing_command(arguments)
     if arguments.command in ("projection-retention-enroll", "projection-redrive"):
         return _projection_command(arguments)
+
+    if arguments.command == "publish-weights":
+        try:
+            written = asyncio.run(_publish_weights(_admin_settings(), arguments.model, arguments.source))
+        except model_weights.WeightsChanged as error:
+            print(f"publish-weights: {error}", file=sys.stderr)
+            return 1
+        except (SettingsError, ObjectStorageError) as error:
+            print(f"lake: {error}", file=sys.stderr)
+            return 1
+        print(f"{arguments.model}: {len(written)} file(s) uploaded, the others were there")
+        return 0
 
     if arguments.command == "clickhouse-identities":
         try:
@@ -323,7 +356,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("clickhouse-identities: name tenants with --tenant or --tenants-file", file=sys.stderr)
             return 2
         try:
-            asyncio.run(_provision(_clickhouse_settings(), tenant_ids, keep_previous=not arguments.retire_previous))
+            asyncio.run(_provision(_admin_settings(), tenant_ids, keep_previous=not arguments.retire_previous))
         except (SettingsError, ClickHouseError) as error:
             print(f"clickhouse: {error}", file=sys.stderr)
             return 1
@@ -358,7 +391,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"identity provider: {error}", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")
-    clickhouse = _clickhouse_settings()
+    clickhouse = _admin_settings()
     if clickhouse.ch_url is None:
         return 0
     try:
