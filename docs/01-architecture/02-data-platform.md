@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-22 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -168,14 +168,16 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Who removes them.** The rule is the database function `ingestion.remove_demand_snapshots`, which only `worker_rt` may execute. The runtime roles still cannot update or delete snapshot rows, so a worker can apply this rule and nothing else. The function refuses to keep fewer than 26 versions. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner could bypass RLS. It takes the grain's lock itself, the one a commit takes.
 - **Audit.** Each removal is a `demand_snapshot.removed` audit event, with the version and the number of its files to delete.
 - **Files.** A removed version's files are deleted once no remaining snapshot lists them, so a file that a newer version shares stays. On the versioned bucket a delete leaves a delete marker, and the earlier version stays for 7 days (§6).
-- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/`. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists the dataset once and deletes at most 5,000 files, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
+- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/` and `curated/inventory_snapshot/`, whichever dataset the commit was of. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists each dataset once and deletes at most 5,000 files of each, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
 - **A new reference.** A table that starts to reference demand snapshots, such as a published plan, must be added to the function. A test fails until it is.
 
-Inventory snapshots have no retention yet.
+Inventory snapshots follow the same retention, with a function of their own (§2.5).
 
 ### 2.5 Inventory and master data
 
 An **inventory snapshot** is one version of a tenant's stock balances at one grain. It has every guarantee of a demand snapshot (§2.4), with `snapshot_date` as the period. Its lines, tables (`ingestion.inventory_snapshots`, `ingestion.inventory_snapshot_files`) and files are its own, so it never mixes with demand history of the same grain.
+
+Its retention is that of demand snapshots too (§2.4), after each commit of an inventory batch. The rule is its own function, `ingestion.remove_inventory_snapshots`, with the same safeguards, and a removal is an `inventory_snapshot.removed` audit event. No run or plan references an inventory snapshot yet, so the function keeps the newest 26 versions and checks no reference. Work that makes one reference an inventory snapshot must store its id in a column with a foreign key and add it to the function. A test fails when such a column or key appears without it, but it cannot see an id kept inside a JSON column.
 
 A batch of items, locations, customers or channels is loaded into the catalog's tables (PostgreSQL) as a `full` load (§2.1):
 
@@ -451,7 +453,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced for demand snapshots after each commit (§2.4); plans do not reference snapshots yet. Inventory snapshots: not enforced yet |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
 | Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Hash chain planned ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
