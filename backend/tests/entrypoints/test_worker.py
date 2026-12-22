@@ -8,8 +8,9 @@ from dataclasses import dataclass, field
 import pytest
 
 from horizon.core.auditing import audited_actions
+from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.sample import SampleWorkflow, greet
-from horizon.entrypoints.worker import DEFAULT_TASK_QUEUE, REGISTRY, main, serve
+from horizon.entrypoints.worker import REGISTRY, main, serve
 from horizon.modules.ingestion import api as ingestion
 
 
