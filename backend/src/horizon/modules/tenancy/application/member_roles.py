@@ -2,12 +2,14 @@
 
 Roles live in the identity provider, so the change and its event cannot share a transaction. The event is written
 in a transaction kept open while the roles change, under a lock on the user. When the change fails, the roles are put
-back before the lock is released and the event rolls back. When the commit fails, the roles are put back unless
-someone changed them since.
+back before the lock is released, and the event rolls back. Both have a time limit, well under the time the server
+lets the transaction sit idle, so the lock outlives them.
 
-What cannot be put back (the identity provider is down, the process is killed) is a change without its event. It is
-logged, the realm's admin events hold it, and the same command completes it: every call that succeeds ends the
-sessions and records the event, also when the member already held the roles.
+A change can still stay without its event: the identity provider is down when the roles are put back, or finishes a
+call after it timed out; the commit fails, when its outcome may be unknown, so nothing is put back; or the process is
+killed. The first and the commit are logged, and the realm's admin events hold every change. The same command
+completes it: every call that succeeds ends the sessions and records the event, also when the member already held
+the roles.
 
 Every session of the user ends with the change: a user who becomes a tenant admin signs in again, with the second
 factor the realm asks of one, and no refresh token carries the old roles on. Access tokens already issued keep them
@@ -16,6 +18,7 @@ for at most 5 minutes (08 §2).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Protocol
 from uuid import UUID
@@ -25,10 +28,13 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
-from horizon.modules.tenancy.domain.errors import MemberNotFound, RolesShared
+from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
 from horizon.modules.tenancy.infrastructure.member_lock import lock_user
 
 logger = logging.getLogger("horizon.tenancy")
+
+CHANGE_SECONDS = 20  # the most the identity provider may take to change the roles, and again to put them back
+IDLE_SECONDS = 3 * CHANGE_SECONDS  # so the server never ends the transaction, and its lock, in between
 
 
 class RoleDirectory(Protocol):
@@ -71,11 +77,10 @@ async def set_member_roles(
         raise MemberNotFound("the user is not a member of this tenant")
     if len(organizations) > 1:
         raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
-    before: frozenset[str] | None = None
-    changed = False  # the identity provider holds the whole change; only the commit is left
+    committing = False
     try:
         async with unit_of_work.transaction(context) as connection:
-            await lock_user(connection, user_id)
+            await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
             before = await directory.roles_of(user_id)
             await record(
                 connection,
@@ -86,15 +91,18 @@ async def set_member_roles(
                 details={"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))},
             )
             try:
-                await _apply(directory, user_id, before, roles)
-                await directory.end_sessions(user_id)
-            except BaseException:
+                async with asyncio.timeout(CHANGE_SECONDS):
+                    await _apply(directory, user_id, before, roles)
+                    await directory.end_sessions(user_id)
+            except BaseException as error:
                 await _restore(directory, context, user_id, before)  # still under the lock
+                if isinstance(error, TimeoutError):
+                    raise IdentityProviderUnavailable("the identity provider took too long") from error
                 raise
-            changed = True
+            committing = True
     except BaseException:
-        if changed and before is not None:  # the lock is gone, so only what this call set is put back
-            await _restore(directory, context, user_id, before, only_from=roles)
+        if committing:
+            _log_difference(context, user_id)
         raise
     return before != roles
 
@@ -106,23 +114,18 @@ async def _apply(directory: RoleDirectory, user_id: UUID, current: frozenset[str
         await directory.revoke_roles(user_id, current - roles)
 
 
-async def _restore(
-    directory: RoleDirectory,
-    context: TenantContext,
-    user_id: UUID,
-    before: frozenset[str],
-    *,
-    only_from: frozenset[str] | None = None,
-) -> None:
-    """Put the roles back, whatever part of the change was made; with `only_from`, only when the user holds exactly
-    those. When that fails too, say so and let the change's own error stand: the identity provider may then hold roles
-    the audit log does not."""
+async def _restore(directory: RoleDirectory, context: TenantContext, user_id: UUID, before: frozenset[str]) -> None:
+    """Put the roles back, whatever part of the change was made. When that fails too, say so and let the change's own
+    error stand."""
     try:
-        current = await directory.roles_of(user_id)
-        if only_from is None or current == only_from:
-            await _apply(directory, user_id, current, before)
+        async with asyncio.timeout(CHANGE_SECONDS):
+            await _apply(directory, user_id, await directory.roles_of(user_id), before)
     except Exception:
-        logger.exception(
-            "member roles may differ from the audit log: run set-member-roles again",
-            extra={"tenant_id": str(context.tenant_id), "user_id": str(user_id)},
-        )
+        _log_difference(context, user_id)
+
+
+def _log_difference(context: TenantContext, user_id: UUID) -> None:
+    logger.exception(
+        "member roles may differ from the audit log: run set-member-roles again",
+        extra={"tenant_id": str(context.tenant_id), "user_id": str(user_id)},
+    )

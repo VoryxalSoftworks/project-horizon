@@ -10,9 +10,12 @@ from uuid import UUID
 
 import jwt
 import pytest
+from sqlalchemy import text
 from test_access_revocation import ACTOR, admin, events, new_tenant, operator, refresh, support
 
+from horizon.core.database import create_database_engine
 from horizon.core.operator import operator_context
+from horizon.core.settings import load_settings
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 
@@ -113,6 +116,20 @@ def test_a_change_that_fails_is_undone_and_leaves_no_event(
     assert role_events(tenant.id, user.id) == []
 
 
+async def until_a_change_waits_for_the_lock() -> None:
+    engine = create_database_engine(load_settings())
+    waiting = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+    try:
+        async with asyncio.timeout(15):
+            while True:
+                async with engine.connect() as connection:
+                    if (await connection.execute(waiting)).scalar_one():
+                        return
+                await asyncio.sleep(0.05)
+    finally:
+        await engine.dispose()
+
+
 def test_two_changes_at_once_run_one_after_the_other(
     migrated: str, admin: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:  # noqa: ANN401, F811
@@ -130,7 +147,7 @@ def test_two_changes_at_once_run_one_after_the_other(
             if first:
                 first = False
                 reached.set()
-                await asyncio.sleep(1)  # the second change is at the lock by now
+                await until_a_change_waits_for_the_lock()
                 raise tenancy.IdentityProviderUnavailable("the identity provider failed")
             await end_sessions(self, user_id)
 

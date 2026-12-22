@@ -98,8 +98,8 @@ def work(monkeypatch: pytest.MonkeyPatch) -> Work:
         assert actor == ACTOR and target == ("user", USER)
         connection.append((action, details))
 
-    async def lock(connection: object, user_id: UUID) -> None:
-        assert user_id == USER
+    async def lock(connection: object, user_id: UUID, *, idle_seconds: int) -> None:
+        assert user_id == USER and idle_seconds > 2 * member_roles.CHANGE_SECONDS
 
     monkeypatch.setattr(member_roles, "record", record)
     monkeypatch.setattr(member_roles, "lock_user", lock)
@@ -164,14 +164,56 @@ def test_only_roles_of_the_matrix_are_given(work: Work, roles: tuple[str, ...]) 
     assert directory.calls == [] and work.committed == []
 
 
-@pytest.mark.parametrize("failing", ["grant", "grant:applied", "revoke", "end_sessions", "commit"])
+@pytest.mark.parametrize("failing", ["grant", "grant:applied", "revoke", "end_sessions"])
 def test_a_change_that_fails_is_undone_and_leaves_no_event(work: Work, failing: str) -> None:
     directory = Directory(A)
-    work.fail_commit = failing == "commit"
     directory.fail = [failing]
-    with pytest.raises((IdentityProviderUnavailable, ConnectionError)):
+    with pytest.raises(IdentityProviderUnavailable):
         change(work, directory, "viewer", "approver")
     assert directory.roles == {"viewer", "contributor"} and work.committed == []
+
+
+def test_a_change_that_takes_too_long_is_undone_while_the_lock_is_held(
+    work: Work, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = Directory(A)
+    monkeypatch.setattr(member_roles, "CHANGE_SECONDS", 0.05)
+
+    async def hang(user_id: UUID) -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(directory, "end_sessions", hang)
+    with pytest.raises(IdentityProviderUnavailable, match="too long"):
+        change(work, directory, "viewer", "approver")
+    assert directory.roles == {"viewer", "contributor"} and work.committed == []
+
+
+def test_a_cancelled_change_is_undone(work: Work, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = Directory(A)
+
+    async def cancelled(user_id: UUID) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(directory, "end_sessions", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        change(work, directory, "viewer", "approver")
+    assert directory.roles == {"viewer", "contributor"} and work.committed == []
+
+
+def test_a_failed_commit_puts_nothing_back_and_says_so(work: Work, caplog: pytest.LogCaptureFixture) -> None:
+    """The commit may have reached the server, and the next command may hold the lock: undoing could contradict the
+    event, or the next change. The same command again completes this one."""
+    directory = Directory(A)
+    work.fail_commit = True
+    with caplog.at_level(logging.ERROR, logger="horizon.tenancy"), pytest.raises(ConnectionError):
+        change(work, directory, "approver")
+    assert directory.roles == {"approver"} and work.committed == []
+    assert [each.getMessage() for each in caplog.records if each.name == "horizon.tenancy"] == [
+        "member roles may differ from the audit log: run set-member-roles again"
+    ]
+    work.fail_commit = False
+    assert change(work, directory, "approver") is False
+    assert [action for _, action, _ in work.committed] == ["member.roles_changed"]
 
 
 def test_a_change_that_cannot_be_undone_keeps_its_error_and_says_so(
