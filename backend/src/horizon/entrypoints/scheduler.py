@@ -39,6 +39,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge, idempotency_purge, outbox_dispatch
+from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND
@@ -70,9 +71,13 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one retention row
         return await start_due_retention(client, grants, context, due_at, now)
 
+    async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        return await audit.start_due_audit(client, grants, context, item_id, due_at, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
+        audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(client, grants),

@@ -18,7 +18,7 @@ from temporalio import activity
 from temporalio.worker import Worker
 from test_ingestion import grants, new_tenant, runtime
 
-from horizon.core.db_roles import API, OWNER, WORKER
+from horizon.core.db_roles import API, AUDITOR, OWNER, WORKER
 from horizon.core.grants import CLOCK_SKEW, TenantGrants
 from horizon.core.schedules import run_due
 from horizon.core.settings import load_settings
@@ -207,6 +207,22 @@ def test_a_tenant_s_first_grant_schedules_its_purge_once(migrated: str, tenants:
         assert timedelta(hours=23) < first_due - at <= EVERY
         assert await runs.claim(acme, await issuer.issue(acme, workflow_id(str(acme.tenant_id), "test", "b")), "two")
         assert [row[2] for row in await due()] == [first_due]  # a later grant leaves the row as it is
+
+    stack(tenants, scenario)
+
+
+def test_a_grant_the_audit_worker_records_schedules_the_purge_too(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(api: UnitOfWork, worker: UnitOfWork, both: list[TenantContext]) -> None:
+        acme = both[0]
+        async with runtime(AUDITOR) as (audit_work, _):
+            await add_runs(audit_work, acme, 1, expired=HOUR, chain="audit")
+            with pytest.raises(ProgrammingError, match="permission denied"):  # only the worker purges
+                async with audit_work.transaction(acme) as connection:
+                    await connection.execute(text("DELETE FROM platform.grant_runs"))
+        async with api.engine.connect() as connection:
+            found = await connection.execute(text("SELECT tenant_id FROM core.due_work WHERE kind = :kind"), _kind())
+            assert [row[0] for row in found] == [acme.tenant_id]
+        assert (await purge.purge_expired(worker, acme)).removed == 1
 
     stack(tenants, scenario)
 

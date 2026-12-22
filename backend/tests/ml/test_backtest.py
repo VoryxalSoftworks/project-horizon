@@ -18,6 +18,7 @@ from horizon.ml.classification import CLASSES, SHORT_HISTORY
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, complete_periods
+from horizon.ml.stockouts import IN_STOCK, NO_BALANCE, OUT_OF_STOCK, mark_stockouts
 
 SETTINGS = bt.BacktestSettings(horizon=4, step=3, decision_lag=(2, 3), origins=3)
 CLEANSING = CleansingSettings()
@@ -104,7 +105,7 @@ def choose_lowest(errors: bt.RollingErrors) -> np.ndarray:
 def rolling(whole: Panel) -> tuple[list[bt.Origin], bt.RollingErrors]:
     known = bt.before_holdout(whole, SETTINGS)
     origins = [forecast(known, cut) for cut in SETTINGS.rolling_cuts(len(whole.periods))]
-    scopes = bt.scopes_of(known, np.nansum(known.quantity, axis=1))
+    scopes = bt.scopes_of(mark_stockouts(known, CLEANSING)[0], np.nansum(known.quantity, axis=1))
     return origins, bt.rolling_errors(known, origins, scopes, SETTINGS)
 
 
@@ -113,6 +114,10 @@ def test_the_holdout_changes_nothing_before_it() -> None:
     other = panel(whole.quantity.copy(), whole.state.copy())
     other.quantity[:, -4:] = np.random.default_rng(9).gamma(1.0, 1e4, (60, 4))
     other.state[:, -4:] = OBSERVED
+    stock = np.random.default_rng(1).choice([NO_BALANCE, IN_STOCK, OUT_OF_STOCK], whole.state.shape).astype(np.int8)
+    other_stock = stock.copy()
+    other_stock[:, -4:] = OUT_OF_STOCK
+    whole, other = whole.with_stock(stock), other.with_stock(other_stock)
 
     (origins, errors), (origins_other, errors_other) = rolling(whole), rolling(other)
 
@@ -150,6 +155,98 @@ def test_models_learn_from_the_cleansed_target_and_are_scored_on_the_recorded_de
     values[0, 35], values[0, 38] = 500.0, 500.0  # one outlier before the origin, one after it
     origin = forecast(panel(values), 36)
     assert origin.point[0].max() < 25 and origin.recorded.tolist() == [[10.0, 10.0, 500.0, 10.0]]
+
+
+# ---- stockouts found from inventory (#266) ------------------------------------------------------------------- #
+
+
+def with_empty_shelves(*empty: int) -> tuple[Panel, np.ndarray]:
+    """Two steady items; the first sells nothing in the `empty` periods, and its balances say that it had no stock."""
+    values = np.tile(10.0 + np.arange(80) % 2, (2, 1))
+    values[0, list(empty)] = 0.0
+    stock = np.full(values.shape, IN_STOCK, dtype=np.int8)
+    stock[0, list(empty)] = OUT_OF_STOCK
+    return panel(values), stock
+
+
+def test_an_origin_finds_stockouts_with_the_balances_before_it_only() -> None:
+    demand, stock = with_empty_shelves(*range(52, 56), 60, 61)
+    one = forecast(demand.with_stock(stock), 60)
+    assert one.point[1, 0].min() > 10  # the mean of a target without the zeros
+    assert forecast(demand, 60).point[1, 0].max() < 10
+
+    later, later_stock = panel(demand.quantity.copy()), stock.copy()
+    later.quantity[:, 60:] = 500.0
+    later_stock[:, 60:] = OUT_OF_STOCK
+    for balances in (later_stock, np.where(np.arange(80) < 60, stock, NO_BALANCE).astype(np.int8)):
+        two = forecast(later.with_stock(balances), 60)
+        np.testing.assert_array_equal(one.point, two.point)
+        np.testing.assert_array_equal(one.quantiles, two.quantiles)
+        np.testing.assert_array_equal(one.scale, two.scale)
+
+
+def test_later_demand_does_not_decide_what_an_origin_finds() -> None:
+    values = np.where(np.arange(80) % 2, 11.0, 10.0)[None]
+    values[0, 53:57] = np.nan  # with few periods known before it, the level of period 59 leans on the later ones
+    values[0, 59] = 8.0
+    later = values.copy()
+    later[0, 60:] = 1.0  # over all of its periods, the 8 of period 59 is not below the expected demand
+    stock = np.full(values.shape, IN_STOCK, dtype=np.int8)
+    stock[0, 59] = OUT_OF_STOCK
+    one, two = panel(values).with_stock(stock), panel(later).with_stock(stock)
+    assert [mark_stockouts(whole, CLEANSING)[2].any() for whole in (one, two)] == [True, False]
+
+    before, after = forecast(one, 60), forecast(two, 60)
+    np.testing.assert_array_equal(before.point, after.point)
+    np.testing.assert_array_equal(before.quantiles, after.quantiles)
+    np.testing.assert_array_equal(before.scale, after.scale)
+
+
+def test_a_found_stockout_is_treated_as_one_the_tenant_marked() -> None:
+    empty = (*range(52, 56), 61)  # before the origin, and one of the periods it forecasts
+    demand, stock = with_empty_shelves(*empty)
+    state = demand.state.copy()
+    state[0, list(empty)] = CENSORED
+    seen: list[tuple[Matrix, bt.GlobalInputs]] = []
+
+    def recorder(history: Matrix, *, inputs: bt.GlobalInputs, **how: object) -> Forecast:
+        seen.append((history, inputs))
+        return flat(history, **how)  # type: ignore[arg-type]
+
+    models = {**MODELS, "trained": bt.GlobalModel(recorder)}
+    found, marked = (
+        bt.forecast_origin(whole, 60, SETTINGS, models, CLEANSING)
+        for whole in (demand.with_stock(stock), panel(demand.quantity, state))
+    )
+
+    assert_same(found, marked)
+    assert found.scored.tolist() == [[True, False, True, True], [True] * 4]
+    (target, inputs), (target_marked, inputs_marked) = seen
+    np.testing.assert_array_equal(target, target_marked)
+    np.testing.assert_array_equal(inputs.demand_class, inputs_marked.demand_class)
+    assert target[0, 52:56].min() > 10  # the expected demand, not the zeros that were recorded
+
+
+def test_the_stock_of_a_scored_period_reaches_no_model() -> None:
+    demand, stock = with_empty_shelves(61)
+    one, two = forecast(demand, 60), forecast(demand.with_stock(stock), 60)
+    np.testing.assert_array_equal(one.point, two.point)
+    np.testing.assert_array_equal(one.scale, two.scale)
+    assert one.scored.all() and np.argwhere(~two.scored).tolist() == [[0, 1]]
+
+
+def test_found_stockouts_are_the_same_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    whole = random_panel(6)
+    stock = np.random.default_rng(2).choice([NO_BALANCE, IN_STOCK, OUT_OF_STOCK], whole.state.shape).astype(np.int8)
+    together = forecast(whole.with_stock(stock), 70)
+    assert (together.scored != forecast(whole, 70).scored).any()
+    monkeypatch.setattr("horizon.ml.panel.BLOCK_CELLS", 7 * 90)
+    assert_same(forecast(whole.with_stock(stock), 70), together)
+
+
+def test_stock_of_another_shape_is_refused() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        random_panel().with_stock(np.zeros((1, 1), dtype=np.int8))
 
 
 # ---- scores ------------------------------------------------------------------------------------------------- #

@@ -35,7 +35,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
 from horizon.core.permissions import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
@@ -46,6 +46,7 @@ KeyServiceName = Literal["local", "aws-kms"]
 
 # The PostgreSQL role whose local credentials this `load_settings` call fills in (`local_database_role`).
 _local_database_role: ContextVar[str] = ContextVar("local_database_role", default=API)
+_local_lake_user: ContextVar[str | None] = ContextVar("local_lake_user", default=None)
 
 # Values of the local stack in infra/docker/compose.yaml; synthetic, never used outside the local environments.
 # 127.0.0.1, not localhost: the stack binds IPv4 only, and localhost may try ::1 first and stall.
@@ -57,6 +58,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "key_service": "local",
     "local_key": base64.b64encode(b"horizon-local-key-not-a-secret!!").decode(),
     "grant_key": "local-tenant-grants",  # a name only: the local key service derives its MAC key itself
+    "tenant_key_pattern": "local-tenant-{tenant_id}",  # names only: the local key service binds each
     # Caps for a laptop: the synthetic `large` profile fits in one run.
     "limits_series_per_run": "200000",
     "limits_run_concurrency": "1",
@@ -69,6 +71,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
+    "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
 # The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
 LOCAL_CLICKHOUSE_ADMIN = ("horizon", "horizon")
@@ -81,8 +84,17 @@ _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", 
 # Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
 # its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
 LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
-# PostgreSQL role → lake user
-LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker", INGEST: "horizon-gateway"}
+LOCAL_LAKE_USERS: dict[str, str] = {  # PostgreSQL role → lake user
+    API: "horizon-api",
+    WORKER: "horizon-worker",
+    INGEST: "horizon-gateway",
+    AUDITOR: "horizon-audit",
+}
+# The audit worker's bucket: the sealed days' digests, under Object Lock (08 §10). Its own bucket, never the lake.
+LOCAL_AUDIT_BUCKET = "horizon-audit-local"  # horizon-audit-{env}-{region} deployed
+# The benchmark harness has no database role: its own lake user reads only benchmarks/public/
+# (infra/lake/policies/benchmark.json), through `load_settings(local_lake_user=)`.
+LOCAL_BENCHMARK_LAKE_USER = "horizon-benchmark"
 
 
 def local_lake_credentials(role: str) -> tuple[str, str] | None:
@@ -91,7 +103,12 @@ def local_lake_credentials(role: str) -> tuple[str, str] | None:
     if role == ADMIN:
         return LOCAL_LAKE_ROOT
     user = LOCAL_LAKE_USERS.get(role)
-    return (user, f"{user}-local") if user is not None else None
+    return local_lake_user_credentials(user) if user is not None else None
+
+
+def local_lake_user_credentials(user: str) -> tuple[str, str]:
+    """The synthetic credentials of the local stack's lake user `user`."""
+    return (user, f"{user}-local")
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +184,9 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # How long a sealed audit day's digest stays locked. None: as long as the audit log keeps the day's month
+    # (02-data-platform §6). Only the local environments shorten it.
+    audit_lock_days: int | None = Field(default=None, gt=0)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -194,6 +214,10 @@ class Settings(BaseSettings):
     # The MAC key of signed tenant grants (horizon.core.grants): a KMS HMAC_256 key's alias or ARN on AWS.
     # None: not configured, and no tenant workflow starts or runs.
     grant_key: str | None = None
+    # Each tenant's key, which wraps the data keys of its workflow payloads (horizon.core.workflows.codec):
+    # `{tenant_id}` is replaced by the tenant's id, e.g. `alias/horizon-dev-tenant-{tenant_id}` on AWS.
+    # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).
+    tenant_key_pattern: str | None = None
 
     limits_series_per_run: int | None = Field(default=None, gt=0)
     limits_run_concurrency: int | None = Field(default=None, gt=0)
@@ -241,9 +265,12 @@ class Settings(BaseSettings):
                         "ch_admin_user": LOCAL_CLICKHOUSE_ADMIN[0],
                         "ch_admin_password": LOCAL_CLICKHOUSE_ADMIN[1],
                     }
-                lake = local_lake_credentials(role)
+                lake_user = _local_lake_user.get()
+                lake = local_lake_credentials(role) if lake_user is None else local_lake_user_credentials(lake_user)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
+                if role == AUDITOR:
+                    defaults["s3_bucket"] = LOCAL_AUDIT_BUCKET
                 if data.get("temporal_address") is not None:
                     del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
                 return {**defaults, **data}
@@ -272,6 +299,13 @@ class Settings(BaseSettings):
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
         return self
+
+    @field_validator("tenant_key_pattern")
+    @classmethod
+    def _pattern_names_the_tenant(cls, value: str | None) -> str | None:
+        if value is not None and (value.count("{tenant_id}") != 1 or "{" in value.replace("{tenant_id}", "")):
+            raise ValueError("must name {tenant_id} once and nothing else in braces")
+        return value
 
     @field_validator("local_key")
     @classmethod
@@ -364,8 +398,17 @@ class Settings(BaseSettings):
     def object_tags(self) -> bool:
         if self.s3_object_tags is not None:
             return self.s3_object_tags
-        host = urlsplit(self.s3_endpoint or "").hostname or ""
-        return not host.endswith(".oraclecloud.com")
+        return not self._oci_object_storage
+
+    @property
+    def object_retention(self) -> bool:
+        """Whether the store takes Object Lock retention per object. OCI's S3 API does not: an OCI bucket locks
+        its objects with a retention rule instead (infra/terraform/modules/oci-compact-environment)."""
+        return not self._oci_object_storage
+
+    @property
+    def _oci_object_storage(self) -> bool:
+        return (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
 
     @property
     def object_storage_configured(self) -> bool:
@@ -395,20 +438,27 @@ class Settings(BaseSettings):
         return Limits(*(getattr(self, name) for name in _LIMITS))
 
 
-def load_settings(*, local_database_role: str = API) -> Settings:
+def load_settings(*, local_database_role: str = API, local_lake_user: str | None = None) -> Settings:
     """Read and validate the settings from the environment, or raise `SettingsError`.
 
     `local_database_role` is the PostgreSQL role (`horizon.core.db_roles`) whose local credentials fill in
     `pg_user` and `pg_password` in the local environments: each process connects as its own role. Deployed,
     each pod gets its role's credentials from its own secret, and this has no effect.
+
+    `local_lake_user` replaces the role's lake user in the local environments, for a process whose lake identity
+    is not its database role's (`LOCAL_BENCHMARK_LAKE_USER`). Deployed, `HORIZON_S3_*` name the identity.
     """
     if local_database_role not in LOCAL_DATABASE_ROLES:
         raise ValueError(f"unknown database role {local_database_role!r}")
-    token = _local_database_role.set(local_database_role)
+    if local_lake_user is not None and local_lake_user != LOCAL_BENCHMARK_LAKE_USER:
+        raise ValueError(f"unknown lake user {local_lake_user!r}")
+    role_token = _local_database_role.set(local_database_role)
+    user_token = _local_lake_user.set(local_lake_user)
     try:
         return _load()
     finally:
-        _local_database_role.reset(token)
+        _local_lake_user.reset(user_token)
+        _local_database_role.reset(role_token)
 
 
 def _load() -> Settings:

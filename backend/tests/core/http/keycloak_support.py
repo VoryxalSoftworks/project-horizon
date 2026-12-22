@@ -152,7 +152,8 @@ class Admin:
 
     def ensure_realm(self) -> None:
         """Import the realm file unless the realm exists: Compose imports it on start (`--import-realm`); CI's
-        service container starts before the checkout, so the tests import the same file here."""
+        service container starts before the checkout. For a single process, as `keycloak_token.py` is: tests run in
+        several, where two imports at once fail, so they take the fixture `local_keycloak` instead."""
         if self._root.get(f"/{REALM}").status_code == 404:
             self._root.post("", json=realm_file()).raise_for_status()
 

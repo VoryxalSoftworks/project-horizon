@@ -15,13 +15,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
+from functools import cache
 
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from horizon.ml.classification import Classification
+from horizon.ml.classification import Classification, classify
 from horizon.ml.cleansing import CleansingSettings, expected_demand
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
 
@@ -104,6 +105,19 @@ def find_stockouts(
 def with_stockouts(panel: Panel, found: Mask) -> Panel:
     """A copy of `panel` with the `found` periods censored."""
     return replace(panel, state=np.where(found, CENSORED, panel.state).astype(np.int8))
+
+
+def mark_stockouts(recorded: Panel, settings: CleansingSettings | None = None) -> tuple[Panel, Classification, Mask]:
+    """`recorded` with the stockouts that its own `stock` finds censored, its classes after that, and which periods
+    were found. A panel without stock comes back as it is."""
+    recorded_classes = cache(lambda: classify(recorded))  # at most once, and only when needed
+    if recorded.stock is None:
+        return recorded, recorded_classes(), np.zeros(recorded.state.shape, dtype=np.bool_)
+    found = find_stockouts(recorded, recorded_classes, recorded.stock, settings)
+    if not found.any():
+        return recorded, recorded_classes(), found
+    marked = with_stockouts(recorded, found)
+    return marked, classify(marked), found
 
 
 def _day(value: np.datetime64) -> date:

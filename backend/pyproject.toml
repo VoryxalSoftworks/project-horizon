@@ -167,7 +167,7 @@ unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 id = "tenant-binding-guarded"
-name = "Tenants are bound only by the unit of work and tenant creation"
+name = "Tenants are bound only by the unit of work, provisioning, admin"
 type = "forbidden"
 source_modules = ["horizon.**", "horizon_gateway.**"]  # every module and package, so a package import is caught too
 forbidden_modules = ["horizon.core.tenant_binding", "horizon.core.provisioning"]
