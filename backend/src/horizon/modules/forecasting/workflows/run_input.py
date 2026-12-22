@@ -1,0 +1,104 @@
+"""What starts a forecast run and how long it may take, without the `ml` group: the API starts runs, and its
+image does not have that group. The workflow and its steps (`forecast_run`) import these names from here."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import date, timedelta
+from uuid import UUID
+
+from horizon.core.workflows.conventions import TenantScoped
+from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
+
+FORECAST_TASK_QUEUE = "horizon-forecast"
+# Compute alone: one run holds a tenant's panel in memory, so its workers take one at a time
+# (`max_concurrent_activities=1`). A run waits for one in Temporal, where no attempt's timeout runs, and the
+# small steps on FORECAST_TASK_QUEUE never wait behind a compute.
+FORECAST_COMPUTE_QUEUE = "horizon-forecast-compute"
+RUN_KIND = "forecast-run"  # the workflow's type and the `kind` of its id
+# Every step has a window, retries included, and the grant covers their sum, so a run that fails is still marked
+# failed under a valid grant. A run that needs more compute is started again as a new run, or moves to the cluster
+# runner (§12).
+STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
+COMPUTE_ATTEMPT = timedelta(hours=2)
+COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
+PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
+# The projection load (issue #18), on its own queue: workflows/projection.py.
+PROJECTION_TASK_QUEUE = "horizon-projection-load"
+PROJECT = "forecasting.project"
+LOAD_ATTEMPT = timedelta(minutes=30)
+LOAD_WINDOW = timedelta(hours=1)  # waiting for a load worker and for the tenant's earlier load included
+LOAD_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
+# 7 h 40 min: the grant's TTL.
+RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunInput(TenantScoped):
+    run_id: str
+    manifest: str = ""  # RunManifest as JSON, see `manifest_json`; empty when `request` is given
+    compute_queue: str = FORECAST_COMPUTE_QUEUE
+    # RunRequest as JSON (`request_json`): a run started through the API, whose settings the worker resolves into
+    # the manifest's configuration when it registers the run.
+    request: str = ""
+
+
+def manifest_json(manifest: RunManifest) -> str:
+    return json.dumps(
+        {
+            "scope": manifest.scope,
+            "snapshot_id": str(manifest.snapshot_id),
+            "as_of": manifest.as_of.isoformat(),
+            "horizon": manifest.horizon,
+            "configuration": dict(manifest.configuration),
+        },
+        sort_keys=True,
+    )
+
+
+def parse_manifest(body: str) -> RunManifest:
+    raw = json.loads(body)
+    return RunManifest(
+        raw["scope"],
+        UUID(raw["snapshot_id"]),
+        date.fromisoformat(raw["as_of"]),
+        int(raw["horizon"]),
+        raw["configuration"],
+    )
+
+
+def request_json(request: RunRequest) -> str:
+    return json.dumps(
+        {
+            "scope": request.scope,
+            "snapshot_id": str(request.snapshot_id),
+            "as_of": request.as_of.isoformat(),
+            "horizon": request.horizon,
+            "window": request.window,
+            "backtest": {
+                "horizon": request.backtest_horizon,
+                "step": request.step,
+                "decision_lag": list(request.decision_lag),
+                "origins": request.origins,
+            },
+        },
+        sort_keys=True,
+    )
+
+
+def parse_request(body: str) -> RunRequest:
+    raw = json.loads(body)
+    backtest = raw["backtest"]
+    first, last = backtest["decision_lag"]
+    return RunRequest(
+        scope=raw["scope"],
+        snapshot_id=UUID(raw["snapshot_id"]),
+        as_of=date.fromisoformat(raw["as_of"]),
+        horizon=int(raw["horizon"]),
+        window=int(raw["window"]),
+        backtest_horizon=int(backtest["horizon"]),
+        step=int(backtest["step"]),
+        decision_lag=(int(first), int(last)),
+        origins=int(backtest["origins"]),
+    )

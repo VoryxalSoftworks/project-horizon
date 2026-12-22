@@ -1,7 +1,8 @@
 """Who calls: the tenant, the user and the roles a request acts for.
 
 `request_identity` verifies the request's Bearer access token (`horizon.core.http.access_tokens`, one of the
-three places a `TenantContext` is minted, ADR-0016) and binds the tenant for the rest of the request. Without
+places a `TenantContext` is minted, ADR-0016) and binds the tenant for the rest of the request. In the local
+environment only, a request without a token may act as the development identity (`dev_identity`). Without
 a verifier (no issuer configured) every `/v1` route answers `401 unauthenticated`: the API fails closed. Tests
 that do not exercise tokens set `request.state.identity` themselves; nothing in the application does.
 """
@@ -30,6 +31,10 @@ class RequestIdentity:
 async def request_identity(request: Request) -> AsyncIterator[RequestIdentity]:
     """The caller's identity, bound as the request's tenant; `401 unauthenticated` without a valid token."""
     identity = getattr(request.state, "identity", None)
+    development = getattr(request.app.state, "dev_identity", None)
+    if not isinstance(identity, RequestIdentity) and "authorization" not in request.headers:
+        if isinstance(development, RequestIdentity):  # local only (horizon.core.http.dev_identity)
+            identity = request.state.identity = development
     if not isinstance(identity, RequestIdentity):
         verifier = getattr(request.app.state, "token_verifier", None)
         if not isinstance(verifier, AccessTokenVerifier):

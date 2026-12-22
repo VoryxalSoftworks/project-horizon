@@ -37,7 +37,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /dq-settings, /data-readiness
-├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}/explanation
+├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -128,6 +128,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
+| `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |
 | `mapping_not_found` | 404 | Mapping not found | `modules.ingestion.domain.errors` |
@@ -152,9 +153,13 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
+| `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
+| `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
+| `serving_busy` | 503 | Serving store busy | `core.http.errors` |
+| `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -214,6 +219,8 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
+A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
+
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 
 1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv`, `xlsx` or `parquet`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
@@ -221,6 +228,15 @@ Exports leave the same way, without passing through the API ([data platform §7]
 3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
 
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen model and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
+
+The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
+
+1. `GET /v1/forecast-runs`, paginated and newest first, filtered by `scope` and `status`.
+2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `published_at` (when it first became its scope's published run), `accuracy` at the decision lag, and `projected`.
+3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
+4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
+
+Series reads answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

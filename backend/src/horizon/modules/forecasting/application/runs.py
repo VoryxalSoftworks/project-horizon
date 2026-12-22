@@ -39,24 +39,26 @@ from horizon.modules.forecasting.application.backtesting import BacktestInputs, 
 from horizon.modules.forecasting.application.calendar import CalendarInputs, calendar_step, known_by
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
-from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.domain.errors import InvalidRunRequest, RunInputsChanged
 from horizon.modules.forecasting.domain.runs import (
+    RUN,
     Json,
     OutputsInvalid,
+    RunAccuracy,
     RunManifest,
     RunNotCompleted,
     RunNotFound,
     RunNotRunning,
     RunRecord,
+    RunRequest,
     RunStatus,
     canonical,
     supersedes,
 )
-from horizon.modules.forecasting.infrastructure import runs_table
+from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.ingestion import api as ingestion
 
 COMPLETED_TOPIC = "forecasting.run_completed"
-RUN = "forecast_run"  # the audit log's target type
 OUTPUT_MANIFEST = "output_manifest.json"
 _EVENTS = uuid.UUID("4b0c1d0e-5f3a-4e7b-9a61-2f0d8c3b7e15")  # names the events of a run, with its id
 logger = logging.getLogger("horizon.forecasting")
@@ -185,6 +187,24 @@ def _lags(value: Json) -> tuple[int, int]:
     return _int(first), _int(last)
 
 
+def manifest_of(request: RunRequest) -> RunManifest:
+    """The manifest of a run asked for through the API: its settings with this code's models, choice rule and
+    method versions. `InvalidRunRequest` when they cannot make a run."""
+    try:
+        settings = RunSettings(
+            window=request.window,
+            backtest=BacktestSettings(
+                horizon=request.backtest_horizon,
+                step=request.step,
+                decision_lag=request.decision_lag,
+                origins=request.origins,
+            ),
+        )
+        return RunManifest(request.scope, request.snapshot_id, request.as_of, request.horizon, settings.configuration())
+    except ValueError as error:
+        raise InvalidRunRequest(str(error)) from None
+
+
 async def register_run(
     unit_of_work: UnitOfWork,
     context: TenantContext,
@@ -296,10 +316,17 @@ async def verify_run(storage: ObjectStorage, context: TenantContext, run_id: UUI
 
 
 async def complete_run(
-    unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, output_manifest_sha256: str, *, actor: audit.Actor
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    output_manifest_sha256: str,
+    *,
+    actor: audit.Actor,
+    accuracy: RunAccuracy | None = None,
 ) -> RunRecord:
-    """Mark the run completed and write its `forecasting.run_completed` event, in one transaction. A completed
-    run is returned as it is; one that failed or was cancelled raises `RunNotRunning`."""
+    """Mark the run completed, with its `accuracy` at the decision lag, and write its `forecasting.run_completed`
+    event, in one transaction. A completed run is returned as it is; one that failed or was cancelled raises
+    `RunNotRunning`."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id, lock=True)
         if run is None:
@@ -309,6 +336,8 @@ async def complete_run(
         if run.status is not RunStatus.RUNNING:
             raise RunNotRunning(f"the run is {run.status.value}")
         await runs_table.finish_run(connection, run_id, RunStatus.COMPLETED, output_manifest_sha256)
+        if accuracy is not None:
+            await accuracy_table.record_accuracy(connection, context.tenant_id, run_id, accuracy)
         payload = {
             "run_id": str(run_id),
             "scope": run.scope,

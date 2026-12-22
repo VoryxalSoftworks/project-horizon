@@ -3,14 +3,16 @@ stable code and the request id, and echoes nothing the caller sent."""
 
 from __future__ import annotations
 
+import logging
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from http_support import conventions_app
 from pydantic import BaseModel
 
 from horizon.core.errors import HorizonError
-from horizon.core.http.errors import Unauthenticated
+from horizon.core.http.errors import ServingBusy, Unauthenticated
 from horizon.modules.tenancy.domain.errors import TenantSlugTaken
 
 
@@ -34,6 +36,10 @@ def client() -> TestClient:
     @app.get("/fault")
     async def fault() -> None:
         raise HorizonError("connection pool exhausted on db-7")
+
+    @app.get("/busy")
+    async def busy() -> None:
+        raise ServingBusy("the serving store did not answer; try again")
 
     @app.get("/bug")
     async def bug() -> None:
@@ -125,3 +131,13 @@ def test_a_401_names_its_scheme() -> None:
     response = client().get("/private")
 
     assert (response.status_code, response.headers["www-authenticate"]) == (401, "Bearer")
+
+
+def test_a_transient_refusal_says_when_to_retry_and_logs_no_traceback(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="horizon"):
+        response = client().get("/busy")
+
+    assert (response.status_code, response.headers["retry-after"]) == (503, "1")
+    assert response.json()["code"] == "serving_busy"
+    logged = [record for record in caplog.records if getattr(record, "code", None) == "serving_busy"]
+    assert [(record.levelno, record.exc_info) for record in logged] == [(logging.WARNING, None)]

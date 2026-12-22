@@ -31,6 +31,7 @@ runs = Table(
     Column("output_manifest_sha256", Text),
     Column("created_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
+    Column("published_at", DateTime(timezone=True)),  # first published; it stays when superseded
 )
 published_runs = Table(
     "published_runs",
@@ -52,7 +53,7 @@ async def insert_run(connection: AsyncConnection, tenant_id: UUID, run_id: UUID,
 async def get_run(connection: AsyncConnection, run_id: UUID, *, lock: bool = False) -> RunRecord | None:
     query = select(runs).where(runs.c.id == run_id)
     row = (await connection.execute(query.with_for_update() if lock else query)).mappings().first()
-    return None if row is None else _record(row)
+    return None if row is None else record(row)
 
 
 async def finish_run(
@@ -93,7 +94,7 @@ async def published_runs_of_tenant(connection: AsyncConnection) -> list[RunRecor
         .join(published_runs, (published_runs.c.tenant_id == runs.c.tenant_id) & (published_runs.c.run_id == runs.c.id))
         .order_by(published_runs.c.scope)
     )
-    return [_record(row) for row in (await connection.execute(query)).mappings()]
+    return [record(row) for row in (await connection.execute(query)).mappings()]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,16 +126,33 @@ async def claim_pointer(connection: AsyncConnection, tenant_id: UUID, scope: str
     """Create the scope's pointer at `run_id` if it has none; whether this did."""
     statement = insert(published_runs).values(tenant_id=tenant_id, scope=scope, run_id=run_id)
     result = await connection.execute(statement.on_conflict_do_nothing(index_elements=["tenant_id", "scope"]))
+    if result.rowcount == 1:
+        await _published(connection, run_id)
     return result.rowcount == 1
 
 
-async def move_pointer(connection: AsyncConnection, scope: str, run_id: UUID) -> None:
+async def _published(connection: AsyncConnection, run_id: UUID) -> None:
+    """Record when the run first became its scope's published run."""
     await connection.execute(
-        update(published_runs).where(published_runs.c.scope == scope).values(run_id=run_id, published_at=func.now())
+        update(runs).where(runs.c.id == run_id).values(published_at=func.coalesce(runs.c.published_at, func.now()))
     )
 
 
-def _record(row: RowMapping) -> RunRecord:
+async def move_pointer(connection: AsyncConnection, scope: str, run_id: UUID) -> None:
+    # The outgoing run keeps the time it became published (a run published before `runs.published_at` has it
+    # only on the pointer).
+    await connection.execute(
+        update(runs)
+        .where(runs.c.id == published_runs.c.run_id, published_runs.c.scope == scope)
+        .values(published_at=func.coalesce(runs.c.published_at, published_runs.c.published_at))
+    )
+    await connection.execute(
+        update(published_runs).where(published_runs.c.scope == scope).values(run_id=run_id, published_at=func.now())
+    )
+    await _published(connection, run_id)
+
+
+def record(row: RowMapping) -> RunRecord:
     as_of: date = row["as_of"]
     created: datetime = row["created_at"]
     return RunRecord(
