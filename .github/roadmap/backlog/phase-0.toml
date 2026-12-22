@@ -1682,3 +1682,18 @@ acceptance = [
   "09-api-design and 13 §5.3 describe what is enforced and where",
 ]
 prereqs = ["p0-forecast-ci"]
+
+# #303
+[[issue]]
+key = "p0-outbox-redrive"
+milestone = "m0-core"
+area = "platform"
+title = "platform: re-drive parked outbox events"
+outcome = "An outbox event that was parked after its delivery kept failing can be delivered again once its cause is fixed, without repeating an effect a consumer already made. #271 parks such events and keeps them, with the consumers' records, but nothing delivers them again."
+acceptance = [
+  "An operator command re-drives the parked events of one tenant, optionally of one topic: they become pending again, oldest first, and the tenant's dispatcher is made due.",
+  "A re-driven event is delivered once per consumer: a consumer that took it before the event was parked makes no second effect (`first_delivery`).",
+  "A re-drive is an audit event naming the tenant, the topic and the count, never a payload.",
+  "The number of parked events per tenant can be listed without reading payloads.",
+]
+prereqs = ["p0-outbox-dispatch"]
