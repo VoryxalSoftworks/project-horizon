@@ -112,11 +112,20 @@ A prerequisite is **done** only when it is closed as completed **and** carries `
 
 | Evidence | Checked by workbot |
 |---|---|
-| `merged-pr` | A merged PR closes the issue and every check on its head commit passed. Workbot's own `handle` runs don't count: the merge starts one on that commit while the evidence is being read |
+| `merged-pr` | A merged PR closes the issue and every check on its head commit passed. Workbot's own `handle` runs don't count: the merge starts one on that commit while the evidence is being read. If those checks did not all pass, `main` can prove the item instead (below) |
 | `workflow-run` | A successful run of the named workflow (`workflow: infra-staging.yml`) on the default branch, after the issue was opened. Link specific runs with `/evidence <run URL>` |
 | `acceptance` | A maintainer commented `/accept` (they verified the outcome by hand) |
 
 Example: *provision staging* (#4) needs `workflow-run` of `infra-staging.yml`, which only succeeds when `terraform apply` and the cluster smoke checks succeed.
+
+**Proven on `main`.** A PR merged by hand can land before its checks finish, and code can land inside another item's PR. The checks on the PR's head commit then never turn green, so workbot accepts `merged-pr` evidence from `main` when all of these hold:
+
+- the commit that closed the issue came from a merged PR: the PR that closes it, or one whose squash commit says `Closes #n`;
+- the newest commit of `main` whose `ci` run for the push succeeded contains that commit. Such a run executes every job, while a PR's own run can skip some. One step runs only on PRs: the check for breaking changes in the API contract, so look at `api/openapi.yaml` yourself when a hand-merged PR changed it;
+- if several PRs closed the issue, this is true of each of them;
+- the merge gates hold now, since a hand merge can skip them: every prerequisite is done, and a Tier 2–3 change has `plan:approved`.
+
+Workbot checks this only when an issue is closed. If `ci` has not passed on `main` by then, it reopens the issue and names what is missing. Close the issue again once `ci` passes. As with any evidence, workbot does not read the acceptance criteria: leave an issue with work left open.
 
 Dependencies are enforced at four points:
 
