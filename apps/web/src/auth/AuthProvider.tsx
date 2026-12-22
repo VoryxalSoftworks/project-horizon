@@ -2,6 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState }
 import type { ReactNode } from "react";
 
 import { AuthPage, type AuthPageKind } from "./AuthPage";
+import { currentPage } from "./currentPage";
 import { readMe, type Me, type MeAnswer, type Permission } from "./me";
 import {
   CALLBACK_PATH,
@@ -20,14 +21,6 @@ export interface Account {
 type State = { kind: "starting" } | { kind: "signed-in"; me: Me } | { kind: AuthPageKind };
 
 const AccountContext = createContext<Account | null>(null);
-
-/** The page the user is on, to come back to it. Read from the address bar only, never from a parameter. */
-function currentPage(): string {
-  const { pathname, search, hash } = window.location;
-  return pathname === CALLBACK_PATH || pathname === SIGNED_OUT_PATH
-    ? "/"
-    : pathname + search + hash;
-}
 
 /** The page to show for a sign-in that failed. */
 function failed(error: unknown): State {
@@ -74,9 +67,16 @@ async function start(session: Session, devServer: boolean): Promise<State> {
   if (pathname !== CALLBACK_PATH) return enter(session, devServer);
   const callback = new URL(window.location.href);
   window.history.replaceState(null, "", "/"); // the code leaves the address before anything else runs
-  const { returnTo, chosen } = await session.complete(callback);
-  window.history.replaceState(null, "", returnTo);
-  return openApp(session, chosen);
+  try {
+    const { returnTo, chosen } = await session.complete(callback);
+    window.history.replaceState(null, "", returnTo);
+    return await openApp(session, chosen);
+  } catch (error) {
+    // Trying again starts from the page asked for.
+    if (error instanceof SignInError && error.returnTo !== undefined)
+      window.history.replaceState(null, "", error.returnTo);
+    throw error;
+  }
 }
 
 export interface AuthProviderProps {

@@ -135,6 +135,20 @@ describe("sign-in", () => {
     await expect(newSession().complete(callback)).rejects.toMatchObject({ reason: "refused" });
   });
 
+  it("lets go of the organization when a sign-in in it is refused", async () => {
+    await signedIn();
+    await newSession().signIn({ returnTo: PAGE });
+    const callback = provider.follow(opened.at(-1) ?? "");
+    callback.searchParams.delete("code");
+    callback.searchParams.set("error", "invalid_scope");
+    await expect(newSession().complete(callback)).rejects.toMatchObject({ returnTo: PAGE });
+
+    await newSession().signIn({ returnTo: PAGE });
+    expect(new URL(opened.at(-1) ?? "").searchParams.get("scope")).toBe(
+      "openid profile organization",
+    );
+  });
+
   it("says when Keycloak can't be reached", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
     await expect(newSession().signIn({ returnTo: PAGE })).rejects.toMatchObject({
@@ -266,11 +280,12 @@ describe("refresh", () => {
     provider.tokenAnswers = [
       () => Promise.reject(new TypeError("fetch failed")),
       () => new Response("bad gateway", { status: 502 }),
+      () => Response.json({ error: "slow_down" }, { status: 429 }),
     ];
     vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
 
-    await expect(call(session)).rejects.toMatchObject({ reason: "unreachable" });
-    await expect(call(session)).rejects.toMatchObject({ reason: "unreachable" });
+    for (let failure = 0; failure < 3; failure += 1)
+      await expect(call(session)).rejects.toMatchObject({ reason: "unreachable" });
     expect(ended).not.toHaveBeenCalled();
     expect((await call(session)).status).toBe(200);
   });

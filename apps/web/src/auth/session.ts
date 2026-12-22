@@ -105,7 +105,7 @@ function failure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   const refused =
     error instanceof oauth.AuthorizationResponseError ||
-    (error instanceof oauth.ResponseBodyError && error.status < 500) ||
+    (error instanceof oauth.ResponseBodyError && error.status < 500 && error.status !== 429) ||
     error instanceof oauth.WWWAuthenticateChallengeError ||
     (error instanceof oauth.OperationProcessingError && !isBadGateway(error));
   return new SignInError(refused ? "refused" : "unreachable", { cause: error });
@@ -227,7 +227,10 @@ export class Session {
         }),
       );
     } catch (error) {
-      throw failure(error);
+      const failed = failure(error);
+      // The organization of the last sign-in may be the reason: it can be renamed, or not be this user's.
+      if (failed.reason === "refused") sessionStorage.removeItem(ORGANIZATION_KEY);
+      throw new SignInError(failed.reason, { cause: error }, pending.returnTo);
     }
     return { returnTo: pending.returnTo, chosen: pending.chosen };
   }

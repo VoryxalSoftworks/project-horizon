@@ -26,7 +26,7 @@ Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-clien
 
 `src/auth/` signs the user in at Keycloak and keeps the session ([10 Frontend §2.1](../../docs/01-architecture/10-frontend.md#21-sign-in-and-route-guards) has the rules).
 
-- **A route** says who may open it: `staticData: { openTo: "data.read" }`, or `"everyone"` who is signed in. Its entry in `navigation` says the same. `guards.test.tsx` fails for a route that doesn't.
+- **A route** says who may open it: `staticData: { openTo: "data.read" }`, or `"everyone"` who is signed in. Its entry in `navigation` follows it. `guards.test.tsx` fails for a route that doesn't.
 - **An action** the user may not take is hidden with `useCan()` from `src/auth/AuthProvider.tsx`; `useAccount()` gives the user and their tenant. The API enforces every permission on its own.
 - **Tests** use `fakeProvider()` (`src/test/provider.ts`), a Keycloak and an API behind `fetch`, and `meFixture()` for the user.
 

@@ -4,6 +4,8 @@ import {
   createRoute,
   createRouter,
   useMatches,
+  useRouter,
+  type AnyRoute,
   type RouterHistory,
 } from "@tanstack/react-router";
 import { useIntl } from "react-intl";
@@ -29,10 +31,10 @@ declare module "@tanstack/react-router" {
   }
 }
 
-/** The side navigation. A feature adds its route below and its entry here; an entry shows to those it is open to. */
-export const navigation: readonly { to: string; labelId: MessageId; openTo: OpenTo }[] = [
-  { to: "/", labelId: "home.navLabel", openTo: "everyone" },
-  { to: "/forecast-runs", labelId: "review.navLabel", openTo: "data.read" },
+/** The side navigation. A feature adds its route below and its entry here; an entry shows to those its route is open to. */
+export const navigation: readonly { to: string; labelId: MessageId }[] = [
+  { to: "/", labelId: "home.navLabel" },
+  { to: "/forecast-runs", labelId: "review.navLabel" },
 ];
 
 function Root() {
@@ -45,8 +47,9 @@ function Root() {
     openTo !== undefined && (openTo === "everyone" || can(openTo));
   // Checked here, above the screen: one the user may not open never mounts, so it asks the API nothing.
   const openTo = useMatches({ select: (matches) => matches.at(-1)?.staticData.openTo });
+  const routes: Record<string, AnyRoute | undefined> = useRouter().routesByPath;
   const items: NavItem[] = navigation
-    .filter((entry) => isOpen(entry.openTo))
+    .filter(({ to }) => isOpen(routes[to]?.options.staticData?.openTo))
     .map(({ to, labelId }) => ({ to, label: intl.formatMessage({ id: labelId }) }));
   return (
     <AppShell

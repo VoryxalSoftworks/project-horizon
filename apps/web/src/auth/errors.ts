@@ -11,6 +11,8 @@ export class SignInError extends Error {
   constructor(
     readonly reason: SignInFailure,
     options?: ErrorOptions,
+    /** The page the user asked for, when the sign-in failed on its way back to it. */
+    readonly returnTo?: string,
   ) {
     super(reason, options);
     this.name = "SignInError";

@@ -7,6 +7,7 @@ import { ptBR, withIntl } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
 import { ISSUER, fakeProvider, type FakeProvider } from "../test/provider";
 import { AuthProvider, useAccount, type AuthProviderProps } from "./AuthProvider";
+import { currentPage } from "./currentPage";
 import { Session } from "./session";
 
 let provider: FakeProvider;
@@ -80,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   session.close();
+  vi.useRealTimers();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
 });
@@ -152,7 +154,35 @@ describe("AuthProvider", () => {
     expect(opened).toHaveLength(1);
   });
 
-  it("offers a new sign-in, to the same page, when the callback is refused", async () => {
+  it("keeps the page asked for when the sign-in fails on its way back", async () => {
+    provider.tokenAnswers = [() => new Response("bad gateway", { status: 502 })];
+    await signIn("/forecast-runs/42");
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["auth.tryAgain"] }));
+    const callback = provider.follow((await redirected(2)).href);
+    open(callback.pathname + callback.search);
+    await screen.findByText("Acme Foods: Ana Souza");
+    expect(here()).toBe("/forecast-runs/42");
+  });
+
+  it("says the session ended when that shows on trying again", async () => {
+    provider.api = problem(503, "identity_unavailable");
+    await signIn();
+    const retry = await screen.findByRole("button", { name: ptBR["auth.tryAgain"] });
+    provider.tokenAnswers = [() => Response.json({ error: "invalid_grant" }, { status: 400 })];
+    vi.useFakeTimers({ now: Date.now() + 300_000, toFake: ["Date"] });
+    fireEvent.click(retry);
+    expect(
+      await screen.findByRole("heading", { name: ptBR["auth.expired.title"] }),
+    ).toBeInTheDocument();
+  });
+
+  it("never returns to another site", async () => {
+    await signIn("/forecast-runs");
+    window.history.replaceState(null, "", `${window.location.origin}//evil.example/x`);
+    expect(currentPage()).toBe("/evil.example/x");
+  });
+
+  it("offers a new sign-in when a callback belongs to none", async () => {
     open("/callback?state=x&code=y");
     expect(
       await screen.findByRole("heading", { name: ptBR["auth.refused.title"] }),
