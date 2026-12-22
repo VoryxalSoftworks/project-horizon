@@ -176,9 +176,13 @@ def test_a_taken_key_schedules_its_tenant_s_purge_once(migrated: str, tenants: l
             async with api.transaction(acme) as connection:
                 assert await take(acme, key)._take(connection, {"tenant_id": acme.tenant_id, "key": key})
         async with api.engine.connect() as connection:
-            rows = (await connection.execute(text("SELECT tenant_id, kind, item_id, due_at FROM core.due_work"))).all()
+            rows = (
+                await connection.execute(
+                    text("SELECT tenant_id, kind, item_id, due_at, now() AS at FROM core.due_work")
+                )
+            ).all()
         assert [(row.tenant_id, row.kind, row.item_id) for row in rows] == [(acme.tenant_id, purge.KIND, purge.ITEM)]
-        assert timedelta(hours=23) < rows[0].due_at - datetime.now(UTC) <= timedelta(hours=24)
+        assert timedelta(hours=23) < rows[0].due_at - rows[0].at <= timedelta(hours=24)
 
     stack(tenants, scenario)
 
