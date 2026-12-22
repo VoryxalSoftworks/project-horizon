@@ -104,6 +104,7 @@ BOT_LOGINS = {"github-actions[bot]", "github-actions"}
 # pull_request_target run whose check lands on the PR head while the issues run reads it.
 OWN_WORKFLOW = ".github/workflows/workbot.yml"
 OWN_JOB = "handle"
+CI_WORKFLOW = ".github/workflows/ci.yml"  # a push to main runs every one of its jobs (tools/ci_scope.py)
 
 CARD_MARK = "<!-- workbot:card "
 REMINDER_MARK = "<!-- workbot:reminder "
@@ -862,19 +863,73 @@ class Bot:
 
     def verify_merged_pr(self, issue: dict) -> tuple[bool, str]:
         q = """query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){
-               closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{number merged url headRefOid}}}}}"""
-        nodes = self.gh.graphql(q, o=self.gh.owner, n=self.gh.name, i=issue["number"])["repository"]["issue"][
-            "closedByPullRequestsReferences"]["nodes"]
-        merged = [n for n in nodes if n["merged"]]
-        if not merged:
-            return False, "no merged pull request closes this issue (completion evidence: `merged-pr`)"
+               closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{
+                 number merged url headRefOid mergeCommit{oid}}}
+               timelineItems(last:50,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{
+                 closer{__typename ... on Commit{oid}}}}}}}}"""
+        found = self.gh.graphql(q, o=self.gh.owner, n=self.gh.name, i=issue["number"])["repository"]["issue"]
+        merged = [n for n in found["closedByPullRequestsReferences"]["nodes"] if n["merged"]]
         reasons = []
         for pr in merged:
             ok, why = self.checks_green(pr["headRefOid"])
             if ok:
                 return True, f"{pr['url']} merged with {why}"
             reasons.append(f"#{pr['number']}: {why}")
-        return False, "merged PRs did not pass their checks — " + "; ".join(reasons)
+        # Merged by hand before its checks finished, or squashed in through another PR: main can still prove it.
+        landed = {pr["mergeCommit"]["oid"]: pr["number"] for pr in merged if pr["mergeCommit"]}
+        for event in found["timelineItems"]["nodes"]:
+            closer = event["closer"] or {}
+            if closer.get("__typename") == "Commit" and closer["oid"] not in landed:
+                number = self.pr_merged_as(closer["oid"])
+                if number:
+                    landed[closer["oid"]] = number
+        if not merged and not landed:
+            return False, "no merged pull request closes this issue (completion evidence: `merged-pr`)"
+        ok, why = self.verify_on_main(issue, landed)
+        if ok:
+            return True, why
+        head = "merged PRs did not pass their checks — " + "; ".join(reasons) + ". " if reasons else ""
+        return False, f"{head}Not proven on `{self.gh.default_branch()}` either: {why}"
+
+    def pr_merged_as(self, sha: str) -> int | None:
+        """The pull request whose merge made this commit; None for a commit that reached main in another way."""
+        try:
+            prs = list(self.gh.paginate(f"{self.gh.r}/commits/{sha}/pulls"))
+        except GitHubError as exc:
+            if exc.status in (404, 422):  # not a commit of this repository
+                return None
+            raise
+        return next((pr["number"] for pr in prs if pr.get("merged_at") and pr.get("merge_commit_sha") == sha), None)
+
+    def verify_on_main(self, issue: dict, landed: dict[str, int]) -> tuple[bool, str]:
+        """Whether main passed the full CI with one of the ``landed`` commits (sha -> PR number) in it.
+
+        The merge gates still hold: a hand merge can skip them, so they are checked again here.
+        """
+        unmet = self.unmet(self.prereqs(issue))
+        if unmet:
+            return False, "prerequisites are not done: " + ", ".join(f"#{p.number} ({p.reason})" for p in unmet)
+        main = self.gh.default_branch()
+        # The newest one is enough: what an older green commit contains, this one contains too.
+        runs = self.gh.get(f"{self.gh.r}/actions/workflows/{Path(CI_WORKFLOW).name}/runs"
+                           f"?branch={main}&event=push&status=success&per_page=1")["workflow_runs"]
+        run = next((r for r in runs if r["path"] == CI_WORKFLOW and r["event"] == "push" and r["head_branch"] == main
+                    and r["conclusion"] == "success"), None)
+        if not run:
+            return False, f"no successful `ci` run of a push to `{main}`"
+        green = run["head_sha"]
+        reasons = []
+        for sha, number in landed.items():
+            if self.gh.get(f"{self.gh.r}/compare/{sha}...{green}?per_page=1")["status"] not in ("ahead", "identical"):
+                reasons.append(f"the newest green commit, `{green[:7]}`, does not contain `{sha[:7]}` (#{number}); "
+                               f"wait for `ci` to pass on `{main}`")
+                continue
+            ok, lines = self.evaluate_approval({"number": number}, [issue["number"]])
+            if ok:
+                return True, (f"proven on `{main}`, not by the pull request's own checks: `{main}` passed every `ci` "
+                              f"job at `{green[:7]}` ({run['html_url']}), which contains `{sha[:7]}` (#{number})")
+            reasons += lines
+        return False, "; ".join(reasons)
 
     def verify_workflow_run(self, issue: dict, details: str) -> tuple[bool, str]:
         m = re.search(r"workflow\s*[:=]\s*([\w./-]+\.ya?ml)", details)

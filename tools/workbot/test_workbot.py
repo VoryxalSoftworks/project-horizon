@@ -45,6 +45,10 @@ class FakeGitHub(wb.GitHub):
         self.events: dict[int, list[dict]] = {}
         self.check_runs: dict[str, list[dict]] = {}  # commit sha -> check runs
         self.actions_runs: dict[int, dict] = {}
+        self.closers: dict[int, list[dict | None]] = {}  # issue -> what closed it, oldest first
+        self.main_runs: list[dict] = []  # runs of ci.yml, newest first
+        self.contains: dict[str, set[str]] = {}  # commit sha -> the commits it contains
+        self.requests: list[str] = []
         self.ids = itertools.count(1000)
         self.clock = T0
         self.lock = threading.Lock()
@@ -79,10 +83,13 @@ class FakeGitHub(wb.GitHub):
         n = v.get("i") or v.get("p")
         if "closedByPullRequestsReferences" in query:
             nodes = [{"number": p, "isDraft": self.prs[p].get("draft", False), "author": {"login": self.prs[p]["user"]["login"]},
-                      "headRefOid": self.prs[p]["head"]["sha"], "url": "u", "merged": self.prs[p].get("merged", False)}
+                      "headRefOid": self.prs[p]["head"]["sha"], "url": "u", "merged": self.prs[p].get("merged", False),
+                      "mergeCommit": {"oid": self.prs[p]["merge_commit_sha"]} if self.prs[p].get("merge_commit_sha") else None}
                      for p, issues in self.pr_links.items() if n in issues
                      and ("includeClosedPrs:true" in query or self.prs[p]["state"] == "open")]
-            return {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": nodes}}}}
+            return {"repository": {"issue": {
+                "closedByPullRequestsReferences": {"nodes": nodes},
+                "timelineItems": {"nodes": [{"closer": c} for c in self.closers.get(n, [])]}}}}
         if "closingIssuesReferences" in query:
             return {"repository": {"pullRequest": {"closingIssuesReferences": {"nodes": [{"number": i} for i in self.pr_links.get(n, [])]}}}}
         raise AssertionError(query)
@@ -90,6 +97,9 @@ class FakeGitHub(wb.GitHub):
     def request(self, method, path, body=None):  # noqa: C901 - a routing table
         with self.lock:
             path = path.replace(f"/repos/{REPO}", "")
+            self.requests.append(path)
+            if path == "":
+                return {"default_branch": "main"}
             path, _, qs = path.partition("?")
             q = urllib.parse.parse_qs(qs)
             if q.get("page", ["1"])[0] != "1":
@@ -191,6 +201,17 @@ class FakeGitHub(wb.GitHub):
                 if int(m.group(1)) not in self.actions_runs:
                     raise wb.GitHubError(404, "Not Found")
                 return self.actions_runs[int(m.group(1))]
+            if path == "/actions/workflows/ci.yml/runs":  # unfiltered: the bot must not trust the query alone
+                return {"total_count": len(self.main_runs), "workflow_runs": list(self.main_runs)}
+            m = re.fullmatch(r"/compare/(\w+)\.\.\.(\w+)", path)
+            if m:
+                base, head = m.groups()
+                if base not in self.contains.get(head, {base}):
+                    return {"status": "diverged"}
+                return {"status": "identical" if base == head else "ahead"}
+            m = re.fullmatch(r"/commits/(\w+)/pulls", path)
+            if m:
+                return [pr for pr in self.prs.values() if m.group(1) in (pr.get("merge_commit_sha"), pr["head"]["sha"])]
             m = re.fullmatch(r"/issues/(\d+)/events", path)
             if m:
                 return list(self.events.get(int(m.group(1)), []))
@@ -649,7 +670,105 @@ def add_check(gh, sha, name, workflow="ci.yml", status="completed", conclusion="
 
 def merged_pr(gh, number, closes):
     add_pr(gh, number, "alice", closes)
-    gh.prs[number].update(state="closed", merged=True)
+    gh.prs[number].update(state="closed", merged=True, merged_at=wb.iso(T0))
+
+
+def green_main(gh, *contained, **change):
+    """The newest `ci` run on main succeeded, on a commit that contains ``contained``."""
+    run = {"path": ".github/workflows/ci.yml", "event": "push", "head_branch": "main", "status": "completed",
+           "conclusion": "success", "head_sha": "main99", "html_url": "https://github.com/acme/horizon/actions/runs/99"}
+    gh.main_runs.insert(0, run | change)
+    gh.contains["main99"] = {"main99", *contained}
+
+
+def merged_by_hand(gh, prereqs="_No response_", files=("docs/glossary.md",)):
+    """Issue 1, closed by PR 50, which was merged as ``merge50`` while its `backend` check was red."""
+    gh.add_issue(1, body(prereqs), state="closed", reason="completed")
+    merged_pr(gh, 50, [1])
+    gh.prs[50]["merge_commit_sha"] = "merge50"
+    gh.pr_files[50] = list(files)
+    add_check(gh, "sha50", "backend", conclusion="cancelled")
+
+
+def test_merged_pr_accepts_green_main(gh):
+    merged_by_hand(gh)
+    green_main(gh, "merge50")
+    make_bot(gh).on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "closed" and wb.VERIFIED_LABEL in gh.label_names(1)
+    said = gh.comments_[1][-1]["body"]
+    assert "#50" in said and "`merge50`" in said and "https://github.com/acme/horizon/actions/runs/99" in said
+
+
+def test_commit_closed_issue_accepts_green_main(gh):
+    # #189: its code was squashed in through another issue's PR, whose commit message says `Closes #1`.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 51, [2])
+    gh.prs[51]["merge_commit_sha"] = "merge51"
+    gh.closers[1] = [{"__typename": "Commit", "oid": "merge51"}, None]  # closed again by hand since
+    green_main(gh, "merge51")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok and "#51" in why
+
+
+def test_commit_without_a_merged_pr_is_refused(gh):
+    # Pushed straight to main, or only the head of an open PR: nothing carried it through the merge gates.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    add_pr(gh, 52, "alice", [2])
+    gh.closers[1] = [{"__typename": "Commit", "oid": "sha52"}]
+    green_main(gh, "sha52")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "no merged pull request" in why
+
+
+def test_green_head_never_asks_for_main(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 53, [1])
+    add_check(gh, "sha53", "backend")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok and "all checks green" in why
+    assert not [r for r in gh.requests if "/actions/workflows/" in r]
+
+
+def test_green_main_needs_prerequisites(gh):
+    merged_by_hand(gh, prereqs="- #2")
+    gh.add_issue(2, body())
+    green_main(gh, "merge50")
+    make_bot(gh).on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "open" and wb.VERIFIED_LABEL not in gh.label_names(1)
+    assert "#2" in gh.comments_[1][-1]["body"]
+
+
+def test_green_main_needs_plan_approval(gh):
+    merged_by_hand(gh, files=["infra/terraform/main.tf"])
+    green_main(gh, "merge50")
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "plan:approved" in why
+    gh.issues[1]["labels"].append({"name": "plan:approved"})
+    gh.events[1] = [{"event": "labeled", "label": {"name": "plan:approved"}, "actor": {"login": "mia"}}]
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok, why
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "queued", "conclusion": None},
+    {"conclusion": "failure"},
+    {"conclusion": "cancelled"},
+    {"path": ".github/workflows/deploy.yml"},
+    {"event": "pull_request"},
+    {"head_branch": "feat/1"},
+])
+def test_green_main_refuses_any_other_run(gh, change):
+    merged_by_hand(gh)
+    green_main(gh, "merge50", **change)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "failing or pending: backend" in why and "no successful `ci` run" in why
+
+
+def test_green_main_must_contain_the_commit(gh):
+    merged_by_hand(gh)
+    green_main(gh)  # green, but older than the merge
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and "failing or pending: backend" in why and "`merge50`" in why and "`main99`" in why
 
 
 def test_merged_pr_ignores_own_pending_handle_run(gh):
