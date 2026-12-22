@@ -13,6 +13,11 @@ signIn:
   # realm's client `horizon-web` needs the app's origin among its redirect URIs. Empty: nobody can sign in, and the
   # app says so.
   issuer: ""
+objectStore:
+  # Where the api's export download links point, as scheme://host[:port]: the host of its HORIZON_S3_ENDPOINT, or the
+  # bucket's own host where links name the bucket in it. The browser may fetch from here besides the app's origin
+  # and the identity provider (Content-Security-Policy). Empty: the browser blocks export downloads.
+  origin: ""
 resources:
   requests: { cpu: 10m, memory: 32Mi }
   limits: { memory: 64Mi }

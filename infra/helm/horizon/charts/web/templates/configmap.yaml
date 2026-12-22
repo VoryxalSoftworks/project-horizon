@@ -7,3 +7,7 @@ metadata:
 data:
   config.json: |
     {{ dict "issuer" .Values.signIn.issuer | toJson }}
+  # What the Content-Security-Policy allows besides the app's own origin (infra/docker/web/headers.inc).
+  csp-origins.inc: |
+    set $csp_identity_provider "{{ include "horizon.web.issuerOrigin" . }}";
+    set $csp_object_store "{{ include "horizon.web.objectStoreOrigin" . }}";

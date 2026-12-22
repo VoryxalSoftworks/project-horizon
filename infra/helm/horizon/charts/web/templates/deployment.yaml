@@ -37,6 +37,7 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: config, mountPath: /usr/share/nginx/html/config.json, subPath: config.json, readOnly: true }
+            - { name: config, mountPath: /etc/nginx/conf.d/csp-origins.inc, subPath: csp-origins.inc, readOnly: true }
       volumes:
         - { name: tmp, emptyDir: {} }
         - name: config

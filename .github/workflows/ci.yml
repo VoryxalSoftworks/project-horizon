@@ -374,7 +374,7 @@ jobs:
           HORIZON_REQUIRE_HELM: "1"
         run: |
           pip install pytest==8.3.4
-          python -m pytest -q tools/tests/test_helm_values.py
+          python -m pytest -q tools/tests/test_helm_values.py tools/tests/test_web_headers.py
       - name: alert rules fire when they should
         run: |
           docker run --rm --entrypoint sh -v "$PWD/infra/observability/alerts:/rules:ro" \

@@ -165,7 +165,7 @@ Each runtime role gets its own credentials with the least privilege it needs. No
 
 - OWASP ASVS level 2 as the baseline for the web app and API.
 - Pydantic validation on every input; output schemas; no dynamic SQL from user input (query compilers only).
-- CSRF is not applicable to bearer-token APIs; strict CORS; CSP with nonces; `SameSite` cookies only for the Keycloak session.
+- CSRF is not applicable to bearer-token APIs; strict CORS; a Content-Security-Policy that runs scripts from the site's own origin only, never inline ([frontend §2.1](10-frontend.md#21-sign-in-and-route-guards)); `SameSite` cookies only for the Keycloak session.
 - File uploads: size limits, type sniffing, parsed in an isolated worker pod with no network egress; XLSX formulas never evaluated; CSV injection protection on exports (prefix cells that begin with `=`, `+`, `-`, `@`; XLSX cells are written as strings or numbers, never formulas; Parquet columns are typed, so a value is never read as a formula).
 - Dependency scanning (Dependabot / Renovate, `pip-audit`, `npm audit`), SAST (Semgrep / CodeQL), container scanning (Trivy), IaC scanning (Checkov) in CI. Images signed (cosign) and verified at admission.
 - **Annual external penetration test** before every major release; first one before the first paying customer.

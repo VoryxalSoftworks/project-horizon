@@ -6,7 +6,7 @@
 |---|---|
 | `charts/api` | The `api` runtime role: Deployment and Service, the workload caps (`limits`, required when deployed). |
 | `charts/worker` | The `worker` runtime role: one Deployment, one container per Temporal task queue (`queues`), a grace period longer than `shutdownSeconds`. |
-| `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service, and the ConfigMap served as `/config.json`: `signIn.issuer`, the Keycloak realm users sign in at. |
+| `charts/web` | The web app: the built assets on unprivileged nginx, Deployment and Service, and the ConfigMap served as `/config.json`: `signIn.issuer`, the Keycloak realm users sign in at. The same ConfigMap gives nginx the origins that the Content-Security-Policy allows besides the app's own: the issuer's, and `objectStore.origin`, where export downloads come from. |
 | `templates/migrations.yaml` | The migration Job, a `pre-install,pre-upgrade` hook: `alembic upgrade head`, then the ClickHouse migrations, with the api image and the migration role's Secret (`migrations.envFrom`), which no runtime pod mounts. |
 
 Values: `infra/environments/<env>/horizon.values.yaml` (`global.environment`, pull secrets, `migrations`), then `api.values.yaml`, `worker.values.yaml` and `web.values.yaml`, each under its role's key. A deployed environment needs a digest for every image and the migration Secret, or the chart refuses to render. The `sandbox` requests must fit the Horizon row of the [capacity budget](../../docs/01-architecture/13-hosting-substrates-and-sandbox.md#51-capacity-budget). Render it the way `_deploy.yml` deploys it:
@@ -19,4 +19,4 @@ helm template horizon infra/helm/horizon \
 
 The release was `horizon-api` (the api chart alone) before this chart. An environment that still has that release removes it once (`helm uninstall horizon-api -n horizon`) before its first `horizon` deploy, since the new release owns resources of the same names; no environment had one when the chart changed.
 
-`tools/tests/test_helm_values.py` renders every environment (CI `infra` job); the CI `preview` job deploys it to kind.
+`tools/tests/test_helm_values.py` renders every environment, and `tools/tests/test_web_headers.py` asks the web image's nginx for its headers with what the chart mounts (CI `infra` job); the CI `preview` job deploys it to kind.
