@@ -1,4 +1,4 @@
-"""Merge when ready: squash-merge pull requests into main once every check on the head commit passed.
+"""Merge when ready: keep pull requests moving, and squash-merge each once every check on its head commit passed.
 
 ADR-0019 (issue #238). A pull request is merged when all of these hold, and left alone otherwise:
     open, based on `main`, not a draft, no `merge:hold` label
@@ -15,8 +15,18 @@ No review approval is needed: Tier 2-3 changes can't pass `horizon/approval` wit
 This workflow's own check run is ignored. The merge passes `sha`, so a push after the check makes
 GitHub refuse it instead of landing unchecked code.
 
+After the merges it does what a person would otherwise do by hand (issue #367):
+    update: the oldest pull request that waits only because it is behind `main` gets `main` merged into its
+      branch, so its checks run again. One at a time: none while another is up to date and being checked, as
+      the first merge would leave the second behind again. A fork's branch is never touched, and one that
+      GitHub refuses to update (a conflict) gives its turn to the next
+    restart: a first attempt of `ci` or `quickstart` that failed or timed out has its failed jobs run again.
+      A second failure is left for a person
+Merging by hand stays possible at any time: the next run carries on from the new `main`.
+
 Run by .github/workflows/merge-when-ready.yml with a GitHub App token, so the merge starts `ci`,
-`deploy`, `roadmap-progress` and `workbot` like a human merge.
+`deploy`, `roadmap-progress` and `workbot` like a human merge, and an update starts the checks. Restarts use
+the workflow's own token (`RERUN_TOKEN`): the App has no write access to Actions.
 
     py tools/governance/merge_when_ready.py [--repo OWNER/NAME] [--pr N] [--dry-run]
 """
@@ -24,6 +34,7 @@ Run by .github/workflows/merge-when-ready.yml with a GitHub App token, so the me
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import pathlib
@@ -40,9 +51,13 @@ RULESET = ROOT / ".github" / "governance" / "rulesets" / "main.json"
 OWN_WORKFLOW = ".github/workflows/merge-when-ready.yml"
 OWN_JOB = "merge"
 CI_WORKFLOW = "ci.yml"
+RESTARTED = (CI_WORKFLOW, "quickstart.yml")  # the workflows a pull request waits for
+CHECKING_FOR = dt.timedelta(hours=1)  # a run that takes longer, for example without a runner, holds nobody up
 HOLD_LABEL = "merge:hold"
 STATUS_PREFIX = "horizon/"  # required contexts workbot posts as commit statuses, never as check runs
 PASSED = ("success", "neutral", "skipped")
+BROKEN = ("failure", "timed_out", "cancelled")  # a job over its time limit ends the run as cancelled
+BEHIND = "behind main by "
 
 
 def required_contexts(path: pathlib.Path = RULESET) -> list[str]:
@@ -64,7 +79,7 @@ def decide(pr: dict, check_runs: list[dict], statuses: list[dict], required: Seq
     if HOLD_LABEL in {label["name"] for label in pr.get("labels", [])}:
         reasons.append(f"labelled {HOLD_LABEL}")
     if behind_by:
-        reasons.append(f"behind main by {behind_by} commit(s): update the branch")
+        reasons.append(f"{BEHIND}{behind_by} commit(s): update the branch")
 
     # A re-run is a newer run of the same name in the same check suite. A run of the same name in another
     # suite (another workflow, perhaps one the PR added) is judged on its own, so it can't hide a failure.
@@ -113,15 +128,85 @@ def evaluate(gh: Any, pr: dict, required: Sequence[str]) -> list[str]:
     return reasons if ci_passed(gh, sha) else [*reasons, "ci has not passed"]
 
 
+def newest_run(gh: Any, sha: str, workflow: str = CI_WORKFLOW) -> dict | None:
+    """The newest run of a workflow for the pull request's head commit."""
+    runs = gh.get(f"{gh.r}/actions/workflows/{workflow}/runs?head_sha={sha}&event=pull_request")["workflow_runs"]
+    return max(runs, key=lambda r: r["id"], default=None)
+
+
 def ci_passed(gh: Any, sha: str) -> bool:
     """Whether the newest `ci` run of the pull request's head commit succeeded. No run yet means no."""
-    runs = gh.get(f"{gh.r}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&event=pull_request")["workflow_runs"]
-    return bool(runs) and max(runs, key=lambda r: r["id"])["conclusion"] == "success"
+    newest = newest_run(gh, sha)
+    return newest is not None and newest["conclusion"] == "success"
 
 
-def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bool = False) -> int:
-    prs = [gh.get(f"{gh.r}/pulls/{number}")] if number else list(gh.paginate(f"{gh.r}/pulls?state=open&base=main"))
+def being_checked(gh: Any, pr: dict, reasons: list[str], now: dt.datetime) -> bool:
+    """Whether the pull request may still merge as it is: up to date, and its checks have not ended."""
+    if pr.get("draft") or HOLD_LABEL in {label["name"] for label in pr.get("labels", [])}:
+        return False
+    if any(reason.startswith(BEHIND) for reason in reasons):
+        return False
+    sha = pr["head"]["sha"]
+    runs = [run for workflow in RESTARTED if (run := newest_run(gh, sha, workflow))]
+    if not any(run["path"].endswith(f"/{CI_WORKFLOW}") for run in runs):  # a new commit's run is on its way
+        started = [gh.get(f"{gh.r}/commits/{sha}")["commit"]["committer"]["date"]]
+    else:
+        started = [run["run_started_at"] for run in runs if run["conclusion"] is None]
+    return any(now - workbot.parse_time(at) < CHECKING_FOR for at in started)
+
+
+def update_next(gh: Any, waiting: list[tuple[dict, list[str]]], number: int | None, now: dt.datetime,
+                dry_run: bool) -> list[str]:
+    """Merge `main` into the branch of the oldest pull request that needs nothing else; what was done, for the log."""
+    checking = [pr["number"] for pr, reasons in waiting if being_checked(gh, pr, reasons, now)]
+    if checking:
+        return [f"#{checking[0]} is being checked: no branch is updated meanwhile"]
     lines = []
+    for pr, reasons in sorted(waiting, key=lambda item: item[0]["number"]):
+        n, repo = pr["number"], (pr["head"].get("repo") or {}).get("full_name")
+        if number not in (None, n) or repo != pr["base"]["repo"]["full_name"]:
+            continue
+        if len(reasons) != 1 or not reasons[0].startswith(BEHIND):
+            continue
+        if dry_run:
+            return [*lines, f"#{n}: would be updated with main"]
+        try:
+            gh.request("PUT", f"{gh.r}/pulls/{n}/update-branch", {"expected_head_sha": pr["head"]["sha"]})
+        except GitHubError as exc:  # a conflict, or the branch moved: a person or the next run
+            lines.append(f"#{n}: not updated ({exc})")
+            continue
+        return [*lines, f"#{n}: updated with main, its checks run again"]
+    return lines
+
+
+def restart_failed(gh: Any, rerun: Any, prs: list[dict], dry_run: bool) -> list[str]:
+    """Run the failed jobs of every first attempt once more; what was done, for the log."""
+    lines = []
+    for pr in prs:
+        for workflow in RESTARTED:
+            broken = newest_run(gh, pr["head"]["sha"], workflow)
+            if broken is None or broken["conclusion"] not in BROKEN or broken["run_attempt"] != 1:
+                continue
+            what = f"#{pr['number']}: {workflow.removesuffix('.yml')} {broken['conclusion']}"
+            if dry_run:
+                lines.append(f"{what}, its failed jobs would run again")
+                continue
+            try:
+                rerun.request("POST", f"{gh.r}/actions/runs/{broken['id']}/rerun-failed-jobs")
+                lines.append(f"{what}, its failed jobs run again")
+            except GitHubError as exc:
+                lines.append(f"{what}, not restarted ({exc})")
+    return lines
+
+
+def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bool = False,
+        rerun: Any = None, now: dt.datetime | None = None) -> int:
+    """Merge what is ready, then update one branch and restart failed checks. ``rerun`` is the client that may
+    restart runs; without it nothing is restarted. ``number`` limits all of it to one pull request."""
+    now = now or dt.datetime.now(dt.UTC)
+    everyone = list(gh.paginate(f"{gh.r}/pulls?state=open&base=main"))
+    prs = [gh.get(f"{gh.r}/pulls/{number}")] if number else everyone
+    lines, merged = [], set()
     for pr in prs:
         n, sha = pr["number"], pr["head"]["sha"]
         reasons = evaluate(gh, pr, required)
@@ -134,12 +219,21 @@ def run(gh: Any, required: Sequence[str], number: int | None = None, dry_run: bo
                 gh.request("PUT", f"{gh.r}/pulls/{n}/merge",
                            {"merge_method": "squash", "sha": sha, "commit_title": f"{pr['title']} (#{n})"})
                 line = f"#{n}: merged {sha[:7]}"
+                merged.add(n)
             except GitHubError as exc:  # e.g. 409 head moved, 405 not mergeable: the next run tries again
                 line = f"#{n}: merge refused ({exc})"
                 if os.environ.get("GITHUB_ACTIONS"):
                     print(f"::warning title=Merge refused::{line}")
         print(line)
         lines.append(line)
+    # Judged again: a merge above has left the others behind.
+    waiting = [(pr, evaluate(gh, pr, required)) for pr in everyone if pr["number"] not in merged]
+    done = update_next(gh, waiting, number, now, dry_run)
+    if rerun is not None:
+        done += restart_failed(gh, rerun, [pr for pr, _ in waiting if number in (None, pr["number"])], dry_run)
+    for line in done:
+        print(line)
+    lines += done
     if not prs:
         print("No open pull requests to main.")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -159,7 +253,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # merges start no workflow) is never used by mistake.
     token = os.environ.get("GH_TOKEN")
     gh = workbot.GitHub(token, args.repo or os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO)) if token else client(args.repo)
-    return run(gh, required_contexts(), number=args.pr, dry_run=args.dry_run)
+    rerun = workbot.GitHub(os.environ["RERUN_TOKEN"], gh.repo) if os.environ.get("RERUN_TOKEN") else None
+    return run(gh, required_contexts(), number=args.pr, dry_run=args.dry_run, rerun=rerun or (gh if args.dry_run else None))
 
 
 if __name__ == "__main__":
