@@ -202,6 +202,10 @@ def restart_failed(gh: Any, rerun: Any, prs: list[dict], dry_run: bool) -> list[
                 lines.append(f"{what}, its failed jobs would run again")
                 continue
             try:
+                # A push during this run of the robot: restarting the old commit's checks would cancel the new ones.
+                if gh.get(f"{gh.r}/pulls/{pr['number']}")["head"]["sha"] != sha:
+                    lines.append(f"{what}, not restarted: the branch has a newer commit")
+                    continue
                 rerun.request("POST", f"{gh.r}/actions/runs/{broken['id']}/rerun-failed-jobs")
                 lines.append(f"{what}, its failed jobs run again")
             except GitHubError as exc:

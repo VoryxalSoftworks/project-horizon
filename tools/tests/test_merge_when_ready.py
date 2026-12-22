@@ -400,6 +400,16 @@ def test_a_first_failure_is_restarted_and_a_second_is_left_for_a_person(queue: Q
     assert queue.robot() == ["restart 7", "update 8"]  # and it holds nobody up
 
 
+def test_the_checks_of_a_commit_that_was_replaced_meanwhile_are_not_restarted(queue: Queue, monkeypatch) -> None:
+    """A push cancels the old commit's `ci`. Restarted, that run would cancel the new commit's (seen on #377)."""
+    queue.add(7, ci="cancelled")
+    seen = [dict(queue.prs[7])]
+    queue.prs[7]["head"] = {**queue.prs[7]["head"], "sha": f"{70:040d}"}
+    listed = queue.paginate
+    monkeypatch.setattr(queue, "paginate", lambda path: iter(seen) if "/pulls?" in path else listed(path))
+    assert queue.robot() == []
+
+
 def test_only_the_newest_run_is_restarted(queue: Queue) -> None:
     queue.add(7)
     queue.runs[7, "ci.yml"] = [ci_run(1, "cancelled"), ci_run(2, None)]  # the first one was replaced
