@@ -44,9 +44,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # While the repository is public: GitHub's runners. While it is private, as follows.
         # On a pull request, unless HORIZON_PR_RUNNERS is `shared`, only the author's PC runs it (as in ci.yml).
         # With HORIZON_RUNNER set (self-hosted, docs/04-operations/self-hosted-runner.md) only that Linux runner runs.
-        os: ${{ vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && fromJSON(format('["horizon-ci-{0}"]', github.event.pull_request.user.login)) || vars.HORIZON_RUNNER && fromJSON(format('["{0}"]', vars.HORIZON_RUNNER)) || github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && fromJSON(format('["horizon-ci-{0}"]', github.event.pull_request.user.login)) || vars.HORIZON_RUNNER && fromJSON(format('["{0}"]', vars.HORIZON_RUNNER))) || github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
