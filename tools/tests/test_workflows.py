@@ -209,9 +209,17 @@ def test_changes_passes_on_every_answer() -> None:
     assert 'run: python3 tools/ci_scope.py "$GITHUB_EVENT_NAME"' in job
 
 
-def test_preview_accepts_skipped_needs_only() -> None:
-    """A skipped `backend` or `infra` can't be affected by the changes; a failed or cancelled one stops the preview."""
+def test_preview_starts_with_the_other_jobs() -> None:
+    """Waiting for `backend` made it the last job to end, minutes after the rest (issue #356). A merge still needs
+    both: they are required checks."""
+    assert needs(ci_jobs()["preview"]) == {"changes"}
+    ruleset = (ROOT / ".github" / "governance" / "rulesets" / "main.json").read_text(encoding="utf-8")
+    assert '"backend"' in ruleset and '"preview"' in ruleset
+
+
+def test_preview_joins_the_services_after_the_cluster_exists() -> None:
+    """The network `kind` comes with the cluster, which is created while the services start."""
     job = ci_jobs()["preview"]
-    assert needs(job) == {"changes", "backend", "infra"}
-    for name in ("backend", "infra"):
-        assert f"""contains(fromJSON('["success", "skipped"]'), needs.{name}.result)""" in condition(job)
+    steps = ["install_only: true", "start cluster bash", "start services bash", "kind load docker-image",
+             "preview-workflow.sh join", "helm upgrade --install"]
+    assert sorted(steps, key=job.index) == steps
