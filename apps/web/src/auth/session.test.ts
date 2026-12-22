@@ -236,6 +236,38 @@ describe("a user of several organizations", () => {
     expect(next.severalOrganizations).toBe(true);
   });
 
+  it("asks for the choice again when Keycloak's session had ended, once", async () => {
+    const session = await load();
+    await session.switchOrganization(PAGE);
+    provider.asksPassword = true; // so this token names no organization
+    expect(await follow()).toMatchObject({ leaving: true });
+    expect(lastScope()).toBe("openid profile organization");
+
+    provider.choice = "acme";
+    const { session: next, leaving } = await follow();
+    expect(leaving).toBe(false);
+    await call(next);
+    expect(provider.apiRequests.map(organizationsIn)).toEqual([["acme"]]);
+  });
+
+  it("does not ask for the choice for ever", async () => {
+    const session = await load();
+    await session.switchOrganization(PAGE);
+    provider.organizations = [];
+    expect((await follow()).leaving).toBe(true);
+    expect((await follow()).leaving).toBe(false);
+  });
+
+  it("starts over when the user left the organization meanwhile", async () => {
+    await load();
+    await newSession().signIn({ returnTo: PAGE });
+    await follow();
+    provider.organizations = ["acme"];
+    expect((await follow()).leaving).toBe(true); // organization:beta named none
+    expect(lastScope()).toBe("openid profile organization:*");
+    expect((await follow()).session.severalOrganizations).toBe(false);
+  });
+
   it("goes back to the organization in use when the user leaves the choice open", async () => {
     const session = await load();
     await session.switchOrganization("/");

@@ -208,21 +208,27 @@ def test_signing_in_again_switches_tenant_without_a_password(admin: Admin) -> No
     assert tenant_of(back.tokens["access_token"]) == first
 
 
-def test_asking_for_every_organization_names_them_at_the_first_sign_in(admin: Admin) -> None:
-    """The web app's first request: a user of one gets a usable token, a user of several learns there is a choice."""
+def test_asking_for_every_organization_names_them(admin: Admin) -> None:
+    """What the web app asks at every page load, with the password at first and then within the SSO session: a user
+    of one gets a usable token, a user of several learns there is a choice."""
     one = admin.tenant_user()
     two, aliases = member_of_two(admin)
+    every = "openid profile organization:*"
 
     with Browser() as browser:
-        single = browser.sign_in(one, scope="openid organization:*")
+        single = [browser.sign_in(one, scope=every), browser.sign_in(one, scope=every)]
     with Browser() as browser:
-        several = browser.sign_in(two, scope="openid organization:*")
+        several = [browser.sign_in(two, scope=every), browser.sign_in(two, scope=every)]
 
-    assert single.asked_password and single.tokens is not None
-    assert tenant_of(single.tokens["access_token"]) == one.tenant_id
-    assert several.asked_password and several.offered == () and several.tokens is not None
-    assert sorted(claims(several.tokens["access_token"])["tenant_organizations"]) == sorted(aliases.values())
-    assert tenant_of(several.tokens["access_token"]) is None
+    for results in (single, several):
+        assert [result.asked_password for result in results] == [True, False]
+        assert all(result.offered == () for result in results)  # no selection page
+    for result in single:
+        assert result.tokens is not None and tenant_of(result.tokens["access_token"]) == one.tenant_id
+    for result in several:
+        assert result.tokens is not None
+        assert sorted(claims(result.tokens["access_token"])["tenant_organizations"]) == sorted(aliases.values())
+        assert tenant_of(result.tokens["access_token"]) is None
 
 
 def test_a_refresh_keeps_the_chosen_tenant(admin: Admin) -> None:

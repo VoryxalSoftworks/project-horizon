@@ -41,6 +41,8 @@ export interface FakeProvider {
   organizations: string[];
   /** The one the user picks on Keycloak's selection page, shown for the scope `organization` to a user of several. */
   choice: string | undefined;
+  /** Keycloak's session ended: the next sign-in asks for the password, and then offers no choice. */
+  asksPassword: boolean;
   /** The nonce of the sign-in in progress; `follow` sets it. */
   nonce: string | undefined;
   /** Forms sent to the token endpoint. */
@@ -65,7 +67,11 @@ export function fakeProvider(): FakeProvider {
     if (asked[1] === "*") return provider.organizations;
     const one =
       asked[1] ??
-      (provider.organizations.length === 1 ? provider.organizations[0] : provider.choice);
+      (provider.organizations.length === 1
+        ? provider.organizations[0]
+        : provider.asksPassword
+          ? undefined
+          : provider.choice);
     return provider.organizations.filter((alias) => alias === one);
   }
 
@@ -74,6 +80,7 @@ export function fakeProvider(): FakeProvider {
     tokenAnswers: [],
     organizations: ["acme"],
     choice: undefined,
+    asksPassword: false,
     nonce: undefined,
     tokenRequests: [],
     apiRequests: [],
@@ -82,6 +89,7 @@ export function fakeProvider(): FakeProvider {
       const { searchParams } = new URL(authorizationUrl);
       provider.nonce = searchParams.get("nonce") ?? undefined;
       named = namedBy(searchParams.get("scope") ?? "");
+      provider.asksPassword = false;
       const callback = new URL(searchParams.get("redirect_uri") ?? "");
       callback.searchParams.set("state", searchParams.get("state") ?? "");
       callback.searchParams.set("iss", ISSUER);

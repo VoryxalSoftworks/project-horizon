@@ -48,6 +48,8 @@ interface Pending {
   verifier: string;
   returnTo: string;
   ask: Ask;
+  /** Asked again after a token that named no organization. */
+  again: boolean;
 }
 
 /** Why a session ended: Keycloak or the API no longer accepts it, or the user signed out. */
@@ -187,7 +189,7 @@ export class Session {
     await this.#leave(returnTo, "choose");
   }
 
-  async #leave(returnTo: string, ask: Ask): Promise<void> {
+  async #leave(returnTo: string, ask: Ask, again = false): Promise<void> {
     try {
       const { server } = await this.#discover();
       const pending: Pending = {
@@ -196,6 +198,7 @@ export class Session {
         verifier: oauth.generateRandomCodeVerifier(),
         returnTo,
         ask,
+        again,
       };
       const lastUsed = ask === "last-used" ? sessionStorage.getItem(ORGANIZATION_KEY) : null;
       const organization = ask === "every" ? "*" : lastUsed;
@@ -219,8 +222,8 @@ export class Session {
   }
 
   /**
-   * Finishes the sign-in whose callback opened as `url`. A sign-in can be finished once. `leaving`: the user has
-   * several organizations, and the app is on its way to Keycloak again for one of them.
+   * Finishes the sign-in whose callback opened as `url`. A sign-in can be finished once. `leaving`: the token
+   * did not name one organization of several, and the app is on its way to Keycloak again.
    */
   async complete(url: URL): Promise<{ returnTo: string; leaving: boolean }> {
     const stored = sessionStorage.getItem(PENDING_KEY);
@@ -248,6 +251,12 @@ export class Session {
         const lastUsed = sessionStorage.getItem(ORGANIZATION_KEY);
         const known = lastUsed !== null && organizations.includes(lastUsed);
         await this.#leave(pending.returnTo, known ? "last-used" : "choose");
+        return { returnTo: pending.returnTo, leaving: true };
+      }
+      if (pending.ask !== "every" && organizations.length === 0 && !pending.again) {
+        // Keycloak's session had ended: a sign-in that asks for the password offers no choice, the next one does.
+        // Or the user left the organization meanwhile, and which ones they have is asked anew.
+        await this.#leave(pending.returnTo, pending.ask === "choose" ? "choose" : "every", true);
         return { returnTo: pending.returnTo, leaving: true };
       }
       this.#several = pending.ask !== "every";

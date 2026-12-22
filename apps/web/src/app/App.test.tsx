@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Session } from "../auth/session";
+import { Session, session as appSession } from "../auth/session";
+import { run } from "../features/forecasting/fixtures";
 import { LOCALE_STORAGE_KEY } from "../i18n/locales";
 import { en, ptBR } from "../test/intl";
 import { apiFor, meFixture } from "../test/me";
@@ -51,7 +52,7 @@ describe("App", () => {
 });
 
 describe("switching organization", () => {
-  const RUN = "/forecast-runs/0f0e0d0c-0000-4000-8000-000000000042?series=a";
+  const RUN = `/forecast-runs/${run.id}?series=a`;
   const tenants: Record<string, string> = { acme: "Acme Foods", beta: "Beta Drinks" };
 
   let provider: FakeProvider;
@@ -86,15 +87,22 @@ describe("switching organization", () => {
     provider = fakeProvider();
     provider.organizations = ["acme", "beta"];
     provider.choice = "acme";
+    // The API client calls through the app's own session.
+    vi.spyOn(appSession, "fetch").mockImplementation((request) => session.fetch(request));
     provider.api = (request) => {
       const [alias = "", ...others] = organizationsIn(request);
       const name = others.length === 0 ? tenants[alias] : undefined;
       if (name === undefined) return Response.json({ code: "unauthenticated" }, { status: 401 });
+      const { pathname } = new URL(request.url);
+      if (pathname === `/api/v1/forecast-runs/${run.id}`) return Response.json(run);
+      if (pathname === "/api/v1/forecast-runs")
+        return Response.json({ items: [{ ...run, scope: `run of ${alias}` }], next_cursor: null });
       return apiFor(meFixture({ tenant: { id: alias, name } }))(request);
     };
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     session.close();
     localStorage.clear();
     sessionStorage.clear();
@@ -104,27 +112,22 @@ describe("switching organization", () => {
   it("after a switch the screen loads the new tenant's data, with the new tenant's token", async () => {
     let page = await follow(load("/forecast-runs"), 1);
     page = await follow(page, 2);
-    await screen.findByRole("heading", { name: ptBR["review.runs.title"] });
+    expect(await screen.findByText(/run of acme/)).toBeInTheDocument();
     expect(screen.getByRole("banner")).toHaveTextContent("Acme Foods");
 
     fireEvent.click(screen.getByRole("button", { name: ptBR["shell.switchOrganization"] }));
-    expect(document.body).not.toHaveTextContent("Acme Foods");
+    expect(document.body).not.toHaveTextContent(/acme/i);
     provider.choice = "beta";
     provider.apiRequests = [];
     await follow(page, 3);
 
-    await screen.findByRole("heading", { name: ptBR["review.runs.title"] });
+    expect(await screen.findByText(/run of beta/)).toBeInTheDocument();
     expect(screen.getByRole("banner")).toHaveTextContent("Beta Drinks");
-    expect(document.body).not.toHaveTextContent("Acme Foods");
-    await vi.waitFor(() => {
-      expect(provider.apiRequests.map((request) => new URL(request.url).pathname)).toContain(
-        "/api/v1/forecast-runs",
-      );
-    });
-    const named = provider.apiRequests
-      .filter((request) => request.headers.has("authorization"))
-      .map(organizationsIn);
-    expect(new Set(named.flat())).toEqual(new Set(["beta"]));
+    expect(document.body).not.toHaveTextContent(/acme/i);
+    const asked = provider.apiRequests.map((request) => new URL(request.url).pathname);
+    expect(asked).toContain("/api/v1/forecast-runs");
+    // Every request of the new page, data included, carries the new tenant's token.
+    expect(provider.apiRequests.map(organizationsIn)).toEqual(asked.map(() => ["beta"]));
   });
 
   it("returns to the screen without the previous tenant's record", async () => {
