@@ -28,7 +28,7 @@ jobs:
        (github.event.action == 'labeled' && (startsWith(github.event.label.name, 'status:') ||
                                              github.event.label.name == 'kind:work')) ||
        github.event.label.name == 'plan:approved')
-    runs-on: ${{ vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (vars.HORIZON_RUNNER_LIGHT || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
