@@ -37,6 +37,7 @@ from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.infrastructure.tables import MAX_ATTEMPTS
 from horizon.modules.ingestion.workflows.uploads import INSPECT_KIND, STAGE_KIND, BatchInput, UploadInput
@@ -220,7 +221,7 @@ def with_workers(scenario: Callable[[Client, str, Callable[[bool], Any]], Awaita
                     task_queue=queue,
                     workflows=workflows,
                     activities=activities,
-                    interceptors=[TenantGrantInterceptor(grants())],
+                    interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))],
                     # The short workflows are this module's, which the sandbox does not import.
                     workflow_runner=UnsandboxedWorkflowRunner() if short else SandboxedWorkflowRunner(),
                 )
