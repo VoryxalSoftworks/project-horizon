@@ -63,8 +63,6 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "temporal_address": "127.0.0.1:7233",  # the Compose dev server
     "temporal_namespace": "default",
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
-    # Set on the realm's `horizon-admin` client by tools/keycloak_local.py (`make up`).
-    "keycloak_admin_client_secret": "horizon-admin-local-not-a-secret",
     # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
@@ -143,10 +141,6 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "horizon-api"
     oidc_jwks_url: str | None = None  # None: from the issuer's discovery document
-    # The realm's admin API, as the service account of this client (horizon.core.keycloak_admin). No secret: not
-    # configured, and changing a member's roles answers 503 identity_unavailable.
-    keycloak_admin_client_id: str = "horizon-admin"
-    keycloak_admin_client_secret: SecretStr | None = None
     # Tenant provisioning's client of the realm (08 §2): its service account creates organizations only. Read by
     # the operator job (horizon.entrypoints.admin), never by api or worker pods. None: no tenant can be created.
     keycloak_provisioner_client_id: str = "horizon-provisioner"

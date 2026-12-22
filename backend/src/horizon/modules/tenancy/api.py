@@ -7,12 +7,14 @@ deployed, and a test double in tests.
 It is the admin interface for now: the operator command `python -m horizon.entrypoints.admin create-tenant`
 calls it, and the HTTP endpoint comes with authentication.
 `deactivate_user` and `remove_member` end a user's access (`MemberDirectory`, the same adapter); the operator commands
-`deactivate-user` and `remove-member` call them.
+`deactivate-user` and `remove-member` call them. `set_member_roles` changes a member's roles (`RoleDirectory`, the
+same adapter); `set-member-roles` calls it.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
+from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
     Organization,
@@ -28,7 +30,9 @@ from horizon.modules.tenancy.domain.errors import (
     InvalidSlug,
     InvalidTenantName,
     ManagedMember,
+    MemberNotFound,
     OrganizationConflict,
+    RolesShared,
     TenancyError,
     TenantNotFound,
     TenantSlugTaken,
@@ -50,10 +54,13 @@ __all__: list[str] = [
     "KeycloakOrganizations",
     "ManagedMember",
     "MemberDirectory",
+    "MemberNotFound",
     "Organization",
     "OrganizationConflict",
     "OrganizationDirectory",
     "OrganizationExists",
+    "RoleDirectory",
+    "RolesShared",
     "TenancyError",
     "Tenant",
     "TenantNotFound",
@@ -68,4 +75,5 @@ __all__: list[str] = [
     "remove_member",
     "router",
     "set_flag",
+    "set_member_roles",
 ]

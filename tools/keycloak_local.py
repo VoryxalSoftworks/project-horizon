@@ -2,11 +2,11 @@
 
 - The realm `horizon` of infra/keycloak/horizon-realm.json, imported when it is missing. Compose imports it on
   start; CI's service container starts before the checkout, so this imports it there.
-- The local secrets of the realm's confidential clients `horizon-provisioner` and `horizon-admin`.
+- The local secret of the realm's confidential client `horizon-provisioner`.
 
-The realm file (infra/keycloak/horizon-realm.json) declares the clients without secrets, as every environment
-sets its own. Locally they are the synthetic `keycloak_provisioner_secret` and `keycloak_admin_client_secret` of
-horizon.core.settings, set here as the bootstrap admin of compose (`HORIZON_KC_ADMIN`, `HORIZON_KC_ADMIN_PASSWORD`, default admin/admin).
+The realm file (infra/keycloak/horizon-realm.json) declares the client without a secret, as every environment
+sets its own. Locally the secret is the synthetic `keycloak_provisioner_secret` of horizon.core.settings, set here
+as the bootstrap admin of compose (`HORIZON_KC_ADMIN`, `HORIZON_KC_ADMIN_PASSWORD`, default admin/admin).
 
 Idempotent. Only for a Keycloak on this machine: it refuses any other issuer.
 
@@ -30,18 +30,11 @@ _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
 def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
-    """Import the realm when it is missing, and make the confidential clients' secrets the local settings' ones.
+    """Import the realm when it is missing, and make the provisioner client's secret the local settings' one.
     Raises `ValueError` for a remote Keycloak or unset settings, and `httpx.HTTPError` when Keycloak refuses."""
-    issuer = settings.oidc_issuer
-    provisioner, admin = settings.keycloak_provisioner_secret, settings.keycloak_admin_client_secret
-    if issuer is None or provisioner is None or admin is None:
-        raise ValueError(
-            "set HORIZON_OIDC_ISSUER, HORIZON_KEYCLOAK_PROVISIONER_SECRET and HORIZON_KEYCLOAK_ADMIN_CLIENT_SECRET"
-        )
-    secrets = {
-        settings.keycloak_provisioner_client_id: provisioner.get_secret_value(),
-        settings.keycloak_admin_client_id: admin.get_secret_value(),
-    }
+    issuer, secret = settings.oidc_issuer, settings.keycloak_provisioner_secret
+    if issuer is None or secret is None:
+        raise ValueError("set HORIZON_OIDC_ISSUER and HORIZON_KEYCLOAK_PROVISIONER_SECRET")
     if urlsplit(issuer).hostname not in _LOOPBACK:
         raise ValueError("only a Keycloak on this machine")
     base, _, realm = issuer.rstrip("/").rpartition("/realms/")
@@ -59,18 +52,19 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
         if http.get(f"/admin/realms/{realm}", headers=headers).status_code == 404:
             realm_file = json.loads(REALM_FILE.read_text(encoding="utf-8"))
             http.post("/admin/realms", json=realm_file, headers=headers).raise_for_status()
-        for client_id, secret in secrets.items():
-            _set_secret(http, f"/admin/realms/{realm}/clients", headers, client_id, secret)
-
-
-def _set_secret(http: httpx.Client, clients: str, headers: dict[str, str], client_id: str, secret: str) -> None:
-    found = http.get(clients, params={"clientId": client_id}, headers=headers).raise_for_status().json()
-    if not found:
-        raise ValueError(f"the realm has no client {client_id}: re-import it")
-    client = found[0]
-    if client.get("secret") != secret:
-        client["secret"] = secret
-        http.put(f"{clients}/{client['id']}", json=client, headers=headers).raise_for_status()
+        found = http.get(
+            f"/admin/realms/{realm}/clients",
+            params={"clientId": settings.keycloak_provisioner_client_id},
+            headers=headers,
+        ).raise_for_status()
+        clients = found.json()
+        if not clients:
+            raise ValueError(f"the realm has no client {settings.keycloak_provisioner_client_id}: re-import it")
+        client = clients[0]
+        if client.get("secret") == secret.get_secret_value():
+            return
+        client["secret"] = secret.get_secret_value()
+        http.put(f"/admin/realms/{realm}/clients/{client['id']}", json=client, headers=headers).raise_for_status()
 
 
 def main() -> int:
@@ -79,7 +73,7 @@ def main() -> int:
     except (ValueError, httpx.HTTPError) as error:
         print(f"keycloak: {error}", file=sys.stderr)
         return 1
-    print("keycloak: the realm and its clients' local secrets are ready")
+    print("keycloak: the realm and the provisioner's local secret are ready")
     return 0
 
 

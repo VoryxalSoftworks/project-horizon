@@ -1657,9 +1657,9 @@ key = "p0-last-tenant-admin"
 milestone = "m0-core"
 area = "security"
 title = "security: keep at least one tenant admin"
-outcome = "A tenant always keeps at least one tenant admin, so it cannot lock itself out of user management through the API."
+outcome = "A tenant always keeps at least one tenant admin, so it cannot lock itself out of user management ."
 acceptance = [
-  "`PUT /v1/members/{user_id}/roles` refuses (409) to take `tenant-admin` from the tenant's last tenant admin, and records nothing",
+  "A role change (the operator command `set-member-roles`, and the API of #77) refuses to take `tenant-admin` from the tenant's last tenant admin, and records nothing",
   "Removing a member (#77) refuses the same for the last tenant admin",
   "A test covers both, including two admins demoting each other at the same time",
 ]

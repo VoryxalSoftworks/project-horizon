@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Literal, get_args
 
 TENANT_ADMIN = "tenant-admin"
 PLANNING_ADMIN = "planning-admin"
@@ -22,10 +21,6 @@ SUPPLY_PLANNER = "supply-planner"
 CONTRIBUTOR = "contributor"
 APPROVER = "approver"
 VIEWER = "viewer"
-# A role as requests name it: the same roles as `MATRIX`, checked at import.
-Role = Literal[
-    "tenant-admin", "planning-admin", "demand-planner", "supply-planner", "contributor", "approver", "viewer"
-]
 
 
 class Permission(StrEnum):
@@ -103,8 +98,6 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
 )
 # Every role of the realm; a test keeps the two equal.
 ROLES: frozenset[str] = frozenset(MATRIX)
-if ROLES != frozenset(get_args(Role)):
-    raise RuntimeError("Role and MATRIX name different roles")
 
 
 def permissions_for(roles: Iterable[str]) -> frozenset[Permission]:

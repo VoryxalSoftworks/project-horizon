@@ -71,6 +71,7 @@
   },
   "clients": [
     {
+      "id": "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10",
       "clientId": "horizon-api",
       "name": "Horizon API",
       "description": "The audience of access tokens; holds the application roles. It signs nobody in.",
@@ -174,31 +175,6 @@
         "kc-admin-api"
       ],
       "optionalClientScopes": []
-    },
-    {
-      "clientId": "horizon-admin",
-      "name": "Horizon API admin",
-      "description": "The API's service account for the realm's admin API: members' organizations and roles. Its secret is made per environment; no user signs in with it.",
-      "enabled": true,
-      "publicClient": false,
-      "bearerOnly": false,
-      "clientAuthenticatorType": "client-secret",
-      "standardFlowEnabled": false,
-      "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": true,
-      "frontchannelLogout": false,
-      "protocol": "openid-connect",
-      "fullScopeAllowed": false,
-      "attributes": {
-        "oauth2.device.authorization.grant.enabled": "false",
-        "oidc.ciba.grant.enabled": "false",
-        "use.refresh.tokens": "false"
-      },
-      "defaultClientScopes": [
-        "kc-admin-api"
-      ],
-      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -211,19 +187,6 @@
           "manage-organizations",
           "view-organizations",
           "manage-users"
-        ]
-      }
-    },
-    {
-      "username": "service-account-horizon-admin",
-      "enabled": true,
-      "serviceAccountClientId": "horizon-admin",
-      "clientRoles": {
-        "realm-management": [
-          "manage-users",
-          "view-clients",
-          "view-organizations",
-          "view-users"
         ]
       }
     }
@@ -251,15 +214,6 @@
           "manage-organizations",
           "view-organizations",
           "manage-users"
-        ]
-      },
-      {
-        "client": "horizon-admin",
-        "roles": [
-          "manage-users",
-          "view-clients",
-          "view-organizations",
-          "view-users"
         ]
       }
     ]

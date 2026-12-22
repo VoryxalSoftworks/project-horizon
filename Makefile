@@ -23,7 +23,7 @@ ifneq ($(WEB_PACKAGES),)
 endif
 	@uv run --no-project tools/runner/enrol.py
 
-up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secrets
+up: ## Start the local stack in Docker Compose, wait until every service is healthy, create the database roles, the lake and the local Keycloak secret
 	$(COMPOSE) up -d --wait
 	$(UV) python -m horizon.entrypoints.db_roles
 	$(UV) tools/lake_local.py

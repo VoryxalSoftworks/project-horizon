@@ -30,7 +30,6 @@ One API serves our own web app, customer integrations and partners. **The web ap
 /v1
 ├── /me, /feature-flags, /feature-flags/{key}
 ├── /users, /groups, /roles, /api-keys
-├── /members/{user_id}/roles       (PUT, tenant admins)
 ├── /items, /locations, /customers, /channels, /suppliers
 ├── /hierarchies/{id}/versions/{v}/nodes
 ├── /connectors, /connectors/{id}/runs
@@ -110,7 +109,6 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `forbidden` | 403 | Forbidden | `core.http.errors` |
 | `forecasting_error` | 400 | Forecasting request rejected | `modules.forecasting.domain.errors` |
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
-| `identity_error` | 400 | Identity request rejected | `modules.identity.domain.errors` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
@@ -141,7 +139,6 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
 | `export_too_large` | 422 | Export too large for XLSX | `modules.forecasting.domain.exports` |
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
-| `member_not_found` | 404 | Member not found | `modules.identity.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
@@ -152,7 +149,6 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
 | `request_rejected` | 400 | Request rejected | `core.http.errors` |
 | `request_too_large` | 413 | Request body too large | `core.http.errors` |
-| `roles_shared` | 409 | Roles shared with another tenant | `modules.identity.domain.errors` |
 | `run_inputs_changed` | 409 | Forecast run inputs changed | `modules.forecasting.domain.errors` |
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
