@@ -140,8 +140,9 @@ class Settings(BaseSettings):
     pg_database: str = "horizon"
     pg_user: str | None = None
     pg_password: SecretStr | None = None
-    # One work pool per process (horizon.core.database.create_database_engine), plus one connection for the
-    # API's readiness probe. Size it so that pods × (size + overflow + 1) stays under the server's
+    # One work pool per process (horizon.core.database.create_database_engine), plus three connections of
+    # the API: its readiness probe, and two for the records of started runs (horizon.entrypoints.api). Size it so
+    # that pods × (size + overflow + 3) stays under the server's
     # max_connections for the role.
     pg_pool_size: int = Field(default=10, gt=0, le=200)
     pg_pool_max_overflow: int = Field(default=5, ge=0, le=200)

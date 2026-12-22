@@ -55,6 +55,11 @@ from horizon.modules.tenancy import api as tenancy
 logger = logging.getLogger("horizon.api")
 
 
+# The records of started runs have a pool of their own: a request may start its workflow while it holds a connection
+# of the main pool, and must not wait for a second one there (enough such requests would all wait for each other).
+START_RECORDS_POOL = {"pg_pool_size": 2, "pg_pool_max_overflow": 0}
+
+
 @asynccontextmanager
 async def _unit_of_work(settings: Settings) -> AsyncIterator[UnitOfWork | None]:
     """The process's one engine and pool, disposed of on shutdown; None without a database."""
@@ -138,16 +143,16 @@ async def _serving(settings: Settings) -> AsyncIterator[Serving | None]:
         await clickhouse.aclose()
 
 
-async def _tenant_workflows(settings: Settings, unit_of_work: UnitOfWork | None) -> TenantWorkflows | None:
+async def _tenant_workflows(settings: Settings, start_records: UnitOfWork | None) -> TenantWorkflows | None:
     """What starts tenant workflows, or None without Temporal, the database, a grant key or a tenant key pattern
     (the payload codec). The client connects on first use, so the API starts while Temporal is down;
     readiness shows it."""
     grants = tenant_grants_from_settings(settings)
     if not settings.temporal_configured or grants is None or settings.tenant_key_pattern is None:
         return None
-    if unit_of_work is None:  # nothing to start work for, nor to record the start in
+    if start_records is None:  # nothing to start work for, nor to record the start in
         return None
-    return TenantWorkflows(await connect(settings, lazy=True), grants, StartedRuns.in_postgres(unit_of_work))
+    return TenantWorkflows(await connect(settings, lazy=True), grants, StartedRuns.in_postgres(start_records))
 
 
 def _workflows_check(workflows: TenantWorkflows | None, *, timeout: float) -> ReadinessCheck:
@@ -222,6 +227,7 @@ def create_app(
             async with (
                 dependency_checks(settings) as checks,
                 _unit_of_work(settings) as unit_of_work,
+                _unit_of_work(settings.model_copy(update=START_RECORDS_POOL)) as start_records,
                 _rate_limiter(settings) as rate_limiter,
                 _token_verifier(settings) as token_verifier,
                 _tenant_cache(settings) as tenant_cache,
@@ -229,7 +235,7 @@ def create_app(
                 _serving(settings) as serving,
             ):
                 app.state.serving = serving
-                tenant_workflows = await _tenant_workflows(settings, unit_of_work)
+                tenant_workflows = await _tenant_workflows(settings, start_records)
                 app.state.tenant_cache = tenant_cache
                 app.state.object_storage = object_storage
                 app.state.tenant_workflows = tenant_workflows

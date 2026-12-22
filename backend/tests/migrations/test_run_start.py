@@ -3,6 +3,7 @@ with the same Idempotency-Key that returns the same run. The workflow itself run
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -60,6 +61,28 @@ def test_a_planner_starts_a_run_once_per_idempotency_key(
     assert first.headers["location"] == f"/v1/forecast-runs/{run_id}"
     assert (again.status_code, again.json()["id"], again.headers["idempotent-replayed"]) == (202, run_id, "true")
     assert [(event.action, event.target_id) for event in events] == [("forecast_run.requested", run_id)]
+
+
+def test_a_start_is_recorded_while_requests_hold_the_whole_pool(
+    migrated: str,
+    sd2: bytes,
+    tenants: list[TenantContext],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The request holds a connection while it starts the run: the record must not wait for another of that pool."""
+    monkeypatch.setenv("HORIZON_PG_POOL_SIZE", "1")
+    monkeypatch.setenv("HORIZON_PG_POOL_MAX_OVERFLOW", "0")
+
+    async def scenario(api: Api) -> Any:  # noqa: ANN401
+        # The app replaces the root logger's handlers, caplog's too.
+        monkeypatch.setattr(logging.getLogger("horizon.workflows.grants"), "handlers", [caplog.handler])
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await snapshot_of(api, acme, sd2)
+        return await api.http.post("/v1/forecast-runs", json=body(snapshot, sd2), headers=api.caller(acme))
+
+    assert with_api(scenario).status_code == 202
+    assert "the started run was not recorded" not in caplog.text
 
 
 def test_a_viewer_cannot_start_a_run(migrated: str, sd2: bytes, tenants: list[TenantContext]) -> None:

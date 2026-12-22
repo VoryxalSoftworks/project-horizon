@@ -12,7 +12,8 @@ and a new start gets a new one. The worker's workflow interceptor puts it in eac
 
 The starter's record never fails a start: the workflow runs already. If it cannot be written within
 `RECORD_TIMEOUT` (the database is down), or an activity runs before it commits, the first activity that runs
-with the grant records its own chain, atomically. The first record stays, whoever wrote it. The payload codec
+with the grant records its own chain, atomically. The first record stays, whoever wrote it: only in those cases
+could a copy that runs an activity first own the grant, and the honest run would fail closed. The payload codec
 keeps grants out of readable history (08 §4.2).
 
 A grant's key is its signed message, which names the workflow id and the second it was issued: two grants for
@@ -48,7 +49,9 @@ Record = Callable[[TenantContext, TenantGrant, bytes, str], Awaitable[str]]
 # What inserts a started run's chain, unless the grant has one: (context, grant, digest, chain).
 Insert = Callable[[TenantContext, TenantGrant, bytes, str], Awaitable[None]]
 
-RECORD_TIMEOUT = timedelta(seconds=2)  # how long a start waits for its record
+RECORD_TIMEOUT = timedelta(
+    seconds=2
+)  # how long a start waits for its record; closing a stalled connection can add as much
 
 logger = logging.getLogger("horizon.workflows.grants")
 

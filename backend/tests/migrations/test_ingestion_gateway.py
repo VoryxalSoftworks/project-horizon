@@ -8,6 +8,7 @@ Run `make up` first, then `pytest -m integration`."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -121,9 +122,16 @@ async def sent(gateway: Gateway, certificate: x509.Certificate, body: bytes) -> 
 
 
 def test_an_agents_file_goes_from_upload_to_a_committed_batch(
-    migrated: str, sd2: bytes, tenants: list[TenantContext], agent_ca: TestCA, caplog: pytest.LogCaptureFixture
+    migrated: str,
+    sd2: bytes,
+    tenants: list[TenantContext],
+    agent_ca: TestCA,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def scenario(gateway: Gateway) -> tuple[dict[str, Any], dict[str, Any], list[audit.Event], str]:
+        # The app replaces the root logger's handlers, caplog's too.
+        monkeypatch.setattr(logging.getLogger("horizon.workflows.grants"), "handlers", [caplog.handler])
         acme = await new_tenant(tenants, "acme")
         certificate = await enrolled(agent_ca, acme)
         upload = await sent(gateway, certificate, sd2)

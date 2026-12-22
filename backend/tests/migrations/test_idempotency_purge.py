@@ -231,7 +231,9 @@ def test_the_scheduler_starts_a_purge_only_for_a_tenant_with_expired_keys(
             assert issued == [(expected, purge.BUDGET)]  # globex has no expired key: nothing started
             assert (await handle.describe()).id == expected
             async with api.engine.connect() as connection:
-                found = await connection.execute(text("SELECT DISTINCT due_at FROM core.due_work"))
+                found = await connection.execute(
+                    text("SELECT DISTINCT due_at FROM core.due_work WHERE kind = :kind"), {"kind": purge.KIND}
+                )
                 assert [row[0] for row in found] == [due + timedelta(days=3)]
             again = await purge.purge_starter(api, client, issuer)(acme, purge.ITEM, due, now)  # a repeated start
             assert again == due + timedelta(days=3)
