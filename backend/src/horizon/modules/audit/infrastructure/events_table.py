@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, insert, select
+from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, func, insert, select
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -102,6 +102,22 @@ async def read_events(
         descending=True,
     )
     return [_event(row) for row in rows], cursor
+
+
+async def read_between(connection: AsyncConnection, since: datetime, until: datetime) -> list[Event]:
+    """The bound tenant's events from `since` (inclusive) to `until` (exclusive), in key order."""
+    query = (
+        select(events)
+        .where(events.c.occurred_at >= since, events.c.occurred_at < until)
+        .order_by(events.c.occurred_at, events.c.id)
+    )
+    return [_event(row) for row in await connection.execute(query)]
+
+
+async def first_event_at(connection: AsyncConnection) -> datetime | None:
+    """When the bound tenant's first event happened: its `tenant.created`, for a tenant made since #10."""
+    value: datetime | None = (await connection.execute(select(func.min(events.c.occurred_at)))).scalar_one()
+    return value
 
 
 def _event(row: Row[Any]) -> Event:

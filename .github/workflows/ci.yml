@@ -398,6 +398,11 @@ jobs:
         run: |
           pip install pytest==8.3.4
           python -m pytest -q tools/tests/test_helm_values.py
+      - name: alert rules fire when they should
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/infra/observability/alerts:/rules:ro" \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            -c 'promtool test rules /rules/*.test.yaml'
 
   secrets:
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}

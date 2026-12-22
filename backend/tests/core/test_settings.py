@@ -280,3 +280,16 @@ def test_the_local_stack_keeps_the_provisioners_secret_for_its_jobs() -> None:
     settings = load_settings()
     assert settings.is_local and settings.keycloak_provisioner_secret is not None
     refuse_job_credentials(settings)
+
+
+def test_only_the_local_environments_shorten_the_audit_lock(deployed: None) -> None:
+    assert load_settings().audit_lock_days is None  # deployed: as long as the audit log keeps the day's month
+
+
+def test_local_audit_digests_are_locked_for_a_day() -> None:
+    from horizon.core.db_roles import AUDITOR
+    from horizon.core.settings import LOCAL_AUDIT_BUCKET
+
+    settings = load_settings(local_database_role=AUDITOR)
+    assert settings.audit_lock_days == 1
+    assert settings.s3_bucket == LOCAL_AUDIT_BUCKET

@@ -35,7 +35,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
 from horizon.core.http.roles import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
@@ -71,6 +71,7 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
+    "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
 }
 # The Compose ClickHouse's administrator (CLICKHOUSE_USER / CLICKHOUSE_PASSWORD): only the `admin` role gets it.
 LOCAL_CLICKHOUSE_ADMIN = ("horizon", "horizon")
@@ -83,8 +84,14 @@ _LIMITS = ("limits_series_per_run", "limits_run_concurrency", "limits_tenants", 
 # Object storage identities of the local stack (tools/lake_local.py creates them on MinIO). Each runtime has
 # its own, limited to its prefixes by infra/lake/policies/<runtime>.json; the root user is for setup only.
 LOCAL_LAKE_ROOT = ("horizon", "horizon-local")  # compose MINIO_ROOT_USER and MINIO_ROOT_PASSWORD
-# PostgreSQL role → lake user
-LOCAL_LAKE_USERS: dict[str, str] = {API: "horizon-api", WORKER: "horizon-worker", INGEST: "horizon-gateway"}
+LOCAL_LAKE_USERS: dict[str, str] = {  # PostgreSQL role → lake user
+    API: "horizon-api",
+    WORKER: "horizon-worker",
+    INGEST: "horizon-gateway",
+    AUDITOR: "horizon-audit",
+}
+# The audit worker's bucket: the sealed days' digests, under Object Lock (08 §10). Its own bucket, never the lake.
+LOCAL_AUDIT_BUCKET = "horizon-audit-local"  # horizon-audit-{env}-{region} deployed
 # The benchmark harness has no database role: its own lake user reads only benchmarks/public/
 # (infra/lake/policies/benchmark.json), through `load_settings(local_lake_user=)`.
 LOCAL_BENCHMARK_LAKE_USER = "horizon-benchmark"
@@ -177,6 +184,9 @@ class Settings(BaseSettings):
     # directory of its user id inside it. None: `horizon-models` in the system's temporary directory. Every file is
     # checked before use.
     model_cache_dir: Path | None = None
+    # How long a sealed audit day's digest stays locked. None: as long as the audit log keeps the day's month
+    # (02-data-platform §6). Only the local environments shorten it.
+    audit_lock_days: int | None = Field(default=None, gt=0)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -259,6 +269,8 @@ class Settings(BaseSettings):
                 lake = local_lake_credentials(role) if lake_user is None else local_lake_user_credentials(lake_user)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
+                if role == AUDITOR:
+                    defaults["s3_bucket"] = LOCAL_AUDIT_BUCKET
                 if data.get("temporal_address") is not None:
                     del defaults["temporal_namespace"]  # another server: its namespace must be named, never `default`
                 return {**defaults, **data}
@@ -386,8 +398,17 @@ class Settings(BaseSettings):
     def object_tags(self) -> bool:
         if self.s3_object_tags is not None:
             return self.s3_object_tags
-        host = urlsplit(self.s3_endpoint or "").hostname or ""
-        return not host.endswith(".oraclecloud.com")
+        return not self._oci_object_storage
+
+    @property
+    def object_retention(self) -> bool:
+        """Whether the store takes Object Lock retention per object. OCI's S3 API does not: an OCI bucket locks
+        its objects with a retention rule instead (infra/terraform/modules/oci-compact-environment)."""
+        return not self._oci_object_storage
+
+    @property
+    def _oci_object_storage(self) -> bool:
+        return (urlsplit(self.s3_endpoint or "").hostname or "").endswith(".oraclecloud.com")
 
     @property
     def object_storage_configured(self) -> bool:
