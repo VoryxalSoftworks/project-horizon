@@ -35,6 +35,7 @@ BACKEND_READS = (
     "backend/src/*",
     "docs/01-architecture/09-api-design.md",
     "docs/03-engineering/canonical-contracts.md",
+    "tools/keycloak_local.py",
     "tools/lake_local.py",
     "tools/new_module.py",
 )
