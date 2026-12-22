@@ -38,7 +38,7 @@ from horizon.core.tenancy import TenantContext
 @dataclass(frozen=True, slots=True)
 class TenantWorkflows:
     """What starts tenant workflows: a client of the Temporal server and the grants that sign each start. The
-    API process holds one; only the API's identity may start workflows (08 §4.1)."""
+    API and the ingestion gateway each hold one; only their identities may start workflows (08 §4.1)."""
 
     client: Client
     grants: TenantGrants

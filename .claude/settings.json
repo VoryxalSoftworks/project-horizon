@@ -71,5 +71,62 @@
       "Bash(git push origin main:*)",
       "Bash(gh issue edit:*)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(gh issue comment *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/runner/enrol.py",
+              "--hook"
+            ],
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "if": "Bash(gh pr create *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/runner/enrol.py",
+              "--hook"
+            ],
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(gh issue comment *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/runner/enrol.py",
+              "--hook"
+            ],
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(gh pr create *)",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-project",
+              "${CLAUDE_PROJECT_DIR}/tools/runner/enrol.py",
+              "--hook"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
   }
 }

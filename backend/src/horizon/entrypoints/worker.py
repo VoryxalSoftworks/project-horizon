@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Protocol
 
 from temporalio.worker import Worker
@@ -26,13 +26,15 @@ from horizon.core.db_roles import WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import build_runtime, connect
+from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.core.workflows.sample import SampleWorkflow, greet
+from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
 
 logger = logging.getLogger("horizon.worker")
@@ -66,9 +68,25 @@ class Registration:
     max_concurrent_activities: int | None = None
 
 
+def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    """The billing queue's activities, with forecasting's active series count where ClickHouse is configured."""
+    # Imported when this queue is served only: forecasting's code loads only where one of its queues needs it.
+    from horizon.modules.forecasting.application.usage import active_series  # noqa: PLC0415 - no ml: see the module
+
+    clickhouse, identities = resources.clickhouse, resources.identities
+    if clickhouse is None or identities is None:
+        return billing.worker_activities(resources.unit_of_work, None)
+
+    async def count(context: TenantContext, day: date) -> int:
+        return await active_series(resources.unit_of_work, clickhouse, identities, context, day)
+
+    return billing.worker_activities(resources.unit_of_work, count)
+
+
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(workflows=[SampleWorkflow], activities=[greet]),
+    billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
         activity_factories=[ingestion.worker_activities],
@@ -113,7 +131,7 @@ def _projection() -> Registration:
 
     # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
     return Registration(
-        workflows=(),
+        workflows=forecasting.PROJECTION_WORKFLOWS,
         activity_factories=[forecasting.projection_activities],
         max_concurrent_activities=forecasting.LOADS_AT_ONCE,
     )
@@ -175,6 +193,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
     # The run workflow publishes after the projection load, and the load needs ClickHouse.
     check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
+    refuse_job_credentials(settings)  # the provisioner manages every organization
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)

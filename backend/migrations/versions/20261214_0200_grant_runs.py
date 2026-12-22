@@ -14,7 +14,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "8d1f4b6e2a73"
-down_revision: str | Sequence[str] | None = "c3a9d5e7f214"
+down_revision: str | Sequence[str] | None = "e8b3c5d1f720"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

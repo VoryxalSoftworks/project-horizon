@@ -10,7 +10,7 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pyarrow as pa
@@ -23,7 +23,7 @@ from test_backtest_runs import SETTINGS, WEEKS, history, week
 from test_demand_snapshots import committed
 from test_ingestion import grants, new_tenant, runtime
 
-from horizon.core.db_roles import WORKER
+from horizon.core.db_roles import API, WORKER
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
@@ -432,5 +432,44 @@ def test_publishers_racing_leave_the_newest_run_published(migrated: str, tenants
         moved = await asyncio.gather(*(runs.publish_run(work, acme, middle, actor=ACTOR) for _ in range(4)))
         assert moved == [False] * 4
         assert (await forecasting.published_run(work, acme, "race-b")).id == newest  # type: ignore[union-attr]
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_makes_calendar_features_for_its_window_and_horizon(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        insert = text(
+            "INSERT INTO forecasting.events (tenant_id, id, kind, name, starts_on, ends_on, recorded_at)"
+            " VALUES (:tenant, :id, 'promotion', 'x', :first, :last, :recorded)"
+        )
+        async with runtime(API) as (api_work, _), api_work.transaction(acme) as connection:
+            for recorded in (week(WEEKS - 5), None):  # known at the as-of date, and recorded now: too late
+                await connection.execute(
+                    insert,
+                    {
+                        "tenant": acme.tenant_id,
+                        "id": uuid.uuid4(),
+                        "first": week(WEEKS + 1),
+                        "last": week(WEEKS + 1) + timedelta(days=6 if recorded else 13),
+                        "recorded": recorded or datetime.now(UTC),
+                    },
+                )
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, manifest(snapshot.id), code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id)
+        assert "calendar_features" in tables
+        features = await forecasting.read_calendar_features(storage, acme, run_id)
+
+        periods = features.column("period").to_pylist()
+        assert periods == [week(n) for n in range(WEEKS + HORIZON)]  # the window, then the horizon
+        assert features.column("location_code").null_count == features.num_rows  # the grain has no location
+        rows = {row["period"]: row for row in features.to_pylist()}
+        assert rows[week(WEEKS + 1)]["event_days_promotion"] == 7  # only the event known at the as-of date
+        assert rows[week(WEEKS + 2)]["event_days_promotion"] == 0
+        assert rows[date(2026, 9, 7)]["holidays_national"] == 1  # Independência, in the horizon
+        assert rows[date(2026, 9, 7)]["working_days"] == 4
+        again = await runs.compute_run(work, storage, acme, run_id)  # a retry keeps the table
+        assert again == tables
+        assert (await forecasting.read_calendar_features(storage, acme, run_id)).equals(features)
 
     scenario_with(tenants, scenario)

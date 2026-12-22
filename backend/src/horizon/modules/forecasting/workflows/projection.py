@@ -1,6 +1,9 @@
 """The projection load of a completed run (issue #18): the step `ForecastRunWorkflow` runs before it publishes.
 Its name, queue and windows are in `forecast_run`, which imports nothing heavy.
 
+The queue also runs the projections' operations (issue #281, `retention`): the weekly retention pass and the
+re-drive of one run's load.
+
 It runs on its own task queue, `horizon-projection-load`, whose workers take at most four loads at a time (the
 cluster cap of 02-data-platform §4.5); ClickHouse itself runs one load at a time per tenant (its batch profile),
 so a tenant's second load waits and retries while other tenants' loads go on. The activity heartbeats every
@@ -11,19 +14,23 @@ it.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from uuid import UUID
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from horizon.core.auditing import not_audited
+from horizon.core.auditing import audited, not_audited
 from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.forecasting.application.projections import project_run
+from horizon.modules.audit.api import Actor
+from horizon.modules.forecasting.application.projections import project_run, redrive_run
+from horizon.modules.forecasting.application.retention import prune_projections
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.forecast_run import PROJECT, ProjectInput
+from horizon.modules.forecasting.workflows.retention import PRUNE, REDRIVE, RetentionInput
 from horizon.modules.ingestion.api import IngestionError
 
 LOADS_AT_ONCE = 4  # per process: the cluster-wide cap of 02-data-platform §4.5 with one process
@@ -72,10 +79,60 @@ class ProjectionActivities:
                 UUID(arg.run_id),
                 beat=activity.heartbeat,
             )
-        except (ForecastingError, IngestionError) as error:  # asking again cannot change them
-            raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
-        except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: retried
-            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+        except (ForecastingError, IngestionError, ClickHouseError) as error:
+            raise _final(error) from None
         finally:
             beats.cancel()
         return loaded.forecast_rows
+
+    @activity.defn(name=REDRIVE)
+    @audited("projection.reloaded")
+    async def redrive(self, arg: ProjectInput) -> int:
+        """The forecast rows of the run, loaded and checked."""
+        activity.heartbeat()
+        beats = asyncio.create_task(_beating())
+        try:
+            loaded = await redrive_run(
+                self._unit_of_work,
+                self._storage,
+                self._clickhouse,
+                self._identities,
+                _tenant(),
+                UUID(arg.run_id),
+                actor=_actor(),
+                beat=activity.heartbeat,
+            )
+        except (ForecastingError, IngestionError, ClickHouseError) as error:
+            raise _final(error) from None
+        finally:
+            beats.cancel()
+        return loaded.forecast_rows
+
+    @activity.defn(name=PRUNE)
+    @audited("projection.pruned")
+    async def prune(self, arg: RetentionInput) -> int:
+        """The runs pruned."""
+        try:
+            pruned = await prune_projections(
+                self._unit_of_work,
+                self._clickhouse,
+                await self._identities.retention(self._clickhouse.database),
+                _tenant(),
+                now=datetime.fromisoformat(arg.now),
+                actor=_actor(),
+            )
+        except (ForecastingError, IngestionError, ClickHouseError) as error:
+            raise _final(error) from None
+        return pruned.runs
+
+
+def _actor() -> Actor:
+    return Actor.system(activity.info().workflow_id or "unknown")
+
+
+def _final(error: ForecastingError | IngestionError | ClickHouseError) -> ApplicationError:
+    """Domain errors: asking again cannot change them. ClickHouse: busy, or the tenant's earlier load still runs,
+    is retried."""
+    if isinstance(error, ClickHouseError):
+        return ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE)
+    return ApplicationError(str(error), type=error.code, non_retryable=True)
