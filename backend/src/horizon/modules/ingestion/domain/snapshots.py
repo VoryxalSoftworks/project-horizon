@@ -83,8 +83,9 @@ class SnapshotVersion:
     """A snapshot without its files, for who decides what to keep of it."""
 
     id: UUID
+    grain: Grain
+    version: int
     created_at: datetime
-    newest: bool  # the latest version of its grain
 
 
 @dataclass(frozen=True, slots=True)

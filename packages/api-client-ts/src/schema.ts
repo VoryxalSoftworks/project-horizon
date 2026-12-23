@@ -195,7 +195,7 @@ export interface paths {
         };
         /**
          * List Snapshot Rows
-         * @description The validated demand history of a snapshot, the newest month first and by series within a month. `search`
+         * @description The validated demand history of a snapshot, the newest month first and by series within a file. `search`
          *     keeps the rows whose item, location, customer or channel code contains it (case ignored).
          */
         get: operations["list_snapshot_rows_v1_demand_snapshots__snapshot_id__rows_get"];

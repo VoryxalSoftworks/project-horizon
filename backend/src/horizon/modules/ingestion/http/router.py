@@ -544,7 +544,7 @@ async def list_snapshot_rows(
     page: Annotated[PageParams, Depends(page_params)],
     search: Annotated[str | None, Query(min_length=1, max_length=serving.MAX_SEARCH)] = None,
 ) -> CursorPage[DemandRowOut]:
-    """The validated demand history of a snapshot, the newest month first and by series within a month. `search`
+    """The validated demand history of a snapshot, the newest month first and by series within a file. `search`
     keeps the rows whose item, location, customer or channel code contains it (case ignored)."""
     snapshot, rows, cursor = await serving.list_rows(database, store, identity.tenant, snapshot_id, page, search)
     keys = sorted(snapshot.grain.keys)

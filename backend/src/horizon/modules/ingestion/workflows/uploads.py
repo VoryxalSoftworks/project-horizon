@@ -28,6 +28,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.workflows.projection_queue import (
         LOAD_ATTEMPT,
         LOAD_HEARTBEAT_TIMEOUT,
+        LOAD_RETRY,
         LOAD_WINDOW,
         PROJECTION_TASK_QUEUE,
         heartbeats,
@@ -282,5 +283,5 @@ class StageBatchWorkflow:
             start_to_close_timeout=LOAD_ATTEMPT,
             schedule_to_close_timeout=LOAD_WINDOW,
             heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
-            retry_policy=RETRY_POLICY,
+            retry_policy=LOAD_RETRY,
         )

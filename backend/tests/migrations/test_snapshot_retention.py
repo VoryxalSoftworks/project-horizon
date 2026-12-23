@@ -22,7 +22,7 @@ from test_ingestion import ACTOR, new_tenant, runtime
 from horizon.core.canonical.contracts import Grain
 from horizon.core.db_roles import API, OWNER, WORKER
 from horizon.core.http.pagination import PageParams
-from horizon.core.ids import uuid7
+from horizon.core.ids import made_at, uuid7
 from horizon.core.lake import TenantLake
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
@@ -378,7 +378,7 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
 
 def test_a_uuid7_tells_when_its_attempt_began() -> None:
     moment = datetime(2026, 12, 16, 12, tzinfo=UTC)
-    assert retention.created_at(_uuid7_at(moment)) == moment
+    assert made_at(_uuid7_at(moment)) == moment
 
 
 def _uuid7_at(moment: datetime) -> uuid.UUID:

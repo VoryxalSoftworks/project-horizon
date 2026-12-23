@@ -314,6 +314,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
         registration_of,
     )
     from horizon.modules.forecasting import api as forecasting
+    from horizon.modules.ingestion import api as ingestion
 
     assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE, PROJECTION_QUEUE) == (
         forecasting.FORECAST_TASK_QUEUE,
@@ -321,7 +322,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
         forecasting.PROJECTION_TASK_QUEUE,
     )
     projection = registration_of(PROJECTION_QUEUE)
-    assert projection.activity_factories == [forecasting.projection_activities]
+    assert projection.activity_factories == [forecasting.projection_activities, ingestion.projection_activities]
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)

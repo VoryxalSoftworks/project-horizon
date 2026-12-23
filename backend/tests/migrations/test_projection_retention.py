@@ -29,7 +29,7 @@ from test_forecast_runs import ACTOR, manifest
 from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.canonical.contracts import Grain
-from horizon.core.clickhouse import ClickHouseError, provision_retention, provision_tenant
+from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_retention, provision_tenant
 from horizon.core.db_roles import API, WORKER
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -255,7 +255,7 @@ def test_a_replaced_snapshot_that_no_run_used_goes_after_the_grace(
 def test_a_snapshot_that_ingestion_removed_leaves_clickhouse_too(
     migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """More uploads than ingestion keeps in one week: PostgreSQL no longer has the snapshot when the pass runs."""
+    """More uploads than ingestion keeps: PostgreSQL no longer has the snapshot when the pass runs."""
 
     async def scenario(x: Loading, api: UnitOfWork) -> None:
         await load(x, x.snapshot)
@@ -267,10 +267,104 @@ def test_a_snapshot_that_ingestion_removed_leaves_clickhouse_too(
             return [one for one in await real(work, context) if one.id != x.snapshot.id]
 
         monkeypatch.setattr(ingestion, "list_demand_snapshots", without_the_first)
-        done = await prune(x, datetime.now(UTC))
+        early = await prune(x, datetime.now(UTC))
+        still = await held(x, x.snapshot)
+        done = await prune(x, datetime.now(UTC) + LATER)
 
+        assert early == Pruned(0, 0, 0) and still == whole(x.snapshot)
         assert done.snapshots == 1
         assert await held(x, x.snapshot) == {} and await held(x, newest) == whole(newest)
+
+    with_retention(tenants, scenario)
+
+
+def test_a_kept_snapshot_removed_during_the_pass_does_not_stop_it(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+        real = ingestion.get_snapshot
+
+        async def gone(work: UnitOfWork, context: TenantContext, snapshot_id: uuid.UUID) -> ingestion.DemandSnapshot:
+            if snapshot_id == x.snapshot.id:
+                raise ingestion.SnapshotNotFound("no such demand snapshot")
+            return await real(work, context, snapshot_id)
+
+        monkeypatch.setattr(ingestion, "get_snapshot", gone)
+        await prune(x, datetime.now(UTC))
+
+        assert await held(x, newest) == whole(newest)
+
+    with_retention(tenants, scenario)
+
+
+def test_the_newest_loaded_snapshot_stays_while_a_newer_one_is_not_loaded(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        await committed(x.acme, one_week(0, 99))  # its load failed
+
+        assert await prune(x, datetime.now(UTC) + LATER) == Pruned(0, 0, 0)
+        assert await held(x, x.snapshot) == whole(x.snapshot)
+
+    with_retention(tenants, scenario)
+
+
+def test_what_a_failed_load_left_is_deleted_once_no_kept_snapshot_has_it(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        real = ClickHouse.execute
+
+        async def unreachable(self: ClickHouse, who: Any, sql: str, *args: Any) -> None:  # noqa: ANN401
+            if sql.startswith("INSERT INTO snapshot_files"):
+                raise ClickHouseError(UNREACHABLE, "ConnectError")
+            await real(self, who, sql, *args)
+
+        monkeypatch.setattr(ClickHouse, "execute", unreachable)
+        with pytest.raises(ClickHouseError):
+            await load(x, x.snapshot)  # every file, and no list of them
+        monkeypatch.setattr(ClickHouse, "execute", real)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+
+        early = await prune(x, datetime.now(UTC))
+        done = await prune(x, datetime.now(UTC) + LATER)
+
+        gone = whole(x.snapshot).keys() - whole(newest).keys()
+        assert early == Pruned(0, 0, 0)
+        assert done == Pruned(0, 0, len(gone)) and gone
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == newest.rows
+
+    with_retention(tenants, scenario)
+
+
+def test_a_run_on_a_snapshot_whose_history_was_deleted_loads_it_again(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ClickHouse remembers the deduplication token of a deleted file: the same one would drop its rows."""
+
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        await load(x, await committed(x.acme, one_week(0, 99)))
+        later = datetime.now(UTC) + LATER
+        await prune(x, later)
+        assert await held(x, x.snapshot) == {}
+
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:  # noqa: ANN401
+                return later
+
+        monkeypatch.setattr("horizon.modules.ingestion.application.serving.datetime", Later)
+        run_id = await x.completed_run(x.snapshot)
+        await x.project(run_id)
+        await published(x, run_id)
+
+        assert await held(x, x.snapshot) == whole(x.snapshot)
 
     with_retention(tenants, scenario)
 
@@ -297,6 +391,7 @@ def test_a_failed_run_is_not_pruned_and_holds_no_history(
         old = await x.completed_run()
         await x.project(old)
         newest = await committed(x.acme, one_week(0, 99))  # its other months are the first snapshot's
+        await load(x, newest)
         failed = uuid.uuid4()  # on the same snapshot, failed: it never loads anything
         await runs.register_run(x.work, x.acme, failed, manifest(x.snapshot.id), code_version="test", actor=ACTOR)
         await runs.end_run(x.work, x.acme, failed, runs.RunStatus.FAILED, actor=ACTOR)
@@ -305,7 +400,7 @@ def test_a_failed_run_is_not_pruned_and_holds_no_history(
 
         shared = whole(x.snapshot).keys() & whole(newest).keys()
         assert done == Pruned(1, 1, len(whole(x.snapshot)) - len(shared))
-        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == sum(whole(newest)[f] for f in shared)
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == newest.rows
 
     with_retention(tenants, scenario)
 

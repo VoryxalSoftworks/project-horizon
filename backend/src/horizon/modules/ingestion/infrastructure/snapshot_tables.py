@@ -22,7 +22,6 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
-    func,
     select,
     text,
 )
@@ -187,9 +186,8 @@ async def latest_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotSto
 async def list_versions[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S]) -> list[SnapshotVersion]:
     """Every snapshot of the tenant (RLS), of every grain."""
     table = store.snapshots
-    last = func.max(table.c.version).over(partition_by=table.c.grain)
-    found = await conn.execute(select(table.c.id, table.c.created_at, (table.c.version == last).label("newest")))
-    return [SnapshotVersion(row.id, row.created_at, row.newest) for row in found]
+    found = await conn.execute(select(table.c.id, table.c.grain, table.c.version, table.c.created_at))
+    return [SnapshotVersion(row.id, _grain(row.grain), row.version, row.created_at) for row in found]
 
 
 async def read_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], snapshot_id: UUID) -> S | None:
@@ -201,11 +199,10 @@ async def read_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotStore
 async def _with_files[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], row: RowMapping) -> S:
     files = store.files
     found = await conn.execute(select(files).where(files.c.snapshot_id == row["id"]).order_by(files.c.position))
-    grain: Mapping[str, object] = row["grain"]
     first: date | None = row["window_first"]
     return store.kind(
         id=row["id"],
-        grain=Grain(frozenset(cast(list[str], grain["keys"])), cast(Bucket, grain["bucket"])),
+        grain=_grain(row["grain"]),
         version=row["version"],
         batch_id=row["batch_id"],
         base_id=row["base_id"],
@@ -224,6 +221,10 @@ async def _with_files[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S
             for file in found.mappings()
         ),
     )
+
+
+def _grain(stored: Mapping[str, object]) -> Grain:
+    return Grain(frozenset(cast(list[str], stored["keys"])), cast(Bucket, stored["bucket"]))
 
 
 def _grain_json(grain: Grain) -> dict[str, object]:
