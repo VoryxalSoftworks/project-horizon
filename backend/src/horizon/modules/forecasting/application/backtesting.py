@@ -3,10 +3,12 @@
 The results are tables under the run's prefix in the lake, written in this order:
 
 1. `backtest/origin={date}/model={name}` of each rolling origin: a row per series and lag.
-2. `selection`: the model chosen for each series, from the rolling origins alone.
+2. `selection_weights`: the models averaged for each series and their weights, from the rolling origins alone
+   (`horizon.ml.selection`). Not in a run of a rule that takes one model per series.
+3. `selection`: the model chosen for each series, or the names of those averaged.
 4. `calibration`: each model's shift of its quantiles, from the rolling origins (`horizon.ml.calibration`).
 5. The same of the holdout, its quantiles shifted. The choice and the shifts are stored by then, so the holdout
-   cannot change them.
+   cannot change them. `model=chosen` is the average, for a run that has weights.
 6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
 
 Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
@@ -36,8 +38,9 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, global_model, stockouts
+from horizon.ml import backtest, calibration, cleansing, global_model, selection, stockouts
 from horizon.ml.backtest import (
+    CHOSEN,
     AnyModel,
     BacktestSettings,
     Choose,
@@ -55,6 +58,7 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
+from horizon.ml.selection import Weigh
 from horizon.ml.stockouts import mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
 from horizon.modules.forecasting.application.inventory import with_balances
@@ -69,19 +73,23 @@ from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.ingestion import api as ingestion
 
 SELECTION, CALIBRATION, SCORES = "selection", "calibration", "backtest_scores"
+WEIGHTS = "selection_weights"
 logger = logging.getLogger("horizon.forecasting")
 
 SELECTION_SCHEMA = pa.schema(
     KEYS
     + [
-        pa.field("model", pa.string(), nullable=False),
+        pa.field("model", pa.string(), nullable=False),  # or those averaged, by name: `ets+lgbm+tsb`
         pa.field("demand_class", pa.string()),  # null for a series without one, in the history before the holdout
         pa.field("value_class", pa.string()),  # "A" or null
         pa.field("value_basis", pa.string(), nullable=False),  # value, or quantity when the snapshot has no values
         pa.field("scored_periods", pa.int64(), nullable=False),  # at the decision lag, over the rolling origins
         pa.field("demand", pa.float64(), nullable=False),
-        pa.field("absolute_error", pa.float64(), nullable=False),  # of the chosen model
+        pa.field("absolute_error", pa.float64(), nullable=False),  # of the choice
     ]
+)
+WEIGHTS_SCHEMA = pa.schema(  # a row per series and model averaged, in the order of the series and of the run's models
+    KEYS + [pa.field("model", pa.string(), nullable=False), pa.field("weight", pa.float64(), nullable=False)]
 )
 _SCORE_FIELDS: list[pa.Field[pa.DataType]] = [
     pa.field("window", pa.string(), nullable=False),  # rolling or holdout
@@ -142,7 +150,7 @@ class BacktestInputs:
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
     inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
-    def as_json(self, models: Sequence[str], choose: Choose) -> bytes:
+    def as_json(self, models: Sequence[str], choose: Choose | Weigh) -> bytes:
         methods = {
             "backtest": backtest.METHOD,
             "calibration": calibration.METHOD,
@@ -154,6 +162,8 @@ class BacktestInputs:
             del fields["inventory_snapshot_id"]
         else:
             methods["stockouts"] = stockouts.METHOD
+        if choose is selection.choose_top_k:
+            methods["selection"] = selection.METHOD
         body = {**fields, "methods": methods, "models": list(models), "choose": rule_name(choose)}
         return json.dumps(body, default=str, sort_keys=True).encode()
 
@@ -167,23 +177,29 @@ async def backtest_series(
     *,
     models: Mapping[str, AnyModel] | None = None,
     choose: Choose = backtest.choose_benchmark,
+    weigh: Weigh | None = None,
     runner: Runner = map,
 ) -> list[str]:
     """Backtest seasonal naive and `models`, choose one per series with `choose`, and score the choice on the
     holdout; returns the names of the backtest's tables, in the order written. Repeating it for the same run
     changes nothing. Raises `RunInputsChanged` for other inputs.
 
+    With `weigh`, a series gets the average of the models that rule gives a weight, and `choose` is not used.
+
     `runner` says where the parts of the series are computed, one by one by default; it does not change the
     results."""
     settings = inputs.settings
     cuts = settings.rolling_cuts(inputs.window)  # raises when the window is too short, before any work
     zoo = backtest.with_benchmark(models or {})
-    tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo), choose))
+    tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo), weigh or choose))
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     grain, holdout = snapshot.grain, inputs.window - settings.horizon
     periods = complete_periods(grain.bucket, inputs.as_of, inputs.window)
     written = [_origin_name(periods[cut], model) for cut in cuts for model in zoo]
-    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in zoo), SCORES]
+    published = tuple(zoo) if weigh is None else (*zoo, CHOSEN)  # what is calibrated and scored on the holdout
+    if weigh is not None:
+        written.append(WEIGHTS)
+    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
     if await tables.finished(SCORES) is not None:
         return written
 
@@ -221,10 +237,13 @@ async def backtest_series(
             return history
         return (await asyncio.to_thread(mark_stockouts, history, inputs.cleansing))[0]
 
-    async def origin_at(history: Panel, judged: Panel, cut: int, shifts: Calibration | None = None) -> Origin:
+    async def origin_at(
+        history: Panel, judged: Panel, cut: int, shifts: Calibration | None = None, weights: Matrix | None = None
+    ) -> Origin:
         """The origin, with its quantiles when `shifts` is given: shifted before they are stored. Without, the
-        quantiles stay in the lake: the rolling scores do not need them."""
-        names = {model: _origin_name(history.periods[cut], model) for model in zoo}
+        quantiles stay in the lake: the rolling scores do not need them. With `weights`, the average comes last."""
+        forecasts = tuple(zoo) if weights is None else (*zoo, CHOSEN)
+        names = {model: _origin_name(history.periods[cut], model) for model in forecasts}
         points: dict[str, Matrix] = {}
         spreads: dict[str, npt.NDArray[np.float64]] = {}
         scale: Vector = np.empty(0)
@@ -234,52 +253,92 @@ async def backtest_series(
                 points[model], spreads[model], scale = await asyncio.to_thread(
                     _stored, table, len(series), settings.horizon, settings.quantiles
                 )
-        missing = {model: zoo[model] for model in zoo if model not in points}
+        done = set(points)
+        # The average is of the quantiles before their shift, and only the shifted are stored: it needs every model.
+        again = weights is not None and CHOSEN not in done
+        missing = {model: zoo[model] for model in zoo if again or model not in done}
         if missing:
             made = await asyncio.to_thread(
                 backtest.forecast_origin, history, cut, settings, missing, inputs.cleansing, runner, judged
             )
+            if weights is not None and again:
+                share = weights[series]
+                average = selection.blend(made.point, share), selection.blend(made.quantiles, share)
+                made = backtest.with_forecast(made, *average)
             if shifts is not None:
                 made = _shifted(made, shifts, scopes.demand_class)
-            for number, model in enumerate(missing):
-                await tables.write(names[model], await asyncio.to_thread(_table, made, number, history, settings))
+            for number, model in enumerate(made.models):
+                if model not in done:
+                    await tables.write(names[model], await asyncio.to_thread(_table, made, number, history, settings))
                 points[model], spreads[model] = made.point[number], made.quantiles[number]
             scale = made.scale
         recorded, scored = backtest.outcomes(judged, cut, settings.horizon, series)
-        point = np.stack([points[model] for model in zoo])
-        spread = np.stack([spreads[model] for model in zoo]) if shifts is not None else np.empty((*point.shape, 0))
-        return Origin(cut, tuple(zoo), series, point, spread, recorded, scored, scale)
+        point = np.stack([points[model] for model in forecasts])
+        spread = (
+            np.stack([spreads[model] for model in forecasts]) if shifts is not None else np.empty((*point.shape, 0))
+        )
+        return Origin(cut, forecasts, series, point, spread, recorded, scored, scale)
 
     known = await with_end_of_sales(backtest.before_holdout(panel, settings))
     panel = await with_end_of_sales(panel)
-    value, basis = await asyncio.to_thread(totals.by_series, panel.series)
+    value, basis, unit_value = await asyncio.to_thread(totals.by_series, panel.series)
     judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
-    scopes = await asyncio.to_thread(backtest.scopes_of, judged, value)
+    scopes = await asyncio.to_thread(backtest.scopes_of, judged, value, unit_value)
     rolling = [await origin_at(known, judged, cut) for cut in cuts]
     errors = await asyncio.to_thread(backtest.rolling_errors, known, rolling, scopes, settings)
-    if (chosen := await tables.finished(SELECTION)) is not None:
+    choice: Indices | None = None
+    weights: Matrix | None = None
+    without: list[Matrix] = []  # for each rolling origin, the weights learned from the others
+    if weigh is not None:
+        without = await asyncio.to_thread(selection.weights_without, known, rolling, scopes, settings, weigh)
+        if (chosen := await tables.finished(SELECTION)) is not None:
+            weights = weights_of(await read_run_table(storage, context, run_id, WEIGHTS), chosen, tuple(zoo))
+        else:
+            weights = selection.check_weights(await asyncio.to_thread(weigh, errors), errors)
+            names = selection.members(weights, errors.models)
+            missed = await asyncio.to_thread(_average_error, rolling, without, scopes, settings)
+            weighed = await asyncio.to_thread(_weights_table, panel, weights, errors.models)
+            if (before := await tables.finished(WEIGHTS)) is None:
+                await tables.write(WEIGHTS, weighed)
+            elif not before.equals(weighed):  # a run may have stopped between the two tables
+                raise RunInputsChanged("the run's weights are not those its backtest gives")
+            table = await asyncio.to_thread(_selection, panel, errors, names, missed, basis)
+            await tables.write(SELECTION, table)
+    elif (chosen := await tables.finished(SELECTION)) is not None:
         choice = _choice(chosen, errors)
     else:
         choice = backtest.check_choice(await asyncio.to_thread(choose, errors), errors)
-        await tables.write(SELECTION, await asyncio.to_thread(_selection, panel, errors, choice, basis))
+        await tables.write(SELECTION, await asyncio.to_thread(_chosen_one, panel, errors, choice, basis))
 
     if (stored := await tables.finished(CALIBRATION)) is not None:
-        shifts = calibration_of(stored, tuple(zoo), settings)
+        shifts = calibration_of(stored, published, settings)
     else:
-        each = []  # one model at a time: memory holds the residuals of one
-        for model in zoo:
-            found = [
-                await asyncio.to_thread(_residuals, table, judged, cut, settings, scopes.demand_class)
-                for cut in cuts
-                if (table := await tables.finished(_origin_name(known.periods[cut], model))) is not None
-            ]
+        each = []  # one model at a time: memory holds the quantiles and residuals of one, and the average's
+        averages: dict[int, npt.NDArray[np.float64]] = {}
+        for model in published:
+            found = []
+            for number, origin in enumerate(rolling):
+                if model == CHOSEN:
+                    spread = averages.pop(number)
+                else:
+                    table = await read_run_table(
+                        storage, context, run_id, _origin_name(known.periods[origin.cut], model)
+                    )
+                    _, spread, _ = await asyncio.to_thread(
+                        _stored, table, len(origin.series), settings.horizon, settings.quantiles
+                    )
+                    if without:
+                        share = without[number][origin.series, origin.models.index(model)]
+                        averages[number] = averages.get(number, 0.0) + selection.weigh_one(spread, share)
+                found.append(await asyncio.to_thread(_residuals, origin, spread, scopes.demand_class))
             each.append(
                 await asyncio.to_thread(calibration.fit, (model,), [found], settings.quantiles, settings.horizon)
             )
         shifts = calibration.combine(each)
         await tables.write(CALIBRATION, await asyncio.to_thread(_calibration_table, shifts))
 
-    final = await origin_at(panel, await marked(panel), holdout, shifts)  # from here on nothing is chosen or calibrated
+    # From here on nothing is chosen or calibrated.
+    final = await origin_at(panel, await marked(panel), holdout, shifts, weights)
     scores = await asyncio.to_thread(_scores, rolling, final, scopes, settings, choice)
     await tables.write(SCORES, scores)
     logger.info(
@@ -309,6 +368,10 @@ async def read_selection(storage: ObjectStorage, context: TenantContext, run_id:
     return await read_run_table(storage, context, run_id, SELECTION)
 
 
+async def read_selection_weights(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
+    return await read_run_table(storage, context, run_id, WEIGHTS)
+
+
 async def read_backtest_scores(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
     return await read_run_table(storage, context, run_id, SCORES)
 
@@ -327,17 +390,24 @@ class _SeriesTotals:
         if inside.num_rows:
             self._parts.append(self._sum(inside.select([*self._keys, "value", "quantity"])))
 
-    def by_series(self, series: pa.Table) -> tuple[Vector, str]:
-        """What each of `series` was worth, and by which column: the quantity if no row has a value."""
+    def by_series(self, series: pa.Table) -> tuple[Vector, str, Vector | None]:
+        """What each of `series` was worth, by which column (the quantity if no row has a value), and what one unit of
+        it was worth: 0 where that is unknown, None by quantity."""
         worth: Vector = np.zeros(series.num_rows)
         if not self._parts:
-            return worth, "value"
+            return worth, "value", None
         totals = self._sum(pa.concat_tables(self._parts))
         basis = "quantity" if totals.column("value").null_count == totals.num_rows else "value"
         numbered = series.append_column("__row", pa.array(np.arange(series.num_rows)))
         found = numbered.join(totals, keys=self._keys, join_type="inner")
-        worth[found.column("__row").to_numpy()] = np.nan_to_num(found.column(basis).to_numpy())  # a null is NaN
-        return worth, basis
+        rows = found.column("__row").to_numpy()
+        worth[rows] = np.nan_to_num(found.column(basis).to_numpy())  # a null is NaN
+        if basis == "quantity":
+            return worth, basis, None
+        quantity: Vector = np.zeros(series.num_rows)
+        quantity[rows] = np.nan_to_num(found.column("quantity").to_numpy())
+        sold = (quantity > 0) & (worth > 0)
+        return worth, basis, np.divide(worth, quantity, out=np.zeros_like(worth), where=sold)
 
     def _sum(self, rows: pa.Table) -> pa.Table:
         # On one thread: the order of a sum of floats changes its last bits, and a run must give the same result.
@@ -351,7 +421,7 @@ def _quantile(quantile: float) -> str:
     return f"p{100 * quantile:g}"
 
 
-def rule_name(choose: Choose) -> str:
+def rule_name(choose: Choose | Weigh) -> str:
     """What names the rule in a run's inputs. Two rules must not share a name, so a lambda, a function inside
     another or a `partial` is refused: what makes it different would not be in the name."""
     name = getattr(choose, "__qualname__", "<unnamed>")
@@ -391,14 +461,9 @@ def _stored(
     return point, spread, scale.reshape(series, lags)[:, 0]
 
 
-def _residuals(
-    table: pa.Table, panel: Panel, cut: int, settings: BacktestSettings, demand_class: npt.NDArray[np.int8]
-) -> Residuals:
-    """The residuals of a rolling origin's stored table."""
-    series = backtest.known_series(panel, cut)
-    _, spread, scale = _stored(table, len(series), settings.horizon, settings.quantiles)
-    recorded, scored = backtest.outcomes(panel, cut, settings.horizon, series)
-    return calibration.residuals(spread, recorded, scored, scale, demand_class[series])
+def _residuals(origin: Origin, spread: npt.NDArray[np.float64], demand_class: npt.NDArray[np.int8]) -> Residuals:
+    """The residuals of the quantiles `spread` (series, lag, quantile) at a rolling origin."""
+    return calibration.residuals(spread, origin.recorded, origin.scored, origin.scale, demand_class[origin.series])
 
 
 def _shifted(origin: Origin, shifts: Calibration, demand_class: npt.NDArray[np.int8]) -> Origin:
@@ -455,18 +520,77 @@ async def read_calibration(storage: ObjectStorage, context: TenantContext, run_i
     return await read_run_table(storage, context, run_id, CALIBRATION)
 
 
-def _selection(panel: Panel, errors: RollingErrors, choice: Indices, basis: str) -> pa.Table:
+def _chosen_one(panel: Panel, errors: RollingErrors, choice: Indices, basis: str) -> pa.Table:
+    names = [errors.models[number] for number in choice]
+    return _selection(panel, errors, names, errors.absolute_error[np.arange(len(choice)), choice], basis)
+
+
+def _selection(panel: Panel, errors: RollingErrors, names: Sequence[str], missed: Vector, basis: str) -> pa.Table:
     classes = np.array([*CLASSES, *[None] * len(UNCLASSIFIED)], dtype=object)
     columns: dict[str, object] = {
-        "model": np.array(errors.models, dtype=object)[choice],
+        "model": pa.array(names, pa.string()),
         "demand_class": classes[errors.scopes.demand_class],
         "value_class": np.where(errors.scopes.value_a, "A", None),  # type: ignore[call-overload]
-        "value_basis": pa.repeat(basis, len(choice)),
+        "value_basis": pa.repeat(basis, len(names)),
         "scored_periods": errors.scored,
         "demand": errors.demand,
-        "absolute_error": errors.absolute_error[np.arange(len(choice)), choice],
+        "absolute_error": missed,
     }
     return keyed_table(panel.series, columns, SELECTION_SCHEMA)
+
+
+def _average_error(
+    rolling: Sequence[Origin], without: Sequence[Matrix], scopes: Scopes, settings: BacktestSettings
+) -> Vector:
+    """The absolute error of the average at the decision lag over the rolling origins, each with the weights learned
+    from the others."""
+    first, last = settings.decision_lag
+    total: Vector = np.zeros(len(scopes.demand_class))
+    for origin, weights in zip(rolling, without, strict=True):
+        point = selection.blend(origin.point, weights[origin.series])[:, first - 1 : last]
+        scored = origin.scored[:, first - 1 : last]
+        recorded = np.where(scored, origin.recorded[:, first - 1 : last], 0.0)
+        total[origin.series] += np.where(scored, np.abs(point - recorded), 0.0).sum(axis=1)
+    return total
+
+
+def _weights_table(panel: Panel, weights: Matrix, models: Sequence[str]) -> pa.Table:
+    rows, numbers = np.nonzero(weights)  # by series, then in the order of the models
+    columns: dict[str, object] = {
+        "model": pa.array(np.array(models, dtype=object)[numbers], pa.string()),
+        "weight": weights[rows, numbers],
+    }
+    return keyed_table(panel.series.take(rows), columns, WEIGHTS_SCHEMA)
+
+
+def weights_of(table: pa.Table, chosen: pa.Table, models: Sequence[str]) -> Matrix:
+    """The weights (series, model) that `_weights_table` stored, for the series of the run's selection `chosen`. Raises
+    `RunInputsChanged` when the two tables or the models do not go together."""
+    averaged = np.asarray(pc.count_substring(chosen.column("model"), "+")) + 1
+    rows = np.repeat(np.arange(chosen.num_rows), averaged)
+    keys = [name for name in table.column_names if name not in {"model", "weight"}]
+    position = pc.index_in(table.column("model"), value_set=pa.array(models, pa.string()))
+    if (
+        len(rows) != table.num_rows
+        or position.null_count
+        or not chosen.select(keys).take(rows).equals(table.select(keys))
+    ):
+        raise RunInputsChanged("the run's weights are of other series or models")
+    weights = np.zeros((chosen.num_rows, len(models)))
+    weights[rows, np.asarray(position, dtype=np.int64)] = np.asarray(table.column("weight"))
+    if selection.members(weights, models) != chosen.column("model").to_pylist():
+        raise RunInputsChanged("the run's weights are of other models than its selection")
+    return weights
+
+
+async def read_weights(
+    storage: ObjectStorage, context: TenantContext, run_id: UUID, chosen: pa.Table, models: Sequence[str]
+) -> Matrix | None:
+    """The weights of the run's models, or None for a run whose rule takes one model per series."""
+    lake = TenantLake(storage, context)
+    if not await lake.has_table(lake.layout.forecast_run_table(run_id, WEIGHTS)):
+        return None
+    return weights_of(await read_selection_weights(storage, context, run_id), chosen, models)
 
 
 def _choice(selection: pa.Table, errors: RollingErrors) -> Indices:
@@ -475,7 +599,7 @@ def _choice(selection: pa.Table, errors: RollingErrors) -> Indices:
 
 
 def _scores(
-    rolling: Sequence[Origin], final: Origin, scopes: Scopes, settings: BacktestSettings, choice: Indices
+    rolling: Sequence[Origin], final: Origin, scopes: Scopes, settings: BacktestSettings, choice: Indices | None
 ) -> pa.Table:
     scores = [
         *backtest.score_window("rolling", rolling, scopes, settings),

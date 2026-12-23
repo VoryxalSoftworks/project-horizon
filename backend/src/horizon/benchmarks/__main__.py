@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from horizon.benchmarks.compare import compare
+from horizon.benchmarks.compare import COVERAGE_BAND, compare, outside_band
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
@@ -31,7 +31,9 @@ def _run(args: argparse.Namespace) -> int:
         except KeyError:
             print(f"run: {model} is not a pretrained model", file=sys.stderr)
             return 2
-    result, path = run(manifest, args.dataset, args.data_dir, every_model=args.every_model, extra=extra)
+    result, path = run(
+        manifest, args.dataset, args.data_dir, every_model=args.every_model, extra=extra, chosen=args.chosen
+    )
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
@@ -43,10 +45,20 @@ def _run(args: argparse.Namespace) -> int:
         print(f"  {name} ({model.seconds:.2f} s): " + "  ".join(f"{m} {_number(v)}" for m, v in whole.items()))
         if apart:
             print("    intermittent and lumpy: " + "  ".join(f"{m} {_number(v)}" for m, v in apart.items()))
+    if result.chosen_coverage:
+        print("  coverage of the chosen forecast's 80 % interval, by scope (share, periods):")
+        print("    " + "  ".join(f"{c.scope} {_number(c.share)} ({c.periods})" for c in result.chosen_coverage))
+        _print_outside(result)
     print(f"written to {path}")
     if result.commit == "unknown":
         print("warning: not in a git repository, so the result records no commit", file=sys.stderr)
     return 0
+
+
+def _print_outside(result: Result) -> None:
+    for scope in outside_band(result):
+        band = f"{COVERAGE_BAND[0]:.0%}-{COVERAGE_BAND[1]:.0%}"
+        print(f"  coverage of the chosen forecast, {scope.scope}: {_number(scope.share)}  <- outside {band}")
 
 
 def _compare(args: argparse.Namespace) -> int:
@@ -58,6 +70,7 @@ def _compare(args: argparse.Namespace) -> int:
         relative = "" if change.relative is None else f" ({change.relative:+.2%})"
         flag = f"  <- {change.reason}" if change.flagged else ""
         print(f"  {change.model} {change.metric}: {_number(change.base)} -> {_number(change.head)}{relative}{flag}")
+    _print_outside(head)
     return 0
 
 
@@ -95,6 +108,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run_parser.add_argument(
         "--every-model", action="store_true", help="also score the models runs compute only on request (AutoARIMA)"
+    )
+    run_parser.add_argument(
+        "--chosen",
+        action="store_true",
+        help="also score what a run would publish: the models chosen per series and their calibrated intervals",
     )
     run_parser.add_argument(
         "--pretrained",

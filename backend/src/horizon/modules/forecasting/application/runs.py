@@ -31,7 +31,7 @@ from horizon.core.outbox import write_event
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, selection, stockouts
 from horizon.ml.backtest import BacktestSettings, Runner
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
@@ -78,6 +78,10 @@ class ProjectionsNotReady(RunNotCompleted):
     title = "Forecast run projections are not ready"
 
 
+BEST_MODEL = rule_name(backtest.choose_lowest_error)  # the rule before #28, for the runs registered with it
+TOP_MODELS = rule_name(selection.choose_top_k)
+
+
 @dataclass(frozen=True, slots=True)
 class RunSettings:
     """How a run forecasts. With the snapshot, the as-of date and the horizon, it is the run's manifest."""
@@ -86,11 +90,14 @@ class RunSettings:
     backtest: BacktestSettings
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
     challengers: tuple[str, ...] = tuple(CHALLENGERS)
+    rule: str = TOP_MODELS  # what chooses the models of each series
     inventory: bool = False  # whether the run has an inventory snapshot; its manifest says which
 
     def __post_init__(self) -> None:
         if unknown := set(self.challengers) - set(CHALLENGERS) - set(PRETRAINED):
             raise ValueError(f"unknown challengers: {sorted(unknown)}")
+        if self.rule not in (BEST_MODEL, TOP_MODELS):
+            raise ValueError(f"unknown rule: {self.rule}")
 
     @property
     def pretrained(self) -> dict[str, Json]:
@@ -117,12 +124,14 @@ class RunSettings:
         }
         if self.inventory:  # absent otherwise, so runs without it keep their configuration
             methods["stockouts"] = stockouts.METHOD
+        if self.rule == TOP_MODELS:  # absent otherwise, so runs of the rule before keep their configuration
+            methods["selection"] = selection.METHOD
         configuration: dict[str, Json] = {
             "window": self.window,
             "backtest": backtest_settings,
             "cleansing": cleansing_settings,
             "models": [backtest.BENCHMARK, *(name for name in self.challengers if name != backtest.BENCHMARK)],
-            "choose": rule_name(backtest.choose_lowest_error),
+            "choose": self.rule,
             "methods": methods,
         }
         if self.pretrained:  # absent otherwise, so runs without them keep their configuration
@@ -152,6 +161,7 @@ class RunSettings:
                     respect_events=bool(raw_cleansing["respect_events"]),
                 ),
                 challengers=tuple(str(m) for m in _list(configuration["models"]) if m != backtest.BENCHMARK),
+                rule=str(configuration["choose"]),
                 inventory="stockouts" in _object(configuration["methods"]),
             )
         except (KeyError, TypeError, ValueError) as error:
@@ -338,6 +348,7 @@ async def compute_run(
         settings.backtesting(manifest),
         models=models,
         choose=backtest.choose_lowest_error,
+        weigh=selection.choose_top_k if settings.rule == TOP_MODELS else None,
         runner=runner,
     )
     names += await forecast_series(

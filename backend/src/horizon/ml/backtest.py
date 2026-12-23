@@ -138,6 +138,7 @@ class Scopes:
 
     demand_class: npt.NDArray[np.int8]  # (series,): a code of `classification`
     value_a: Mask  # (series,)
+    unit_value: Vector | None = None  # (series,): what one unit of demand is worth; None counts units
 
     def masks(self) -> dict[str, Mask]:
         classes = {name: self.demand_class == code for code, name in enumerate(CLASSES)}
@@ -154,6 +155,7 @@ class RollingErrors:
     demand: Vector  # (series,): recorded in the scored periods
     scored: Indices  # (series,): periods scored; 0 says nothing about the series
     scopes: Scopes
+    possible: int = 0  # the periods at the decision lag, over the origins: what `scored` could be at most
 
 
 Choose = Callable[[RollingErrors], Indices]  # for each series, the position of its model in `models`
@@ -298,11 +300,11 @@ def value_class_a(value: Vector) -> Mask:
     return top
 
 
-def scopes_of(known: Panel, value: Vector) -> Scopes:
+def scopes_of(known: Panel, value: Vector, unit_value: Vector | None = None) -> Scopes:
     """`known` is the history before the holdout with its stockouts marked, `value` what each series was worth in its
-    last season."""
+    last season, `unit_value` what one unit of it was."""
     classes: Classification = classify(known)
-    return Scopes(classes.code, value_class_a(value))
+    return Scopes(classes.code, value_class_a(value), unit_value)
 
 
 def rolling_errors(
@@ -320,7 +322,8 @@ def rolling_errors(
         absolute[origin.series] += sums.absolute.T
         demand[origin.series] += sums.demand
         scored[origin.series] += sums.scored
-    return RollingErrors(models, absolute, demand, scored, scopes)
+    first, last = settings.decision_lag
+    return RollingErrors(models, absolute, demand, scored, scopes, len(origins) * (last - first + 1))
 
 
 def check_choice(choice: Indices, errors: RollingErrors) -> Indices:
@@ -437,14 +440,17 @@ def _score(
 def _with_chosen(origin: Origin, choice: Indices) -> Origin:
     number = choice[origin.series]
     rows = np.arange(len(origin.series))
+    return with_forecast(origin, origin.point[number, rows], origin.quantiles[number, rows])
+
+
+def with_forecast(origin: Origin, point: Matrix, quantiles: npt.NDArray[np.float64]) -> Origin:
+    """`origin` with one forecast more, `CHOSEN`: what the choice gives."""
     return Origin(
         origin.cut,
         (*origin.models, CHOSEN),
         origin.series,
-        np.concatenate([origin.point, origin.point[number, rows][None]]),
-        np.concatenate([origin.quantiles, origin.quantiles[number, rows][None]])
-        if origin.quantiles.shape[-1]
-        else origin.quantiles,
+        np.concatenate([origin.point, point[None]]),
+        np.concatenate([origin.quantiles, quantiles[None]]) if origin.quantiles.shape[-1] else origin.quantiles,
         origin.recorded,
         origin.scored,
         origin.scale,

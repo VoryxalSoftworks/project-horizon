@@ -8,12 +8,12 @@ from uuid import uuid4
 
 import pytest
 
-from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, selection, stockouts
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.foundation import CHRONOS_BOLT_SMALL
 from horizon.modules.forecasting.application.forecast import ForecastInputs
-from horizon.modules.forecasting.application.runs import RunSettings
+from horizon.modules.forecasting.application.runs import BEST_MODEL, RunSettings
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
 
 SETTINGS = BacktestSettings(horizon=13, step=13, decision_lag=(5, 13))
@@ -101,10 +101,12 @@ def test_an_unknown_model_is_refused() -> None:
         RunSettings(window=60, backtest=BACKTEST, challengers=("chronos_2",))
 
 
-def test_a_run_without_inventory_is_as_before() -> None:
-    """The configuration of the code before runs could have inventory (#353), written out: its SHA-256 is in the
-    manifest of every run already registered."""
-    configuration = RunSettings(window=104, backtest=SETTINGS, challengers=("ets", "tsb")).configuration()
+def test_a_run_of_the_rule_before_is_as_before() -> None:
+    """The configuration of the code before runs could have inventory (#353) or average models (#28), written out: its
+    SHA-256 is in the manifest of every run registered then, and a schedule repeats it."""
+    settings = RunSettings(window=104, backtest=SETTINGS, challengers=("ets", "tsb"), rule=BEST_MODEL)
+    configuration = settings.configuration()
+    assert RunSettings.from_configuration(configuration) == settings
     assert configuration == {
         "window": 104,
         "backtest": {
@@ -128,10 +130,27 @@ def test_a_run_without_inventory_is_as_before() -> None:
     }
 
 
+def test_a_new_run_averages_models_and_names_the_version_of_that_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS)
+    before, new = replace(settings, rule=BEST_MODEL).configuration(), settings.configuration()
+    methods = {**before["methods"], "selection": selection.METHOD}  # type: ignore[dict-item]
+    assert new == {**before, "choose": "horizon.ml.selection.choose_top_k", "methods": methods}
+    assert RunSettings.from_configuration(new) == settings
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration({**new, "choose": "horizon.ml.backtest.choose_benchmark"})
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration({**new, "choose": before["choose"]})
+
+    monkeypatch.setattr(selection, "METHOD", "another-rule")
+    assert RunSettings.from_configuration(before).rule == BEST_MODEL
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration(new)
+
+
 def test_the_stockout_rule_is_in_the_configuration_only_with_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = RunSettings(window=104, backtest=SETTINGS)
     without, given = settings.configuration(), replace(settings, inventory=True).configuration()
-    methods = {"backtest", "calibration", "cleansing", "forecast", "global_model"}
+    methods = {"backtest", "calibration", "cleansing", "forecast", "global_model", "selection"}
     assert set(without["methods"]) == methods  # type: ignore[arg-type]
     assert given == {**without, "methods": {**without["methods"], "stockouts": stockouts.METHOD}}  # type: ignore[dict-item]
     assert RunSettings.from_configuration(given).inventory and not RunSettings.from_configuration(without).inventory

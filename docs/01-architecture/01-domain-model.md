@@ -80,7 +80,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 |---|---|
 | `ForecastConfig` | Forecast level, bucket, horizon, model zoo settings, drivers, quantiles |
 | `ForecastRun` | One immutable execution of a config over a data snapshot. Holds status, timings, data snapshot ID, code version, accuracy summary |
-| `SeriesModelSelection` | Per run and series: demand class, chosen model, backtest scores of all candidates, flags |
+| `SeriesModelSelection` | Per run and series: demand class, chosen models and their weights, backtest scores of all candidates, flags |
 | `PlanVersion` | A working or published plan for a cycle. Linked to a base `ForecastRun`. Statuses: draft → in review → published → frozen or superseded → archived ([planning engine §2](05-planning-engine.md#2-plan-version-lifecycle)) |
 | `Adjustment` | One planner action on a scope of the plan: an **append-only** event |
 | `Lock` | A cell scope that cannot be changed by disaggregation |

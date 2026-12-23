@@ -339,9 +339,39 @@ acceptance = [
   "Selection rule documented and reproducible; uses rolling-origin windows only, never the holdout",
   "Quantiles calibrated (conformal) per class and lag; 80 % coverage between 75 % and 85 % on the holdout",
   "Coverage validated at every aggregation level the UI shows; aggregate ranges come from sample paths or reconciliation, never from summed SKU quantiles",
-  "Forecast table partitioned per run with run-level retention",
+  "Forecast rows are stored and retained per run",
 ]
 prereqs = ["p1-models-statistical", "p1-models-intermittent", "p1-models-ml", "p1-models-foundation"]
+
+# #401
+[[issue]]
+key = "p1-aggregate-ranges"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: ranges above the series from joint sample paths"
+outcome = "A range shown for a group of series, such as a category or a total, holds the demand about as often as it says. Summed series quantiles held 99 to 100 % of the periods on the M5 store of #28 for an 80 % range, and paths drawn for each series on its own 31 to 72 %."
+acceptance = [
+  "The range of any group of series comes from sample paths that take the errors of all series from the same origin and period, or from reconciled quantiles, never from summed or independently drawn series quantiles",
+  "Coverage of the 80 % range is measured on the holdout for every level that a screen or the API offers, with its number of cells, and is between 75 % and 85 % at each level with at least 200 cells",
+  "A level with fewer cells is reported as not judged",
+  "The same run gives the same ranges when it is repeated",
+]
+prereqs = ["p1-champion"]
+
+# #402
+[[issue]]
+key = "p1-champion-stability"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: stability margin and pinned models"
+outcome = "A series keeps its models from one run to the next unless others are clearly better, and a planner can pin a model. On the M5 store of #28, 57 % of the series changed their best model when the origins moved by one, and 31 % with a margin of 5 %."
+acceptance = [
+  "The models of a series change only when the new ones are better by a margin (5 % by default) on the rolling origins, never the holdout",
+  "The run that the margin compares with is part of the run's manifest, so repeating the run gives the same results",
+  "A model pinned for a series or a group is used, recorded and scored like a chosen one",
+  "A scope's first run, and runs registered before this, give the same results as before",
+]
+prereqs = ["p1-champion"]
 
 [[issue]]
 key = "p1-ray"

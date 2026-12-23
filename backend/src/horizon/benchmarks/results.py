@@ -33,6 +33,15 @@ class ModelResult:
 
 
 @dataclass(frozen=True, slots=True)
+class Coverage:
+    """How often the test window's demand is between the lowest and the highest quantile of the chosen forecast."""
+
+    scope: str  # "all", a demand class, "unclassified", or a lag such as "lag 3"
+    periods: int
+    share: float | None
+
+
+@dataclass(frozen=True, slots=True)
 class Result:
     format_version: int
     dataset: str
@@ -47,6 +56,7 @@ class Result:
     split: Split
     quantiles: tuple[float, ...]
     models: dict[str, ModelResult]
+    chosen_coverage: tuple[Coverage, ...] = ()  # when the choice of a run was scored too (`--chosen`)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -60,6 +70,7 @@ class Result:
                 **raw,
                 "split": Split(**raw["split"]),
                 "quantiles": tuple(raw["quantiles"]),
+                "chosen_coverage": tuple(Coverage(**scope) for scope in raw.get("chosen_coverage", ())),
                 "models": {name: ModelResult(**model) for name, model in raw["models"].items()},
             }
         )

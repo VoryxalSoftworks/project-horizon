@@ -15,6 +15,7 @@ from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.classification import classify
 from horizon.ml.cleansing import cleanse, training_target
 from horizon.ml.panel import CENSORED, Panel, periods_after
+from horizon.ml.selection import one_model
 
 QUANTILES = (0.1, 0.5, 0.9)
 
@@ -22,7 +23,7 @@ QUANTILES = (0.1, 0.5, 0.9)
 def future(whole: Panel, choice: np.ndarray, **how: object) -> fc.Future:
     return fc.forecast_future(
         whole,
-        choice,
+        one_model(choice, len(MODELS)),
         MODELS,
         horizon=4,
         quantiles=QUANTILES,
@@ -37,13 +38,40 @@ def test_each_series_is_forecast_by_its_chosen_model() -> None:
     made = future(whole, choice)
 
     known = made.series
-    np.testing.assert_array_equal(made.model, choice[known])
     target = training_target(whole, cleanse(whole, classify(whole), CLEANSING))
     for number, model in enumerate((seasonal_naive, flat)):
-        rows = made.model == number
+        rows = choice[known] == number
         alone = model(target[known[rows]], horizon=4, season_length=52, quantiles=QUANTILES)
         np.testing.assert_allclose(made.point[rows], alone.point)
         np.testing.assert_allclose(made.quantiles[rows], alone.quantiles)
+
+
+def test_a_series_gets_the_weighted_average_of_its_models() -> None:
+    whole = random_panel(series=40, periods=60)
+    seen: list[int] = []
+
+    def trained(history: np.ndarray, *, inputs: GlobalInputs, **how: object) -> Forecast:
+        return flat(2 * history, **how)  # type: ignore[arg-type]
+
+    def counted(history: np.ndarray, **how: object) -> Forecast:
+        seen.append(len(history))
+        return flat(history, **how)  # type: ignore[arg-type]
+
+    models = {"seasonal_naive": seasonal_naive, "mean": counted, "trained": GlobalModel(trained)}
+    weights = np.tile([0.5, 0.2, 0.3], (40, 1))
+    weights[10:] = [0.4, 0.0, 0.6]
+
+    def made(used: np.ndarray) -> fc.Future:
+        return fc.forecast_future(whole, used, models, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING)
+
+    alone = [made(one_model(np.full(40, number), 3)) for number in range(3)]
+    seen.clear()
+    average = made(weights)
+    assert seen == [int((average.series < 10).sum())]  # each model once, and only for the series that use it
+    for name in ("point", "quantiles"):
+        share = weights[average.series].T.reshape(3, -1, *[1] * (getattr(average, name).ndim - 1))
+        expected = (share * np.stack([getattr(one, name) for one in alone])).sum(axis=0)
+        np.testing.assert_allclose(getattr(average, name), expected)
 
 
 def test_the_periods_follow_the_history() -> None:
@@ -83,8 +111,9 @@ def test_a_found_stockout_is_trained_on_as_one_the_tenant_marked() -> None:
 
     models = {**MODELS, "trained": GlobalModel(recorder)}
     for number in (1, 2):  # the mean, alone and as a global model
+        used = one_model(np.full(2, number), 3)
         recorded, found, marked = (
-            fc.forecast_future(whole, np.full(2, number), models, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING)
+            fc.forecast_future(whole, used, models, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING)
             for whole in (demand, demand.with_stock(stock), panel(demand.quantity, state))
         )
         assert_same(found, marked)
@@ -95,9 +124,12 @@ def test_a_found_stockout_is_trained_on_as_one_the_tenant_marked() -> None:
     assert_same(future(ended, np.ones(2, dtype=np.int64)), future(demand, np.ones(2, dtype=np.int64)))
 
 
-def test_a_choice_outside_the_models_is_refused() -> None:
-    with pytest.raises(ValueError, match="position"):
-        future(panel(np.ones((2, 10))), np.array([0, 2]))
+@pytest.mark.parametrize("weights", [[[1.0, 0.0]], [[0.0, 0.0], [1.0, 0.0]], [[2.0, -1.0], [1.0, 0.0]], [[1.0], [1.0]]])
+def test_weights_that_do_not_fit_the_series_and_models_are_refused(weights: list[list[float]]) -> None:
+    with pytest.raises(ValueError, match="weight"):
+        fc.forecast_future(
+            panel(np.ones((2, 10))), np.array(weights), MODELS, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING
+        )
 
 
 @pytest.mark.parametrize(

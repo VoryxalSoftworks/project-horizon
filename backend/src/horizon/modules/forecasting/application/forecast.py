@@ -1,5 +1,6 @@
-"""The forecast of a run: each series by the model its backtest chose, after the as-of date (04-forecasting-engine
-§12.1). The run's backtest must be finished: its `selection` names the model of every series.
+"""The forecast of a run: each series by the models its backtest chose, after the as-of date (04-forecasting-engine
+§12.1). The run's backtest must be finished: its `selection` names the models of every series, and
+`selection_weights` how much each counts.
 
 Given an inventory snapshot, the series are trained as in the backtest: the stockouts it finds are filled with their
 expected demand, up to the end of an item's sales (§4.2; #353).
@@ -26,12 +27,17 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, selection, stockouts
 from horizon.ml.backtest import AnyModel, BacktestSettings, GlobalModel, Runner
 from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.panel import PanelBuilder
-from horizon.modules.forecasting.application.backtesting import SELECTION, calibration_of, read_calibration
+from horizon.modules.forecasting.application.backtesting import (
+    SELECTION,
+    calibration_of,
+    read_calibration,
+    read_weights,
+)
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
 from horizon.modules.forecasting.application.inventory import with_balances
 from horizon.modules.forecasting.application.run_tables import (
@@ -106,7 +112,7 @@ async def forecast_series(
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo)))
     if await tables.finished(FORECAST) is not None:
         return [FORECAST]
-    selection = await read_run_table(storage, context, run_id, SELECTION)
+    chosen = await read_run_table(storage, context, run_id, SELECTION)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
@@ -127,16 +133,22 @@ async def forecast_series(
         )
         panel = panel.with_not_sold(await asyncio.to_thread(stockouts.not_sold, panel, ended))
     keys = panel.series.column_names
-    if not selection.select(keys).cast(panel.series.schema).equals(panel.series):
+    if not chosen.select(keys).cast(panel.series.schema).equals(panel.series):
         raise RunInputsChanged("the run's selection is of other series")
-    position = pc.index_in(selection.column("model"), value_set=pa.array(list(zoo), pa.string()))
-    if position.null_count:
-        raise RunInputsChanged("the run's selection names a model that is not among the models")
-    choice = np.asarray(position, dtype=np.int64)
+    weights = await read_weights(storage, context, run_id, chosen, list(zoo))
+    if weights is None:  # one model per series, with that model's calibration
+        position = pc.index_in(chosen.column("model"), value_set=pa.array(list(zoo), pa.string()))
+        if position.null_count:
+            raise RunInputsChanged("the run's selection names a model that is not among the models")
+        calibrated, shift_of = list(zoo), np.asarray(position, dtype=np.int64)
+        weights = selection.one_model(shift_of, len(zoo))
+    else:  # the average has its own
+        calibrated = [*zoo, backtest.CHOSEN]
+        shift_of = np.full(chosen.num_rows, len(zoo), dtype=np.int64)
     made = await asyncio.to_thread(
         forecast.forecast_future,
         panel,
-        choice,
+        weights,
         zoo,
         horizon=inputs.horizon,
         quantiles=inputs.quantiles,
@@ -144,12 +156,14 @@ async def forecast_series(
         runner=runner,
     )
     stored = await read_calibration(storage, context, run_id)
-    shifts = await asyncio.to_thread(_calibration, stored, list(zoo), inputs)
-    classes = _class_codes(selection.column("demand_class").to_pylist())
+    shifts = await asyncio.to_thread(_calibration, stored, calibrated, inputs)
+    classes = _class_codes(chosen.column("demand_class").to_pylist())
     made = replace(
-        made, quantiles=shifts.apply(made.model, classes[made.series], np.asarray(made.quantiles), made.scale)
+        made,
+        quantiles=shifts.apply(shift_of[made.series], classes[made.series], np.asarray(made.quantiles), made.scale),
     )
-    await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, list(zoo), inputs))
+    names = np.array(chosen.column("model").to_pylist(), dtype=object)
+    await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, names, inputs))
     logger.info(
         "series forecast",
         extra={"run_id": str(run_id), "series": len(made.series), "horizon": inputs.horizon, "models": len(zoo)},
@@ -174,10 +188,10 @@ def _class_codes(names: list[str | None]) -> npt.NDArray[np.int8]:
     return np.array([code.get(name, len(CLASSES)) if name else len(CLASSES) for name in names], dtype=np.int8)
 
 
-def _table(made: forecast.Future, series: pa.Table, models: list[str], inputs: ForecastInputs) -> pa.Table:
+def _table(made: forecast.Future, series: pa.Table, names: npt.NDArray[np.object_], inputs: ForecastInputs) -> pa.Table:
     count, lags = made.point.shape
     columns: dict[str, object] = {
-        "model": np.array(models, dtype=object)[np.repeat(made.model, lags)],
+        "model": names[np.repeat(made.series, lags)],
         "lag": np.tile(np.arange(1, lags + 1, dtype=np.int32), count),
         "period_start": pa.array(np.tile(made.periods, count)),
         "forecast": made.point.reshape(-1),
