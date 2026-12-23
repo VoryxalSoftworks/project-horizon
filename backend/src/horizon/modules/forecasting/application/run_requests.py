@@ -18,9 +18,12 @@ StartRun = Callable[[TenantContext, RunRequest, UUID], Awaitable[UUID]]
 
 
 async def check_snapshot(unit_of_work: UnitOfWork, context: TenantContext, request: RunRequest) -> None:
-    """Raise for a snapshot the tenant does not have (`demand_snapshot_not_found`). In its own short transaction,
-    before the request's: a request never holds two of the pool's connections at once."""
+    """Raise for a snapshot the tenant does not have (`demand_snapshot_not_found`, `inventory_snapshot_not_found`).
+    In its own short transactions, before the request's: a request never holds two of the pool's connections at
+    once."""
     await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
+    if request.inventory_snapshot_id is not None:
+        await ingestion.get_inventory_snapshot(unit_of_work, context, request.inventory_snapshot_id)
 
 
 async def request_run(
@@ -35,6 +38,8 @@ async def request_run(
     """Start the run `run_id` for `request` and record who asked, in `connection`'s transaction. Call
     `check_snapshot` first."""
     details = {"scope": request.scope, "snapshot_id": str(request.snapshot_id), "as_of": request.as_of.isoformat()}
+    if request.inventory_snapshot_id is not None:
+        details["inventory_snapshot_id"] = str(request.inventory_snapshot_id)
     await audit.record(
         connection, context.tenant_id, actor, "forecast_run.requested", target=(RUN, run_id), details=details
     )

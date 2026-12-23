@@ -337,9 +337,9 @@ def test_a_sweep_that_fails_is_taken_again_after_its_lease(migrated: str, tenant
 
 def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: str, connect: Connect) -> None:
     """`remove_demand_snapshots` keeps snapshots that `forecasting.runs` references and removes the rows of
-    `dq_readiness` and `demand_snapshot_files` with them. Nothing references an inventory snapshot but its files,
-    so `remove_inventory_snapshots` checks no reference. A table that starts to reference either (a run's inventory
-    snapshot or a published plan, say) must be added to that function, then here. An id kept only inside a JSON
+    `dq_readiness` and `demand_snapshot_files` with them. `remove_inventory_snapshots` keeps those that a run
+    references too, and removes `inventory_snapshot_files`. A table that starts to reference either (a published
+    plan, say) must be added to that function, then here. An id kept only inside a JSON
     column is not seen here: store it in a column with a foreign key."""
 
     async def scenario() -> None:
@@ -360,6 +360,7 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
         finally:
             await owner.close()
         assert {row["c"] for row in columns} == {
+            "forecasting.runs.inventory_snapshot_id",
             "forecasting.runs.snapshot_id",
             "ingestion.demand_snapshot_files.snapshot_id",
             "ingestion.dq_readiness.snapshot_id",
@@ -370,7 +371,7 @@ def test_a_new_reference_to_a_snapshot_must_be_known_to_the_retention(migrated: 
             "ingestion.demand_snapshot_files",
             "ingestion.dq_readiness",
         }
-        assert {row["t"] for row in to_inventory} == {"ingestion.inventory_snapshot_files"}
+        assert {row["t"] for row in to_inventory} == {"forecasting.runs", "ingestion.inventory_snapshot_files"}
 
     asyncio.run(scenario())
 

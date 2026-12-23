@@ -7,13 +7,14 @@ from datetime import date
 
 import numpy as np
 import pytest
-from test_backtest import CLEANSING, MODELS, assert_same, flat, panel, random_panel
+from test_backtest import CLEANSING, MODELS, assert_same, flat, panel, random_panel, with_empty_shelves
 
 from horizon.ml import forecast as fc
-from horizon.ml.baselines import seasonal_naive
+from horizon.ml.backtest import GlobalInputs, GlobalModel
+from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.classification import classify
 from horizon.ml.cleansing import cleanse, training_target
-from horizon.ml.panel import Panel, periods_after
+from horizon.ml.panel import CENSORED, Panel, periods_after
 
 QUANTILES = (0.1, 0.5, 0.9)
 
@@ -68,6 +69,30 @@ def test_the_runner_does_not_change_the_forecast(monkeypatch: pytest.MonkeyPatch
 
     with ThreadPoolExecutor(4) as pool:
         assert_same(future(whole, choice), future(whole, choice, runner=pool.map))
+
+
+def test_a_found_stockout_is_trained_on_as_one_the_tenant_marked() -> None:
+    demand, stock = with_empty_shelves(*range(60, 80))
+    state = demand.state.copy()
+    state[0, 60:] = CENSORED
+    seen: list[np.ndarray] = []
+
+    def recorder(history: np.ndarray, *, inputs: GlobalInputs, **how: object) -> Forecast:
+        seen.append(history)
+        return flat(history, **how)  # type: ignore[arg-type]
+
+    models = {**MODELS, "trained": GlobalModel(recorder)}
+    for number in (1, 2):  # the mean, alone and as a global model
+        recorded, found, marked = (
+            fc.forecast_future(whole, np.full(2, number), models, horizon=4, quantiles=QUANTILES, cleansing=CLEANSING)
+            for whole in (demand, demand.with_stock(stock), panel(demand.quantity, state))
+        )
+        assert_same(found, marked)
+        assert found.point[0].min() > 10 > recorded.point[0].max()
+    np.testing.assert_array_equal(seen[1], seen[2])
+
+    ended = demand.with_stock(stock).with_not_sold(np.array([[False] * 60 + [True] * 20, [False] * 80]))
+    assert_same(future(ended, np.ones(2, dtype=np.int64)), future(demand, np.ones(2, dtype=np.int64)))
 
 
 def test_a_choice_outside_the_models_is_refused() -> None:

@@ -2,8 +2,8 @@
 
 nginx drops a server's `add_header` lines in a location that has one of its own, so each location is asked. The
 server is the image's nginx with the files the Dockerfile copies, and with the file the `web` chart mounts over
-them. Standard library and pytest only. Skips where docker or helm is missing, unless HORIZON_REQUIRE_HELM is set
-(the CI infra job sets it).
+them. Standard library and pytest only. Skips where helm or a Docker engine that runs Linux images is missing (the
+Windows runner's runs Windows ones), unless HORIZON_REQUIRE_HELM is set (the CI infra job sets it).
 """
 
 from __future__ import annotations
@@ -34,10 +34,29 @@ REQUESTS = {
     "/": [("/", 200), ("/forecast-runs/1", 200)],
 }
 
-MISSING = [tool for tool in ("docker", "helm") if shutil.which(tool) is None]
+
+
+def _runs_linux_images() -> bool:
+    """Whether a Docker engine answers and runs Linux images. The command alone proves neither."""
+    if shutil.which("docker") is None:
+        return False
+    try:
+        info = subprocess.run(
+            ["docker", "info", "--format", "{{.OSType}}"], capture_output=True, text=True, check=False, timeout=20
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return info.returncode == 0 and info.stdout.strip() == "linux"
+
+
+MISSING = [
+    name
+    for name, there in (("docker for Linux images", _runs_linux_images()), ("helm", shutil.which("helm") is not None))
+    if not there
+]
 if MISSING and os.environ.get("HORIZON_REQUIRE_HELM"):
-    raise RuntimeError(f"{MISSING} required here (HORIZON_REQUIRE_HELM is set) but not installed")
-needs_nginx = pytest.mark.skipif(bool(MISSING), reason=f"not installed: {MISSING} (the CI infra job runs these)")
+    raise RuntimeError(f"{MISSING} required here (HORIZON_REQUIRE_HELM is set) but not available")
+needs_nginx = pytest.mark.skipif(bool(MISSING), reason=f"not available: {MISSING} (the CI infra job runs these)")
 
 Ask = Callable[[str], tuple[int, dict[str, list[str]]]]
 

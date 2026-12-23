@@ -53,6 +53,7 @@ from horizon.modules.ingestion.application.snapshots import (
     get_inventory_snapshot,
     get_snapshot,
     latest_demand_snapshot,
+    latest_inventory_snapshot,
     read_snapshot,
 )
 from horizon.modules.ingestion.application.uploads import (
@@ -86,6 +87,7 @@ from horizon.modules.ingestion.domain.errors import (
     IngestionError,
     InvalidHeader,
     InvalidMapping,
+    InventorySnapshotNotFound,
     MappingNotFound,
     Problem,
     ReportNotFound,
@@ -204,6 +206,7 @@ __all__ = [
     "Severity",
     "Snapshot",
     "SnapshotFile",
+    "InventorySnapshotNotFound",
     "SnapshotNotFound",
     "SnapshotReadiness",
     "StoredReport",
@@ -227,6 +230,7 @@ __all__ = [
     "get_report",
     "get_snapshot",
     "latest_demand_snapshot",
+    "latest_inventory_snapshot",
     "get_upload",
     "list_series",
     "read_snapshot",

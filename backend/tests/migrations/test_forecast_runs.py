@@ -23,6 +23,10 @@ from temporalio.worker import Worker
 from test_backtest_runs import SETTINGS, WEEKS, history, week
 from test_demand_snapshots import committed
 from test_ingestion import grants, new_tenant, runtime
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import committed as committed_master_data
+from test_series_profiles import EMPTY, history_until, master_data
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.lake import TenantLake
@@ -146,6 +150,91 @@ def test_the_same_manifest_gives_the_same_results(migrated: str, tenants: list[T
         assert {r["item_code"]: r["model"] for r in rows} == selection
         assert all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
         assert {t["name"] for t in listed[0]["tables"]} >= {"profiles", "selection", "backtest_scores", "forecast"}
+
+    scenario_with(tenants, scenario)
+
+
+WITH_INVENTORY = replace(RUN_SETTINGS, inventory=True)
+
+
+def with_inventory(snapshot_id: uuid.UUID, inventory_id: uuid.UUID) -> forecasting.RunManifest:
+    return replace(manifest(snapshot_id, settings=WITH_INVENTORY), inventory_snapshot_id=inventory_id)
+
+
+async def one_row_of(storage: ObjectStorage, tenant: TenantContext, run_id: uuid.UUID, item: str) -> float:
+    rows = (await forecasting.read_forecast(storage, tenant, run_id)).to_pylist()
+    return float(next(row["forecast"] for row in rows if row["item_code"] == item))
+
+
+def test_a_run_records_its_inventory_snapshot_and_passes_it_to_every_step(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
+        snapshot = await committed(acme, history_until())  # A sells nothing from week 22 on, with empty shelves
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        without, _digest = await produced(work, storage, acme, manifest(snapshot.id))
+        assert (await runs.get_run(work, acme, without)).inventory_snapshot_id is None
+
+        plan = with_inventory(snapshot.id, inventory.id)
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id)
+        await runs.verify_run(storage, acme, run_id, tables)
+        run = await runs.get_run(work, acme, run_id)
+        assert run.inventory_snapshot_id == inventory.id and run.has_manifest(plan)
+        assert tables.count("items_not_sold") == 1
+
+        corrections = (await forecasting.read_corrections(storage, acme, run_id)).to_pylist()
+        assert {(c["item_code"], c["found_by"]) for c in corrections if c["reason"] == "stockout"} == {
+            ("A", "inventory")
+        }
+        last = (await forecasting.read_backtest(storage, acme, run_id, week(26), "seasonal_naive")).to_pylist()
+        assert not any(row["scored"] for row in last if row["item_code"] == "A")
+        assert await one_row_of(storage, acme, run_id, "A") > 9 > await one_row_of(storage, acme, without, "A")
+        assert await one_row_of(storage, acme, run_id, "B") == await one_row_of(storage, acme, without, "B")
+
+        await committed_master_data(acme, master_data("discontinued"))
+        ended, _digest = await produced(work, storage, acme, plan)  # the final forecast knows the end of sales too
+        assert await one_row_of(storage, acme, ended, "A") == await one_row_of(storage, acme, without, "A")
+
+    scenario_with(tenants, scenario)
+
+
+def test_the_same_manifest_with_inventory_gives_the_same_results(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        plan = with_inventory(snapshot.id, inventory.id)
+        one, two = [(await produced(work, storage, acme, plan))[0] for _ in range(2)]
+        for name in ("items_not_sold", "profiles", "corrections", "selection", "backtest_scores", "forecast"):
+            first, second = [await read_run_table(storage, acme, run_id, name) for run_id in (one, two)]
+            assert first.equals(second), name
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_id_with_another_inventory_snapshot_is_refused(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        globex = await new_tenant(tenants, "globex")
+        first = await committed_inventory(acme, balances(("A", week(20), 0)))
+        second = await committed_inventory(acme, balances(("A", week(21), 0)))
+        theirs = await committed_inventory(globex, balances(("A", week(20), 0)))
+        run_id, plan = uuid.uuid4(), with_inventory(snapshot.id, first.id)
+
+        async def register(asked: forecasting.RunManifest, as_run: uuid.UUID) -> None:
+            await runs.register_run(work, acme, as_run, asked, code_version="test", actor=ACTOR)
+
+        await register(plan, run_id)
+        await register(plan, run_id)  # a retry
+        for other in (with_inventory(snapshot.id, second.id), manifest(snapshot.id)):
+            with pytest.raises(forecasting.RunInputsChanged):
+                await register(other, run_id)
+        with pytest.raises(forecasting.RunInputsChanged, match="do not go together"):
+            await register(replace(plan, inventory_snapshot_id=None), uuid.uuid4())
+        with pytest.raises(forecasting.RunInputsChanged, match="do not go together"):
+            await register(replace(manifest(snapshot.id), inventory_snapshot_id=first.id), uuid.uuid4())
+        with pytest.raises(ingestion.InventorySnapshotNotFound):
+            await register(with_inventory(snapshot.id, theirs.id), uuid.uuid4())
 
     scenario_with(tenants, scenario)
 

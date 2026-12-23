@@ -31,6 +31,7 @@ runs = Table(
     Column("output_manifest_sha256", Text),
     Column("created_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
+    Column("inventory_snapshot_id", Uuid),  # null for a run without one
     Column("published_at", DateTime(timezone=True)),  # first published; it stays when superseded
 )
 published_runs = Table(
@@ -67,10 +68,11 @@ async def finish_run(
 
 
 async def same_run(connection: AsyncConnection, values: dict[str, Any]) -> UUID | None:
-    """A run of the same scope, snapshot, as-of date, horizon and configuration, if there is one."""
+    """A run of the same scope, snapshots, as-of date, horizon and configuration, if there is one."""
     query = select(runs.c.id).where(
         runs.c.scope == values["scope"],
         runs.c.snapshot_id == values["snapshot_id"],
+        runs.c.inventory_snapshot_id.is_not_distinct_from(values["inventory_snapshot_id"]),
         runs.c.as_of == values["as_of"],
         runs.c.horizon == values["horizon"],
         runs.c.configuration_sha256 == values["configuration_sha256"],
@@ -168,4 +170,5 @@ def record(row: RowMapping) -> RunRecord:
         output_manifest_sha256=row["output_manifest_sha256"],
         created_at=created,
         finished_at=row["finished_at"],
+        inventory_snapshot_id=row["inventory_snapshot_id"],
     )
