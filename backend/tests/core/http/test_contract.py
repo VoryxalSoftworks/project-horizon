@@ -81,9 +81,9 @@ def test_a_route_that_starts_work_may_find_it_unavailable() -> None:
 
 def test_every_v1_operation_needs_the_bearer_token_and_the_probes_none() -> None:
     spec = _spec()
-    assert spec["components"]["securitySchemes"] == {
-        BEARER: {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
-    }
+    schemes = spec["components"]["securitySchemes"]
+    assert list(schemes) == [BEARER] and (schemes[BEARER]["type"], schemes[BEARER]["scheme"]) == ("http", "bearer")
+    assert "access token" in schemes[BEARER]["description"] and "API key" in schemes[BEARER]["description"]
     for method, path, operation in _operations(spec):
         assert operation["security"] == [{BEARER: []}], f"{method} {path}"
     for path in ("/healthz", "/readyz", "/version"):

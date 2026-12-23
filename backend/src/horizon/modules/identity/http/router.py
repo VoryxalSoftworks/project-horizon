@@ -2,21 +2,39 @@
 
 `GET /v1/me`: who is signed in, in which tenant, and what they may do (issue #253). The web app reads it to guard
 its routes and hide actions; the API enforces every permission on its own.
+
+`/v1/api-keys`: a tenant admin makes, lists and revokes the keys of the tenant's own systems (issue #399, ADR-0024).
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
-from horizon.core.http.permissions import no_permission_needed
+from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.permissions import no_permission_needed, require_permission
 from horizon.core.http.resources import Cache, Database
-from horizon.core.permissions import Permission, permissions_for
+from horizon.core.permissions import Permission
+from horizon.modules.audit.api import Caller
+from horizon.modules.identity.application import keys
+from horizon.modules.identity.domain.keys import (
+    MAX_DAYS,
+    MAX_NAME,
+    ApiKeyLimitReached,
+    ApiKeyNotFound,
+    InvalidApiKey,
+    KeyInfo,
+)
 from horizon.modules.tenancy import api as tenancy
 
 router = api_router(tags=["identity"])
@@ -32,13 +50,13 @@ class ActiveTenantOut(_Model):
 
 
 class MeOut(_Model):
-    user_id: str = Field(description="The identity provider's subject: opaque and stable")
+    user_id: str = Field(description="The identity provider's subject, or the API key's id: opaque and stable")
     display_name: str | None = Field(
         description="The user's name; null when the access token was issued without the `profile` scope"
     )
-    tenant: ActiveTenantOut = Field(description="The tenant the access token was issued for")
-    roles: list[str] = Field(description="The caller's roles, in order")
-    permissions: list[Permission] = Field(description="Every permission those roles grant, in order")
+    tenant: ActiveTenantOut = Field(description="The tenant the access token or API key was issued for")
+    roles: list[str] = Field(description="The caller's roles, in order; an API key has none")
+    permissions: list[Permission] = Field(description="Every permission the caller holds, in order")
 
 
 @router.get(
@@ -48,12 +66,95 @@ class MeOut(_Model):
 @raises(tenancy.TenantNotFound)
 async def read_me(identity: Identity, database: Database, cache: Cache) -> MeOut:
     """The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
-    may call it, also one with no role, which gets no permissions."""
+    or API key may call it, also a token with no role, which gets no permissions."""
     tenant = await tenancy.get_tenant(database, identity.tenant, cache)
     return MeOut(
         user_id=identity.user_id,
         display_name=identity.display_name,
         tenant=ActiveTenantOut(id=tenant.id, name=tenant.name),
         roles=sorted(identity.roles),
-        permissions=sorted(permissions_for(identity.roles)),
+        permissions=sorted(identity.permissions),
     )
+
+
+class ApiKeyIn(_Model):
+    name: str = Field(min_length=1, max_length=MAX_NAME, description="Which system uses the key, for the admins")
+    permissions: list[Literal["data.read", "data.ingest", "forecast_runs.start"]] = Field(
+        min_length=1, max_length=3, description="What the key may do; only permissions you hold"
+    )
+    expires_in_days: int = Field(default=MAX_DAYS, ge=1, le=MAX_DAYS, description="When the key stops working")
+
+
+class ApiKeyOut(_Model):
+    id: UUID
+    name: str
+    permissions: list[Permission]
+    created_by: str = Field(description="The id of the user who made it")
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = Field(description="Null while it is not revoked")
+
+    @classmethod
+    def of(cls, key: KeyInfo) -> ApiKeyOut:
+        return cls(
+            id=key.id,
+            name=key.name,
+            permissions=sorted(key.permissions),
+            created_by=key.created_by,
+            created_at=key.created_at,
+            expires_at=key.expires_at,
+            revoked_at=key.revoked_at,
+        )
+
+
+class NewApiKeyOut(ApiKeyOut):
+    key: str = Field(description="Send it as `Authorization: Bearer <key>`. Shown once: it cannot be read again")
+
+
+MANAGE = Depends(require_permission(Permission.API_KEYS_MANAGE))
+
+
+@router.post(
+    "/api-keys",
+    status_code=201,
+    response_model=NewApiKeyOut,
+    dependencies=[
+        MANAGE,
+        Depends(not_idempotent("the answer carries the key, which is never stored; a retry makes another")),
+    ],
+)
+@audited("api_key.created")
+@raises(InvalidApiKey, ApiKeyLimitReached)
+async def create_api_key(body: ApiKeyIn, identity: Identity, actor: Caller, database: Database) -> Response:
+    """An API key for one of the tenant's own systems, shown in this answer only. It acts for this tenant, with the
+    permissions given here, until it expires or is revoked. At most 20 keys work at a time."""
+    new = await keys.create_key(
+        database,
+        identity.tenant,
+        name=body.name,
+        permissions=[Permission(name) for name in body.permissions],
+        days=body.expires_in_days,
+        held=identity.permissions,
+        actor=actor,
+    )
+    out = NewApiKeyOut(**ApiKeyOut.of(new.info).model_dump(), key=new.text)
+    return JSONResponse(out.model_dump(mode="json"), status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api-keys", dependencies=[MANAGE])
+@raises()
+async def list_api_keys(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[ApiKeyOut]:
+    """The tenant's keys, the newest first, expired and revoked ones included. Never the keys themselves."""
+    found, cursor = await keys.list_keys(database, identity.tenant, page)
+    return CursorPage(items=[ApiKeyOut.of(key) for key in found], next_cursor=cursor)
+
+
+@router.delete("/api-keys/{key_id}", status_code=204, response_class=Response, dependencies=[MANAGE])
+@audited("api_key.revoked")
+@raises(ApiKeyNotFound)
+async def revoke_api_key(key_id: UUID, identity: Identity, actor: Caller, database: Database) -> Response:
+    """Revoke a key: it stops working within 30 seconds. Revoking it again changes nothing."""
+    await keys.revoke_key(database, identity.tenant, key_id, actor=actor)
+    return Response(status_code=204)

@@ -103,6 +103,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
 | `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
+| `api_key_limit_reached` | 409 | API key limit reached | `modules.identity.domain.keys` |
+| `api_key_not_found` | 404 | API key not found | `modules.identity.domain.keys` |
 | `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
@@ -120,6 +122,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
 | `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
+| `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
@@ -130,6 +133,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
+| `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
 | `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
@@ -238,7 +242,7 @@ Clients poll `/jobs/{id}` or, better, subscribe to WebSocket / webhook events. J
 
 ### 3.7 Rate limits
 
-Token buckets in Valkey, per user and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user and 6,000 per tenant (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API; 1,200 per API key when API keys arrive. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
+Token buckets in Valkey, per user or API key and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user, 1,200 per API key and 6,000 per tenant, its users and keys together (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_KEY_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
 
 One Lua script checks and spends both buckets atomically with the server's clock; the keys share a hash tag per tenant, so it holds on a cluster. Checks go to Valkey in pipelines of at most 100, one after the other on one connection (`horizon.core.valkey`, shared with the cache), so a burst does not cost a connection per request. When Valkey does not answer a pipeline within 100 ms, its requests pass (fail open): the limits protect capacity, not isolation, and a cache outage must not stop the API. The 100 ms are Valkey's time: the wait in the queue and the time the API itself is busy (event-loop lag) do not count, so load does not turn the limits off. A check waits for its turn at most 0.75 s of Valkey's time, then passes; a pipeline that fails halves the size of the next ones, which grow back as they succeed. With every core busy, 2,000 concurrent checks all get an answer, where one pipeline for the whole burst let all 2,000 pass (measured on the local stack). After three failed pipelines in a row, checks are skipped for 1 second, then one pipeline probes Valkey. The API opens the connection and loads the scripts before it serves. The scripts run by `EVALSHA`: one round trip, and a Valkey that forgot the script after a restart gets it once more. The span records it, and a warning is logged at most every 10 seconds. Every `/v1` route is built with `api_router`, which applies the caller's identity and the limits.
 

@@ -157,8 +157,10 @@ class Settings(BaseSettings):
 
     cache_url: SecretStr | None = None
     cache_enabled: bool = True  # False: the tenant cache (horizon.core.cache) loads every value from its source
-    # API rate limits (horizon.core.http.rate_limits, 09-api-design §3.7): requests a minute per user and per tenant.
+    # API rate limits (horizon.core.http.rate_limits, 09-api-design §3.7): requests a minute per user, per API
+    # key and per tenant (its users and keys together).
     rate_limit_user_per_minute: int = Field(default=600, gt=0)
+    rate_limit_key_per_minute: int = Field(default=1_200, gt=0)
     rate_limit_tenant_per_minute: int = Field(default=6_000, gt=0)
     # OIDC access tokens (08 §2). None: no token is accepted, so every /v1 route answers 401.
     oidc_issuer: str | None = None
