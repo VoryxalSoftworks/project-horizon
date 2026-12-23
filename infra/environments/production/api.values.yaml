@@ -7,5 +7,7 @@ api:
     run_concurrency: 4
     tenants: 100
     upload_mb: 500
+  # Each tenant's KMS key (08 §6): the `tenant_key_pattern` output of infra/terraform/envs/production. A name, not a secret.
+  tenantKeyPattern: "alias/horizon-production-tenant-{tenant_id}"
   envFrom:
     - secretRef: { name: horizon-api }  # the api's settings and its own credentials (External Secrets)

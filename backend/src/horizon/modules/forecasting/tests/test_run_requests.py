@@ -3,7 +3,9 @@ request survives the trip through the workflow's input."""
 
 from __future__ import annotations
 
+import json
 import uuid
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from horizon.ml.backtest import BacktestSettings
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
 from horizon.modules.forecasting.domain.runs import RunRequest
-from horizon.modules.forecasting.workflows.run_input import parse_request, request_json
+from horizon.modules.forecasting.workflows.run_input import manifest_json, parse_manifest, parse_request, request_json
 
 REQUEST = RunRequest(
     scope="default",
@@ -41,6 +43,30 @@ def test_a_request_becomes_the_manifest_of_its_settings() -> None:
 
 def test_a_request_survives_the_workflow_input() -> None:
     assert parse_request(request_json(REQUEST)) == REQUEST
+
+
+def test_a_request_keeps_its_inventory_snapshot() -> None:
+    asked = replace(REQUEST, inventory_snapshot_id=uuid.uuid4())
+    manifest = manifest_of(asked)
+    assert parse_request(request_json(asked)) == asked
+    assert parse_manifest(manifest_json(manifest)) == manifest
+    assert manifest.inventory_snapshot_id == asked.inventory_snapshot_id
+
+
+def test_the_input_of_a_run_without_inventory_is_as_before() -> None:
+    """Its digest is in the run's id, and a worker of the version before reads it."""
+    asked = replace(REQUEST, snapshot_id=uuid.UUID(int=7))
+    assert request_json(asked) == (
+        '{"as_of": "2026-11-30", "backtest": {"decision_lag": [2, 3], "horizon": 4, "origins": 3, "step": 4}, '
+        '"horizon": 4, "scope": "default", "snapshot_id": "00000000-0000-0000-0000-000000000007", "window": 104}'
+    )
+    assert set(json.loads(manifest_json(manifest_of(asked)))) == {
+        "scope",
+        "snapshot_id",
+        "as_of",
+        "horizon",
+        "configuration",
+    }
 
 
 @pytest.mark.parametrize(

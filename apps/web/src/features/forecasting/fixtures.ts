@@ -7,6 +7,7 @@ export const run: RunReview = {
   scope: "default",
   status: "completed",
   snapshot_id: "6f2a1c9e-1111-4222-8333-944455556666",
+  inventory_snapshot_id: null,
   as_of: "2026-12-14",
   horizon: 2,
   configuration_sha256: "ab".repeat(32),

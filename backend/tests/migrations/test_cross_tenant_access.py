@@ -54,6 +54,8 @@ from test_demand_snapshots import committed
 from test_forecast_runs import manifest
 from test_ingestion import grants, http_put, new_tenant, runtime
 from test_ingestion_gateway import enrolled
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
 from horizon.core.cache import CachedResource
@@ -98,6 +100,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/events": EVENT,
     "POST /v1/forecast-runs": {
         "snapshot_id": "{snapshot_id}",
+        "inventory_snapshot_id": "{inventory_snapshot_id}",
         "as_of": week(WEEKS).isoformat(),
         "horizon": 4,
         "window": WEEKS,
@@ -481,6 +484,7 @@ async def fill(world: World) -> None:
         assert await run(f"ingestion.{step}") == status
     await run("ingestion.profile")
     world.ids["snapshot_id"] = (await ask("GET /v1/batches/{batch_id}", 200))["snapshot_id"]
+    world.ids["inventory_snapshot_id"] = str((await committed_inventory(acme, balances(("A", week(1), 5)))).id)
 
     world.ids["run_id"] = str(uuid.uuid4())
     plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))

@@ -19,6 +19,7 @@ from uuid import UUID
 import httpx
 import jwt
 import pytest
+from organizations_support import no_key
 
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API, IDENTITY
@@ -75,7 +76,9 @@ def new_tenant(admin: Any) -> tuple[tenancy.Tenant, str]:  # noqa: ANN401 - keyc
 
     async def create() -> tenancy.Tenant:
         async with operator(API) as (work, organizations):
-            return await tenancy.create_tenant(work, slug=slug, name="Acme", actor=ACTOR, organizations=organizations)
+            return await tenancy.create_tenant(
+                work, slug=slug, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     tenant = asyncio.run(create())
     found = admin.get("/organizations", search=slug, exact="true")

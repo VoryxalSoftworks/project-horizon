@@ -11,6 +11,8 @@ import pytest
 from conftest import connect_as
 from test_ingestion import SD2_MAPPING as MAPPING
 from test_ingestion import new_tenant, runtime
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import VIEWER, Api, ingested, uploaded, with_api
 from workflow import BACKTEST, as_of_after
 
@@ -118,6 +120,32 @@ def test_a_run_of_a_snapshot_the_tenant_lacks_or_bad_settings_never_starts(
     assert (other_tenant.status_code, other_tenant.json()["code"]) == (404, "demand_snapshot_not_found")
     assert missing.status_code == 404
     assert lags.status_code == 422 and scope.status_code == 422
+
+
+def test_a_run_may_name_an_inventory_snapshot_of_its_own_tenant(
+    migrated: str, sd2: bytes, tenants: list[TenantContext]
+) -> None:
+    async def scenario(api: Api) -> tuple[str, list[Any]]:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        snapshot = await snapshot_of(api, acme, sd2)
+        mine, theirs = [await committed_inventory(t, balances(("A", "2026-01-05", 0))) for t in (acme, globex)]
+        answers = [
+            await api.http.post("/v1/forecast-runs", json=body(snapshot, sd2, **asked), headers=api.caller(acme))
+            for asked in (
+                {"inventory_snapshot_id": str(mine.id)},
+                {},
+                {"inventory_snapshot_id": str(theirs.id)},
+                {"inventory_snapshot_id": snapshot},  # a demand snapshot
+            )
+        ]
+        return str(mine.id), answers
+
+    inventory, (given, without, other_tenant, demand) = with_api(scenario)
+
+    assert (given.status_code, given.json()["inventory_snapshot_id"]) == (202, inventory)
+    assert (without.status_code, without.json()["inventory_snapshot_id"]) == (202, None)
+    for refused in (other_tenant, demand):
+        assert (refused.status_code, refused.json()["code"]) == (404, "inventory_snapshot_not_found")
 
 
 def test_an_expired_key_reused_for_other_settings_starts_another_run(

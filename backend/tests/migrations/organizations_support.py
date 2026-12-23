@@ -1,4 +1,4 @@
-"""An in-memory `OrganizationDirectory` for tests that create tenants without the local Keycloak."""
+"""What tests create tenants with instead of the local Keycloak and a key service."""
 
 from __future__ import annotations
 
@@ -6,6 +6,10 @@ import secrets
 from uuid import UUID
 
 from horizon.modules.tenancy.api import Organization, OrganizationExists
+
+
+async def no_key(tenant_id: UUID) -> None:
+    """Makes no key. The local key service, which these tests' settings select, has none to make."""
 
 
 class InMemoryOrganizations:

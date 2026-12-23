@@ -25,6 +25,8 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
 Creating a tenant first creates its organization in Keycloak (alias the slug, attribute `tenant_id`) as the
 realm's client `horizon-provisioner` (HORIZON_KEYCLOAK_PROVISIONER_SECRET), then the tenant row: the same command
 again, with the same slug and name, completes a creation that failed in between, or prints the tenant it made.
+The tenant's encryption key is made with the row (08 §6): no tenant exists without one, and the command run again for
+a tenant that has none makes it. On AWS this needs HORIZON_TENANT_KEY_POLICY and the key provisioning policy.
 It also creates its ClickHouse users where ClickHouse is configured, with the ClickHouse
 administrator's credentials (HORIZON_CH_ADMIN_*). `clickhouse-identities` does it again for existing tenants: after
 a failed creation, for tenants made before ClickHouse, or for a rotation (`provision_tenant`): a pass with the new
@@ -102,6 +104,7 @@ from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
 from horizon.core.outbox import TOPIC
 from horizon.core.permissions import ROLES
+from horizon.core.platform.key_service import KeyServiceError, tenant_key_creator
 from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
@@ -132,6 +135,7 @@ async def _publish_weights(settings: Settings, name: str, source: Path) -> list[
 
 
 async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Tenant:
+    create_key = tenant_key_creator(settings)  # refuses a missing setting before anything is made
     engine = create_database_engine(settings)
     try:
         unit_of_work = UnitOfWork(engine)
@@ -142,6 +146,7 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 name=name,
                 actor=Actor.operator("create-tenant"),
                 organizations=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                create_key=create_key,
             )
         await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
@@ -641,6 +646,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except tenancy.IdentityProviderRefused as error:  # the provisioning client's secret or roles, a proxy
         print(f"identity provider: {error}", file=sys.stderr)
+        return 1
+    except KeyServiceError as error:
+        print(f"key service: {error}. Once that is solved, run the same command again", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")
     clickhouse = _admin_settings()

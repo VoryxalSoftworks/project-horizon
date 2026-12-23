@@ -1,7 +1,8 @@
 """The forecast of a run: each series by the model the backtest chose for it (04-forecasting-engine §6, §12.1).
 
 The model sees the whole history of the panel, cleansed as at every backtest origin, and forecasts the periods
-after it. Series are computed in blocks, so memory stays at one block, and the blocks go to a `Runner`, so the
+after it. A panel with `stock` has the stockouts that inventory finds filled too (`horizon.ml.stockouts`; #353), as at
+the origins. Series are computed in blocks, so memory stays at one block, and the blocks go to a `Runner`, so the
 same code runs on one core, on several or on a cluster. A block's series are grouped by their model: each model
 is called once per block with all of its series.
 """
@@ -16,10 +17,10 @@ import numpy as np
 import numpy.typing as npt
 
 from horizon.ml.backtest import AnyModel, GlobalModel, Indices, Model, Runner, checked, global_inputs, known_series
-from horizon.ml.classification import classify
 from horizon.ml.cleansing import CleansingSettings, cleanse, training_target
 from horizon.ml.metrics import Matrix, naive_scale
 from horizon.ml.panel import SEASON_LENGTH, Panel, Periods, blocks, periods_after
+from horizon.ml.stockouts import mark_stockouts
 
 METHOD = "chosen-model-1"  # changes with any change to the numbers this module gives
 
@@ -125,8 +126,7 @@ def _forecast_part(
     keep_history: bool = False,
 ) -> _Done:
     """Forecast the series of the local models; a global model's (None here) are filled after."""
-    panel = part.panel
-    classes = classify(panel)
+    panel, classes, _ = mark_stockouts(part.panel, cleansing)
     target = training_target(panel, cleanse(panel, classes, cleansing))
     series = known_series(panel, len(panel.periods))
     chosen = choice[part.start + series]

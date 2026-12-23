@@ -12,13 +12,14 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
-from organizations_support import InMemoryOrganizations
+from organizations_support import InMemoryOrganizations, no_key
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, API, OWNER
 from horizon.core.ids import uuid7
+from horizon.core.platform.key_service import KeyServiceError
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.tenant_tables import TENANT_SETTING
@@ -51,7 +52,12 @@ def test_a_tenant_is_created_and_read_in_its_own_context(migrated: str) -> None:
     async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant]:
         async with unit_of_work() as work:
             created = await tenancy.create_tenant(
-                work, slug="acme", name="  Acme Foods ", actor=ACTOR, organizations=InMemoryOrganizations()
+                work,
+                slug="acme",
+                name="  Acme Foods ",
+                actor=ACTOR,
+                organizations=InMemoryOrganizations(),
+                create_key=no_key,
             )
             return created, await tenancy.get_tenant(work, TenantContext(created.id))
 
@@ -65,10 +71,15 @@ def test_a_tenant_sees_only_its_own_row(migrated: str) -> None:
     async def scenario() -> tuple[list[UUID], UUID]:
         async with unit_of_work() as work:
             acme = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
             await tenancy.create_tenant(
-                work, slug="globex", name="Globex", actor=ACTOR, organizations=InMemoryOrganizations()
+                work,
+                slug="globex",
+                name="Globex",
+                actor=ACTOR,
+                organizations=InMemoryOrganizations(),
+                create_key=no_key,
             )
             async with work.transaction(TenantContext(acme.id)) as connection:
                 return list((await connection.execute(select(tenants.c.id))).scalars()), acme.id
@@ -81,7 +92,7 @@ def test_another_tenants_id_is_not_found(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
             await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
             await tenancy.get_tenant(work, TenantContext(uuid7()))
 
@@ -93,10 +104,15 @@ def test_a_taken_slug_is_refused(migrated: str) -> None:
     async def scenario() -> None:
         async with unit_of_work() as work:
             await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
             await tenancy.create_tenant(
-                work, slug="acme", name="Acme again", actor=ACTOR, organizations=InMemoryOrganizations()
+                work,
+                slug="acme",
+                name="Acme again",
+                actor=ACTOR,
+                organizations=InMemoryOrganizations(),
+                create_key=no_key,
             )
 
     with pytest.raises(tenancy.TenantSlugTaken):
@@ -109,7 +125,7 @@ def test_a_query_without_tenant_context_fails_closed(migrated: str, connect: Con
     async def scenario() -> int:
         async with unit_of_work() as work:
             await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
         connection = await connect(API, migrated)
         try:
@@ -129,7 +145,7 @@ def test_the_tenant_ends_with_the_transaction_on_a_pooled_connection(migrated: s
         seen = []
         async with unit_of_work() as work:
             acme = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
             async with work.transaction(TenantContext(acme.id)):
                 pass
@@ -151,7 +167,7 @@ def test_a_connection_the_server_closed_is_replaced_without_a_failure(migrated: 
     async def scenario() -> list[UUID]:
         async with unit_of_work() as work:
             acme = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
             )
             async with work.engine.connect() as connection:  # the pool's only connection
                 pid = await connection.scalar(text("SELECT pg_backend_pid()"))
@@ -201,7 +217,7 @@ def test_a_retry_after_the_organization_was_made_completes_the_tenant(migrated: 
     async def scenario() -> tuple[tenancy.Tenant, int]:
         async with unit_of_work() as work:
             tenant = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
             )
             return tenant, await tenant_rows(work, made_before)
 
@@ -216,10 +232,10 @@ def test_a_retry_of_a_created_tenant_returns_it(migrated: str) -> None:
     async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant, int]:
         async with unit_of_work() as work:
             first = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
             )
             again = await tenancy.create_tenant(
-                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
             )
             return first, again, await tenant_rows(work, first.id)
 
@@ -233,8 +249,12 @@ def test_the_slug_of_a_tenant_with_another_name_is_taken_and_its_organization_ke
 
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
-            await tenancy.create_tenant(work, slug="acme", name="Other", actor=ACTOR, organizations=organizations)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
+            await tenancy.create_tenant(
+                work, slug="acme", name="Other", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     with pytest.raises(tenancy.TenantSlugTaken, match="exists with another name"):
         asyncio.run(scenario())
@@ -247,7 +267,9 @@ def test_an_organization_that_names_no_tenant_is_refused(migrated: str) -> None:
 
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     with pytest.raises(tenancy.OrganizationConflict):
         asyncio.run(scenario())
@@ -260,10 +282,12 @@ def test_an_organization_that_names_another_slugs_tenant_is_refused(migrated: st
     async def scenario() -> None:
         async with unit_of_work() as work:
             globex = await tenancy.create_tenant(
-                work, slug="globex", name="Globex", actor=ACTOR, organizations=organizations
+                work, slug="globex", name="Globex", actor=ACTOR, organizations=organizations, create_key=no_key
             )
             organizations.by_alias["acme"] = tenancy.Organization("org-2", "acme", globex.id)
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     with pytest.raises(tenancy.OrganizationConflict):
         asyncio.run(scenario())
@@ -276,8 +300,12 @@ def test_a_slug_taken_without_an_organization_undoes_the_one_this_call_made(migr
 
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier)
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=now)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier, create_key=no_key
+            )
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=now, create_key=no_key
+            )
 
     with pytest.raises(tenancy.TenantSlugTaken):
         asyncio.run(scenario())
@@ -294,12 +322,84 @@ def test_a_failed_undo_still_reports_the_taken_slug(migrated: str) -> None:
 
     async def scenario() -> None:
         async with unit_of_work() as work:
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier)
-            await tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=now)
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=earlier, create_key=no_key
+            )
+            await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=now, create_key=no_key
+            )
 
     with pytest.raises(tenancy.TenantSlugTaken):
         asyncio.run(scenario())
     assert "acme" in now.by_alias  # left, and logged
+
+
+class Keys:
+    """Records the tenants a key was asked for; fails while `down`."""
+
+    def __init__(self, *, down: bool = False) -> None:
+        self.down = down
+        self.asked: list[UUID] = []
+
+    async def create(self, tenant_id: UUID) -> None:
+        self.asked.append(tenant_id)
+        if self.down:
+            raise KeyServiceError("KMS could not create the tenant's key: ThrottlingException")
+
+
+def test_a_tenant_exists_only_once_its_key_does(migrated: str) -> None:
+    organizations, keys = InMemoryOrganizations(), Keys(down=True)
+
+    async def scenario() -> tuple[int, tenancy.Tenant, int]:
+        async with unit_of_work() as work:
+
+            async def create() -> tenancy.Tenant:
+                return await tenancy.create_tenant(
+                    work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=keys.create
+                )
+
+            with pytest.raises(KeyServiceError):
+                await create()
+            before = await tenant_rows(work, keys.asked[0])
+            keys.down = False
+            made = await create()  # the same command again
+            return before, made, await tenant_rows(work, made.id)
+
+    before, made, after = asyncio.run(scenario())
+    assert (before, after) == (0, 1)
+    assert keys.asked == [made.id, made.id]  # the retry is the same tenant's
+
+
+def test_creating_a_tenant_again_makes_the_key_it_lacks(migrated: str) -> None:
+    organizations, keys = InMemoryOrganizations(), Keys()
+
+    async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant]:
+        async with unit_of_work() as work:
+            earlier = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
+            again = await tenancy.create_tenant(
+                work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=keys.create
+            )
+            return earlier, again
+
+    earlier, again = asyncio.run(scenario())
+    assert again == earlier and keys.asked == [earlier.id]
+
+
+def test_a_taken_slug_makes_no_key(migrated: str) -> None:
+    earlier, now, keys = InMemoryOrganizations(), InMemoryOrganizations(), Keys()
+
+    async def scenario() -> None:
+        async with unit_of_work() as work:
+            for organizations, create_key in ((earlier, no_key), (now, keys.create)):
+                await tenancy.create_tenant(
+                    work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=create_key
+                )
+
+    with pytest.raises(tenancy.TenantSlugTaken):
+        asyncio.run(scenario())
+    assert keys.asked == []
 
 
 def test_concurrent_creations_of_one_slug_make_one_tenant(migrated: str) -> None:
@@ -309,7 +409,9 @@ def test_concurrent_creations_of_one_slug_make_one_tenant(migrated: str) -> None
         async with unit_of_work(pg_pool_size="2") as work:
             made = await asyncio.gather(
                 *(
-                    tenancy.create_tenant(work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations)
+                    tenancy.create_tenant(
+                        work, slug="acme", name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+                    )
                     for _ in range(2)
                 )
             )

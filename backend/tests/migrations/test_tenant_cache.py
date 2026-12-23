@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from organizations_support import InMemoryOrganizations
+from organizations_support import InMemoryOrganizations, no_key
 from redis.asyncio import Redis
 from test_tenancy import unit_of_work
 
@@ -52,7 +52,12 @@ def test_the_tenant_record_is_cached_until_invalidated(migrated: str, selects: l
             await cache.warm_up()  # as the API does at start
             async with unit_of_work() as work:
                 created = await tenancy.create_tenant(
-                    work, slug="acme", name="Acme", actor=ACTOR, organizations=InMemoryOrganizations()
+                    work,
+                    slug="acme",
+                    name="Acme",
+                    actor=ACTOR,
+                    organizations=InMemoryOrganizations(),
+                    create_key=no_key,
                 )
                 context = TenantContext(created.id)
                 reads = [await tenancy.get_tenant(work, context, cache) for _ in range(3)]

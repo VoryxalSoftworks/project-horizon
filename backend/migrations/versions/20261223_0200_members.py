@@ -8,7 +8,7 @@ Both are tenant tables under forced RLS. A removed member's row is deleted, and 
 the audit log, which holds ids only, is the lasting record.
 
 Revision ID: 9c3e7a1d5b28
-Revises: 4b8e1d6f2a97
+Revises: 7e2c9b4d1f58
 Create Date: 2026-12-23 02:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9c3e7a1d5b28"
-down_revision: str | Sequence[str] | None = "4b8e1d6f2a97"
+down_revision: str | Sequence[str] | None = "7e2c9b4d1f58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
