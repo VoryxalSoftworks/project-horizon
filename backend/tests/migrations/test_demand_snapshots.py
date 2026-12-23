@@ -45,17 +45,19 @@ Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
 TABLES = ("ingestion.demand_snapshots", "ingestion.demand_snapshot_files")
 
 
-async def validated(context: TenantContext, body: bytes) -> ingestion.Batch:
+async def validated(context: TenantContext, body: bytes, mapping: ingestion.ColumnMapping = SMALL) -> ingestion.Batch:
     """A batch that passed its checks and that no workflow commits."""
-    batch = await staged(context, body, SMALL)
+    batch = await staged(context, body, mapping)
     async with runtime(WORKER) as (work, storage):
         batch = await validate_batch(work, storage, context, batch.id, actor=ACTOR)
     assert batch.status is ingestion.BatchStatus.VALIDATED
     return batch
 
 
-async def committed(context: TenantContext, body: bytes) -> ingestion.DemandSnapshot:
-    batch = await validated(context, body)
+async def committed(
+    context: TenantContext, body: bytes, mapping: ingestion.ColumnMapping = SMALL
+) -> ingestion.DemandSnapshot:
+    batch = await validated(context, body, mapping)
     async with runtime(WORKER) as (work, storage):
         batch = await commit_batch(work, storage, context, batch.id, actor=ACTOR)
         assert batch.status is ingestion.BatchStatus.COMMITTED and batch.snapshot_id is not None

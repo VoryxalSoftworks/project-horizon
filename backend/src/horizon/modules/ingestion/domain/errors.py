@@ -91,6 +91,15 @@ class InventorySnapshotNotFound(SnapshotNotFound):
     title = "Inventory snapshot not found"
 
 
+class SnapshotNotProjected(IngestionError):
+    """The snapshot's rows are not in the serving store: their load is running or failed, or the snapshot was
+    replaced and its rows were deleted."""
+
+    code = "snapshot_not_projected"
+    status = 409
+    title = "Demand snapshot not loaded"
+
+
 class AlreadyIngested(IngestionError):
     """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
 

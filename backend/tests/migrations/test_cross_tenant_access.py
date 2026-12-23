@@ -522,6 +522,8 @@ async def fill(world: World) -> None:
     for step, status in (("stage", "staged"), ("validate", "validated"), ("commit", "committed")):
         assert await run(f"ingestion.{step}") == status
     await run("ingestion.profile")
+    assert await run("ingestion.has_history") is True
+    assert await run("ingestion.load_history") > 0
     world.ids["snapshot_id"] = (await ask("GET /v1/batches/{batch_id}", 200))["snapshot_id"]
     world.ids["inventory_snapshot_id"] = str((await committed_inventory(acme, balances(("A", week(1), 5)))).id)
 

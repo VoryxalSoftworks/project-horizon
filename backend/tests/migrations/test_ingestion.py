@@ -32,6 +32,7 @@ from temporalio.worker import Worker
 
 from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.database import create_database_engine
 from horizon.core.db_roles import ADMIN, API, WORKER
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
@@ -496,6 +497,8 @@ class Stack:
 class _Resources:
     unit_of_work: UnitOfWork
     storage: ObjectStorage
+    clickhouse: ClickHouse | None = None
+    identities: TenantIdentities | None = None
 
 
 def grants() -> TenantGrants:

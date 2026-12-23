@@ -27,6 +27,7 @@ from uuid import UUID
 
 from opentelemetry import metrics
 
+from horizon.core.ids import made_at
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -149,7 +150,7 @@ async def _unlisted_keys[S: Snapshot](
         if found is None:
             continue
         attempt = UUID(found.group(1))
-        if attempt.version == 7 and created_at(attempt) < before:  # noqa: PLR2004 - uuid7 only
+        if attempt.version == 7 and made_at(attempt) < before:  # noqa: PLR2004 - uuid7 only
             by_attempt.setdefault(attempt, []).append(key)
     unlisted: list[str] = []
     attempts = sorted(by_attempt)
@@ -164,8 +165,3 @@ async def _unlisted_keys[S: Snapshot](
                 listed = await snapshot_tables.listed_keys(conn, store, context.tenant_id, keys)
             unlisted.extend(key for key in keys if key not in listed)
     return unlisted
-
-
-def created_at(attempt: UUID) -> datetime:
-    """When a uuid7 was made: its first 48 bits are Unix milliseconds."""
-    return datetime.fromtimestamp((attempt.int >> 80) / 1000, tz=UTC)

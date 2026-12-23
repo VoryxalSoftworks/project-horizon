@@ -33,6 +33,7 @@ for the caller's verified tenant.
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
+from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.ingestion.application.agents import (
@@ -49,11 +50,13 @@ from horizon.modules.ingestion.application.agents import (
 )
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
+from horizon.modules.ingestion.application.serving import LoadedHistory, load_history
 from horizon.modules.ingestion.application.snapshots import (
     get_inventory_snapshot,
     get_snapshot,
     latest_demand_snapshot,
     latest_inventory_snapshot,
+    list_demand_snapshots,
     read_snapshot,
 )
 from horizon.modules.ingestion.application.uploads import (
@@ -92,6 +95,7 @@ from horizon.modules.ingestion.domain.errors import (
     Problem,
     ReportNotFound,
     SnapshotNotFound,
+    SnapshotNotProjected,
     UnsupportedFile,
     UploadNotFound,
     UploadNotReady,
@@ -104,6 +108,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     InventorySnapshot,
     Snapshot,
     SnapshotFile,
+    SnapshotVersion,
     Window,
 )
 from horizon.modules.ingestion.domain.uploads import (
@@ -123,6 +128,7 @@ from horizon.modules.ingestion.workflows.starter import TemporalStarter
 from horizon.modules.ingestion.workflows.uploads import (
     INGEST_TASK_QUEUE,
     MAX_CONCURRENT_FILES,
+    HistoryActivities,
     IngestionActivities,
     InspectUploadWorkflow,
     StageBatchWorkflow,
@@ -140,10 +146,17 @@ class WorkerResources(Protocol):
     @property
     def storage(self) -> ObjectStorage: ...
 
+    @property
+    def clickhouse(self) -> ClickHouse | None: ...
+
+    @property
+    def identities(self) -> TenantIdentities | None: ...
+
 
 def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The activities of `INGEST_TASK_QUEUE`, bound to the worker's database and lake clients."""
-    activities = IngestionActivities(resources.unit_of_work, resources.storage)
+    serves = resources.clickhouse is not None and resources.identities is not None
+    activities = IngestionActivities(resources.unit_of_work, resources.storage, serves=serves)
     return (
         activities.inspect,
         activities.stage,
@@ -151,7 +164,17 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
         activities.commit,
         activities.profile,
         activities.retain,
+        activities.has_history,
     )
+
+
+def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
+    """The load of a committed demand snapshot, on the queue whose workers hold ClickHouse (`PROJECTION_TASK_QUEUE`
+    of `horizon.core.workflows.projection_queue`). Refuses a worker without ClickHouse: its loads could never run."""
+    if resources.clickhouse is None or resources.identities is None:
+        raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+    made = HistoryActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
+    return (made.load,)
 
 
 __all__ = [
@@ -192,6 +215,7 @@ __all__ = [
     "InvalidHeader",
     "InvalidMapping",
     "InventorySnapshot",
+    "LoadedHistory",
     "MappingNotFound",
     "MappingOptions",
     "Part",
@@ -208,7 +232,9 @@ __all__ = [
     "SnapshotFile",
     "InventorySnapshotNotFound",
     "SnapshotNotFound",
+    "SnapshotNotProjected",
     "SnapshotReadiness",
+    "SnapshotVersion",
     "StoredReport",
     "TemporalStarter",
     "Totals",
@@ -232,7 +258,10 @@ __all__ = [
     "latest_demand_snapshot",
     "latest_inventory_snapshot",
     "get_upload",
+    "list_demand_snapshots",
     "list_series",
+    "load_history",
+    "projection_activities",
     "read_snapshot",
     "request_upload",
     "request_upload_in",

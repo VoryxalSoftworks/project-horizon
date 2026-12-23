@@ -60,6 +60,8 @@ class Gateway:
 class _Resources:
     unit_of_work: Any
     storage: Any
+    clickhouse: Any = None
+    identities: Any = None
 
 
 def with_gateway(ca: TestCA, scenario: Callable[[Gateway], Awaitable[Any]], **settings: Any) -> Any:  # noqa: ANN401

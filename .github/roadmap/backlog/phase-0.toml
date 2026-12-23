@@ -1264,6 +1264,33 @@ acceptance = [
 prereqs = ["p0-web-auth"]
 
 [[issue]]
+key = "p0-demand-browse-api"
+milestone = "m0-app"
+area = "data"
+title = "data: committed demand history is browsable from ClickHouse"
+outcome = "Demand history can be browsed from the moment its upload is committed. Today it reaches ClickHouse only when a completed forecast run is projected, and no endpoint returns the rows."
+acceptance = [
+  "A committed demand snapshot is loaded into ClickHouse without a forecast run. A failed load leaves the batch committed, and a later run sends no file twice",
+  "An endpoint pages through a snapshot's rows from ClickHouse, newest month first, with a search by code and no row lost or repeated between pages. It needs `data.read` and does not find another tenant's snapshot",
+  "The weekly retention keeps the newest snapshot of each grain and everything a kept run uses, and deletes superseded snapshots that no kept run uses; tests prove both",
+]
+prereqs = ["p0-dq", "p0-clickhouse"]
+
+[[issue]]
+key = "p0-upload-ui"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: upload, column mapping and ingestion status screens"
+outcome = "A user can upload a file, map its columns and follow its ingestion in the UI, and find it again later. The API does not list uploads or say which columns a dataset takes."
+acceptance = [
+  "The upload screen sends the file straight to the object store and shows its progress; an expired link or a refused file is explained",
+  "Columns are mapped to the dataset's, with fixed values, date format, decimal separator and grain; a mapping saved for the same columns is filled in. The datasets and their columns come from the API",
+  "Uploads are listed newest first, and each opens at the step it is at, also after a page reload",
+  "Uploading, mapping and ingesting need `data.ingest` in the UI and the API; every text is in the three catalogues",
+]
+prereqs = ["p0-i18n", "p0-web-auth", "p0-dq"]
+
+[[issue]]
 key = "p0-data-ui"
 milestone = "m0-app"
 area = "frontend"
@@ -1274,7 +1301,7 @@ acceptance = [
   "Data browser paginates from ClickHouse",
   "Permissions enforced in UI and API",
 ]
-prereqs = ["p0-web-auth", "p0-i18n", "p0-dq", "p0-clickhouse"]
+prereqs = ["p0-web-auth", "p0-i18n", "p0-dq", "p0-clickhouse", "p0-demand-browse-api", "p0-upload-ui"]
 
 [[issue]]
 key = "p0-admin-ui"

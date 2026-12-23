@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import UTC, datetime
 from uuid import UUID
 
 _RAND_A = (1 << 12) - 1
@@ -17,3 +18,8 @@ def uuid7() -> UUID:
     random = int.from_bytes(os.urandom(10), "big")
     value = milliseconds << 80 | 0x7 << 76 | (random >> 62 & _RAND_A) << 64 | 0b10 << 62 | (random & _RAND_B)
     return UUID(int=value)
+
+
+def made_at(identifier: UUID) -> datetime:
+    """When a uuid7 was made: its first 48 bits are Unix milliseconds."""
+    return datetime.fromtimestamp((identifier.int >> 80) / 1000, tz=UTC)

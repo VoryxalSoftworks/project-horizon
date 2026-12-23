@@ -12,6 +12,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
 from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
@@ -23,7 +24,6 @@ from horizon.modules.forecasting.workflows.retention import (
     ProjectionRetentionWorkflow,
     RetentionInput,
 )
-from horizon.modules.forecasting.workflows.run_input import PROJECTION_TASK_QUEUE
 
 
 async def start_due_retention(
