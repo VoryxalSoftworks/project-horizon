@@ -123,6 +123,15 @@ def sniff(head: bytes) -> FileFormat | None:
 
 
 @dataclass(frozen=True, slots=True)
+class UploadBatch:
+    """The batch an upload was ingested as: how to find it again."""
+
+    id: UUID
+    dataset: str
+    status: BatchStatus
+
+
+@dataclass(frozen=True, slots=True)
 class Upload:
     id: UUID
     filename: str
@@ -136,6 +145,7 @@ class Upload:
     rejection: Rejection | None
     created_at: datetime
     run_attempt: int = 1  # the attempt of its inspect workflow (each attempt has its own workflow id)
+    batch: UploadBatch | None = None  # None until it is ingested
 
 
 @dataclass(frozen=True, slots=True)

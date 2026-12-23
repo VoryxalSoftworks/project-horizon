@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, type Page } from "./api";
+import { ApiError, type Page } from "./apiError";
 
 export interface Pages<T> {
   state: "loading" | "ready" | "failed";
@@ -9,6 +9,8 @@ export interface Pages<T> {
   items: T[];
   /** Loads the next page, or retries the one that failed; undefined when there is none or one is loading. */
   more?: () => void;
+  /** The next page is on its way: `more` comes back, or not, when it is here. */
+  loadingMore: boolean;
 }
 
 interface Loaded<T> {
@@ -52,9 +54,10 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key: st
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` names everything `load` reads
   }, [key]);
 
-  if (loaded === undefined || loaded.key !== key) return { state: "loading", items: [] };
+  if (loaded === undefined || loaded.key !== key)
+    return { state: "loading", items: [], loadingMore: false };
   if (loaded.code !== undefined && loaded.items.length === 0 && loaded.next === null)
-    return { state: "failed", code: loaded.code, items: [] };
+    return { state: "failed", code: loaded.code, items: [], loadingMore: false };
   const { generation, next } = loaded;
   const more =
     next === null || loaded.loading
@@ -81,5 +84,11 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key: st
             },
           );
         };
-  return { state: "ready", code: loaded.code, items: loaded.items, more };
+  return {
+    state: "ready",
+    code: loaded.code,
+    items: loaded.items,
+    more,
+    loadingMore: loaded.loading,
+  };
 }

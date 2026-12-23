@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.6.0
+  version: 0.7.0
 paths:
   /v1/agents:
     post:
@@ -131,11 +131,11 @@ paths:
         lake, never through the API.'
       operationId: create_upload_v1_uploads_post
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/UploadRequest'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -276,6 +276,146 @@ paths:
           minLength: 1
           maxLength: 255
           pattern: ^[\x21-\x7e]+$
+    get:
+      tags:
+      - ingestion
+      summary: List Uploads
+      description: The tenant's uploads, newest first.
+      operationId: list_uploads_v1_uploads_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_UploadOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/uploads/{upload_id}:complete:
     post:
       tags:
@@ -406,6 +546,88 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.ingest
+  /v1/datasets:
+    get:
+      tags:
+      - ingestion
+      summary: List Datasets
+      description: The canonical datasets a file can be mapped to, and their columns. The same for every tenant.
+      operationId: list_datasets_v1_datasets_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetsOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/uploads/{upload_id}:
     get:
       tags:
@@ -13065,6 +13287,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[SeriesOut]
+    CursorPage_UploadOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/UploadOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[UploadOut]
     CustomerIn:
       properties:
         attributes:
@@ -13282,6 +13521,118 @@ components:
       - as_of
       - grains
       title: DataReadinessOut
+    DatasetColumnOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        type:
+          type: string
+          enum:
+          - string
+          - date
+          - int64
+          - float64
+          title: Type
+        required:
+          type: boolean
+          title: Required
+          description: A mapping must map it or give it a value
+        description:
+          type: string
+          title: Description
+        allowed:
+          items:
+            type: string
+          type: array
+          title: Allowed
+          description: The only values it takes; empty when any value of its type will do
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - type
+      - required
+      - description
+      - allowed
+      title: DatasetColumnOut
+    DatasetGrainOut:
+      properties:
+        period:
+          type: string
+          title: Period
+          description: The column that holds the start of the row's period
+        keys:
+          items:
+            type: string
+          type: array
+          title: Keys
+          description: The columns a grain may use as keys
+        required_keys:
+          items:
+            type: string
+          type: array
+          title: Required Keys
+          description: The ones every grain uses
+        buckets:
+          items:
+            type: string
+            enum:
+            - day
+            - week
+            - month
+          type: array
+          title: Buckets
+      additionalProperties: false
+      type: object
+      required:
+      - period
+      - keys
+      - required_keys
+      - buckets
+      title: DatasetGrainOut
+    DatasetOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        version:
+          type: integer
+          title: Version
+        description:
+          type: string
+          title: Description
+        columns:
+          items:
+            $ref: '#/components/schemas/DatasetColumnOut'
+          type: array
+          title: Columns
+        grain:
+          anyOf:
+          - $ref: '#/components/schemas/DatasetGrainOut'
+          - type: 'null'
+          description: Null for master data, whose mapping declares no grain
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - version
+      - description
+      - columns
+      - grain
+      title: DatasetOut
+    DatasetsOut:
+      properties:
+        datasets:
+          items:
+            $ref: '#/components/schemas/DatasetOut'
+          type: array
+          title: Datasets
+      additionalProperties: false
+      type: object
+      required:
+      - datasets
+      title: DatasetsOut
     DayOut:
       properties:
         day:
@@ -15626,6 +15977,25 @@ components:
       - leaves
       title: TreeIn
       description: A whole hierarchy. Every node's parent is one level up, and every leaf is under a level-2 node.
+    UploadBatchOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        dataset:
+          type: string
+          title: Dataset
+        status:
+          type: string
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - dataset
+      - status
+      title: UploadBatchOut
     UploadOut:
       properties:
         id:
@@ -15662,6 +16032,11 @@ components:
           type: string
           format: date-time
           title: Created At
+        batch:
+          anyOf:
+          - $ref: '#/components/schemas/UploadBatchOut'
+          - type: 'null'
+          description: What the upload was ingested as; null until then
       additionalProperties: false
       type: object
       required:
@@ -15673,6 +16048,7 @@ components:
       - rejection
       - header
       - created_at
+      - batch
       title: UploadOut
     UploadRequest:
       properties:

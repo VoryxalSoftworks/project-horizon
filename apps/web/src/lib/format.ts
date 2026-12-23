@@ -14,6 +14,14 @@ export function formatters(intl: IntlShape) {
       intl.formatNumber(value, options),
     date: (value: Date | number) =>
       intl.formatDate(value, { day: "2-digit", month: "2-digit", year: "numeric" }),
+    /** A day of the API, "2026-12-31": the same day wherever the browser is. */
+    day: (value: string) =>
+      intl.formatDate(`${value}T00:00:00Z`, {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
     currency: (value: number, currency: string = DEFAULT_CURRENCY) =>
       intl.formatNumber(value, { style: "currency", currency }),
   };

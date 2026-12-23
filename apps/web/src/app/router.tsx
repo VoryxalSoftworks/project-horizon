@@ -12,6 +12,10 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { DataBrowserPage } from "../features/data/DataBrowserPage";
+import { NewUploadPage } from "../features/data/NewUploadPage";
+import { UploadPage } from "../features/data/UploadPage";
+import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { useLocale } from "../i18n/I18nProvider";
@@ -34,6 +38,7 @@ declare module "@tanstack/react-router" {
 /** The side navigation. A feature adds its route below and its entry here; an entry shows to those its route is open to. */
 export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/", labelId: "home.navLabel" },
+  { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
 ];
 
@@ -111,7 +116,67 @@ const runReviewRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([homeRoute, runsRoute, runReviewRoute]);
+const dataRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data",
+  staticData: { openTo: "data.read" },
+  // An upload's page names the snapshot it made.
+  validateSearch: (search: Record<string, unknown>): { snapshot?: string } =>
+    typeof search.snapshot === "string" ? { snapshot: search.snapshot } : {},
+  component: function DataRoute() {
+    const snapshot = dataRoute.useSearch({
+      select: (search: { snapshot?: string }) => search.snapshot,
+    });
+    return <DataBrowserPage snapshot={snapshot} />;
+  },
+});
+
+const uploadsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads",
+  staticData: { openTo: "data.read" },
+  component: function UploadsRoute() {
+    return <UploadsPage canIngest={useCan()("data.ingest")} />;
+  },
+});
+
+const newUploadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads/new",
+  staticData: { openTo: "data.ingest" },
+  component: function NewUploadRoute() {
+    const navigate = newUploadRoute.useNavigate();
+    return (
+      <NewUploadPage
+        onSent={(uploadId) => {
+          void navigate({ to: "/data/uploads/$uploadId", params: { uploadId } });
+        }}
+      />
+    );
+  },
+});
+
+const uploadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads/$uploadId",
+  staticData: { openTo: "data.read" },
+  component: function UploadRoute() {
+    const uploadId = uploadRoute.useParams({
+      select: (params: { uploadId: string }) => params.uploadId,
+    });
+    return <UploadPage key={uploadId} uploadId={uploadId} canIngest={useCan()("data.ingest")} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([
+  homeRoute,
+  dataRoute,
+  uploadsRoute,
+  newUploadRoute,
+  uploadRoute,
+  runsRoute,
+  runReviewRoute,
+]);
 
 /** The app's router; tests pass a memory history. */
 export function createAppRouter(history?: RouterHistory) {
