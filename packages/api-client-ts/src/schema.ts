@@ -948,12 +948,57 @@ export interface paths {
         /**
          * Read Me
          * @description The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
-         *     may call it, also one with no role, which gets no permissions.
+         *     or API key may call it, also a token with no role, which gets no permissions.
          */
         get: operations["read_me_v1_me_get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Api Keys
+         * @description The tenant's keys, the newest first, expired and revoked ones included. Never the keys themselves.
+         */
+        get: operations["list_api_keys_v1_api_keys_get"];
+        put?: never;
+        /**
+         * Create Api Key
+         * @description An API key for one of the tenant's own systems, shown in this answer only. It acts for this tenant, with the
+         *     permissions given here, until it expires or is revoked. At most 20 keys work at a time.
+         */
+        post: operations["create_api_key_v1_api_keys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Api Key
+         * @description Revoke a key: it stops working within 30 seconds. Revoking it again changes nothing.
+         */
+        delete: operations["revoke_api_key_v1_api_keys__key_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1077,6 +1122,57 @@ export interface components {
              */
             name: string;
         };
+        /** ApiKeyIn */
+        ApiKeyIn: {
+            /**
+             * Name
+             * @description Which system uses the key, for the admins
+             */
+            name: string;
+            /**
+             * Permissions
+             * @description What the key may do; only permissions you hold
+             */
+            permissions: ("data.read" | "data.ingest" | "forecast_runs.start")[];
+            /**
+             * Expires In Days
+             * @description When the key stops working
+             * @default 365
+             */
+            expires_in_days: number;
+        };
+        /** ApiKeyOut */
+        ApiKeyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Permissions */
+            permissions: components["schemas"]["Permission"][];
+            /**
+             * Created By
+             * @description The id of the user who made it
+             */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Revoked At
+             * @description Null while it is not revoked
+             */
+            revoked_at: string | null;
+        };
         /** AuditEventOut */
         AuditEventOut: {
             /**
@@ -1093,10 +1189,10 @@ export interface components {
              * Actor Type
              * @enum {string}
              */
-            actor_type: "user" | "system" | "operator" | "agent";
+            actor_type: "user" | "system" | "operator" | "agent" | "api_key";
             /**
              * Actor Id
-             * @description The user's id in the identity provider, the workflow's id, the command, or the agent's id
+             * @description The id of the user (at the identity provider), workflow, agent or API key, or the command
              */
             actor_id: string;
             /**
@@ -1332,6 +1428,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** CursorPage[ApiKeyOut] */
+        CursorPage_ApiKeyOut_: {
+            /** Items */
+            items: components["schemas"]["ApiKeyOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** CursorPage[AuditEventOut] */
         CursorPage_AuditEventOut_: {
@@ -2339,7 +2442,7 @@ export interface components {
         MeOut: {
             /**
              * User Id
-             * @description The identity provider's subject: opaque and stable
+             * @description The identity provider's subject, or the API key's id: opaque and stable
              */
             user_id: string;
             /**
@@ -2347,16 +2450,16 @@ export interface components {
              * @description The user's name; null when the access token was issued without the `profile` scope
              */
             display_name: string | null;
-            /** @description The tenant the access token was issued for */
+            /** @description The tenant the access token or API key was issued for */
             tenant: components["schemas"]["ActiveTenantOut"];
             /**
              * Roles
-             * @description The caller's roles, in order
+             * @description The caller's roles, in order; an API key has none
              */
             roles: string[];
             /**
              * Permissions
-             * @description Every permission those roles grant, in order
+             * @description Every permission the caller holds, in order
              */
             permissions: components["schemas"]["Permission"][];
         };
@@ -2418,6 +2521,43 @@ export interface components {
              */
             expires_at: string;
         };
+        /** NewApiKeyOut */
+        NewApiKeyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Permissions */
+            permissions: components["schemas"]["Permission"][];
+            /**
+             * Created By
+             * @description The id of the user who made it
+             */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Revoked At
+             * @description Null while it is not revoked
+             */
+            revoked_at: string | null;
+            /**
+             * Key
+             * @description Send it as `Authorization: Bearer <key>`. Shown once: it cannot be read again
+             */
+            key: string;
+        };
         /** NodeModel */
         NodeModel: {
             /**
@@ -2466,7 +2606,7 @@ export interface components {
          * @description `<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.
          * @enum {string}
          */
-        Permission: "users.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
         /** @description RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed. */
         Problem: {
             /**
@@ -10901,6 +11041,361 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_api_keys_v1_api_keys_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_ApiKeyOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_api_key_v1_api_keys_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewApiKeyOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description API key limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "api_key_limit_reached";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid API key; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_api_key" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    revoke_api_key_v1_api_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description API key not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "api_key_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

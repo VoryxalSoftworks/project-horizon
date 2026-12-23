@@ -59,6 +59,11 @@ _FIELD_ERROR: dict[str, Any] = {
         "type": {"type": "string"},
     },
 }
+_CREDENTIAL: dict[str, Any] = {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)",
+}
 _IDEMPOTENCY_HEADER: dict[str, Any] = {
     "name": IDEMPOTENCY_KEY,
     "in": "header",
@@ -116,7 +121,7 @@ def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
         schemas.pop(name, None)
     schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR})
     components["schemas"] = dict(sorted(schemas.items()))
-    components["securitySchemes"] = {BEARER: {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}}
+    components["securitySchemes"] = {BEARER: _CREDENTIAL}
 
 
 def _validated(operation: dict[str, Any]) -> bool:
