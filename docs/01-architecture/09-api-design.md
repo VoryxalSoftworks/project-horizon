@@ -29,7 +29,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ```
 /v1
 ├── /me, /feature-flags, /feature-flags/{key}
-├── /users, /groups, /roles, /api-keys
+├── /invitations, /invitations:accept (POST)
+├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
+├── /groups, /api-keys
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -125,6 +127,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
 | `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
 | `internal_error` | 500 | Internal error | `core.errors` |
+| `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
+| `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
 | `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
@@ -154,8 +158,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
+| `member_change_not_found` | 404 | Member change not found | `modules.tenancy.domain.errors` |
+| `member_changed` | 409 | Member changed meanwhile | `modules.tenancy.domain.errors` |
+| `member_exists` | 409 | Already a member | `modules.tenancy.domain.errors` |
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
+| `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
@@ -259,6 +267,15 @@ A unit cost or price is `{ "amount": "12.50" }`, in the tenant's currency. `curr
 `GET /v1/hierarchies` lists the latest version of each of `product`, `location`, `customer` and `channel`, and `…/{hierarchy}/versions/{v}`, `/nodes` and `/leaves` read any version. `POST /v1/hierarchies/{hierarchy}/versions` takes a whole tree (levels, nodes and leaves) and makes it the next version (`201`); a tree equal to the latest version adds none (`200`). A tree is refused (`422 invalid_hierarchy`) when a node is not one level below its parent, which a cycle also breaks, when a leaf is not under a level-2 node, or when a leaf names a code the tenant does not have. A tree larger than a request body (1 MiB) comes by file.
 
 Entities need `data.ingest`, as their files do; a new hierarchy version needs `hierarchies.configure`; any role reads.
+
+Members are managed by tenant admins (`users.manage`), and every change is made in the background by the identity worker ([security §2](08-multi-tenancy-and-security.md#2-identity)):
+
+1. `POST /v1/invitations` with an e-mail, the roles and the mail's language (`pt-BR` or `en`). The same address again sends a new link. A member's address is `409 member_exists`.
+2. The invitee opens the link, sets a password, signs in and calls `POST /v1/invitations:accept`. It needs no permission and takes no id: the invitation is the token's own. The roles come with the next access token.
+3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`.
+4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`.
+
+Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

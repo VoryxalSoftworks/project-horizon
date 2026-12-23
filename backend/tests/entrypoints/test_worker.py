@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import pytest
 
 from horizon.core.auditing import audited_actions
+from horizon.core.db_roles import IDENTITY
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
-from horizon.entrypoints.worker import REGISTRY, main, serve
+from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main, registration_of, serve
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.tenancy import api as tenancy
 
 
 def test_the_default_task_queue_runs_the_sample() -> None:
@@ -21,6 +23,17 @@ def test_the_default_task_queue_runs_the_sample() -> None:
 
     assert SampleWorkflow in registration.workflows
     assert greet in registration.activities
+
+
+def test_only_the_identity_queue_holds_the_members_client() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+    managing = [queue for queue in queues if registration_of(queue).manages_members]
+
+    assert managing == [tenancy.IDENTITY_TASK_QUEUE]
+    registration = REGISTRY[tenancy.IDENTITY_TASK_QUEUE]
+    assert (registration.database_role, registration.uses_lake) == (IDENTITY, False)
+    with pytest.raises(RuntimeError, match="members client"):
+        registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
 
 
 def test_the_default_task_queue_runs_the_purge_of_expired_grant_records() -> None:

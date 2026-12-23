@@ -139,6 +139,9 @@ def configure_logging(*, level: str, environment: str, extra_handlers: Sequence[
         uvicorn_logger.propagate = True
     # RequestContextMiddleware writes the access line, with ids; uvicorn's own would duplicate it.
     logging.getLogger("uvicorn.access").disabled = True
+    # httpx logs each request with its whole URL, whose query can hold a person's address (the identity provider's
+    # user search). Its spans say the rest.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _request_id(headers: Headers) -> str:

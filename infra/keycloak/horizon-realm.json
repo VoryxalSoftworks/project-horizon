@@ -47,6 +47,24 @@
     "starttls": "${HORIZON_SMTP_STARTTLS:false}",
     "ssl": "${HORIZON_SMTP_SSL:false}"
   },
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "en",
+    "pt-BR"
+  ],
+  "defaultLocale": "pt-BR",
+  "localizationTexts": {
+    "pt-BR": {
+      "executeActionsSubject": "Seu convite para o Horizon",
+      "executeActionsBody": "Ol\u00e1,\n\nVoc\u00ea foi convidado para usar o Horizon. Abra o link para confirmar seu e-mail e concluir seu acesso:\n\n{0}\n\nO link vale por {4} e s\u00f3 pode ser usado uma vez.\n\nSe voc\u00ea n\u00e3o esperava este convite, ignore esta mensagem.\n",
+      "executeActionsBodyHtml": "<p>Ol\u00e1,</p><p>Voc\u00ea foi convidado para usar o Horizon. Abra o link para confirmar seu e-mail e concluir seu acesso:</p><p><a href=\"{0}\">Concluir meu acesso</a></p><p>O link vale por {4} e s\u00f3 pode ser usado uma vez.</p><p>Se voc\u00ea n\u00e3o esperava este convite, ignore esta mensagem.</p>"
+    },
+    "en": {
+      "executeActionsSubject": "Your invitation to Horizon",
+      "executeActionsBody": "Hello,\n\nYou have been invited to use Horizon. Open the link to confirm your e-mail and finish setting up your access:\n\n{0}\n\nThe link is valid for {4} and works only once.\n\nIf you did not expect this invitation, ignore this message.\n",
+      "executeActionsBodyHtml": "<p>Hello,</p><p>You have been invited to use Horizon. Open the link to confirm your e-mail and finish setting up your access:</p><p><a href=\"{0}\">Finish setting up my access</a></p><p>The link is valid for {4} and works only once.</p><p>If you did not expect this invitation, ignore this message.</p>"
+    }
+  },
   "roles": {
     "client": {
       "horizon-api": [
@@ -201,6 +219,30 @@
         "kc-admin-api"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "horizon-members",
+      "name": "Horizon tenant members",
+      "description": "Service account of the identity worker (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -208,6 +250,18 @@
       "username": "service-account-horizon-provisioner",
       "enabled": true,
       "serviceAccountClientId": "horizon-provisioner",
+      "clientRoles": {
+        "realm-management": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-horizon-members",
+      "enabled": true,
+      "serviceAccountClientId": "horizon-members",
       "clientRoles": {
         "realm-management": [
           "manage-organizations",
@@ -236,6 +290,14 @@
     "realm-management": [
       {
         "client": "horizon-provisioner",
+        "roles": [
+          "manage-organizations",
+          "view-organizations",
+          "manage-users"
+        ]
+      },
+      {
+        "client": "horizon-members",
         "roles": [
           "manage-organizations",
           "view-organizations",
