@@ -40,6 +40,7 @@ import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
+from members_support import InMemoryDirectory
 from redis.asyncio import Redis
 from temporalio.api.common.v1 import Payload
 from temporalio.exceptions import ApplicationError
@@ -93,6 +94,7 @@ EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
+INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/agents": {"name": "plant 1"},
     "POST /v1/events": EVENT,
@@ -119,6 +121,9 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/locations/{location_id}": LOCATION,
     "PUT /v1/customers/{customer_id}": {"name": "Customer"},
     "PUT /v1/channels/{channel_id}": {"name": "Channel"},
+    "POST /v1/invitations": INVITATION,
+    "POST /v1/invitations:accept": {},
+    "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
@@ -378,7 +383,13 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     for role in sorted({registration.database_role for registration in queues}):
         role_work, role_storage = (work, storage) if role == WORKER else await opened.enter_async_context(runtime(role))
         resources = worker.Resources(
-            role_work, role_storage, "test", projections.clickhouse, projections.identities, audit_lock_days=1
+            role_work,
+            role_storage,
+            "test",
+            projections.clickhouse,
+            projections.identities,
+            audit_lock_days=1,
+            members=InMemoryDirectory(acme.tenant_id, globex.tenant_id),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -504,6 +515,19 @@ async def fill(world: World) -> None:
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
         world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    member = await ask("POST /v1/invitations", 202, {**INVITATION, "email": "bia@example.test"})
+    world.inputs["change_id"] = member["id"]
+    assert await run("tenancy.member_change.apply") == "done"
+    world.ids["member_id"] = member["member_id"]
+    # The caller's own invitation, for the route that accepts it, and a change the jobs have yet to make.
+    await world.admin.execute(
+        "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state, expires_at) "
+        "VALUES ($1, $2, 'user-1', '{viewer}', 'invited', now() + interval '1 day')",
+        acme.tenant_id,
+        uuid.uuid4(),
+    )
+    change = await ask("POST /v1/invitations", 202)
+    world.ids["change_id"] = world.inputs["change_id"] = change["id"]
     world.ids |= {"hierarchy": "product", "version": "1"}
     await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
 

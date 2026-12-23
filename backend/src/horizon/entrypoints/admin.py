@@ -7,6 +7,7 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin remove-member --tenant <id> --user <id>
     python -m horizon.entrypoints.admin set-member-roles --tenant <id> --user <id> --role viewer [--role ...]
     python -m horizon.entrypoints.admin reset-second-factor --user <id>
+    python -m horizon.entrypoints.admin members-sync --tenant <id>
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
@@ -58,6 +59,10 @@ end every session of the user, which revokes their refresh tokens, so their API 
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
 is Keycloak's user id, the `sub` of their tokens. `set-member-roles` gives a member of a tenant exactly the roles
 named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`).
+`members-sync` makes a tenant's list of members (`tenancy.members`, what `GET /v1/members` answers) the identity
+provider's, for members who came before user invitations or without them (`tenancy.sync_members`, #77).
+`deactivate-user`, `remove-member`, `set-member-roles` and `members-sync` keep that list, which only the database role
+`identity_rt` may write, so they run with it (ADR-0023).
 `reset-second-factor` deletes the OTP and WebAuthn credentials of a
 local account that lost them, ends its sessions and records it in each of its tenants (`tenancy.reset_second_factor`):
 the user enrols again at their next sign-in, so the operator first confirms who is asking (infra/keycloak/README.md).
@@ -94,7 +99,7 @@ from horizon.core.clickhouse import (
     provision_tenant,
 )
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import ADMIN, AUDITOR
+from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
 from horizon.core.outbox import TOPIC
@@ -116,6 +121,8 @@ from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
 from horizon.modules.tenancy import api as tenancy
 
+# Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
+_MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
 
@@ -283,6 +290,19 @@ async def _set_member_roles(settings: Settings, tenant_id: UUID, user_id: UUID, 
                 user_id=user_id,
                 roles=roles,
                 actor=Actor.operator("set-member-roles"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _sync_members(settings: Settings, tenant_id: UUID) -> int:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.sync_members(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
                 directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
             )
     finally:
@@ -514,6 +534,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "reset-second-factor", help="delete a local account's OTP and WebAuthn credentials and end its sessions"
     )
     reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+    sync = commands.add_parser("members-sync", help="make a tenant's list of members the identity provider's")
+    sync.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
     check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
     due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")
@@ -583,7 +605,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        settings = load_settings()
+        settings = load_settings(local_database_role=IDENTITY if arguments.command in _MEMBERS else API)
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 2
@@ -604,6 +626,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _set_member_roles(settings, arguments.tenant, arguments.user, frozenset(arguments.role))
             )
             print(f"{'roles changed' if changed else 'already held exactly these roles'}, sessions ended; audited")
+            return 0
+        if arguments.command == "members-sync":
+            print(f"{asyncio.run(_sync_members(settings, arguments.tenant))} member(s) listed")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))

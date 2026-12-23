@@ -276,6 +276,18 @@ def test_a_deployed_runtime_never_holds_the_provisioners_secret(
         refuse_job_credentials(load_settings())
 
 
+def test_only_the_identity_worker_starts_with_the_members_secret(
+    deployed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HORIZON_KEYCLOAK_MEMBERS_SECRET", "synthetic")
+    with pytest.raises(SettingsError, match="identity worker only"):
+        refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), manages_members=True)
+    monkeypatch.setenv("HORIZON_KEYCLOAK_PROVISIONER_SECRET", "synthetic")  # never the operator's, there either
+    with pytest.raises(SettingsError, match="never a runtime"):
+        refuse_job_credentials(load_settings(), manages_members=True)
+
+
 def test_the_local_stack_keeps_the_provisioners_secret_for_its_jobs() -> None:
     settings = load_settings()
     assert settings.is_local and settings.keycloak_provisioner_secret is not None
