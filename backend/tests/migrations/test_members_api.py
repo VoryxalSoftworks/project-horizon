@@ -228,10 +228,15 @@ def test_an_address_is_invited_again_in_another_language(migrated: str, admin: A
     async def scenario(stack: Stack) -> None:
         email = address()
         first = await stack.invite(email, "viewer", locale="pt-BR")
+        before = stack.keycloak.get("/users", email=email, exact="true")[0]
         second = await stack.invite(email, "approver", locale="en")
         assert (second["status"], second["member_id"]) == ("done", first["member_id"])
         await asyncio.to_thread(mailbox.link_to, email, after=1)
         assert mailbox.newest(email)["Subject"] == "Your invitation to Horizon"
+        after = stack.keycloak.get(f"/users/{before['id']}")
+        kept = ("enabled", "emailVerified", "requiredActions", "username", "email")
+        assert [after[name] for name in kept] == [before[name] for name in kept]
+        assert after["attributes"]["locale"] == ["en"]
         member = await stack.member(email)
         assert member is not None and member["roles"] == ["approver"]
 
@@ -336,6 +341,17 @@ def test_a_member_of_another_tenant_is_not_found_or_changed(migrated: str, admin
         login = await asyncio.to_thread(support.browser_login, theirs)
         assert login.tokens is not None and roles_of(login.tokens["access_token"]) == {"viewer"}
         assert not [event for event in await stack.events() if theirs.email in str(event)]
+
+    with_stack(admin, mailbox, scenario)
+
+
+def test_an_address_that_is_another_accounts_name_is_refused(migrated: str, admin: Any, mailbox: Any) -> None:  # noqa: ANN401, F811
+    async def scenario(stack: Stack) -> None:
+        name = address()
+        admin.post("/users", {"username": name, "email": address(), "enabled": True})
+        admin.track(f"/users/{admin.get('/users', username=name, exact='true')[0]['id']}")
+        change = await stack.invite(name)
+        assert (change["status"], change["error_code"]) == ("failed", "invitation_not_possible")
 
     with_stack(admin, mailbox, scenario)
 

@@ -32,7 +32,7 @@ To rotate it, regenerate the secret and update the stored value: the old one sto
 
 ## The members client's secret
 
-`horizon-members` gets its secret as the provisioner does: a human regenerates it and stores it as `HORIZON_KEYCLOAK_MEMBERS_SECRET`, mounted only into the worker of the queue `horizon-identity`. That worker also needs the database role `identity_rt` and `HORIZON_WEB_URL`, the web app's address, which must be a redirect URI of `horizon-web`. To rotate the secret, regenerate it, update the stored value and restart the worker; changes asked for meanwhile wait up to 30 minutes.
+`horizon-members` gets its secret as the provisioner does: a human regenerates it and stores it as `HORIZON_KEYCLOAK_MEMBERS_SECRET`, mounted only into the worker of the queue `horizon-identity`. That worker also needs the database role `identity_rt` and `HORIZON_WEB_URL`, the web app's address, which must be a redirect URI of `horizon-web`. To rotate the secret, stop the worker, regenerate the secret, update the stored value and start the worker again: changes asked for while no worker runs wait up to 30 minutes. A worker that still has the old secret fails each change at once (`change_not_made`).
 
 The operator's `deactivate-user`, `remove-member`, `set-member-roles` and `members-sync` keep the tenant's list of members, so their job runs with the database role `identity_rt`. `members-sync --tenant <id>` fills the list for a tenant whose members came another way: before user invitations, or through its identity provider.
 

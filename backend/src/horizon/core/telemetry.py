@@ -39,6 +39,7 @@ from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.trace import Status
+from opentelemetry.util.types import Attributes
 
 from horizon import __version__
 from horizon.core.settings import Settings
@@ -46,6 +47,9 @@ from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, current_tenant
 
 DEPLOYMENT_ENVIRONMENT = "deployment.environment.name"
 _ERROR_TEXT = frozenset({"exception.message", "exception.stacktrace"})
+# Attributes that hold a request's URL, whose query can carry a value: an address looked up at the identity provider.
+_URLS = frozenset({"http.url", "url.full", "http.target"})
+_QUERY = "url.query"
 
 
 class TenantSpanProcessor(SpanProcessor):
@@ -57,14 +61,23 @@ class TenantSpanProcessor(SpanProcessor):
             span.set_attribute(TENANT_ID_ATTRIBUTE, str(tenant.tenant_id))
 
 
-def _without_error_text(span: ReadableSpan) -> ReadableSpan:
-    """`span` with its errors reduced to their type: no status description, exception message or stack."""
+def _without_queries(attributes: Attributes) -> Attributes:
+    return {
+        name: value.split("?", 1)[0] if name in _URLS and isinstance(value, str) else value
+        for name, value in (attributes or {}).items()
+        if name != _QUERY
+    }
+
+
+def _redacted(span: ReadableSpan) -> ReadableSpan:
+    """`span` with its errors reduced to their type (no status description, exception message or stack) and its URLs
+    without their query."""
     return ReadableSpan(
         name=span.name,
         context=span.context,
         parent=span.parent,
         resource=span.resource,
-        attributes=span.attributes,
+        attributes=_without_queries(span.attributes),
         events=[
             Event(e.name, {k: v for k, v in (e.attributes or {}).items() if k not in _ERROR_TEXT}, e.timestamp)
             for e in span.events
@@ -83,7 +96,7 @@ class _RedactingExporter(SpanExporter):
         self._exporter = exporter
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        return self._exporter.export([_without_error_text(span) for span in spans])
+        return self._exporter.export([_redacted(span) for span in spans])
 
     def shutdown(self) -> None:
         self._exporter.shutdown()

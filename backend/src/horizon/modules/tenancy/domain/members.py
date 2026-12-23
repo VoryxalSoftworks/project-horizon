@@ -12,7 +12,7 @@ from uuid import UUID
 
 INVITATION_TTL = timedelta(days=3)  # how long the mailed link works, and how long the invitation can be accepted
 CHANGE_BUDGET = timedelta(hours=1)  # the longest a change runs; past it, its workflow is gone
-LOCALES = ("pt-BR", "en")
+CHANGE_LOST = "change_lost"
 EMAIL = r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+"
 
 
@@ -65,11 +65,12 @@ class MemberChange:
     locale: str | None = None
     roles: frozenset[str] = frozenset()
     roles_before: frozenset[str] = frozenset()  # what a role change was made from
+    invited_member: UUID | None = None  # an invitation's, once it is written: what is left is its mail
 
     def outcome(self, now: datetime) -> tuple[ChangeStatus, str | None]:
         """The status and the error to show: a change still running after its budget lost its workflow."""
         if self.status is ChangeStatus.RUNNING and now - self.created_at > CHANGE_BUDGET:
-            return ChangeStatus.FAILED, "change_lost"
+            return ChangeStatus.FAILED, CHANGE_LOST
         return self.status, self.error_code
 
 

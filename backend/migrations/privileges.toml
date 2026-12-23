@@ -144,3 +144,4 @@
 "tenancy.member_changes(finished_at)" = ["UPDATE"]
 "tenancy.member_changes(email)" = ["UPDATE"]
 "tenancy.member_changes(member_id)" = ["UPDATE"]
+"tenancy.member_changes(invited_at)" = ["UPDATE"]

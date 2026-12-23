@@ -78,7 +78,7 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
         admin = f"/admin/realms/{realm}"
         if http.get(admin).status_code == 404:
             http.post("/admin/realms", json=realm_file()).raise_for_status()
-        elif _client(http, admin, settings.keycloak_members_client_id) is None:
+        else:
             _add_members_client(http, admin, settings.keycloak_members_client_id)
         for client_id, secret in secrets.items():
             assert secret is not None
@@ -102,8 +102,8 @@ def _client(http: httpx.Client, admin: str, client_id: str) -> dict[str, Any] | 
 
 
 def _add_members_client(http: httpx.Client, admin: str, client_id: str) -> None:
-    """The realm file's languages, mail texts and members client, on a realm imported before them. The client comes
-    last: a run that fails in between is completed by the next one."""
+    """The realm file's languages, mail texts and members client, on a realm imported before them. Each part is
+    sent again every time and changes nothing when it is there, so a run that failed in between is completed."""
     realm = realm_file()
     languages = {
         name: realm[name]
@@ -127,8 +127,11 @@ def _add_members_client(http: httpx.Client, admin: str, client_id: str) -> None:
     declared = next(
         client for client in realm["clients"] if client["clientId"] == client_id
     )
-    made = http.post(f"{admin}/clients", json=declared).raise_for_status()
-    client = f"{admin}/clients/{made.headers['location'].rsplit('/', 1)[-1]}"
+    if _client(http, admin, client_id) is None:
+        http.post(f"{admin}/clients", json=declared).raise_for_status()
+    made = _client(http, admin, client_id)
+    assert made is not None
+    client = f"{admin}/clients/{made['id']}"
     user = http.get(f"{client}/service-account-user").raise_for_status().json()["id"]
     http.post(
         f"{admin}/users/{user}/role-mappings/clients/{management['id']}", json=roles

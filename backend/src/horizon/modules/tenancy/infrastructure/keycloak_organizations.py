@@ -218,6 +218,12 @@ class KeycloakOrganizations:
         response = await self._request("GET", "/users", params={"email": email, "exact": "true", "max": "2"})
         return next((each for each in _accounts(_json(response)) if each.email == email), None)
 
+    async def get_account(self, user_id: UUID) -> Account:
+        response = await self._request("GET", f"/users/{user_id}", allowed=(404,))
+        if response.status_code == 404:
+            raise UserNotFound("the identity provider has no user with this id")
+        return _accounts([_json(response)])[0]
+
     async def create_account(self, email: str, locale: str) -> UUID:
         response = await self._request(
             "POST",
@@ -231,8 +237,11 @@ class KeycloakOrganizations:
             },
             allowed=(400, 409),
         )
-        if response.status_code == 409:  # made meanwhile: the next attempt finds it
-            raise IdentityProviderUnavailable("the address got an account meanwhile")
+        if response.status_code == 409:
+            taken = await self._request("GET", "/users", params={"username": email, "exact": "true", "max": "2"})
+            if any(each.email != email for each in _accounts(_json(taken))):  # someone else's name: no retry frees it
+                raise InvitationNotPossible("the address is another account's name")
+            raise IdentityProviderUnavailable("the address got an account meanwhile")  # the next attempt finds it
         if response.status_code == 400:
             raise InvitationNotPossible("the identity provider does not take this address")
         return UUID(response.headers.get("location", "").rsplit("/", 1)[-1])
@@ -242,9 +251,11 @@ class KeycloakOrganizations:
         user = _json(found)
         if found.status_code == 404 or not isinstance(user, dict):
             raise UserNotFound("the identity provider has no user with this id")
-        # Attributes are replaced as a whole, so the others go back as they came.
+        # Attributes are replaced as a whole, and the profile with them, so both go back as they came. Nothing else is
+        # sent: whether the account is enabled, or confirmed, may have changed since.
+        profile = {name: user[name] for name in ("username", "email", "firstName", "lastName") if user.get(name)}
         attributes = {**(user.get("attributes") or {}), "locale": [locale]}
-        await self._request("PUT", f"/users/{user_id}", json={**user, "attributes": attributes})
+        await self._request("PUT", f"/users/{user_id}", json={**profile, "attributes": attributes})
 
     async def add_member(self, organization_id: str, user_id: UUID) -> None:
         await self._request("POST", f"/organizations/{organization_id}/members", json=str(user_id), allowed=(409,))

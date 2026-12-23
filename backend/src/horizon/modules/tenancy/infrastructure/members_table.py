@@ -28,7 +28,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
-from horizon.modules.tenancy.domain.members import ChangeKind, ChangeStatus, Member, MemberChange, MemberState
+from horizon.modules.tenancy.domain.members import (
+    CHANGE_BUDGET,
+    CHANGE_LOST,
+    ChangeKind,
+    ChangeStatus,
+    Member,
+    MemberChange,
+    MemberState,
+)
 
 metadata = MetaData(schema="tenancy")
 members = Table(
@@ -59,6 +67,7 @@ member_changes = Table(
     Column("status", Text, nullable=False),
     Column("error_code", Text),
     Column("created_at", DateTime(timezone=True)),
+    Column("invited_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
 )
 
@@ -94,8 +103,9 @@ async def read_member_page(connection: AsyncConnection, page: PageParams) -> tup
     return [_member(row) for row in rows], cursor
 
 
-async def write_invited(connection: AsyncConnection, tenant_id: UUID, member: Member) -> UUID:
-    """Add or renew an invited member; the id of the row. A row of the same address keeps its id."""
+async def write_invited(connection: AsyncConnection, tenant_id: UUID, member: Member) -> UUID | None:
+    """Add or renew an invited member; the id of the row. A row of the same address keeps its id. None, and nothing
+    written, when that row is no longer an invited member's."""
     values = {
         "user_id": member.user_id,
         "locale": member.locale,
@@ -106,17 +116,23 @@ async def write_invited(connection: AsyncConnection, tenant_id: UUID, member: Me
     statement = (
         insert(members)
         .values(tenant_id=tenant_id, id=member.id, email=member.email, **values)
-        .on_conflict_do_update(index_elements=["tenant_id", "email"], set_={**values, "updated_at": func.now()})
+        .on_conflict_do_update(
+            index_elements=["tenant_id", "email"],
+            set_={**values, "updated_at": func.now()},
+            where=members.c.state == MemberState.INVITED.value,
+        )
         .returning(members.c.id)
     )
-    row_id: UUID = (await connection.execute(statement)).scalar_one()
+    row_id: UUID | None = (await connection.execute(statement)).scalar_one_or_none()
     return row_id
 
 
 async def write_invited_roles(connection: AsyncConnection, member_id: UUID, roles: frozenset[str]) -> None:
     """The roles that accepting will grant."""
     await connection.execute(
-        update(members).where(members.c.id == member_id).values(roles=sorted(roles), updated_at=func.now())
+        update(members)
+        .where(members.c.id == member_id, members.c.state == MemberState.INVITED.value)
+        .values(roles=sorted(roles), updated_at=func.now())
     )
 
 
@@ -148,10 +164,17 @@ async def delete_member(connection: AsyncConnection, user_id: str) -> None:
     await connection.execute(delete(members).where(members.c.user_id == user_id))
 
 
-async def replace_members(connection: AsyncConnection, tenant_id: UUID, found: Sequence[Member]) -> None:
-    """Make the table hold exactly `found`. A pending invitation of one of them stays as it is."""
-    kept = [member.user_id for member in found]
-    await connection.execute(delete(members).where(members.c.user_id.not_in(kept)))
+async def member_users(connection: AsyncConnection) -> frozenset[str]:
+    return frozenset((await connection.execute(select(members.c.user_id))).scalars())
+
+
+async def replace_members(
+    connection: AsyncConnection, tenant_id: UUID, found: Sequence[Member], *, known: frozenset[str]
+) -> None:
+    """Write `found`, and forget the users of `known`, those the table had before they were looked up, who are not
+    among them. A pending invitation of one of them stays as it is."""
+    gone = known - {member.user_id for member in found}
+    await connection.execute(delete(members).where(members.c.user_id.in_(gone)))
     for member in found:
         values = {"email": member.email, "roles": sorted(member.roles), "state": member.state.value}
         await connection.execute(
@@ -198,17 +221,35 @@ async def get_change(connection: AsyncConnection, change_id: UUID) -> MemberChan
         locale=row.locale,
         roles=frozenset(row.roles or ()),
         roles_before=frozenset(row.roles_before or ()),
+        invited_member=row.member_id if row.invited_at is not None else None,
     )
 
 
-async def finish_change(
-    connection: AsyncConnection, change_id: UUID, *, error_code: str | None, member_id: UUID | None = None
-) -> None:
+async def mark_invited(connection: AsyncConnection, change_id: UUID, member_id: UUID) -> None:
+    """The invitation of a change is written, for this member: an attempt that follows only mails it."""
+    await connection.execute(
+        update(member_changes)
+        .where(member_changes.c.id == change_id)
+        .values(member_id=member_id, invited_at=func.now())
+    )
+
+
+async def end_lost_changes(connection: AsyncConnection) -> None:
+    """End the changes that outlived their budget: nothing makes them any more, and their address goes."""
+    await connection.execute(
+        update(member_changes)
+        .where(
+            member_changes.c.status == ChangeStatus.RUNNING.value,
+            member_changes.c.created_at < func.now() - CHANGE_BUDGET,
+        )
+        .values(status=ChangeStatus.FAILED.value, error_code=CHANGE_LOST, finished_at=func.now(), email=null())
+    )
+
+
+async def finish_change(connection: AsyncConnection, change_id: UUID, *, error_code: str | None) -> None:
     """End a running change, and forget its address. One that has ended stays as it is."""
     status = ChangeStatus.DONE if error_code is None else ChangeStatus.FAILED
     values: dict[str, object] = {"status": status.value, "error_code": error_code, "finished_at": func.now()}
-    if member_id is not None:
-        values["member_id"] = member_id
     await connection.execute(
         update(member_changes)
         .where(member_changes.c.id == change_id, member_changes.c.status == ChangeStatus.RUNNING.value)

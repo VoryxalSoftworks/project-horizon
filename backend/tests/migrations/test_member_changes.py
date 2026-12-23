@@ -13,12 +13,18 @@ from uuid import UUID, uuid4
 import pytest
 from members_support import InMemoryDirectory
 from sqlalchemy import text
-from test_ingestion import new_tenant, runtime
+from temporalio.worker import Worker
+from test_ingestion import grants, new_tenant, runtime
 
 from horizon.core.db_roles import API, IDENTITY
 from horizon.core.http.preconditions import Precondition
+from horizon.core.settings import load_settings
+from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.core.workflows.interceptor import TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application import member_requests as requests
@@ -32,6 +38,7 @@ from horizon.modules.tenancy.domain.members import (
     MemberChange,
     MemberState,
 )
+from horizon.modules.tenancy.workflows.member_change_starter import start_member_change
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -225,6 +232,170 @@ def test_a_removal_wins_over_what_was_asked_before(migrated: str, tenants: list[
         assert await acme.outcome(roles) == ("failed", "member_not_found")
         user = acme.directory.of(EMAIL)
         assert (user.organizations, user.roles) == (set(), {"viewer"})
+
+    with_tenants(tenants, scenario)
+
+
+async def _waits(task: asyncio.Task[ChangeStatus]) -> None:
+    """The task has begun and waits for the lock that another change holds."""
+    await asyncio.sleep(0.5)
+    assert not task.done()
+
+
+@pytest.mark.parametrize("first", ["roles", "removal"])
+def test_roles_never_follow_a_user_to_another_tenant(migrated: str, tenants: list[TenantContext], first: str) -> None:
+    """acme makes the user an admin and removes them at once, and globex invites them: whichever is first, they hold
+    nothing in globex before they accept."""
+
+    async def scenario(acme: Tenant, globex: Tenant) -> None:
+        await acme.joined("viewer")
+        roles, removal = await acme.ask_roles("tenant-admin"), await acme.ask_removal()
+        order = [roles, removal] if first == "roles" else [removal, roles]
+        reached, go_on = acme.directory.pause("grant_roles" if first == "roles" else "remove_member")
+        leading = asyncio.create_task(acme.make(order[0]))
+        await reached.wait()
+        following = asyncio.create_task(acme.make(order[1]))
+        await _waits(following)
+        go_on.set()
+        await asyncio.gather(leading, following)
+        assert await acme.outcome(removal) == ("done", None)
+
+        assert await globex.make(await globex.ask_invite("viewer")) is ChangeStatus.DONE
+        user = acme.directory.of(EMAIL)
+        assert (user.organizations, user.roles) == ({f"kc-{globex.context.tenant_id}"}, set())
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_demotion_while_the_invitation_is_accepted_is_not_lost(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.make(await acme.ask_invite("tenant-admin"))
+        user = acme.directory.of(EMAIL)
+        accept, demotion = await acme.ask_accept(user.id), await acme.ask_roles("viewer")
+        reached, go_on = acme.directory.pause("grant_roles")
+        accepting = asyncio.create_task(acme.make(accept))
+        await reached.wait()
+        demoting = asyncio.create_task(acme.make(demotion))
+        await _waits(demoting)
+        go_on.set()
+        assert await asyncio.gather(accepting, demoting) == [ChangeStatus.DONE, ChangeStatus.DONE]
+        member = await acme.member()
+        assert user.roles == member.roles == {"viewer"} and member.state is MemberState.ACTIVE
+
+    with_tenants(tenants, scenario)
+
+
+def test_an_invitation_repeated_while_it_is_accepted_leaves_the_member(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.make(await acme.ask_invite("viewer"))
+        user = acme.directory.of(EMAIL)
+        accept, again = await acme.ask_accept(user.id), await acme.ask_invite("tenant-admin")
+        reached, go_on = acme.directory.pause("grant_roles")
+        accepting = asyncio.create_task(acme.make(accept))
+        await reached.wait()
+        inviting = asyncio.create_task(acme.make(again))
+        await _waits(inviting)
+        go_on.set()
+        assert await asyncio.gather(accepting, inviting) == [ChangeStatus.DONE, ChangeStatus.FAILED]
+        assert await acme.outcome(again) == ("failed", "member_exists")
+        member = await acme.member()
+        assert (member.state, member.roles, user.roles) == (MemberState.ACTIVE, {"viewer"}, {"viewer"})
+
+    with_tenants(tenants, scenario)
+
+
+def test_an_invitation_cancelled_before_its_mail_stays_cancelled(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        invitation = await acme.ask_invite("tenant-admin")
+        acme.directory.fail = ["mail_access_link"]
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await acme.make(invitation)
+        assert await acme.make(await acme.ask_removal()) is ChangeStatus.DONE
+
+        assert await acme.make(invitation) is ChangeStatus.FAILED  # the next attempt of the same activity
+        assert await acme.outcome(invitation) == ("failed", "invitation_not_found")
+        user = acme.directory.of(EMAIL)
+        assert (user.organizations, user.links) == (set(), 0)
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_member_deleted_at_the_identity_provider_can_be_removed(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.joined("viewer")
+        acme.directory.users.clear()
+        assert await acme.make(await acme.ask_removal()) is ChangeStatus.DONE
+        assert (await requests.list_members(acme.api, acme.context, _page()))[0] == []
+
+    with_tenants(tenants, scenario)
+
+
+def test_someone_invited_during_a_sync_stays_listed(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        reached, go_on = acme.directory.pause("members_of")
+        syncing = asyncio.create_task(tenancy.sync_members(acme.work, acme.context, directory=acme.directory))
+        await reached.wait()
+        await acme.make(await acme.ask_invite("viewer"))
+        go_on.set()
+        assert await syncing == 0
+        assert (await acme.member()).state is MemberState.INVITED
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_lost_change_keeps_no_address(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        async with acme.api.transaction(acme.context) as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO tenancy.member_changes"
+                    " (tenant_id, id, member_id, kind, email, locale, roles, requested_by, created_at)"
+                    " VALUES (:tenant, :id, :id, 'invite', 'lost@example.test', 'en', '{viewer}', 'x',"
+                    " now() - interval '2 hours')"
+                ),
+                {"tenant": acme.context.tenant_id, "id": uuid4()},
+            )
+        await acme.make(await acme.ask_invite("viewer"))  # the tenant's next change ends it
+        async with acme.api.transaction(acme.context) as connection:
+            query = text(
+                "SELECT status, error_code FROM tenancy.member_changes WHERE email IS NULL ORDER BY created_at"
+            )
+            assert [tuple(row) for row in await connection.execute(query)] == [
+                ("failed", "change_lost"),
+                ("done", None),
+            ]
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_change_the_identity_provider_refuses_the_worker_ends_as_not_made(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """The whole workflow, for a deployment fault that no retry gets past."""
+
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        async def refuse(_email: str) -> None:
+            raise tenancy.IdentityProviderRefused("the identity provider refused the members client")
+
+        acme.directory.find_account = refuse  # type: ignore[method-assign]
+        client = await connect(load_settings())
+        change = await acme.ask_invite("viewer")
+        async with Worker(
+            client,
+            task_queue=tenancy.IDENTITY_TASK_QUEUE,
+            workflows=tenancy.WORKFLOWS,
+            activities=list(tenancy.member_activities(acme.work, acme.directory)),
+            interceptors=[TenantGrantInterceptor(grants(), GrantRuns.in_postgres(acme.work))],
+        ):
+            workflows = TenantWorkflows(client, grants(), StartedRuns.in_postgres(acme.api))
+            await start_member_change(workflows, acme.context, change)
+            await start_member_change(workflows, acme.context, change)  # starting it again starts nothing
+            async with asyncio.timeout(30):
+                while (await acme.outcome(change))[0] == "running":
+                    await asyncio.sleep(0.1)
+        assert await acme.outcome(change) == ("failed", "change_not_made")
 
     with_tenants(tenants, scenario)
 

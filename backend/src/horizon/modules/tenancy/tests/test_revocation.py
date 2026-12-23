@@ -93,6 +93,11 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, str, dict[str,
         assert user_id == str(USER)
 
     monkeypatch.setattr(revocation, "record", record)
+
+    async def lock(connection: object, user_id: UUID, *, idle_seconds: int) -> None:
+        assert user_id == USER
+
+    monkeypatch.setattr(revocation, "lock_user", lock)
     monkeypatch.setattr(revocation, "disable_member", listed)
     monkeypatch.setattr(revocation, "delete_member", listed)
     return events

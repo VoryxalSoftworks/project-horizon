@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -31,6 +32,7 @@ class InMemoryDirectory:
         self.organizations = {tenant: tenancy.Organization(f"kc-{tenant}", f"t-{tenant}", tenant) for tenant in tenants}
         self.users: dict[UUID, User] = {}
         self.fail: list[str] = []
+        self.pauses: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
 
     def user(self, email: str, *tenants: UUID, **values: object) -> User:
         user = User(uuid.uuid4(), email, organizations={f"kc-{each}" for each in tenants}, **values)  # type: ignore[arg-type]
@@ -39,6 +41,17 @@ class InMemoryDirectory:
 
     def of(self, email: str) -> User:
         return next(user for user in self.users.values() if user.email == email)
+
+    def pause(self, name: str) -> tuple[asyncio.Event, asyncio.Event]:
+        """Hold the next call of this name: the event it sets once it is reached, and the one that lets it go on."""
+        self.pauses[name] = asyncio.Event(), asyncio.Event()
+        return self.pauses[name]
+
+    async def _pause(self, name: str) -> None:
+        if name in self.pauses:
+            reached, go_on = self.pauses.pop(name)
+            reached.set()
+            await go_on.wait()
 
     def _call(self, name: str) -> None:
         if name in self.fail:
@@ -62,6 +75,7 @@ class InMemoryDirectory:
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
         self._call("grant_roles")
+        await self._pause("grant_roles")
         self._user(user_id).roles |= roles
 
     async def revoke_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
@@ -74,6 +88,7 @@ class InMemoryDirectory:
         self._user(user_id).enabled = False
 
     async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
+        await self._pause("remove_member")
         user = self._user(user_id)
         if organization_id not in user.organizations:
             return False
@@ -86,6 +101,10 @@ class InMemoryDirectory:
         self._call("find_account")
         found = [Account(user.id, user.email, user.enabled) for user in self.users.values() if user.email == email]
         return found[0] if found else None
+
+    async def get_account(self, user_id: UUID) -> Account:
+        user = self._user(user_id)
+        return Account(user.id, user.email, user.enabled)
 
     async def create_account(self, email: str, locale: str) -> UUID:
         if email.startswith("refused"):
@@ -107,8 +126,10 @@ class InMemoryDirectory:
         self._user(user_id).links += 1
 
     async def members_of(self, organization_id: str) -> list[Account]:
-        return [
+        found = [
             Account(user.id, user.email, user.enabled)
             for user in self.users.values()
             if organization_id in user.organizations
         ]
+        await self._pause("members_of")
+        return found

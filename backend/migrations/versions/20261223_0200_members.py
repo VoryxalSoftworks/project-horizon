@@ -30,7 +30,7 @@ ROLES = (
     " 'contributor', 'approver', 'viewer'])"
 )
 # Column privileges: what the worker finds out about a change, never what was asked.
-OUTCOME = "status, error_code, finished_at, email, member_id"
+OUTCOME = "status, error_code, finished_at, email, member_id, invited_at"
 
 
 def upgrade() -> None:
@@ -69,10 +69,12 @@ def upgrade() -> None:
             status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
             error_code text CHECK (error_code ~ '^[a-z][a-z0-9_]{{0,63}}$'),
             created_at timestamptz NOT NULL DEFAULT now(),
+            invited_at timestamptz,
             finished_at timestamptz,
             PRIMARY KEY (tenant_id, id),
             CHECK ((status = 'running') = (finished_at IS NULL)),
             CHECK ((status = 'failed') = (error_code IS NOT NULL)),
+            CHECK (invited_at IS NULL OR kind = 'invite'),
             CHECK (kind <> 'invite' OR (locale IS NOT NULL AND roles IS NOT NULL)),
             CHECK (kind <> 'roles' OR (roles IS NOT NULL AND roles_before IS NOT NULL))
             -- No key to members: a change outlives the member it removed.
