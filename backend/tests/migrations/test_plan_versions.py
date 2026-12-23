@@ -255,6 +255,62 @@ def test_the_database_refuses_what_the_lifecycle_forbids(
     with_plans(tenants, scenario)
 
 
+def test_the_database_makes_only_the_lifecycles_moves(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    """Every pair of states as the API's role, past the API's own check."""
+    legal = {("in_review", "draft"): ""}
+    legal[("draft", "in_review")] = ", submitted_at = now(), submitted_by = 'x'"
+    legal[("in_review", "published")] = ", published_at = now(), published_by = 'x'"
+    legal[("published", "superseded")] = ", superseded_at = now()"
+    legal[("published", "frozen")] = ", frozen_at = now(), frozen_by = 'x'"
+
+    async def scenario(p: Plans) -> None:
+        ids = {}
+        for state in PATHS:
+            path = await p.made(await p.run(state), state)
+            ids[state] = uuid.UUID(path.rsplit("/", 1)[1])
+        assert (await p.ask("POST", "/v1/items", PLANNING_ADMIN, json=ITEM)).status_code == 201
+        assert (await p.ask("POST", PRODUCT, PLANNING_ADMIN, json=TREE)).status_code == 201
+        api = await connect(API, migrated)
+        try:
+
+            async def attempt(statement: str, *args: object) -> str:
+                """What the database says, and nothing kept."""
+                transaction = api.transaction()
+                await transaction.start()
+                try:
+                    await api.execute("SELECT set_config('app.tenant_id', $1, true)", str(p.acme.tenant_id))
+                    return str(await api.execute(statement, *args))
+                except asyncpg.CheckViolationError as error:
+                    return str(error)
+                finally:
+                    await transaction.rollback()
+
+            move = "UPDATE planning.plan_versions SET status = $2, revision = revision + 1{} WHERE id = $1"
+            for old, version_id in ids.items():
+                for new in PATHS:
+                    said = await attempt(move.format(legal.get((old, new), "")), version_id, new)
+                    allowed = (old, new) in legal
+                    assert said == ("UPDATE 1" if allowed else f"a plan version cannot go from {old} to {new}")
+
+            for rewritten in ("published_by = 'y'", "submitted_at = now()"):
+                stamps = f"{legal[('published', 'frozen')]}, {rewritten}"
+                assert await attempt(move.format(stamps), ids["published"], "frozen") == "a move records only itself"
+
+            late = (
+                "INSERT INTO planning.plan_version_hierarchies "
+                "(tenant_id, plan_version_id, hierarchy, version, hierarchy_version_id) "
+                "SELECT tenant_id, $1, 'product', 1, id FROM catalog.hierarchy_versions"
+            )
+            assert await attempt(late, ids["draft"]) == "INSERT 0 1"  # as its creation does
+            assert "never changes" in await attempt(late, ids["published"])
+        finally:
+            await api.close()
+
+    with_plans(tenants, scenario)
+
+
 def test_a_version_is_made_only_from_the_published_run(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(p: Plans) -> None:
         old, new = await p.run(), await p.run(days=7)
@@ -264,8 +320,15 @@ def test_a_version_is_made_only_from_the_published_run(migrated: str, tenants: l
             assert (answer.status_code, answer.json()["code"]) == (409, "run_not_published")
         unknown = await p.create(str(uuid.uuid4()))
         assert (unknown.status_code, unknown.json()["code"]) == (404, "run_not_found")
-        for body in ({"run_id": new, "name": " "}, {"run_id": new, "name": "x", "status": "published"}, {"name": "x"}):
+        for body in (
+            {"run_id": new, "name": " "},
+            {"run_id": new, "name": "a\0b"},
+            {"run_id": new, "name": "x", "status": "published"},
+            {"name": "x"},
+        ):
             assert (await p.ask("POST", VERSIONS, json=body)).status_code == 422
+        for scope in ("%00", "Default"):
+            assert (await p.ask("GET", f"{VERSIONS}?scope={scope}")).status_code == 422
         assert await p.audited() == []
 
         once = {"Idempotency-Key": "k1"}

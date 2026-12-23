@@ -336,7 +336,7 @@ ORDER BY (tenant_id, run_id, series_id, period_start);
 CREATE TABLE plan_cell
 (
     tenant_id       UUID,
-    plan_version_id UInt64,
+    plan_version_id UUID,
     series_id       UInt64,
     period_start    Date,
     measure         LowCardinality(String),  -- 'consensus' | 'sales_input' | 'marketing_input' | ...
@@ -368,7 +368,7 @@ LEFT JOIN forecast AS f
     ON f.tenant_id = c.tenant_id AND f.run_id = {base_run_id:UInt64}
    AND f.series_id = c.series_id AND f.period_start = c.period_start
 WHERE c.tenant_id = {tenant_id:UUID}
-  AND c.plan_version_id = {plan_version_id:UInt64}
+  AND c.plan_version_id = {plan_version_id:UUID}
   AND c.measure = 'consensus'
   AND has(d.location_path, {region_se_node:UInt64})
   AND c.period_start BETWEEN {from:Date} AND {to:Date}

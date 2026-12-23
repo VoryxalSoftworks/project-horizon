@@ -43,6 +43,7 @@ from horizon.modules.forecasting.domain.errors import RunNotPublished
 from horizon.modules.forecasting.domain.retention import GRACE, RETENTION_KIND
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_redrive
+from horizon.modules.ingestion import api as ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -150,9 +151,9 @@ async def planned(api: UnitOfWork, x: Loading, run_id: uuid.UUID) -> None:
         await pin_published_run_in(connection, x.acme, run_id)
 
 
-async def replaced(x: Loading) -> uuid.UUID:
+async def replaced(x: Loading, snapshot: ingestion.DemandSnapshot | None = None) -> uuid.UUID:
     """A newer run takes the pointer."""
-    new = await x.completed_run()
+    new = await (x.completed_run() if snapshot is None else x.completed_run(snapshot))
     await x.project(new)
     await published(x, new)
     return new
@@ -167,8 +168,11 @@ def test_a_run_a_plan_is_built_on_is_never_pruned(
         await published(x, old)
         await planned(api, x, old)
         await planned(api, x, old)  # a second plan on the same run
-        middle = await replaced(x)
-        new = await replaced(x)
+        later = await committed(x.acme, b"sku,week,qty\nA," + str(week(0)).encode() + b",99\n")  # rewrites a month
+        middle = await replaced(x, later)
+        new = await replaced(x, later)
+        files = await x.rows("SELECT count() AS n FROM snapshot_files", {})
+        history_rows = await x.rows("SELECT count() AS n FROM demand_history", {})
 
         done = await prune(x, datetime.now(UTC) + LATER)
 
@@ -176,6 +180,9 @@ def test_a_run_a_plan_is_built_on_is_never_pruned(
         assert await forecast_rows(x, middle) == 0
         for kept in (old, new):
             assert await forecast_rows(x, kept) == await lake_rows(x.storage, x.acme, kept) > 0
+        # Only the plan's run uses the first snapshot, and its history stays too.
+        assert await x.rows("SELECT count() AS n FROM snapshot_files", {}) == files
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == history_rows
         with pytest.raises(RunNotPublished):
             await planned(api, x, middle)
 

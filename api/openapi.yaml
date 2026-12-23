@@ -9135,7 +9135,7 @@ paths:
         schema:
           anyOf:
           - type: string
-            maxLength: 64
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
           - type: 'null'
           description: Only this scope's
           title: Scope
@@ -14061,6 +14061,7 @@ components:
           type: string
           maxLength: 200
           minLength: 1
+          pattern: ^[^\x00]*$
           title: Name
       additionalProperties: false
       type: object

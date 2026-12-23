@@ -4,8 +4,10 @@
   The API adds them and nobody removes one.
 - `planning.plan_versions`: a version, its run and its state. The foreign key to the pin means no version can exist
   whose run retention may delete. The API may change only the state, its revision and who moved it when; the trigger
-  refuses a move that the lifecycle does not have, whoever makes it. A scope has at most one published version.
+  refuses a move that the lifecycle does not have, or that rewrites an earlier one, whoever makes it. A scope has at
+  most one published version.
 - `planning.plan_version_hierarchies`: the hierarchy versions a plan version was made with (01-domain-model §5).
+  Another trigger takes them only before its first move.
 
 Revision ID: 5a1c8e3d7b46
 Revises: 9c3e7a1d5b28
@@ -97,6 +99,12 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'a plan version cannot go from % to %', OLD.status, NEW.status
                     USING ERRCODE = 'check_violation';
             END IF;
+            IF (NEW.status <> 'in_review' AND (OLD.submitted_at, OLD.submitted_by)
+                    IS DISTINCT FROM (NEW.submitted_at, NEW.submitted_by))
+               OR (NEW.status <> 'published' AND (OLD.published_at, OLD.published_by)
+                    IS DISTINCT FROM (NEW.published_at, NEW.published_by)) THEN
+                RAISE EXCEPTION 'a move records only itself' USING ERRCODE = 'check_violation';
+            END IF;
             RETURN NEW;
         END
         $$
@@ -119,6 +127,26 @@ def upgrade() -> None:
             FOREIGN KEY (tenant_id, hierarchy_version_id) REFERENCES catalog.hierarchy_versions (tenant_id, id)
         )
         """
+    )
+    op.execute(
+        """
+        CREATE FUNCTION planning.check_plan_version_is_new() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM planning.plan_versions v
+                WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.plan_version_id AND v.revision = 1
+            ) THEN
+                RAISE EXCEPTION 'what a plan version was made from never changes' USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NULL;
+        END
+        $$
+        """
+    )
+    # After the row, so that row-level security refuses another tenant's first.
+    op.execute(
+        "CREATE TRIGGER plan_version_hierarchies_fixed AFTER INSERT ON planning.plan_version_hierarchies "
+        "FOR EACH ROW EXECUTE FUNCTION planning.check_plan_version_is_new()"
     )
     for schema, table in (
         ("forecasting", "run_pins"),

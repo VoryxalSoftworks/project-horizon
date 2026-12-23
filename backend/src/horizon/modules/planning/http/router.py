@@ -3,7 +3,8 @@
 - The tenant comes only from the verified access token; another tenant's version or run is not found (404).
 - A planner (`consensus.edit`) makes a version and submits it. An approver (`plans.publish`) sends it back to draft,
   publishes it and freezes it. Any role reads.
-- A move takes the `ETag` its caller read (`If-Match`), so an approver publishes only what they saw.
+- A move takes the `ETag` its caller read (`If-Match`), so an approver publishes only what they saw. `*` asks for any
+  revision.
 """
 
 from __future__ import annotations
@@ -39,6 +40,9 @@ EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
 PUBLISH = Depends(require_permission(Permission.PLANS_PUBLISH))
 ONCE = Depends(not_idempotent("If-Match names the version's revision, so a repeated move is refused"))
 
+NO_NUL = r"^[^\x00]*$"  # PostgreSQL text holds none
+SCOPE_PATTERN = "^[a-z][a-z0-9_-]{0,63}$"  # as a forecast run's
+
 ETAG = {"ETag": {"description": "The revision, for If-Match (09-api-design §3.5)", "schema": {"type": "string"}}}
 
 
@@ -48,7 +52,7 @@ class _Model(BaseModel):
 
 class PlanVersionIn(_Model):
     run_id: UUID = Field(description="The published forecast run of its scope. The version keeps it")
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=NO_NUL)]
 
 
 class PlanVersionOut(_Model):
@@ -129,7 +133,7 @@ async def list_plan_versions(
     identity: Identity,
     database: Database,
     page: Annotated[PageParams, Depends(page_params)],
-    scope: Annotated[str | None, Query(max_length=64, description="Only this scope's")] = None,
+    scope: Annotated[str | None, Query(pattern=SCOPE_PATTERN, description="Only this scope's")] = None,
     status: Annotated[PlanStatus | None, Query(description="Only those in this state")] = None,
 ) -> CursorPage[PlanVersionOut]:
     """The newest first."""
