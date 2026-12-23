@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { ApiError } from "./api";
+import { ApiError } from "./apiError";
 
 export type Loaded<T> =
   { kind: "loading" } | { kind: "ready"; value: T } | { kind: "failed"; code: string };

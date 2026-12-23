@@ -29,6 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
 from horizon.modules.ingestion.domain.uploads import (
     Batch,
@@ -36,6 +37,7 @@ from horizon.modules.ingestion.domain.uploads import (
     FileFormat,
     Rejection,
     Upload,
+    UploadBatch,
     UploadStatus,
 )
 
@@ -106,6 +108,13 @@ _SELECT_BATCH = select(
     ),
 )
 
+_SELECT_UPLOAD = select(
+    uploads,
+    batches.c.id.label("batch_id"),
+    batches.c.dataset.label("batch_dataset"),
+    batches.c.status.label("batch_status"),
+).outerjoin(batches, (batches.c.tenant_id == uploads.c.tenant_id) & (batches.c.upload_id == uploads.c.id))
+
 
 # ---- uploads ---------------------------------------------------------------------------------------------- #
 
@@ -121,8 +130,16 @@ async def insert_upload(
 
 
 async def read_upload(conn: AsyncConnection, upload_id: UUID) -> Upload | None:
-    row = (await conn.execute(select(uploads).where(uploads.c.id == upload_id))).mappings().first()
+    row = (await conn.execute(_SELECT_UPLOAD.where(uploads.c.id == upload_id))).mappings().first()
     return None if row is None else _upload(row)
+
+
+async def list_uploads(conn: AsyncConnection, page: PageParams) -> tuple[list[Upload], str | None]:
+    """One page of the tenant's uploads, newest first: their ids are ordered by time."""
+    rows, cursor = await paginate(
+        conn, _SELECT_UPLOAD, [uploads.c.id], page, query_id=query_digest("uploads"), descending=True
+    )
+    return [_upload(row._mapping) for row in rows], cursor
 
 
 async def mark_inspected(
@@ -165,6 +182,9 @@ def _upload(row: RowMapping) -> Upload:
         header=None if row["header"] is None else tuple(row["header"]),
         header_signature=row["header_signature"],
         rejection=None if row["rejection"] is None else Rejection(row["rejection"]),
+        batch=None
+        if row["batch_id"] is None
+        else UploadBatch(row["batch_id"], row["batch_dataset"], BatchStatus(row["batch_status"])),
         created_at=row["created_at"],
         run_attempt=row["run_attempt"],
     )

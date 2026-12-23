@@ -150,6 +150,7 @@ NOT_ATTACKED = {
     "GET /readyz": "the names and states of the dependencies",
     "GET /version": "the build",
     "GET /openapi.json": "the contract",
+    "GET /v1/datasets": "the canonical datasets, the same for every tenant",
     "POST /agent/v1/enrol": "test_agent_enrolment.py: another tenant's code is refused like a wrong one",
     "POST /agent/v1/certificate": "test_agent_enrolment.py: it takes a signing request and no id",
 }

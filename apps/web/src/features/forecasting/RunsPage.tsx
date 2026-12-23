@@ -5,7 +5,7 @@ import { Badge, Button, Card } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { listRuns } from "./api";
 import { errorMessage, statusMessage } from "./messages";
-import { usePages } from "./usePages";
+import { usePages } from "../../lib/usePages";
 
 /** The tenant's forecast runs, newest first; each opens its review. */
 export function RunsPage() {

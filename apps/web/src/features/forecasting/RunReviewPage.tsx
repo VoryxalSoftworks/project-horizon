@@ -6,8 +6,8 @@ import { useFormat } from "../../lib/format";
 import { getChart, getRun, listSeries, type RunReview, type Series } from "./api";
 import { ExportButton } from "./ExportButton";
 import { errorMessage, statusMessage } from "./messages";
-import { useLoad } from "./useLoad";
-import { usePages } from "./usePages";
+import { useLoad } from "../../lib/useLoad";
+import { usePages } from "../../lib/usePages";
 
 // ECharts is loaded with the first chart, not with the app.
 const SeriesChart = lazy(() =>

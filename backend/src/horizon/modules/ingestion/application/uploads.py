@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import CONTRACTS
+from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -172,6 +173,14 @@ async def get_upload(unit_of_work: UnitOfWork, context: TenantContext, upload_id
     if upload is None:
         raise UploadNotFound("no such upload")
     return upload
+
+
+async def list_uploads(
+    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
+) -> tuple[list[Upload], str | None]:
+    """One page of the tenant's uploads, newest first, each with the batch it was ingested as."""
+    async with unit_of_work.transaction(context) as conn:
+        return await tables.list_uploads(conn, page)
 
 
 async def save_mapping(
