@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0004](0004-postgresql-system-of-record.md). Amended by [ADR-0021](0021-operator-tenant-context.md) |
+| **Status** | Accepted. Amends [ADR-0004](0004-postgresql-system-of-record.md). Amended by [ADR-0021](0021-operator-tenant-context.md) and [ADR-0024](0024-api-keys-as-a-second-credential.md) |
 | **Date** | 2026-12-10 |
 | **Related** | [Security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation) · [ADR-0013](0013-copilot-semantic-layer.md) |
 

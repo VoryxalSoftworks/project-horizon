@@ -1,7 +1,8 @@
-"""Per-user and per-tenant rate limits in Valkey (09-api-design §3.7).
+"""Per-user, per-key and per-tenant rate limits in Valkey (09-api-design §3.7).
 
-Each request spends tokens from two buckets at once: the user's (600 a minute by default) and the tenant's
-(6,000 a minute, so one tenant cannot take the whole API). Buckets refill continuously. One Lua script checks
+Each request spends tokens from two buckets at once: the caller's (600 a minute for a user, 1,200 for an API key by
+default) and the tenant's (6,000 a minute, users and keys together, so one tenant cannot take the whole API).
+Buckets refill continuously. One Lua script checks
 and spends both atomically, in one round trip, with the server's clock; both keys share a hash tag, so the
 script stays valid on a Valkey cluster. A route that costs more declares it (`cost(10)`).
 
@@ -92,7 +93,7 @@ class Bucket:
 @dataclass(frozen=True, slots=True)
 class Decision:
     allowed: bool
-    buckets: tuple[Bucket, ...]  # the user's, then the tenant's
+    buckets: tuple[Bucket, ...]  # the caller's, then the tenant's
 
     def headers(self, cost: int = 1) -> dict[str, str]:
         """For the bucket that refused the request, or else the one with the smallest share left."""
@@ -110,9 +111,9 @@ class Decision:
 
 
 class RateLimiter:
-    def __init__(self, cache: Redis, *, user_per_minute: int, tenant_per_minute: int) -> None:
+    def __init__(self, cache: Redis, *, user_per_minute: int, key_per_minute: int, tenant_per_minute: int) -> None:
         self._commands = CommandBatcher(cache, scripts=(_SCRIPT,), timeout=TIMEOUT, max_wait=WAIT_LIMIT)
-        self._limits = (user_per_minute, tenant_per_minute)
+        self._user, self._key, self._tenant = user_per_minute, key_per_minute, tenant_per_minute
         self._warned_at = -math.inf
 
     async def warm_up(self) -> None:
@@ -121,12 +122,14 @@ class RateLimiter:
 
     async def check(self, identity: RequestIdentity, cost: int = 1) -> Decision | None:
         """Spend `cost` from the caller's buckets. None when Valkey did not answer in time (fail open)."""
-        if cost > min(self._limits):
+        limits = (self._key if identity.is_key else self._user, self._tenant)
+        if cost > min(limits):
             raise ValueError("a route costs more than a bucket holds: it could never run")
         tenant = identity.tenant.tenant_id
-        keys = [f"t:{{{tenant}}}:rl:u:{identity.user_id}", f"t:{{{tenant}}}:rl:t"]
+        kind = "k" if identity.is_key else "u"
+        keys = [f"t:{{{tenant}}}:rl:{kind}:{identity.user_id}", f"t:{{{tenant}}}:rl:t"]
         args: list[Any] = [cost]
-        for per_minute in self._limits:
+        for per_minute in limits:
             args += [per_minute, per_minute / 60_000]
         try:
             reply = await self._commands.evalsha(_SCRIPT, keys, args)
@@ -134,8 +137,8 @@ class RateLimiter:
             self._fail_open(exc.reason)
             return None
         buckets = tuple(
-            Bucket(int(reply[1 + 3 * i]), int(reply[2 + 3 * i]), int(reply[3 + 3 * i]), self._limits[i])
-            for i in range(len(self._limits))
+            Bucket(int(reply[1 + 3 * i]), int(reply[2 + 3 * i]), int(reply[3 + 3 * i]), limits[i])
+            for i in range(len(limits))
         )
         return Decision(allowed=reply[0] == 1, buckets=buckets)
 

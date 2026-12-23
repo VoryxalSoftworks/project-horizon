@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.5.0
+  version: 0.6.0
 paths:
   /v1/agents:
     post:
@@ -10379,7 +10379,7 @@ paths:
       summary: Read Me
       description: 'The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
 
-        may call it, also one with no role, which gets no permissions.'
+        or API key may call it, also a token with no role, which gets no permissions.'
       operationId: read_me_v1_me_get
       responses:
         '200':
@@ -10427,6 +10427,398 @@ paths:
                       type: string
                       enum:
                       - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /v1/api-keys:
+    post:
+      tags:
+      - identity
+      summary: Create Api Key
+      description: 'An API key for one of the tenant''s own systems, shown in this answer only. It acts for this tenant, with the
+
+        permissions given here, until it expires or is revoked. At most 20 keys work at a time.'
+      operationId: create_api_key_v1_api_keys_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewApiKeyOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: API key limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - api_key_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid API key; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_api_key
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+    get:
+      tags:
+      - identity
+      summary: List Api Keys
+      description: The tenant's keys, the newest first, expired and revoked ones included. Never the keys themselves.
+      operationId: list_api_keys_v1_api_keys_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ApiKeyOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+  /v1/api-keys/{key_id}:
+    delete:
+      tags:
+      - identity
+      summary: Revoke Api Key
+      description: 'Revoke a key: it stops working within 30 seconds. Revoking it again changes nothing.'
+      operationId: revoke_api_key_v1_api_keys__key_id__delete
+      parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Key Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: API key not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - api_key_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
         '429':
           description: Too many requests
           content:
@@ -10603,6 +10995,83 @@ components:
       required:
       - name
       title: AgentIn
+    ApiKeyIn:
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+          description: Which system uses the key, for the admins
+        permissions:
+          items:
+            type: string
+            enum:
+            - data.read
+            - data.ingest
+            - forecast_runs.start
+          type: array
+          maxItems: 3
+          minItems: 1
+          title: Permissions
+          description: What the key may do; only permissions you hold
+        expires_in_days:
+          type: integer
+          maximum: 365.0
+          minimum: 1.0
+          title: Expires In Days
+          description: When the key stops working
+          default: 365
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - permissions
+      title: ApiKeyIn
+    ApiKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        permissions:
+          items:
+            $ref: '#/components/schemas/Permission'
+          type: array
+          title: Permissions
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - permissions
+      - created_by
+      - created_at
+      - expires_at
+      - revoked_at
+      title: ApiKeyOut
     AuditEventOut:
       properties:
         id:
@@ -10620,11 +11089,12 @@ components:
           - system
           - operator
           - agent
+          - api_key
           title: Actor Type
         actor_id:
           type: string
           title: Actor Id
-          description: The user's id in the identity provider, the workflow's id, the command, or the agent's id
+          description: The id of the user (at the identity provider), workflow, agent or API key, or the command
         action:
           type: string
           title: Action
@@ -10976,6 +11446,23 @@ components:
       required:
       - id
       title: CreatedOut
+    CursorPage_ApiKeyOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ApiKeyOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ApiKeyOut]
     CursorPage_AuditEventOut_:
       properties:
         items:
@@ -12790,7 +13277,7 @@ components:
         user_id:
           type: string
           title: User Id
-          description: 'The identity provider''s subject: opaque and stable'
+          description: 'The identity provider''s subject, or the API key''s id: opaque and stable'
         display_name:
           anyOf:
           - type: string
@@ -12799,19 +13286,19 @@ components:
           description: The user's name; null when the access token was issued without the `profile` scope
         tenant:
           $ref: '#/components/schemas/ActiveTenantOut'
-          description: The tenant the access token was issued for
+          description: The tenant the access token or API key was issued for
         roles:
           items:
             type: string
           type: array
           title: Roles
-          description: The caller's roles, in order
+          description: The caller's roles, in order; an API key has none
         permissions:
           items:
             $ref: '#/components/schemas/Permission'
           type: array
           title: Permissions
-          description: Every permission those roles grant, in order
+          description: Every permission the caller holds, in order
       additionalProperties: false
       type: object
       required:
@@ -12984,6 +13471,55 @@ components:
       - enrolment_code
       - expires_at
       title: NewAgentOut
+    NewApiKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        permissions:
+          items:
+            $ref: '#/components/schemas/Permission'
+          type: array
+          title: Permissions
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+        key:
+          type: string
+          title: Key
+          description: 'Send it as `Authorization: Bearer <key>`. Shown once: it cannot be read again'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - permissions
+      - created_by
+      - created_at
+      - expires_at
+      - revoked_at
+      - key
+      title: NewApiKeyOut
     NodeModel:
       properties:
         node_code:
@@ -13055,6 +13591,7 @@ components:
       type: string
       enum:
       - users.manage
+      - api_keys.manage
       - sso.manage
       - connectors.manage
       - billing.manage
@@ -13836,4 +14373,4 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)

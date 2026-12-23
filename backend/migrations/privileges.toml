@@ -4,6 +4,8 @@
 
 [api_rt]
 "audit.events" = ["INSERT", "SELECT"]
+"identity.api_keys" = ["SELECT", "INSERT"]
+"identity.api_keys(revoked_at)" = ["UPDATE"]  # a key changes only by being revoked
 "ingestion.agents(tenant_id)" = ["INSERT"]
 "ingestion.agents(id)" = ["INSERT"]
 "ingestion.agents(name)" = ["INSERT"]

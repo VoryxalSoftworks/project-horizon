@@ -508,6 +508,24 @@ acceptance = [
 ]
 prereqs = ["p1-sql-connector"]
 
+# #399, split from #106
+[[issue]]
+key = "p1-api-keys"
+milestone = "m1-integrations"
+area = "security"
+title = "security: API keys for a tenant's own systems"
+outcome = "A customer's own systems call the API with keys that a tenant admin makes: each key acts for one tenant, holds few permissions, expires, and can be revoked."
+acceptance = [
+  "A tenant admin makes, lists and revokes API keys; a key is shown once and only the SHA-256 of its secret is stored",
+  "A key holds only the permissions it was given, from `data.read`, `data.ingest` and `forecast_runs.start`, and only ones its maker holds; it expires after at most 12 months",
+  "An expired, revoked, altered or unknown key gets the same `401 unauthenticated`, and a revocation takes effect within 30 seconds",
+  "A tenant's keys and users share the tenant's rate limit, and each key has a limit of its own",
+  "What a key does is audited under the key's id, and no key or secret reaches a log, a trace or an error",
+  "The cross-tenant suite tries every route a key can call with another tenant's key",
+  "ADR-0024 records the second credential of the request middleware, and 08 and 09 describe it",
+]
+prereqs = ["p0-openapi-contract", "p0-rbac"]
+
 [[issue]]
 key = "p1-public-api"
 milestone = "m1-integrations"
@@ -519,7 +537,22 @@ acceptance = [
   "API keys scoped to permissions and expiring",
   "Rate limits per tenant",
 ]
-prereqs = ["p0-openapi-contract", "p0-rbac", "p1-forecast-run"]
+prereqs = ["p0-openapi-contract", "p0-rbac", "p1-forecast-run", "p1-api-keys"]
+
+# #400, follow-up of #399
+[[issue]]
+key = "p1-api-keys-screen"
+milestone = "m1-integrations"
+area = "frontend"
+title = "frontend: a screen for the tenant's API keys"
+outcome = "A tenant admin makes, sees and revokes the tenant's API keys in the web app, without calling the API by hand."
+acceptance = [
+  "A settings page, for `api_keys.manage` only, lists the keys with their maker, permissions, expiry and state",
+  "Making a key shows it once, with a copy button and a warning that it cannot be read again; it is kept nowhere in the browser",
+  "Revoking asks for confirmation and says that the key stops within 30 seconds",
+  "The page is in every language of the web app and passes the accessibility checks",
+]
+prereqs = ["p1-api-keys"]
 
 [[issue]]
 key = "p1-api-export"
