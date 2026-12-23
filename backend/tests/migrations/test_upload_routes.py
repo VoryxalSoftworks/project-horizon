@@ -73,6 +73,8 @@ class Api:
 class _Resources:
     unit_of_work: Any
     storage: Any
+    clickhouse: Any = None
+    identities: Any = None
 
 
 def with_api(scenario: Callable[[Api], Awaitable[Any]]) -> Any:  # noqa: ANN401

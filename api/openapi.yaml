@@ -1419,6 +1419,194 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/demand-snapshots/{snapshot_id}/rows:
+    get:
+      tags:
+      - ingestion
+      summary: List Snapshot Rows
+      description: 'The validated demand history of a snapshot, the newest month first and by series within a file. `search`
+
+        keeps the rows whose item, location, customer or channel code contains it (case ignored).'
+      operationId: list_snapshot_rows_v1_demand_snapshots__snapshot_id__rows_get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Snapshot Id
+      - name: search
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          title: Search
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_DemandRowOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Demand snapshot not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_snapshot_not_found
+        '409':
+          description: Demand snapshot not loaded
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - snapshot_not_projected
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/dq-settings:
     get:
       tags:
@@ -11432,6 +11620,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[CustomerVersionOut]
+    CursorPage_DemandRowOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DemandRowOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[DemandRowOut]
     CursorPage_EventOut_:
       properties:
         items:
@@ -11885,6 +12090,42 @@ components:
       - day
       - quantity
       title: DayOut
+    DemandRowOut:
+      properties:
+        keys:
+          additionalProperties:
+            type: string
+          type: object
+          title: Keys
+          description: The grain's key columns and this series' codes
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Quantity
+          description: Null only when the period is missing
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+        observation_state:
+          type: string
+          title: Observation State
+          description: observed, censored (by a stockout) or missing
+      type: object
+      required:
+      - keys
+      - period_start
+      - quantity
+      - value
+      - observation_state
+      title: DemandRowOut
+      description: One period of one series, as the tenant sent it and the checks accepted it.
     DqReportOut:
       properties:
         batch_id:

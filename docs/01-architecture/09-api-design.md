@@ -40,6 +40,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
+├── /demand-snapshots/{id}/rows
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
@@ -170,7 +171,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
-| `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
+| `projection_mismatch` | 409 | Projection does not match the lake | `core.clickhouse_loads` |
 | `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
 | `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
@@ -186,6 +187,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
 | `serving_busy` | 503 | Serving store busy | `core.http.errors` |
 | `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
+| `snapshot_not_projected` | 409 | Demand snapshot not loaded | `modules.ingestion.domain.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -253,6 +255,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `committed`, `quarantined` or `failed`; `staging` and `staged` are still in progress. A batch that passes its checks goes through `validated` on its way to `committed`. For demand history and inventory, `snapshot_id` then names its [snapshot](02-data-platform.md#24-demand-snapshots); items, locations, customers, channels and hierarchies are loaded into the [catalog](02-data-platform.md#25-inventory-and-master-data) and have none. Levels, nodes and leaves load together: until each has a validated batch, a hierarchy batch stays `validated` and `waiting_for` names the missing datasets, so stop polling there too. A hierarchy set whose tree is invalid also stays `validated`. A batch with a row the catalog refuses (`attributes` that are not a JSON object) ends `failed`, and its problems say how many rows and which.
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
+8. `GET /v1/demand-snapshots/{id}/rows` pages through a demand snapshot's rows, from ClickHouse: the newest month first, by series and period within a file (a month above 1,000,000 rows has several), with an optional `search` in the codes. The id is the batch's `snapshot_id`, or the one that `GET /v1/data-readiness` gives per grain. The rows are there shortly after the commit. Until then, and once the snapshot was replaced and its rows deleted ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), the answer is `409 snapshot_not_projected`.
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 

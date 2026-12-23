@@ -122,7 +122,8 @@ async def with_gateway(settings: Any, port: int, scenario: Any) -> None:  # noqa
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on"))
     client = await connect(load_settings())
     async with runtime(WORKER) as (work, storage):
-        activities = ingestion.worker_activities(type("R", (), {"unit_of_work": work, "storage": storage})())
+        resources = {"unit_of_work": work, "storage": storage, "clickhouse": None, "identities": None}
+        activities = ingestion.worker_activities(type("R", (), resources)())
         async with Worker(
             client,
             task_queue=ingestion.INGEST_TASK_QUEUE,

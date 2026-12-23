@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,11 +23,13 @@ from test_clickhouse_projections import (
     run_with_serving,
     serving,
 )
+from test_data_quality import SMALL
 from test_demand_snapshots import committed
 from test_forecast_runs import ACTOR, manifest
 from test_ingestion import grants, new_tenant, runtime
 
-from horizon.core.clickhouse import ClickHouseError, provision_retention, provision_tenant
+from horizon.core.canonical.contracts import Grain
+from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_retention, provision_tenant
 from horizon.core.db_roles import API, WORKER
 from horizon.core.settings import load_settings
 from horizon.core.temporal import connect
@@ -41,10 +44,12 @@ from horizon.modules.forecasting.application.retention import Pruned, enroll_ret
 from horizon.modules.forecasting.domain.retention import GRACE, RETENTION_KIND
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_redrive
+from horizon.modules.ingestion import api as ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
 LATER = timedelta(days=1) + GRACE  # a `now` past every test run's grace
+MONTHLY = replace(SMALL, grain=Grain(frozenset({"item_code"}), "month"))
 
 
 def with_retention(tenants: list[TenantContext], scenario: Callable[[Loading, UnitOfWork], Awaitable[None]]) -> None:
@@ -64,7 +69,34 @@ def with_retention(tenants: list[TenantContext], scenario: Callable[[Loading, Un
 
 async def prune(x: Loading, now: datetime, tenant: TenantContext | None = None) -> Pruned:
     retention = await x.serving.identities.retention(x.serving.clickhouse.database)
-    return await prune_projections(x.work, x.serving.clickhouse, retention, tenant or x.acme, now=now, actor=ACTOR)
+    who = tenant or x.acme
+    reader = await x.serving.identities.reader(who.tenant_id)
+    return await prune_projections(x.work, x.serving.clickhouse, reader, retention, who, now=now, actor=ACTOR)
+
+
+async def load(x: Loading, snapshot: ingestion.DemandSnapshot) -> None:
+    """What the commit of a snapshot does: its history is loaded, with no run."""
+    await ingestion.load_history(x.storage, x.serving.clickhouse, x.serving.identities, x.acme, snapshot)
+
+
+async def held(x: Loading, snapshot: ingestion.DemandSnapshot) -> dict[str, int]:
+    """The rows ClickHouse holds of each file the snapshot lists there."""
+    rows = await x.serving.clickhouse.query(
+        await x.serving.identities.reader(x.acme.tenant_id),
+        "SELECT source, count() AS n FROM demand_history WHERE source IN "
+        "(SELECT source FROM snapshot_files WHERE snapshot_id = {s:UUID}) GROUP BY source",
+        {"s": snapshot.id},
+    )
+    return {str(row["source"]): int(str(row["n"])) for row in rows}
+
+
+def whole(snapshot: ingestion.DemandSnapshot) -> dict[str, int]:
+    return {file.file.sha256: file.file.rows for file in snapshot.files}
+
+
+def one_week(number: int, quantity: int) -> bytes:
+    """A file that rewrites the month of one week, and so makes a snapshot that shares every other month."""
+    return f"sku,week,qty\nA,{week(number)},{quantity}\n".encode()
 
 
 async def published(x: Loading, run_id: uuid.UUID) -> None:
@@ -143,6 +175,200 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
     with_retention(tenants, scenario)
 
 
+def test_retention_loses_no_row_that_a_kept_run_or_the_newest_snapshot_uses(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    """Snapshots 2 and 3 rewrite one month, 4 and 5 another; each shares the other months with the one before.
+    Kept: 1 (a published run), 3 (a running run) and 5 (the newest); deleted: 2 (its run was never published) and 4
+    (no run)."""
+
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        first = x.snapshot
+        second, third, fourth, newest = [
+            await committed(x.acme, one_week(number, quantity))
+            for number, quantity in ((0, 90), (0, 91), (5, 92), (5, 93))
+        ]
+        every = (first, second, third, fourth, newest)
+        for snapshot in every:
+            await load(x, snapshot)
+        shown = await x.completed_run(first)
+        await x.project(shown)
+        await published(x, shown)
+        unpublished = await x.completed_run(second)
+        await x.project(unpublished)
+        await runs.register_run(x.work, x.acme, uuid.uuid4(), manifest(third.id), code_version="test", actor=ACTOR)
+        assert [await held(x, snapshot) for snapshot in every] == [whole(snapshot) for snapshot in every]
+
+        done = await prune(x, datetime.now(UTC) + LATER)
+        again = await prune(x, datetime.now(UTC) + LATER)
+
+        kept = (first, third, newest)
+        assert [await held(x, snapshot) for snapshot in kept] == [whole(snapshot) for snapshot in kept]
+        assert await held(x, second) == await held(x, fourth) == {}
+        used = {source: rows for snapshot in kept for source, rows in whole(snapshot).items()}
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == sum(used.values())
+        gone = {*whole(second), *whole(fourth)} - set(used)
+        assert done == Pruned(1, 2, len(gone)) and gone
+        assert again == Pruned(0, 0, 0)
+
+    with_retention(tenants, scenario)
+
+
+def test_the_newest_snapshot_of_each_grain_stays_without_any_run(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        monthly = await committed(x.acme, b"sku,week,qty\nA,2026-01-01,5\n", MONTHLY)
+        for snapshot in (x.snapshot, monthly):
+            await load(x, snapshot)
+
+        done = await prune(x, datetime.now(UTC) + LATER)
+
+        assert done == Pruned(0, 0, 0)
+        assert [await held(x, s) for s in (x.snapshot, monthly)] == [whole(x.snapshot), whole(monthly)]
+
+    with_retention(tenants, scenario)
+
+
+def test_a_replaced_snapshot_that_no_run_used_goes_after_the_grace(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+        now = datetime.now(UTC)
+
+        early = await prune(x, now + GRACE - timedelta(hours=1))
+        still = await held(x, x.snapshot)
+        done = await prune(x, now + LATER)
+
+        gone = set(whole(x.snapshot)) - set(whole(newest))
+        assert early == Pruned(0, 0, 0) and still == whole(x.snapshot)
+        assert done == Pruned(0, 1, len(gone)) and gone
+        assert await held(x, x.snapshot) == {} and await held(x, newest) == whole(newest)
+        assert await events(api, x, "projection.pruned") == [{"runs": 0, "snapshots": 1, "history_files": len(gone)}]
+
+    with_retention(tenants, scenario)
+
+
+def test_a_snapshot_that_ingestion_removed_leaves_clickhouse_too(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More uploads than ingestion keeps: PostgreSQL no longer has the snapshot when the pass runs."""
+
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+        real = ingestion.list_demand_snapshots
+
+        async def without_the_first(work: UnitOfWork, context: TenantContext) -> list[ingestion.SnapshotVersion]:
+            return [one for one in await real(work, context) if one.id != x.snapshot.id]
+
+        monkeypatch.setattr(ingestion, "list_demand_snapshots", without_the_first)
+        early = await prune(x, datetime.now(UTC))
+        still = await held(x, x.snapshot)
+        done = await prune(x, datetime.now(UTC) + LATER)
+
+        assert early == Pruned(0, 0, 0) and still == whole(x.snapshot)
+        assert done.snapshots == 1
+        assert await held(x, x.snapshot) == {} and await held(x, newest) == whole(newest)
+
+    with_retention(tenants, scenario)
+
+
+def test_a_kept_snapshot_removed_during_the_pass_does_not_stop_it(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+        real = ingestion.get_snapshot
+
+        async def gone(work: UnitOfWork, context: TenantContext, snapshot_id: uuid.UUID) -> ingestion.DemandSnapshot:
+            if snapshot_id == x.snapshot.id:
+                raise ingestion.SnapshotNotFound("no such demand snapshot")
+            return await real(work, context, snapshot_id)
+
+        monkeypatch.setattr(ingestion, "get_snapshot", gone)
+        await prune(x, datetime.now(UTC))
+
+        assert await held(x, newest) == whole(newest)
+
+    with_retention(tenants, scenario)
+
+
+def test_the_newest_loaded_snapshot_stays_while_a_newer_one_is_not_loaded(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        await committed(x.acme, one_week(0, 99))  # its load failed
+
+        assert await prune(x, datetime.now(UTC) + LATER) == Pruned(0, 0, 0)
+        assert await held(x, x.snapshot) == whole(x.snapshot)
+
+    with_retention(tenants, scenario)
+
+
+def test_what_a_failed_load_left_is_deleted_once_no_kept_snapshot_has_it(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        real = ClickHouse.execute
+
+        async def unreachable(self: ClickHouse, who: Any, sql: str, *args: Any) -> None:  # noqa: ANN401
+            if sql.startswith("INSERT INTO snapshot_files"):
+                raise ClickHouseError(UNREACHABLE, "ConnectError")
+            await real(self, who, sql, *args)
+
+        monkeypatch.setattr(ClickHouse, "execute", unreachable)
+        with pytest.raises(ClickHouseError):
+            await load(x, x.snapshot)  # every file, and no list of them
+        monkeypatch.setattr(ClickHouse, "execute", real)
+        newest = await committed(x.acme, one_week(0, 99))
+        await load(x, newest)
+
+        early = await prune(x, datetime.now(UTC))
+        done = await prune(x, datetime.now(UTC) + LATER)
+
+        gone = whole(x.snapshot).keys() - whole(newest).keys()
+        assert early == Pruned(0, 0, 0)
+        assert done == Pruned(0, 0, len(gone)) and gone
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == newest.rows
+
+    with_retention(tenants, scenario)
+
+
+def test_a_run_on_a_snapshot_whose_history_was_deleted_loads_it_again(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ClickHouse remembers the deduplication token of a deleted file: the same one would drop its rows."""
+
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        await load(x, x.snapshot)
+        await load(x, await committed(x.acme, one_week(0, 99)))
+        later = datetime.now(UTC) + LATER
+        await prune(x, later)
+        assert await held(x, x.snapshot) == {}
+
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:  # noqa: ANN401
+                return later
+
+        monkeypatch.setattr("horizon.modules.ingestion.application.serving.datetime", Later)
+        run_id = await x.completed_run(x.snapshot)
+        await x.project(run_id)
+        await published(x, run_id)
+
+        assert await held(x, x.snapshot) == whole(x.snapshot)
+
+    with_retention(tenants, scenario)
+
+
 def test_a_run_never_published_is_kept_through_the_grace_then_dropped(
     migrated: str, clickhouse_database: str, tenants: list[TenantContext]
 ) -> None:
@@ -164,14 +390,17 @@ def test_a_failed_run_is_not_pruned_and_holds_no_history(
     async def scenario(x: Loading, api: UnitOfWork) -> None:
         old = await x.completed_run()
         await x.project(old)
+        newest = await committed(x.acme, one_week(0, 99))  # its other months are the first snapshot's
+        await load(x, newest)
         failed = uuid.uuid4()  # on the same snapshot, failed: it never loads anything
         await runs.register_run(x.work, x.acme, failed, manifest(x.snapshot.id), code_version="test", actor=ACTOR)
         await runs.end_run(x.work, x.acme, failed, runs.RunStatus.FAILED, actor=ACTOR)
 
         done = await prune(x, datetime.now(UTC) + LATER)
 
-        assert done == Pruned(1, 1, len({f.file.sha256 for f in x.snapshot.files}))
-        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == 0
+        shared = whole(x.snapshot).keys() & whole(newest).keys()
+        assert done == Pruned(1, 1, len(whole(x.snapshot)) - len(shared))
+        assert await x.rows("SELECT count() AS n FROM demand_history", {}) == newest.rows
 
     with_retention(tenants, scenario)
 
