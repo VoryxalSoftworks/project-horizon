@@ -2,11 +2,13 @@
 # workflow payloads. The operator job creates each key with its tenant (horizon.core.platform.aws_kms), so none is a
 # resource here: this file holds what every one of them gets, and who may create and use them.
 #
-# Three hands, none of which can do another's work by its own policy:
+# Three hands, none of which can do another's work:
 # - the api and worker roles use the keys, each only for the tenant its encryption context names;
-# - the operator job creates them and cannot use them. KMS lets it set a key's policy only if it may change that
-#   policy later, so it could grant itself use: it is a job, never a runtime, and CloudTrail records PutKeyPolicy;
+# - the operator job creates them. It can neither use them nor change a policy once set;
 # - the account administers them (deletion at offboarding is a person's) and cannot use them.
+#
+# No condition here waits for a new tag to be seen: KMS may take minutes to apply one to authorization, and the job
+# finishes a key within seconds. A condition on a key's tag is written so that a missing tag passes.
 
 locals {
   # HORIZON_TENANT_KEY_PATTERN. The environments' api and worker values repeat it (tools/tests/test_tenant_keys.py).
@@ -74,11 +76,6 @@ data "aws_iam_policy_document" "tenant_keys_use" {
       variable = "kms:EncryptionContext:horizon:key_ref"
       values   = [local.tenant_key_aliases]
     }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:ResourceTag/horizon:environment"
-      values   = [var.environment]
-    }
   }
 }
 
@@ -101,8 +98,8 @@ data "aws_iam_policy_document" "tenant_keys_provision" {
     }
   }
 
-  # CreateKey needs it for the tags. Terraform's own keys carry `managed_by`, so none of them can be tagged as a
-  # tenant's and then changed by the statement below.
+  # CreateKey needs it for the tags. Only a key without them: a tenant key of another environment in the same account
+  # keeps its tags, and so do Terraform's own keys, which carry `managed_by`.
   statement {
     sid       = "TagTheKeysItCreates"
     effect    = "Allow"
@@ -119,9 +116,14 @@ data "aws_iam_policy_document" "tenant_keys_provision" {
       values   = ["horizon:environment", "horizon:tenant_id"]
     }
     condition {
-      test     = "StringNotEquals" # true for a key without the tag
+      test     = "Null"
+      variable = "aws:ResourceTag/horizon:environment"
+      values   = ["true"]
+    }
+    condition {
+      test     = "Null"
       variable = "aws:ResourceTag/managed_by"
-      values   = ["terraform"]
+      values   = ["true"]
     }
   }
 
@@ -129,13 +131,16 @@ data "aws_iam_policy_document" "tenant_keys_provision" {
     sid       = "FinishAndCheckTenantKeys"
     effect    = "Allow"
     resources = [local.kms_keys]
-    actions = [
-      "kms:CreateAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:ListResourceTags", "kms:PutKeyPolicy",
-    ]
+    actions   = ["kms:CreateAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:ListResourceTags"]
     condition {
-      test     = "StringEquals"
+      test     = "StringEqualsIfExists"
       variable = "aws:ResourceTag/horizon:environment"
       values   = [var.environment]
+    }
+    condition {
+      test     = "Null"
+      variable = "aws:ResourceTag/managed_by"
+      values   = ["true"]
     }
   }
 

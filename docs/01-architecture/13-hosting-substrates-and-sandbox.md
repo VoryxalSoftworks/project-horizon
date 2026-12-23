@@ -76,7 +76,7 @@ What the projections ([02 §4](02-data-platform.md#4-serving-store-clickhouse)) 
 | `HORIZON_CH_DATABASE` | `horizon` (tests: a throwaway database each) | `horizon` | `horizon` |
 | `HORIZON_CH_CLUSTER` | unset: single-node tables | unset: one replica | the installation's cluster name (`remote_servers`): replicated tables over 3 replicas and Keeper |
 | Tenant key service (`HORIZON_KEY_SERVICE`, `HORIZON_CH_KEY`) | `local` | OCI Vault key ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | AWS KMS HMAC key |
-| Tenant keys (`HORIZON_TENANT_KEY_PATTERN`, 08 §6) | names only | one key per environment ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | one KMS key per tenant, made with the tenant; the operator job also needs `HORIZON_TENANT_KEY_POLICY` |
+| Tenant keys (`HORIZON_TENANT_KEY_PATTERN`, 08 §6) | names only | none yet: tenants are created without a key and run no workflow; then one key per environment, and creating a tenant again completes it ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | one KMS key per tenant, made with the tenant; the operator job also needs `HORIZON_TENANT_KEY_POLICY` |
 | `HORIZON_CH_PASSWORD_VERSION` | `1` | raised for a rotation, then `admin clickhouse-identities` twice (08 §4.2) | same |
 | `HORIZON_CH_ADMIN_*` | the compose administrator | migration and operator jobs only; runtimes refuse it | same |
 

@@ -98,8 +98,9 @@ class AwsKmsTenantKeys:
     """Creates each tenant's symmetric KMS key, as the operator job.
 
     The alias comes last, so an alias always names a finished key: with its policy, its tags and its rotation. A
-    call that stops before it leaves a key no reference names, which holds no data; it is logged, so an operator can
-    schedule its deletion, and the next call makes another.
+    call that stops before it leaves a key no reference names, which holds no data, and the next call makes another.
+    A failed call logs the id of the key it left; a process that ends, or an answer that never came, leaves one that
+    only its tags and its missing alias tell.
     """
 
     def __init__(self, client: KMSClient, environment: str, policy: str, *, wait: float = NEW_KEY_WAIT) -> None:
@@ -128,26 +129,33 @@ class AwsKmsTenantKeys:
             raise KeyServiceError("a tenant's KMS key is named by an alias that holds the tenant's id")
         if json.dumps(key_ref) not in policy:  # the runtimes could never use the key
             raise KeyServiceError("the key policy and HORIZON_TENANT_KEY_PATTERN name different keys")
-        if await self._existing(key_ref, tenant_id):
+        if await self._existing(key_ref, tenant_id) is not None:
             return
         key_id = await self._create(policy, tenant_id)
         try:
             await self._call_new(self._client.enable_key_rotation, KeyId=key_id, RotationPeriodInDays=ROTATION_DAYS)
             await self._call_new(self._client.create_alias, AliasName=key_ref, TargetKeyId=key_id)
         except (BotoCoreError, ClientError) as exc:
-            logger.warning("a KMS key was made and is not used: schedule its deletion", extra={"key_id": key_id})
-            # The alias was made meanwhile by another call: its key is the tenant's.
-            if _code(exc) == "AlreadyExistsException" and await self._existing(key_ref, tenant_id):
-                return
-            raise KeyServiceError(f"KMS could not finish the tenant's key: {_code(exc)}") from exc
+            # The alias may be there after all: made by a call whose answer was lost, or meanwhile by another call.
+            # The key it names is the tenant's, so it is never logged as unused.
+            try:
+                named = await self._existing(key_ref, tenant_id)
+            except KeyServiceError:
+                logger.warning("a KMS key may be unused: check that no alias names it", extra={"key_id": key_id})
+                raise
+            if named != key_id:
+                logger.warning("a KMS key was made and no alias names it", extra={"key_id": key_id})
+            if named is None:
+                raise KeyServiceError(f"KMS could not finish the tenant's key: {_code(exc)}") from exc
 
-    async def _existing(self, key_ref: str, tenant_id: UUID) -> bool:
-        """Whether the alias names the tenant's key. Raises when it names anything else, or a key that does not work."""
+    async def _existing(self, key_ref: str, tenant_id: UUID) -> str | None:
+        """The id of the tenant's key, or None when the alias does not exist. Raises when the alias names anything
+        else, or a key that does not work."""
         try:
             described = (await asyncio.to_thread(self._client.describe_key, KeyId=key_ref))["KeyMetadata"]
         except (BotoCoreError, ClientError) as exc:
             if _code(exc) == "NotFoundException":
-                return False
+                return None
             raise KeyServiceError(f"KMS could not look the tenant's key up: {_code(exc)}") from exc
         if (described.get("KeyState"), described.get("KeySpec"), described.get("KeyUsage")) != (
             "Enabled",
@@ -162,7 +170,7 @@ class AwsKmsTenantKeys:
         tags = {tag["TagKey"]: tag["TagValue"] for tag in listed["Tags"]}
         if (tags.get(ENVIRONMENT_TAG), tags.get(TENANT_TAG)) != (self._environment, str(tenant_id)):
             raise KeyServiceError("the tenant's alias names a key that is not tagged as this tenant's")
-        return True
+        return described["KeyId"]
 
     async def _create(self, policy: str, tenant_id: UUID) -> str:
         try:

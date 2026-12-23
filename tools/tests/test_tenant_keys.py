@@ -58,7 +58,6 @@ def test_the_runtimes_get_exactly_two_actions_on_tenant_keys_with_the_encryption
     assert conditions(use) == {
         "kms:RequestAlias": ("StringLike", "[local.tenant_key_aliases]"),
         "kms:EncryptionContext:horizon:key_ref": ("StringLike", "[local.tenant_key_aliases]"),
-        "aws:ResourceTag/horizon:environment": ("StringEquals", "[var.environment]"),
     }
 
 
@@ -87,10 +86,16 @@ def test_the_provisioner_reaches_only_tagged_keys_and_tenant_aliases_and_deletes
 
     assert set(found) == {"CreateTaggedKeys", "TagTheKeysItCreates", "FinishAndCheckTenantKeys", "NameTenantKeys"}
     assert conditions(found["CreateTaggedKeys"]).keys() == {"aws:RequestTag/horizon:environment"}
-    assert conditions(found["FinishAndCheckTenantKeys"]).keys() == {"aws:ResourceTag/horizon:environment"}
-    assert conditions(found["TagTheKeysItCreates"])["aws:ResourceTag/managed_by"] == ("StringNotEquals", '["terraform"]')
+    # A tag KMS has not applied yet passes; another environment's, or a key of Terraform's, does not.
+    assert conditions(found["FinishAndCheckTenantKeys"]) == {
+        "aws:ResourceTag/horizon:environment": ("StringEqualsIfExists", "[var.environment]"),
+        "aws:ResourceTag/managed_by": ("Null", '["true"]'),
+    }
+    tagging = conditions(found["TagTheKeysItCreates"])  # a key that has tags already is somebody's: never this one's
+    assert tagging["aws:ResourceTag/horizon:environment"] == ("Null", '["true"]')
+    assert tagging["aws:ResourceTag/managed_by"] == ("Null", '["true"]')
     assert "${local.tenant_key_aliases}" in found["NameTenantKeys"]
-    assert not {"kms:ScheduleKeyDeletion", "kms:UpdateAlias", "kms:DeleteAlias", "kms:UntagResource"} & set().union(
+    assert not {"kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:UpdateAlias", "kms:DeleteAlias", "kms:UntagResource"} & set().union(
         *(actions(statement) for statement in found.values())
     )
 
@@ -112,7 +117,8 @@ def test_the_runtimes_are_given_the_name_terraform_gives_the_keys(environment: s
     main = (ROOT / f"infra/terraform/envs/{environment}/main.tf").read_text(encoding="utf-8")
 
     assert re.search(rf'environment\s+= "{environment}"\n', main)
-    for output in ("tenant_key_pattern", "tenant_grant_key", "tenant_key_policy"):
+    assert "tenant_key_users = var.tenant_key_users" in main
+    for output in ("tenant_key_pattern", "tenant_grant_key", "tenant_key_policy", "tenant_keys_policy_arns"):
         assert f"module.environment.{output}" in block(main, f'output "{output}"')
     for role in ("api", "worker"):
         values = (ROOT / f"infra/environments/{environment}/{role}.values.yaml").read_text(encoding="utf-8")

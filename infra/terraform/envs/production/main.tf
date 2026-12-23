@@ -22,6 +22,12 @@ provider "aws" {
   }
 }
 
+variable "tenant_key_users" {
+  description = "IAM role ARNs of the api and worker workloads, once they exist: they may use tenant keys. Without them there is no tenant_key_policy, and no tenant can be created."
+  type        = list(string)
+  default     = []
+}
+
 module "environment" {
   source = "../../modules/aws-environment"
 
@@ -31,6 +37,8 @@ module "environment" {
   app_instance_types = ["m7g.large"]
   app_min_nodes      = 3
   app_max_nodes      = 10
+
+  tenant_key_users = var.tenant_key_users
 }
 
 output "cluster_name" {
@@ -50,4 +58,9 @@ output "tenant_key_pattern" {
 output "tenant_key_policy" {
   description = "HORIZON_TENANT_KEY_POLICY of the operator job that creates tenants."
   value       = module.environment.tenant_key_policy
+}
+
+output "tenant_keys_policy_arns" {
+  description = "`use`: attached to the api and worker workload roles; `provision`: to the operator job that creates tenants."
+  value       = module.environment.tenant_keys_policy_arns
 }

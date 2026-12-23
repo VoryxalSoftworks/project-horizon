@@ -19,6 +19,8 @@ runs as cannot use a key, so no process both creates and uses them (08 §6).
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
@@ -26,6 +28,12 @@ from uuid import UUID
 
 if TYPE_CHECKING:
     from horizon.core.settings import Settings
+
+
+# Below the database's statement and idle-in-transaction timeouts (30 s and 60 s).
+KEY_TIMEOUT = 25.0
+
+logger = logging.getLogger("horizon.keys")
 
 
 class KeyServiceError(Exception):
@@ -66,11 +74,20 @@ class TenantKeyProvisioner(Protocol):
 
 def tenant_key_creator(settings: Settings) -> Callable[[UUID], Awaitable[None]]:
     """What makes a tenant's key in the configured key service, under the reference the payload codec will use.
-    Raises `SettingsError` where the settings name no key service or no pattern: a tenant without a key could run
-    no workflow."""
+    It gives up after `KEY_TIMEOUT`, since tenant provisioning waits for it inside a database transaction.
+
+    Raises `SettingsError` where the settings name no key service or no pattern: a tenant without a key could run no
+    workflow. Sandbox is the exception until its key service exists (#166): it runs no workflow, and creating the
+    tenant again then makes its key."""
     from horizon.core.settings import SettingsError
 
     pattern = settings.tenant_key_pattern
+    if settings.environment == "sandbox" and settings.key_service is None:
+
+        async def none(tenant_id: UUID) -> None:
+            logger.warning("the tenant has no key: this environment has no key service yet")
+
+        return none
     if settings.key_service is None or pattern is None:
         raise SettingsError("a tenant gets its own key; set HORIZON_KEY_SERVICE and HORIZON_TENANT_KEY_PATTERN")
     provisioner: TenantKeyProvisioner
@@ -85,7 +102,11 @@ def tenant_key_creator(settings: Settings) -> Callable[[UUID], Awaitable[None]]:
             provisioner = AwsKmsTenantKeys.from_settings(settings)
 
     async def create(tenant_id: UUID) -> None:
-        await provisioner.ensure_key(pattern.replace("{tenant_id}", str(tenant_id)), tenant_id)
+        try:
+            async with asyncio.timeout(KEY_TIMEOUT):
+                await provisioner.ensure_key(pattern.replace("{tenant_id}", str(tenant_id)), tenant_id)
+        except TimeoutError:
+            raise KeyServiceError("the key service did not make the tenant's key in time") from None
 
     return create
 

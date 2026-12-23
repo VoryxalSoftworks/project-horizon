@@ -623,7 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"identity provider: {error}", file=sys.stderr)
         return 1
     except KeyServiceError as error:
-        print(f"key service: {error}; run the same command again to complete the tenant", file=sys.stderr)
+        print(f"key service: {error}. Once that is solved, run the same command again", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")
     clickhouse = _admin_settings()
