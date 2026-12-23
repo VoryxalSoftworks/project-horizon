@@ -22,6 +22,7 @@ import pytest
 from organizations_support import no_key
 
 from horizon.core.database import create_database_engine
+from horizon.core.db_roles import API, IDENTITY
 from horizon.core.http.access_tokens import LEEWAY, AccessTokenVerifier
 from horizon.core.http.errors import Unauthenticated
 from horizon.core.http.pagination import PageParams
@@ -58,9 +59,9 @@ def admin(local_keycloak: None) -> Iterator[Any]:
 
 
 @asynccontextmanager
-async def operator() -> AsyncIterator[tuple[UnitOfWork, tenancy.KeycloakOrganizations]]:
-    """The unit of work and the Keycloak adapter, as the operator commands have them."""
-    settings = load_settings()
+async def operator(role: str = IDENTITY) -> AsyncIterator[tuple[UnitOfWork, tenancy.KeycloakOrganizations]]:
+    """The unit of work and the Keycloak adapter, as the operator's member commands have them."""
+    settings = load_settings(local_database_role=role)
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=10) as http:
@@ -74,7 +75,7 @@ def new_tenant(admin: Any) -> tuple[tenancy.Tenant, str]:  # noqa: ANN401 - keyc
     slug = f"t-{secrets.token_hex(5)}"
 
     async def create() -> tenancy.Tenant:
-        async with operator() as (work, organizations):
+        async with operator(API) as (work, organizations):
             return await tenancy.create_tenant(
                 work, slug=slug, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
             )

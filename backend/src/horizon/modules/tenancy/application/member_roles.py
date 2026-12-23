@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.permissions import ROLES
 from horizon.core.tenancy import TenantContext
@@ -30,6 +33,7 @@ from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
 from horizon.modules.tenancy.infrastructure.member_lock import lock_user
+from horizon.modules.tenancy.infrastructure.members_table import write_granted_roles
 
 logger = logging.getLogger("horizon.tenancy")
 
@@ -65,35 +69,48 @@ async def set_member_roles(
     roles: frozenset[str],
     actor: Actor,
     directory: RoleDirectory,
+    end_sessions: bool = True,
+    change_id: UUID | None = None,
+    check: Callable[[AsyncConnection], Awaitable[None]] | None = None,
 ) -> bool:
     """Give the tenant's member exactly `roles`, end their sessions and record `member.roles_changed` with the roles
     before and after. `False` when they already held exactly these (the rest happens all the same). Raises
     `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations, `UserNotFound`
-    or `IdentityProviderUnavailable`."""
+    or `IdentityProviderUnavailable`.
+
+    `end_sessions` is false only for an invited member who accepts: they held no role, so no token carries an old one,
+    and they have just signed in with their second factor. `change_id` names the change a tenant admin asked for, and
+    `check` raises when what it was decided from no longer holds: it runs under the lock on the user."""
     if not roles or roles - ROLES:
         raise ValueError("a member's roles are one or more roles of the permission matrix")
-    organizations = await directory.organizations_of(user_id)
-    if context.tenant_id not in {each.tenant_id for each in organizations}:
-        raise MemberNotFound("the user is not a member of this tenant")
-    if len(organizations) > 1:
-        raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
     committing = False
     try:
         async with unit_of_work.transaction(context) as connection:
             await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
+            # Under the lock: whoever moves the user to another tenant holds it too, so these roles never follow them.
+            organizations = await directory.organizations_of(user_id)
+            if context.tenant_id not in {each.tenant_id for each in organizations}:
+                raise MemberNotFound("the user is not a member of this tenant")
+            if len(organizations) > 1:
+                raise RolesShared("the user belongs to several organizations; their roles would change in all of them")
+            if check is not None:
+                await check(connection)
             before = await directory.roles_of(user_id)
+            await write_granted_roles(connection, str(user_id), roles)
+            details = {"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))}
             await record(
                 connection,
                 context.tenant_id,
                 actor,
                 "member.roles_changed",
                 target=("user", user_id),
-                details={"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))},
+                details=details if change_id is None else {**details, "change_id": str(change_id)},
             )
             try:
                 async with asyncio.timeout(CHANGE_SECONDS):
                     await _apply(directory, user_id, before, roles)
-                    await directory.end_sessions(user_id)
+                    if end_sessions:
+                        await directory.end_sessions(user_id)
             except BaseException as error:
                 await _restore(directory, context, user_id, before)  # still under the lock
                 if isinstance(error, TimeoutError):  # a call given up may still take effect

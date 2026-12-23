@@ -277,6 +277,7 @@ def create_app(
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
     app.include_router(tenancy.router)
+    app.include_router(tenancy.members_router)
     app.include_router(identity.router)
 
     @app.get("/healthz")

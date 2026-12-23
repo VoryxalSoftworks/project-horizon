@@ -118,3 +118,50 @@ class FederatedUser(TenancyError):
     code = "federated_user"
     status = 409
     title = "Federated user"
+
+
+class MemberExists(TenancyError):
+    """The address is already an active member's of this tenant: change their roles instead."""
+
+    code = "member_exists"
+    status = 409
+    title = "Already a member"
+
+
+class OwnMembership(TenancyError):
+    """Nobody changes their own roles or removes themselves, so a lone admin cannot lock the tenant out."""
+
+    code = "own_membership"
+    status = 409
+    title = "Own membership"
+
+
+class InvitationNotFound(TenancyError):
+    """The caller has no invitation to this tenant that can still be accepted."""
+
+    code = "invitation_not_found"
+    status = 404
+    title = "Invitation not found"
+
+
+class InvitationNotPossible(TenancyError):
+    """This address cannot be invited. The reason stays out of the answer: it could tell that the address has an
+    account in another tenant."""
+
+    code = "invitation_not_possible"
+    status = 409
+    title = "Invitation not possible"
+
+
+class MemberChanged(TenancyError):
+    """The member's roles are no longer the ones the change was made from."""
+
+    code = "member_changed"
+    status = 409
+    title = "Member changed meanwhile"
+
+
+class MemberChangeNotFound(TenancyError):
+    code = "member_change_not_found"
+    status = 404
+    title = "Member change not found"

@@ -19,11 +19,12 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+import httpx
 from temporalio.worker import Worker
 
 from horizon.core.clickhouse import ClickHouse, TenantIdentities, check_runtime
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import AUDITOR, WORKER
+from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.outbox import Consumer
@@ -43,8 +44,11 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.worker")
+
+IDENTITY_TIMEOUT = 10.0  # seconds per call to the identity provider's admin API
 
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
 _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
@@ -56,7 +60,7 @@ class Resources:
     unit of work, and the lake with the worker's credentials."""
 
     unit_of_work: UnitOfWork
-    storage: ObjectStorage
+    lake: ObjectStorage | None  # None for a queue that opens none (`Registration.uses_lake`)
     code_version: str = "unknown"  # the commit the image was built from (settings.commit)
     # ClickHouse and the tenants' identities there, where it is configured (HORIZON_CH_*): runs are projected.
     clickhouse: ClickHouse | None = None
@@ -64,6 +68,14 @@ class Resources:
     model_cache: Path | None = None  # pretrained models' weights (HORIZON_MODEL_CACHE_DIR); None: the default
     audit_lock_days: int | None = None  # how long an audit digest is locked; None: as long as the log keeps its day
     object_retention: bool = True  # whether the store locks and versions single objects (not on OCI)
+    # The identity provider's admin API, on the identity worker only (ADR-0023).
+    members: tenancy.MembersDirectory | None = None
+
+    @property
+    def storage(self) -> ObjectStorage:
+        if self.lake is None:
+            raise RuntimeError("this queue's worker opens no lake (Registration.uses_lake)")
+        return self.lake
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,9 @@ class Registration:
     # The PostgreSQL role of the queue's worker, which also picks its lake identity. Locally the settings take it
     # from here; deployed, the worker's own credentials decide.
     database_role: str = WORKER
+    uses_lake: bool = True
+    # Whether the queue's worker holds the realm's members client, which no other runtime may (ADR-0023).
+    manages_members: bool = False
 
 
 # Who consumes outbox events: modules add theirs here as they gain them. None consumes an event yet, so the
@@ -107,6 +122,12 @@ def _audit_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     return audit.worker_activities(resources.unit_of_work, digests)
 
 
+def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    if resources.members is None:
+        raise RuntimeError("the identity worker needs the realm's members client (Registration.manages_members)")
+    return tenancy.member_activities(resources.unit_of_work, resources.members)
+
+
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(
@@ -127,6 +148,14 @@ REGISTRY: dict[str, Registration] = {
     # The audit worker (08 §10): a process of its own, as `audit_rt` and with the audit bucket's identity.
     audit.AUDIT_TASK_QUEUE: Registration(
         workflows=audit.WORKFLOWS, activity_factories=[_audit_activities], database_role=AUDITOR
+    ),
+    # The identity worker (ADR-0023): a process of its own, as `identity_rt` and with the realm's members client.
+    tenancy.IDENTITY_TASK_QUEUE: Registration(
+        workflows=tenancy.WORKFLOWS,
+        activity_factories=[_identity_activities],
+        database_role=IDENTITY,
+        uses_lake=False,
+        manages_members=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
@@ -234,7 +263,7 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
     # The run workflow publishes after the projection load, and the load needs ClickHouse.
     check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
-    refuse_job_credentials(settings)  # the provisioner manages every organization
+    refuse_job_credentials(settings, manages_members=registration.manages_members)  # Keycloak admin secrets
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
@@ -247,17 +276,19 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     # Every worker opens the database: each grant's first activity records the run chain it drives (runs.py).
     unit_of_work = UnitOfWork(create_database_engine(settings))
     resources: Resources | None = None
+    http = httpx.AsyncClient(timeout=IDENTITY_TIMEOUT) if registration.manages_members else None
     if registration.activity_factories:
         projected = settings.clickhouse_configured
         resources = Resources(
             unit_of_work,
-            ObjectStorage.from_settings(settings),
+            ObjectStorage.from_settings(settings) if registration.uses_lake else None,
             settings.commit,
             ClickHouse.from_settings(settings) if projected else None,
             TenantIdentities.from_settings(settings) if projected else None,
             settings.model_cache_dir,
             settings.audit_lock_days,
             settings.object_retention,
+            None if http is None else tenancy.KeycloakOrganizations.for_members(settings, http),
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))
@@ -281,8 +312,11 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             await serve(worker, stop)
     finally:
         await unit_of_work.engine.dispose()
+        if http is not None:
+            await http.aclose()
         if resources is not None:
-            resources.storage.close()
+            if resources.lake is not None:
+                resources.lake.close()
             if resources.clickhouse is not None:
                 await resources.clickhouse.aclose()
 
