@@ -3,21 +3,29 @@ import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, Card, TextField } from "../../design-system";
+import type { MessageId } from "../../i18n/locales";
 import { useFormat } from "../../lib/format";
 import { useLoad } from "../../lib/useLoad";
 import { usePages } from "../../lib/usePages";
 import { listGrains, listRows, type DemandRow, type GrainReadiness } from "./api";
 import { CodesTable } from "./CodesTable";
-import { columnName, errorMessage, partName, valueName } from "./messages";
+import { Failure } from "./Failure";
+import { columnName, partName, valueName } from "./messages";
+import { MoreButton } from "./MoreButton";
 import { SelectField } from "./SelectField";
 
 /** How long the search waits after the last key before it asks the API. */
 export const SEARCH_DELAY_MS = 300;
 
-/** The validated demand history: how ready it is for forecasting, and its rows, for the grain chosen. */
-export function DataBrowserPage() {
+/** The validated demand history: how ready it is for forecasting, and its rows, for the grain chosen. It opens at the
+ * grain of `snapshot`, when the address names one. */
+export function DataBrowserPage({ snapshot }: { snapshot?: string }) {
   const intl = useIntl();
-  const grains = useLoad(listGrains, "grains");
+  const [attempt, setAttempt] = useState(0);
+  const grains = useLoad(listGrains, String(attempt));
+  const reload = () => {
+    setAttempt((before) => before + 1);
+  };
   return (
     <div className="flex max-w-6xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -31,30 +39,50 @@ export function DataBrowserPage() {
       {grains.kind === "loading" && (
         <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
       )}
-      {grains.kind === "failed" && (
-        <p role="alert">{intl.formatMessage({ id: errorMessage(grains.code) })}</p>
-      )}
+      {grains.kind === "failed" && <Failure code={grains.code} onRetry={reload} />}
       {grains.kind === "ready" &&
         (grains.value.length === 0 ? (
-          <p>{intl.formatMessage({ id: "data.browser.empty" })}</p>
+          <Notice id="data.browser.empty" onRefresh={reload} />
         ) : (
-          <Browser grains={grains.value} />
+          <Browser grains={grains.value} snapshot={snapshot} onReload={reload} />
         ))}
     </div>
   );
 }
 
-function Browser({ grains }: { grains: GrainReadiness[] }) {
+function Notice({ id, onRefresh }: { id: MessageId; onRefresh: () => void }) {
   const intl = useIntl();
-  const [chosen, setChosen] = useState(grains[0]?.snapshot_id ?? "");
-  const grain = grains.find((one) => one.snapshot_id === chosen);
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <p>{intl.formatMessage({ id })}</p>
+      <Button size="sm" variant="secondary" onClick={onRefresh}>
+        {intl.formatMessage({ id: "data.upload.refresh" })}
+      </Button>
+    </div>
+  );
+}
+
+interface BrowserProps {
+  grains: GrainReadiness[];
+  snapshot: string | undefined;
+  onReload: () => void;
+}
+
+function Browser({ grains, snapshot, onReload }: BrowserProps) {
+  const intl = useIntl();
+  const wanted = grains.find((one) => one.snapshot_id === snapshot);
+  const [chosen, setChosen] = useState(wanted?.snapshot_id);
+  const grain = grains.find((one) => one.snapshot_id === chosen) ?? grains[0];
   if (grain === undefined) return null;
   return (
     <>
+      {snapshot !== undefined && wanted === undefined && (
+        <Notice id="data.browser.notListed" onRefresh={onReload} />
+      )}
       {grains.length > 1 && (
         <SelectField
           label={intl.formatMessage({ id: "data.browser.grain" })}
-          value={chosen}
+          value={grain.snapshot_id}
           onChange={setChosen}
         >
           {grains.map((one) => (
@@ -71,7 +99,7 @@ function Browser({ grains }: { grains: GrainReadiness[] }) {
         </SelectField>
       )}
       <Readiness grain={grain} />
-      <Rows key={grain.snapshot_id} snapshotId={grain.snapshot_id} />
+      <Rows key={grain.snapshot_id} snapshotId={grain.snapshot_id} onGone={onReload} />
     </>
   );
 }
@@ -80,14 +108,24 @@ function Readiness({ grain }: { grain: GrainReadiness }) {
   const intl = useIntl();
   const { day, number } = useFormat();
   const facts = [
-    ...grain.parts.map(({ name, value }) => ({
+    ...grain.parts.map(({ name, value, weight }) => ({
       name: partName(intl, name),
       value:
         value === null
           ? intl.formatMessage({ id: "data.readiness.unmeasured" })
-          : number(value, { style: "percent" }),
+          : intl.formatMessage(
+              { id: "data.readiness.points" },
+              { points: number(Math.round(value * weight)), weight },
+            ),
     })),
     { name: intl.formatMessage({ id: "data.readiness.series" }), value: number(grain.series) },
+    {
+      name: intl.formatMessage({ id: "data.readiness.missing" }),
+      value: intl.formatMessage(
+        { id: "data.readiness.missingValue" },
+        { missing: number(grain.missing), periods: number(grain.periods) },
+      ),
+    },
   ];
   if (grain.first_period !== null && grain.last_period !== null)
     facts.push({
@@ -116,20 +154,14 @@ function Readiness({ grain }: { grain: GrainReadiness }) {
   );
 }
 
-function Rows({ snapshotId }: { snapshotId: string }) {
+/** The answers for a snapshot whose rows are not there: a newer one may have taken its place. */
+const GONE = new Set(["snapshot_not_projected", "demand_snapshot_not_found"]);
+
+function Rows({ snapshotId, onGone }: { snapshotId: string; onGone: () => void }) {
   const intl = useIntl();
   const { day, number } = useFormat();
-  const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(typed.trim());
-    }, SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed]);
   const rows = usePages(
     (cursor) => listRows(snapshotId, search, cursor),
     JSON.stringify([snapshotId, search, attempt]),
@@ -140,24 +172,18 @@ function Rows({ snapshotId }: { snapshotId: string }) {
     numeric: true,
     cell: (row: DemandRow) => {
       const value = row[name];
-      return value === null ? "–" : number(value);
+      // As sent, but for the noise of binary fractions: a small quantity must not look like a zero.
+      return value === null ? "–" : number(value, { maximumSignificantDigits: 15 });
     },
   });
+  const gone = rows.code !== undefined && GONE.has(rows.code);
   return (
     <Card title={title}>
-      <TextField
-        label={intl.formatMessage({ id: "data.browser.search" })}
-        value={typed}
-        maxLength={64}
-        className="mb-3 max-w-sm"
-        onChange={(event) => {
-          setTyped(event.target.value);
-        }}
-      />
+      <SearchField onSearch={setSearch} />
       {rows.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
       )}
-      {rows.state === "ready" && rows.items.length === 0 && rows.more === undefined && (
+      {rows.state === "ready" && rows.items.length === 0 && (
         <p role="status">{intl.formatMessage({ id: "data.browser.none" })}</p>
       )}
       {rows.items.length > 0 && (
@@ -176,28 +202,46 @@ function Rows({ snapshotId }: { snapshotId: string }) {
           ]}
         />
       )}
-      {rows.code !== undefined && (
-        <p role="alert" className="mt-3">
-          {intl.formatMessage({ id: errorMessage(rows.code) })}
-        </p>
-      )}
-      {rows.more !== undefined && (
-        <Button size="sm" variant="secondary" className="mt-3" onClick={rows.more}>
-          {intl.formatMessage({ id: "data.more" })}
+      <MoreButton pages={rows} />
+      {rows.state === "ready" && gone && (
+        <Button size="sm" variant="secondary" className="mt-3" onClick={onGone}>
+          {intl.formatMessage({ id: "data.upload.refresh" })}
         </Button>
       )}
       {rows.state === "failed" && (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="mt-3"
-          onClick={() => {
-            setAttempt((before) => before + 1);
+        <Failure
+          code={rows.code ?? "unexpected"}
+          onRetry={() => {
+            if (gone) onGone();
+            else setAttempt((before) => before + 1);
           }}
-        >
-          {intl.formatMessage({ id: "data.browser.retry" })}
-        </Button>
+        />
       )}
     </Card>
+  );
+}
+
+/** Apart from the rows, so that a key typed does not draw them all again. */
+function SearchField({ onSearch }: { onSearch: (search: string) => void }) {
+  const intl = useIntl();
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      onSearch(typed.trim());
+    }, SEARCH_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [typed, onSearch]);
+  return (
+    <TextField
+      label={intl.formatMessage({ id: "data.browser.search" })}
+      value={typed}
+      maxLength={64}
+      className="mb-3 max-w-sm"
+      onChange={(event) => {
+        setTyped(event.target.value);
+      }}
+    />
   );
 }

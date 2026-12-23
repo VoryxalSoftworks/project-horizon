@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { axeViolations } from "../../test/axe";
@@ -26,11 +26,13 @@ function open(change: Partial<Report> = {}, of: Partial<Batch> = {}) {
   return fetch;
 }
 
+const SNAPSHOT = "01a2a000-0000-7000-8000-000000000004";
+
 const region = (title: string) => screen.findByRole("region", { name: title });
 
 describe("DqReport", () => {
   it("shows the findings of a loaded batch, the totals, and where to browse the data", async () => {
-    open();
+    open({}, { snapshot_id: SNAPSHOT });
     const card = await region(ptBR["data.report.title"]);
     const [first, second] = within(card).getAllByRole("listitem");
     expect(first).toHaveTextContent("Faltam 12 períodos no meio das séries."); // warnings before information
@@ -40,7 +42,7 @@ describe("DqReport", () => {
     );
     expect(within(card).getByRole("link", { name: ptBR["data.report.browse"] })).toHaveAttribute(
       "href",
-      "/data",
+      `/data?snapshot=${SNAPSHOT}`,
     );
     const totals = await region(ptBR["data.report.totals"]);
     expect(within(totals).getByText("1.212")).toBeInTheDocument();
@@ -87,6 +89,40 @@ describe("DqReport", () => {
     open({ findings: [], totals });
     expect(await screen.findByText(ptBR["data.report.clean"])).toBeInTheDocument();
     expect(screen.queryByText(ptBR["data.report.series"])).not.toBeInTheDocument();
+  });
+
+  it("says where the periods with an unusual total start", async () => {
+    open({
+      findings: [
+        {
+          rule: "distribution_shift",
+          severity: "warning",
+          column: "period_start",
+          count: 2,
+          first_rows: [4, 9],
+        },
+      ],
+    });
+    expect(await screen.findByRole("listitem")).toHaveTextContent(
+      "O total de 2 períodos foge muito dos períodos anteriores. A partir das linhas 6 e 11",
+    );
+    expect(screen.getByText(ptBR["data.upload.lines"])).toBeInTheDocument();
+  });
+
+  it("shows the report of a batch that failed after its check, and nothing for one without", async () => {
+    open({}, { status: "failed" });
+    expect(await region(ptBR["data.report.title"])).toBeInTheDocument();
+    cleanup();
+    const fetch = vi.fn(() =>
+      Promise.resolve(Response.json({ code: "dq_report_not_found" }, { status: 404 })),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(withIntl(withRouter(<DqReport batch={{ ...batch, status: "failed" }} />)));
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalled();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows a rule it has no words for", async () => {

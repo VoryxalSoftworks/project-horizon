@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Badge, Button, Card, type BadgeTone } from "../../design-system";
+import { Badge, Card, type BadgeTone } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { useLoad } from "../../lib/useLoad";
 import { usePages } from "../../lib/usePages";
@@ -14,7 +15,9 @@ import {
   type SeriesCounts,
 } from "./api";
 import { CodesTable } from "./CodesTable";
-import { columnName, errorMessage, lineList, ruleMessage } from "./messages";
+import { Failure } from "./Failure";
+import { columnName, lineList, ruleMessage } from "./messages";
+import { MoreButton } from "./MoreButton";
 
 const TONES: Record<Finding["severity"], BadgeTone> = {
   blocking: "danger",
@@ -34,16 +37,27 @@ const TOTALS = [
 const COUNTS = ["periods", "missing", "longest_gap", "zeros", "censored"] as const;
 
 /** Rules whose count is not a number of rows to look at: their message carries it. */
-const COUNTED = new Set(["gaps", "distribution_shift", "stale_data", "volume_anomaly"]);
+const COUNTED = new Set(["gaps", "stale_data", "volume_anomaly"]);
 
 /** What the quality check found in a batch. It is stored with the verdict, so a checked batch's never changes. */
 export function DqReport({ batch }: { batch: Batch }) {
   const intl = useIntl();
-  const report = useLoad(() => getDqReport(batch.id), batch.id);
+  const [attempt, setAttempt] = useState(0);
+  const report = useLoad(() => getDqReport(batch.id), `${batch.id}/${String(attempt)}`);
+  const failed = batch.status === "failed";
   if (report.kind === "loading")
-    return <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>;
-  if (report.kind === "failed")
-    return <p role="alert">{intl.formatMessage({ id: errorMessage(report.code) })}</p>;
+    return failed ? null : <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>;
+  if (report.kind === "failed") {
+    if (failed && report.code === "dq_report_not_found") return null; // it failed before the check
+    return (
+      <Failure
+        code={report.code}
+        onRetry={() => {
+          setAttempt((before) => before + 1);
+        }}
+      />
+    );
+  }
   const { findings, totals, series_listed: listed } = report.value;
   const browsable = batch.status === "committed" && batch.dataset === "demand_history";
   return (
@@ -52,7 +66,11 @@ export function DqReport({ batch }: { batch: Batch }) {
         title={intl.formatMessage({ id: "data.report.title" })}
         actions={
           browsable && (
-            <Link to="/data" className="text-sm text-accent underline">
+            <Link
+              to="/data"
+              search={{ snapshot: batch.snapshot_id ?? undefined }}
+              className="text-sm text-accent underline"
+            >
               {intl.formatMessage({ id: "data.report.browse" })}
             </Link>
           )
@@ -103,6 +121,12 @@ function Findings({ findings }: { findings: Finding[] }) {
   );
 
   function where({ rule, count, first_rows: first }: Finding): string {
+    if (rule === "distribution_shift")
+      // its count is periods: these are the first rows of each
+      return intl.formatMessage(
+        { id: "data.report.from" },
+        { count, lines: lineList(intl, first, count) },
+      );
     if (COUNTED.has(rule)) return "";
     if (first.length === 0) return intl.formatMessage({ id: "data.report.rows" }, { rows: count });
     return intl.formatMessage(
@@ -132,7 +156,11 @@ function Totals({ totals }: { totals: NonNullable<Report["totals"]> }) {
 function Series({ batchId, listed, total }: { batchId: string; listed: number; total: number }) {
   const intl = useIntl();
   const { day, number } = useFormat();
-  const series = usePages((cursor) => listDqSeries(batchId, cursor), batchId);
+  const [attempt, setAttempt] = useState(0);
+  const series = usePages(
+    (cursor) => listDqSeries(batchId, cursor),
+    `${batchId}/${String(attempt)}`,
+  );
   const title = intl.formatMessage({ id: "data.report.series" });
   const period = (name: "first_period" | "last_period") => ({
     name: intl.formatMessage({ id: `data.count.${name}` }),
@@ -165,14 +193,15 @@ function Series({ batchId, listed, total }: { batchId: string; listed: number; t
           ]}
         />
       )}
-      {series.more !== undefined && (
-        <Button size="sm" variant="secondary" className="mt-3" onClick={series.more}>
-          {intl.formatMessage({ id: "data.more" })}
-        </Button>
+      {series.state === "failed" && (
+        <Failure
+          code={series.code ?? "unexpected"}
+          onRetry={() => {
+            setAttempt((before) => before + 1);
+          }}
+        />
       )}
-      {series.code !== undefined && (
-        <p role="alert">{intl.formatMessage({ id: errorMessage(series.code) })}</p>
-      )}
+      <MoreButton pages={series} />
     </Card>
   );
 }

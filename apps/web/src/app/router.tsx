@@ -120,7 +120,15 @@ const dataRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/data",
   staticData: { openTo: "data.read" },
-  component: DataBrowserPage,
+  // An upload's page names the snapshot it made.
+  validateSearch: (search: Record<string, unknown>): { snapshot?: string } =>
+    typeof search.snapshot === "string" ? { snapshot: search.snapshot } : {},
+  component: function DataRoute() {
+    const snapshot = dataRoute.useSearch({
+      select: (search: { snapshot?: string }) => search.snapshot,
+    });
+    return <DataBrowserPage snapshot={snapshot} />;
+  },
 });
 
 const uploadsRoute = createRoute({

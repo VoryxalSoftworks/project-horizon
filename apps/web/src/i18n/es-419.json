@@ -290,7 +290,7 @@
   "data.mapping.wrongValue": "Escriba el valor en el formato elegido abajo, en Cómo escribe los valores el archivo.",
   "data.browser.title": "Datos validados",
   "data.browser.uploads": "Envíos de datos",
-  "data.browser.empty": "Aún no se ha cargado historial de demanda. Envíe un archivo para empezar.",
+  "data.browser.empty": "No hay historial de demanda para mostrar. Si acaba de cargar un archivo, aún se está preparando: actualice en un momento. Si no, envíe un archivo para empezar.",
   "data.browser.grain": "Granularidad",
   "data.browser.rows": "Historial de demanda",
   "data.browser.search": "Buscar por código",
@@ -358,8 +358,14 @@
   "data.rule.stale_data": "Los datos más nuevos tienen {count, plural, one {# período} other {# períodos}} de atraso.",
   "data.rule.other": "{column}: valores que no pasaron la verificación.",
   "data.error.dq_report_not_found": "La verificación de calidad aún no está lista.",
-  "data.error.snapshot_not_projected": "Los datos aún se están preparando para consulta. Intente de nuevo en un momento.",
+  "data.error.snapshot_not_projected": "Estos datos no están disponibles para consulta ahora. Si se acaban de cargar, intente de nuevo en un momento. Si sigue así, envíe el archivo de nuevo.",
   "data.error.serving_unavailable": "Los datos no se pueden consultar en este entorno.",
   "data.error.serving_busy": "La consulta está ocupada ahora. Intente de nuevo en un momento.",
-  "data.error.demand_snapshot_not_found": "Esta versión de los datos fue reemplazada. Actualice la página."
+  "data.error.demand_snapshot_not_found": "Esta versión de los datos fue reemplazada. Intente de nuevo para ver la más nueva.",
+  "data.browser.notListed": "Los datos de ese envío aún se están preparando, o ya fueron reemplazados por otros más nuevos. Abajo está la versión más nueva disponible.",
+  "data.readiness.points": "{points} de {weight} puntos",
+  "data.readiness.missing": "Períodos faltantes",
+  "data.readiness.missingValue": "{missing} de {periods}",
+  "data.report.from": "{count, plural, one {A partir de la línea} other {A partir de las líneas}} {lines}",
+  "data.shown": "Mostrando {count}"
 }

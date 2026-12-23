@@ -290,7 +290,7 @@
   "data.mapping.wrongValue": "Write the value in the format chosen below, under How the file writes values.",
   "data.browser.title": "Validated data",
   "data.browser.uploads": "Data uploads",
-  "data.browser.empty": "No demand history loaded yet. Upload a file to start.",
+  "data.browser.empty": "No demand history to show. If you have just loaded a file, it is still being prepared: refresh in a moment. Otherwise, upload a file to start.",
   "data.browser.grain": "Grain",
   "data.browser.rows": "Demand history",
   "data.browser.search": "Search by code",
@@ -358,8 +358,14 @@
   "data.rule.stale_data": "The newest data is {count, plural, one {# period} other {# periods}} behind.",
   "data.rule.other": "{column}: values that did not pass the check.",
   "data.error.dq_report_not_found": "The quality check is not ready yet.",
-  "data.error.snapshot_not_projected": "The data is still being prepared for browsing. Try again in a moment.",
+  "data.error.snapshot_not_projected": "This data cannot be browsed now. If it has just been loaded, try again in a moment. If it stays this way, upload the file again.",
   "data.error.serving_unavailable": "The data cannot be browsed in this environment.",
   "data.error.serving_busy": "Browsing is busy now. Try again in a moment.",
-  "data.error.demand_snapshot_not_found": "This version of the data was replaced. Refresh the page."
+  "data.error.demand_snapshot_not_found": "This version of the data was replaced. Try again to see the newest.",
+  "data.browser.notListed": "The data of that upload is still being prepared, or newer data has replaced it. Below is the newest version available.",
+  "data.readiness.points": "{points} of {weight} points",
+  "data.readiness.missing": "Missing periods",
+  "data.readiness.missingValue": "{missing} of {periods}",
+  "data.report.from": "{count, plural, one {Starting at line} other {Starting at lines}} {lines}",
+  "data.shown": "Showing {count}"
 }

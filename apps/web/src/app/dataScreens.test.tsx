@@ -6,7 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { Session } from "../auth/session";
 import type { Batch, Upload } from "../features/data/api";
-import { BATCH_ID, demand, ingestedAs, report, upload, UPLOAD_ID } from "../features/data/fixtures";
+import {
+  BATCH_ID,
+  demand,
+  grain,
+  ingestedAs,
+  report,
+  row,
+  upload,
+  UPLOAD_ID,
+} from "../features/data/fixtures";
 import { LATE_MS } from "../features/data/UploadPage";
 import { POLL_LIMIT, POLL_MS } from "../features/data/usePolled";
 import { I18nProvider } from "../i18n/I18nProvider";
@@ -38,7 +47,10 @@ function open(path: string, me = writer) {
     if (pathname === `/api/v1/uploads/${UPLOAD_ID}` && failure !== undefined)
       return Response.json({ code: failure }, { status: 503 });
     if (pathname.startsWith(`/api/v1/uploads/${UPLOAD_ID}`)) return Response.json(now.upload);
-    if (pathname === `/api/v1/batches/${BATCH_ID}/dq-report`) return Response.json(report);
+    if (pathname === `/api/v1/batches/${BATCH_ID}/dq-report`)
+      return now.batch?.status === "failed" // before the check
+        ? Response.json({ code: "dq_report_not_found" }, { status: 404 })
+        : Response.json(report);
     if (pathname === "/api/v1/data-readiness")
       return Response.json({ score: null, as_of: "2026-12-23", grains: [] });
     if (pathname === `/api/v1/batches/${BATCH_ID}`) return Response.json(now.batch);
@@ -128,17 +140,30 @@ describe("the data browser", () => {
 });
 
 describe("an upload's page", () => {
-  it("shows the quality report of a checked batch, and none for one that failed before", async () => {
+  it("leads from a load to its data", async () => {
+    const snapshot = grain();
+    now = ingestedAs({ snapshot_id: snapshot.snapshot_id });
+    const router = open(PAGE);
+    const answer = provider.api;
+    provider.api = (request) => {
+      if (request.url.endsWith("/data-readiness"))
+        return Response.json({ score: 82, as_of: "2026-12-23", grains: [snapshot] });
+      return request.url.includes("/rows")
+        ? Response.json({ items: [row("A-1")], next_cursor: null })
+        : answer(request);
+    };
+    fireEvent.click(await screen.findByRole("link", { name: ptBR["data.report.browse"] }));
+    expect(await screen.findByRole("cell", { name: "A-1" })).toBeInTheDocument();
+    expect(screen.queryByText(ptBR["data.browser.notListed"])).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/data");
+  });
+
+  it("shows the quality report of a checked batch", async () => {
     now = ingestedAs({ status: "quarantined" });
     open(PAGE);
     expect(
       await screen.findByRole("region", { name: ptBR["data.report.title"] }),
     ).toBeInTheDocument();
-    cleanup();
-    now = ingestedAs({ status: "failed" });
-    open(PAGE);
-    await screen.findByText(ptBR["data.status.failed"]);
-    expect(asked(`/api/v1/batches/${BATCH_ID}/dq-report`)).toBe(1);
   });
 
   it("opens at the mapping for who may ingest", async () => {

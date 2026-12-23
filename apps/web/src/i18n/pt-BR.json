@@ -290,7 +290,7 @@
   "data.mapping.wrongValue": "Escreva o valor no formato escolhido abaixo, em Como o arquivo escreve os valores.",
   "data.browser.title": "Dados validados",
   "data.browser.uploads": "Envios de dados",
-  "data.browser.empty": "Nenhum histórico de demanda carregado ainda. Envie um arquivo para começar.",
+  "data.browser.empty": "Nenhum histórico de demanda para mostrar. Se você acabou de carregar um arquivo, ele ainda está sendo preparado: atualize em instantes. Se não, envie um arquivo para começar.",
   "data.browser.grain": "Granularidade",
   "data.browser.rows": "Histórico de demanda",
   "data.browser.search": "Buscar por código",
@@ -358,8 +358,14 @@
   "data.rule.stale_data": "Os dados mais novos têm {count, plural, one {# período} other {# períodos}} de atraso.",
   "data.rule.other": "{column}: valores que não passaram na verificação.",
   "data.error.dq_report_not_found": "A verificação de qualidade ainda não está pronta.",
-  "data.error.snapshot_not_projected": "Os dados ainda estão sendo preparados para consulta. Tente de novo em instantes.",
+  "data.error.snapshot_not_projected": "Estes dados não estão disponíveis para consulta agora. Se acabaram de ser carregados, tente de novo em instantes. Se continuar assim, envie o arquivo de novo.",
   "data.error.serving_unavailable": "Os dados não podem ser consultados neste ambiente.",
   "data.error.serving_busy": "A consulta está ocupada agora. Tente de novo em instantes.",
-  "data.error.demand_snapshot_not_found": "Esta versão dos dados foi substituída. Atualize a página."
+  "data.error.demand_snapshot_not_found": "Esta versão dos dados foi substituída. Tente de novo para ver a mais nova.",
+  "data.browser.notListed": "Os dados daquele envio ainda estão sendo preparados, ou já foram substituídos por outros mais novos. Abaixo está a versão mais nova disponível.",
+  "data.readiness.points": "{points} de {weight} pontos",
+  "data.readiness.missing": "Períodos faltando",
+  "data.readiness.missingValue": "{missing} de {periods}",
+  "data.report.from": "{count, plural, one {A partir da linha} other {A partir das linhas}} {lines}",
+  "data.shown": "Mostrando {count}"
 }

@@ -36,8 +36,8 @@ async function read(uploadId: string): Promise<Progress> {
   return { upload, batch, late: Date.now() - new Date(batch.created_at).getTime() > LATE_MS };
 }
 
-/** The statuses of a batch that has a quality report. */
-const CHECKED = new Set(["validated", "committed", "quarantined"]);
+/** The statuses of a batch that has a quality report. One that failed has it only if it failed after the check. */
+const CHECKED = new Set(["validated", "committed", "quarantined", "failed"]);
 
 /** Nothing changes on its own any more. A hierarchy batch waits, validated, while other hierarchy files are missing. */
 function settled({ upload, batch }: Progress): boolean {

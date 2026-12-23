@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useIntl } from "react-intl";
 
-import { columnName } from "./messages";
+import { columnName, valueName } from "./messages";
 
 export interface CodesTableProps<T extends { keys: Record<string, string> }> {
   label: string;
@@ -23,7 +23,7 @@ export function CodesTable<T extends { keys: Record<string, string> }>({
   return (
     // Focusable, so that a keyboard can scroll it.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-    <div role="region" aria-label={label} tabIndex={0} className="overflow-x-auto">
+    <div role="group" aria-label={label} tabIndex={0} className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="text-left text-fg-muted">
           <tr>
@@ -44,7 +44,7 @@ export function CodesTable<T extends { keys: Record<string, string> }>({
             <tr key={rowKey(row)} className="border-t border-line-subtle">
               {keys.map((key) => (
                 <td key={key} className="py-1 pr-4">
-                  {row.keys[key]}
+                  {key === "demand_type" ? valueName(intl, row.keys[key] ?? "") : row.keys[key]}
                 </td>
               ))}
               {columns.map(({ name, numeric, cell }) => (
