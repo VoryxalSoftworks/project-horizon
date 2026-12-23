@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from horizon.ml import cleansing, stockouts
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.foundation import CHRONOS_BOLT_SMALL
@@ -99,6 +99,33 @@ def test_a_model_the_worker_cannot_load_stops_the_run_without_retries(monkeypatc
 def test_an_unknown_model_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown challengers"):
         RunSettings(window=60, backtest=BACKTEST, challengers=("chronos_2",))
+
+
+def test_a_run_without_inventory_is_as_before() -> None:
+    """The configuration of the code before runs could have inventory (#353), written out: its SHA-256 is in the
+    manifest of every run already registered."""
+    configuration = RunSettings(window=104, backtest=SETTINGS, challengers=("ets", "tsb")).configuration()
+    assert configuration == {
+        "window": 104,
+        "backtest": {
+            "horizon": 13,
+            "step": 13,
+            "decision_lag": [5, 13],
+            "lag_ranges": [],
+            "origins": 4,
+            "quantiles": [0.1, 0.5, 0.9],
+        },
+        "cleansing": {"outliers": True, "outlier_k": 4.0, "stockouts": True, "respect_events": True},
+        "models": ["seasonal_naive", "ets", "tsb"],
+        "choose": "horizon.ml.backtest.choose_lowest_error",
+        "methods": {
+            "backtest": backtest.METHOD,
+            "calibration": calibration.METHOD,
+            "cleansing": cleansing.METHOD,
+            "forecast": forecast.METHOD,
+            "global_model": global_model.METHOD,
+        },
+    }
 
 
 def test_the_stockout_rule_is_in_the_configuration_only_with_inventory(monkeypatch: pytest.MonkeyPatch) -> None:

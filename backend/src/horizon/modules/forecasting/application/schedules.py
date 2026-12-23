@@ -106,7 +106,7 @@ async def start_scheduled_run(
     as of the period of the due date in the schedule's time zone. When that run had an inventory snapshot, this one
     has the newest of its grain; when it had none, this one has none. Nothing is started, and the schedule stays, when
     the scope has no published run (nothing to repeat), when that run exists already (a daily schedule on weekly
-    data, say: same snapshot, same as-of date), or when `due_at` is not one of the schedule's due times."""
+    data, say: same snapshots, same as-of date), or when `due_at` is not one of the schedule's due times."""
     async with unit_of_work.transaction(context) as connection:
         schedule = await schedules_table.get_schedule(connection, scope)
         published = await runs_table.published_run_id(connection, scope)
