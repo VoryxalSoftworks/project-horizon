@@ -31,8 +31,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from horizon.core.clickhouse import ClickHouse, TenantIdentities
+from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
@@ -57,7 +59,7 @@ from horizon.modules.forecasting.application.profiling import (
     read_corrections,
     read_profiles,
 )
-from horizon.modules.forecasting.application.projections import ProjectionMismatch, project_run, projection_ready
+from horizon.modules.forecasting.application.projections import project_run, projection_ready
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
     OUTPUT_MANIFEST,
@@ -85,7 +87,6 @@ from horizon.modules.forecasting.workflows.retention import ProjectionRedriveWor
 from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_COMPUTE_QUEUE,
     FORECAST_TASK_QUEUE,
-    PROJECTION_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
 )

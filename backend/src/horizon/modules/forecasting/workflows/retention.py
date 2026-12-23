@@ -19,9 +19,9 @@ from temporalio import workflow
 
 with workflow.unsafe.imports_passed_through():
     from horizon.core.workflows.conventions import RETRY_POLICY, TenantScoped
+    from horizon.core.workflows.projection_queue import LOAD_ATTEMPT, LOAD_HEARTBEAT_TIMEOUT, LOAD_WINDOW
     from horizon.modules.forecasting.domain.retention import RETENTION_KIND
     from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
-    from horizon.modules.forecasting.workflows.run_input import LOAD_ATTEMPT, LOAD_HEARTBEAT_TIMEOUT, LOAD_WINDOW
 
 PRUNE = "forecasting.projections.prune"
 REDRIVE = "forecasting.projections.redrive"

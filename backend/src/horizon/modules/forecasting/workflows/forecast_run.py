@@ -28,6 +28,12 @@ with workflow.unsafe.imports_passed_through():
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
+    from horizon.core.workflows.projection_queue import (
+        LOAD_ATTEMPT,
+        LOAD_HEARTBEAT_TIMEOUT,
+        LOAD_WINDOW,
+        PROJECTION_TASK_QUEUE,
+    )
     from horizon.modules.audit.api import Actor
     from horizon.modules.forecasting.application import export_files, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
@@ -35,11 +41,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.forecasting.workflows.run_input import (
         COMPUTE_ATTEMPT,
         COMPUTE_WINDOW,
-        LOAD_ATTEMPT,
-        LOAD_HEARTBEAT_TIMEOUT,
-        LOAD_WINDOW,
         PROJECT,
-        PROJECTION_TASK_QUEUE,
         PUBLISH_WINDOW,
         RUN_KIND,
         STEP_WINDOW,

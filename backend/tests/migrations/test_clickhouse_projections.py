@@ -362,8 +362,8 @@ def test_a_load_retried_after_a_lost_answer_inserts_nothing_twice(
                 raise ClickHouseError(UNREACHABLE, "ReadTimeout")  # the insert ran; its answer was lost
 
         async def forgetful(self: ClickHouse, who: Credentials, sql: str, *args: Any) -> Any:  # noqa: ANN401
-            if sql.startswith("SELECT source, count()") and len(forgotten) < 2:  # the counts before the load:
-                forgotten.append(sql)  # as if nothing were there, so every part is sent again
+            if sql.startswith("SELECT source, count()") and sql not in forgotten:  # each table's count before the
+                forgotten.append(sql)  # load: as if nothing were there, so every part is sent again
                 return []
             return await real_query(self, who, sql, *args)
 

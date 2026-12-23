@@ -1,5 +1,5 @@
-"""What every load of lake Parquet into ClickHouse shares (02-data-platform §4): the names of a series, inserts that
-are whole or absent, and the queue that loads run on.
+"""What every load of lake Parquet into ClickHouse shares (02-data-platform §4): the names of a series, and inserts
+that are whole or absent.
 
 A load sends a Parquet part as it is, as one insert of one block, with the part's SHA-256 in each row (`source`). The
 part is then in ClickHouse whole or not at all, and counting the rows of each source says which parts are there.
@@ -9,20 +9,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from datetime import timedelta
 
 import pyarrow as pa
 
 from horizon.core.errors import HorizonError
 from horizon.core.lake import TablePart
 from horizon.core.lake_files import LakeFile
-
-# The queue whose workers hold ClickHouse, and the bounds of one load on it.
-PROJECTION_TASK_QUEUE = "horizon-projection-load"
-LOAD_ATTEMPT = timedelta(minutes=30)
-LOAD_WINDOW = timedelta(hours=1)  # waiting for a load worker and for the tenant's earlier load included
-LOAD_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
-BEAT_EVERY_SECONDS = 30.0  # well inside the heartbeat timeout
 
 KEYS = ("item_code", "location_code", "customer_code", "channel_code", "demand_type")  # a grain's keys, at most
 COLUMNS = ", ".join(KEYS)

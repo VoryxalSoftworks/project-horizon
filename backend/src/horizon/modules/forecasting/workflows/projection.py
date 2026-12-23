@@ -13,7 +13,6 @@ it.
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from uuid import UUID
 
@@ -22,9 +21,11 @@ from temporalio.exceptions import ApplicationError
 
 from horizon.core.auditing import audited, not_audited
 from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
+from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.forecasting.application.projections import project_run, redrive_run
 from horizon.modules.forecasting.application.retention import prune_projections
@@ -35,13 +36,6 @@ from horizon.modules.forecasting.workflows.run_input import PROJECT
 from horizon.modules.ingestion.api import IngestionError
 
 LOADS_AT_ONCE = 4  # per process: the cluster-wide cap of 02-data-platform §4.5 with one process
-BEAT_EVERY_SECONDS = 30.0  # well inside the step's heartbeat timeout (forecast_run.LOAD_HEARTBEAT_TIMEOUT)
-
-
-async def _beating() -> None:
-    while True:
-        await asyncio.sleep(BEAT_EVERY_SECONDS)
-        activity.heartbeat()
 
 
 def _tenant() -> TenantContext:
@@ -68,45 +62,39 @@ class ProjectionActivities:
     @not_audited("copies the run's own results into the serving store; the publication that follows is audited")
     async def project(self, arg: ProjectInput) -> int:
         """The forecast rows loaded."""
-        activity.heartbeat()
-        beats = asyncio.create_task(_beating())
         try:
-            loaded = await project_run(
-                self._unit_of_work,
-                self._storage,
-                self._clickhouse,
-                self._identities,
-                _tenant(),
-                UUID(arg.run_id),
-                beat=activity.heartbeat,
-            )
-        except (ForecastingError, IngestionError, ClickHouseError) as error:
+            async with heartbeats():
+                loaded = await project_run(
+                    self._unit_of_work,
+                    self._storage,
+                    self._clickhouse,
+                    self._identities,
+                    _tenant(),
+                    UUID(arg.run_id),
+                    beat=activity.heartbeat,
+                )
+        except (ForecastingError, IngestionError, ProjectionMismatch, ClickHouseError) as error:
             raise _final(error) from None
-        finally:
-            beats.cancel()
         return loaded.forecast_rows
 
     @activity.defn(name=REDRIVE)
     @audited("projection.reloaded")
     async def redrive(self, arg: ProjectInput) -> int:
         """The forecast rows of the run, loaded and checked."""
-        activity.heartbeat()
-        beats = asyncio.create_task(_beating())
         try:
-            loaded = await redrive_run(
-                self._unit_of_work,
-                self._storage,
-                self._clickhouse,
-                self._identities,
-                _tenant(),
-                UUID(arg.run_id),
-                actor=_actor(),
-                beat=activity.heartbeat,
-            )
-        except (ForecastingError, IngestionError, ClickHouseError) as error:
+            async with heartbeats():
+                loaded = await redrive_run(
+                    self._unit_of_work,
+                    self._storage,
+                    self._clickhouse,
+                    self._identities,
+                    _tenant(),
+                    UUID(arg.run_id),
+                    actor=_actor(),
+                    beat=activity.heartbeat,
+                )
+        except (ForecastingError, IngestionError, ProjectionMismatch, ClickHouseError) as error:
             raise _final(error) from None
-        finally:
-            beats.cancel()
         return loaded.forecast_rows
 
     @activity.defn(name=PRUNE)
@@ -132,7 +120,7 @@ def _actor() -> Actor:
     return Actor.system(activity.info().workflow_id or "unknown")
 
 
-def _final(error: ForecastingError | IngestionError | ClickHouseError) -> ApplicationError:
+def _final(error: ForecastingError | IngestionError | ProjectionMismatch | ClickHouseError) -> ApplicationError:
     """Domain errors: asking again cannot change them. ClickHouse: busy, or the tenant's earlier load still runs,
     is retried."""
     if isinstance(error, ClickHouseError):

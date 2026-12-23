@@ -9,7 +9,6 @@ verified grant (`current_tenant()`), never from the input.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
@@ -21,18 +20,18 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from horizon.core.auditing import audited, not_audited
     from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
-    from horizon.core.clickhouse_loads import (
-        BEAT_EVERY_SECONDS,
-        LOAD_ATTEMPT,
-        LOAD_HEARTBEAT_TIMEOUT,
-        LOAD_WINDOW,
-        PROJECTION_TASK_QUEUE,
-        ProjectionMismatch,
-    )
+    from horizon.core.clickhouse_loads import ProjectionMismatch
     from horizon.core.platform.object_storage import ObjectStorage
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
     from horizon.core.workflows.conventions import ACTIVITY_TIMEOUT, RETRY_POLICY, TenantScoped
+    from horizon.core.workflows.projection_queue import (
+        LOAD_ATTEMPT,
+        LOAD_HEARTBEAT_TIMEOUT,
+        LOAD_WINDOW,
+        PROJECTION_TASK_QUEUE,
+        heartbeats,
+    )
     from horizon.modules.audit.api import Actor
     from horizon.modules.catalog.api import (
         CatalogError,
@@ -190,29 +189,20 @@ class HistoryActivities:
     @not_audited("copies a committed snapshot into the serving store; its creation is audited")
     async def load(self, arg: BatchInput) -> int:
         """The rows of the batch's demand snapshot, loaded and checked; 0 for a batch that made none."""
-        activity.heartbeat()
-        beats = asyncio.create_task(_beating())
         try:
-            snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
-            if snapshot is None:
-                return 0
-            loaded = await load_history(
-                self._storage, self._clickhouse, self._identities, _tenant(), snapshot, activity.heartbeat
-            )
+            async with heartbeats():
+                snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
+                if snapshot is None:
+                    return 0
+                loaded = await load_history(
+                    self._storage, self._clickhouse, self._identities, _tenant(), snapshot, activity.heartbeat
+                )
         except (IngestionError, ProjectionMismatch) as error:
             raise _final(error) from None
         except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: retried
             retryable = error.code in RETRYABLE
             raise ApplicationError(str(error), type="clickhouse", non_retryable=not retryable) from None
-        finally:
-            beats.cancel()
         return loaded.rows
-
-
-async def _beating() -> None:
-    while True:
-        await asyncio.sleep(BEAT_EVERY_SECONDS)
-        activity.heartbeat()
 
 
 def _final(error: IngestionError | CatalogError | ProjectionMismatch) -> ApplicationError:

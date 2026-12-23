@@ -170,7 +170,7 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 
 def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
     """The load of a committed demand snapshot, on the queue whose workers hold ClickHouse (`PROJECTION_TASK_QUEUE`
-    of `horizon.core.clickhouse_loads`). Refuses a worker without ClickHouse: its loads could never run."""
+    of `horizon.core.workflows.projection_queue`). Refuses a worker without ClickHouse: its loads could never run."""
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
     made = HistoryActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)

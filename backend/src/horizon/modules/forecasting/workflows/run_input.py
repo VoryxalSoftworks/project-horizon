@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from uuid import UUID
 
 from horizon.core.workflows.conventions import TenantScoped
+from horizon.core.workflows.projection_queue import LOAD_WINDOW
 from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
 
 FORECAST_TASK_QUEUE = "horizon-forecast"
@@ -24,12 +25,8 @@ STEP_WINDOW = timedelta(minutes=10)  # register, verify, complete, end
 COMPUTE_ATTEMPT = timedelta(hours=2)
 COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
-# The projection load (issue #18), on its own queue: workflows/projection.py.
-PROJECTION_TASK_QUEUE = "horizon-projection-load"
+# The projection load (issue #18), on its own queue (horizon.core.workflows.projection_queue): workflows/projection.py.
 PROJECT = "forecasting.project"
-LOAD_ATTEMPT = timedelta(minutes=30)
-LOAD_WINDOW = timedelta(hours=1)  # waiting for a load worker and for the tenant's earlier load included
-LOAD_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 # 7 h 40 min: the grant's TTL.
 RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 
