@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from collections.abc import Iterator
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -25,7 +26,9 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    case,
     func,
+    or_,
     select,
     text,
 )
@@ -92,6 +95,23 @@ ENTITY_TABLES: dict[str, tuple[Table, str]] = {
     ),
     "channels": (_entity("channels", "channel_code", Column("name", Text)), "channel_code"),
 }
+
+
+def _history(entity: Table) -> Table:
+    """The versions of an entity: its columns as they were, from `valid_from` on."""
+    own = [Column(c.name, c.type) for c in entity.c if c.name not in ("tenant_id", "id", "updated_at")]
+    return Table(
+        f"{entity.name}_history",
+        metadata,
+        Column("tenant_id", Uuid, primary_key=True),
+        Column("entity_id", Uuid, primary_key=True),
+        *own,
+        Column("valid_from", DateTime(timezone=True), primary_key=True),
+        Column("batch_id", Uuid),
+    )
+
+
+HISTORY_TABLES: dict[str, Table] = {name: _history(table) for name, (table, _) in ENTITY_TABLES.items()}
 hierarchies = Table(
     "hierarchies",
     metadata,
@@ -107,6 +127,7 @@ hierarchy_versions = Table(
     Column("hierarchy_id", Uuid),
     Column("version", Integer),
     Column("content_sha256", Text),
+    Column("created_at", DateTime(timezone=True)),
 )
 hierarchy_levels = Table(
     "hierarchy_levels",
@@ -181,20 +202,31 @@ async def lock_hierarchies(connection: AsyncConnection, tenant_id: UUID) -> None
 
 
 async def upsert_entities(
-    connection: AsyncConnection, tenant_id: UUID, dataset: str, rows: pa.Table, *, batch_id: UUID | None = None
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    dataset: str,
+    rows: pa.Table,
+    *,
+    batch_id: UUID | None = None,
+    only_new: bool = False,
 ) -> int:
     """Insert new codes and update known ones whose values changed; ids of known codes never change.
 
     Each batch is one statement over `unnest` of column arrays: no per-row round trips, and a row that is
     already identical is not rewritten (no dead tuple, no history row, `updated_at` keeps meaning "last change").
     A placeholder is never identical: the load replaces it, with the same values too, and clears its mark.
-    Returns the rows inserted or changed.
+    With `only_new`, a code the dataset already has is left as it is. Returns the rows inserted or changed.
     """
     table, code = ENTITY_TABLES[dataset]
     columns = [c for c in CONTRACTS[dataset].columns if c.name != "attributes"]
     names = [c.name for c in columns]
     changed = [*(n for n in names if n != code), "attributes"]
     arrays = ", ".join(f"CAST(:{c.name} AS {_SQL_TYPES[c.type]}[])" for c in columns)
+    update = f"""DO UPDATE
+            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, placeholder = false,
+                updated_at = now()
+            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active, t.placeholder)
+                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true, false)"""  # noqa: S608 - names from the contract
     statement = text(
         _with_history(
             dataset,
@@ -203,11 +235,7 @@ async def upsert_entities(
             SELECT CAST(:tenant_id AS uuid), u.id, {", ".join(f"u.{n}" for n in names)}, CAST(u.attributes AS jsonb)
             FROM unnest(CAST(:id AS uuid[]), {arrays}, CAST(:attributes AS text[]))
                 AS u(id, {", ".join(names)}, attributes)
-            ON CONFLICT (tenant_id, {code}) DO UPDATE
-            SET {", ".join(f"{n} = excluded.{n}" for n in changed)}, active = true, placeholder = false,
-                updated_at = now()
-            WHERE ({", ".join(f"t.{n}" for n in changed)}, t.active, t.placeholder)
-                IS DISTINCT FROM ({", ".join(f"excluded.{n}" for n in changed)}, true, false)
+            ON CONFLICT (tenant_id, {code}) {"DO NOTHING" if only_new else update}
             """,  # noqa: S608
         )
     )
@@ -299,18 +327,28 @@ async def deactivate_missing(connection: AsyncConnection, dataset: str, rows: pa
         """  # noqa: S608
     )
     ids = list((await connection.execute(missing, {"codes": rows.column(code).to_pylist()})).scalars())
+    return await deactivate_entities(connection, dataset, ids, batch_id=batch_id)
+
+
+async def deactivate_entities(
+    connection: AsyncConnection, dataset: str, ids: list[UUID], *, batch_id: UUID | None = None
+) -> int:
+    """Mark the entities inactive, with a history row each; one that already is stays as it is. Returns how many."""
+    table, _ = ENTITY_TABLES[dataset]
     statement = text(
         _with_history(
             dataset,
             f"""
             UPDATE catalog.{table.name} AS t SET active = false, updated_at = now()
-            WHERE t.id = ANY(CAST(:ids AS uuid[]))
+            WHERE t.id = ANY(CAST(:ids AS uuid[])) AND t.active
             """,  # noqa: S608
         )
     )
+    changed = 0
     for start in range(0, len(ids), BATCH_ROWS):
-        await connection.execute(statement, {"ids": ids[start : start + BATCH_ROWS], "batch_id": batch_id})
-    return len(ids)
+        parameters = {"ids": ids[start : start + BATCH_ROWS], "batch_id": batch_id}
+        changed += (await connection.execute(statement, parameters)).rowcount
+    return changed
 
 
 async def read_entities(connection: AsyncConnection, dataset: str) -> pa.Table:
@@ -369,6 +407,27 @@ async def read_codes(connection: AsyncConnection, dataset: str, *, active_only: 
     return pa.concat_arrays(chunks) if chunks else pa.array([], pa.string())
 
 
+async def read_ended_items(connection: AsyncConnection, as_of: date) -> pa.Table:
+    """The items no longer sold at `as_of`, by code, with the last day sold where it is known. Placeholders are left
+    out: nobody loaded them, so they say nothing about sales."""
+    items, _ = ENTITY_TABLES["items"]
+    ended = items.c.end_date < as_of
+    stopped = ~items.c.active | ((items.c.lifecycle_status == "discontinued") & items.c.end_date.is_(None))
+    query = (
+        select(items.c.item_code, case((ended, items.c.end_date)))
+        .where(items.c.placeholder.is_(False), or_(ended, stopped))
+        .order_by(items.c.item_code)
+    )
+    fields: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field("last_day_sold", pa.date32())]
+    schema = pa.schema(fields)
+    result = await connection.stream(query)
+    batches = [
+        pa.RecordBatch.from_pylist([{"item_code": row[0], "last_day_sold": row[1]} for row in part], schema=schema)
+        async for part in result.partitions(BATCH_ROWS)
+    ]
+    return pa.Table.from_batches(batches, schema=schema)
+
+
 def content_digest(*tables: pa.Table) -> str:
     """A SHA-256 of the tables' rows in a fixed order: equal content, equal digest, however the rows came."""
     digest = hashlib.sha256()
@@ -400,16 +459,19 @@ _INSERT_LEAVES = text(
 )
 
 
+async def lock_hierarchy(connection: AsyncConnection, tenant_id: UUID, dimension: str) -> None:
+    """Let one new version of one hierarchy at a time be made, until this transaction ends, so version numbers never
+    collide. Taking it again in the same transaction changes nothing."""
+    key = f"catalog.hierarchy:{tenant_id}:{dimension}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
 async def insert_hierarchy_version(
     connection: AsyncConnection, tenant_id: UUID, dimension: str, levels: pa.Table, nodes: pa.Table, leaves: pa.Table
 ) -> tuple[int, bool]:
     """A new version of one hierarchy, unless its content equals the latest. Returns the version number, and
     whether this call added it."""
-    # One load at a time per tenant and hierarchy, so version numbers never collide.
-    await connection.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"catalog.hierarchy:{tenant_id}:{dimension}"},
-    )
+    await lock_hierarchy(connection, tenant_id, dimension)
     digest = content_digest(levels, nodes, leaves)
     await connection.execute(
         insert(hierarchies).values(tenant_id=tenant_id, id=uuid7(), dimension=dimension).on_conflict_do_nothing()

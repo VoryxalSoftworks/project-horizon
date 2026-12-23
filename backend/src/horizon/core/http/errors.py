@@ -99,6 +99,22 @@ class RequestTooLarge(HorizonError):
     title = "Request body too large"
 
 
+class PreconditionRequired(HorizonError):
+    """A change to a mutable resource without `If-Match`: it could overwrite a change the caller never saw."""
+
+    code = "precondition_required"
+    status = 428
+    title = "If-Match required"
+
+
+class PreconditionFailed(HorizonError):
+    """The resource is no longer the version that `If-Match` names: read it again and repeat the change."""
+
+    code = "precondition_failed"
+    status = 412
+    title = "Resource changed meanwhile"
+
+
 class InvalidCursor(HorizonError):
     """A cursor that was tampered with, is malformed, or belongs to another query (other filter or order)."""
 

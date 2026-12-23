@@ -17,7 +17,8 @@ from test_demand_snapshots import committed
 from test_ingestion import new_tenant
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
-from test_series_profiles import run, same
+from test_master_data_commit import committed as committed_master_data
+from test_series_profiles import EMPTY, history_until, master_data, run, same
 
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -172,9 +173,10 @@ def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
         chosen_times, forecast_cuts = [], []
 
         async def fails_after(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
-            if len(done) == writes:
-                raise ConnectionError
-            done.append(prefix)
+            if "last_day_sold" not in table.column_names:  # the items no longer sold come first, with inventory
+                if len(done) == writes:
+                    raise ConnectionError
+                done.append(prefix)
             return await real_write(lake, prefix, table)  # type: ignore[arg-type]
 
         with monkeypatch.context() as patch:
@@ -347,6 +349,72 @@ def test_later_balances_change_no_earlier_origin(migrated: str, tenants: list[Te
         # Week 23 is after the third origin: it is no longer scored there, and the forecasts are the same.
         assert same(one[2].drop_columns(["scored"]), two[2].drop_columns(["scored"]))
         assert not one[3]["forecast"].equals(two[3]["forecast"])  # it is before the holdout's
+
+    run(tenants, scenario)
+
+
+def test_a_discontinued_item_is_scored_on_its_recorded_demand(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        results = []
+        for status in ("active", "discontinued"):
+            await committed_master_data(acme, master_data(status))
+            run_id = uuid.uuid4()
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+            results.append(await everything(storage, acme, run_id))
+        active, gone = ([[r for r in table.to_pylist() if r["item_code"] == "A"] for table in t[:4]] for t in results)
+        assert active[:2] == gone[:2]  # weeks 14 to 21 are before the end
+        assert [any(r["scored"] for r in rows) for rows in active] == [True, True, False, False]
+        assert all(r["scored"] for rows in gone for r in rows)
+        last = [next(r["forecast"] for r in rows if r["model"] == "mean") for rows in (active[3], gone[3])]
+        assert last[1] < last[0]  # weeks 22 to 25 are trained on as the zeros they were
+
+    run(tenants, scenario)
+
+
+def test_the_backtest_reads_the_items_that_profiling_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_until())
+        inventory = await committed_inventory(acme, balances(*EMPTY))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        profiling = forecasting.ProfilingInputs(
+            snapshot.id, asked.as_of, asked.window, asked.cleansing, inventory_snapshot_id=inventory.id
+        )
+        await committed_master_data(acme, master_data("discontinued"))
+        run_id = uuid.uuid4()
+        await forecasting.profile_series(work, storage, acme, run_id, profiling)
+        await committed_master_data(acme, master_data("active"))  # sold again, after the run read it
+        await forecasting.backtest_series(work, storage, acme, run_id, asked)
+        rows = (await forecasting.read_backtest(storage, acme, run_id, week(26), "seasonal_naive")).to_pylist()
+        assert all(row["scored"] for row in rows)  # with A on sale, its weeks without stock are not
+
+    run(tenants, scenario)
+
+
+def test_the_end_of_sales_deduced_for_the_rolling_origins_ignores_the_holdout(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        await committed_master_data(acme, master_data("discontinued"))
+        results, calibrations = [], []
+        for back in (False, True):  # in the holdout A stays without stock, or has some again and sells
+            sales = history_until().decode().splitlines()
+            if back:
+                sales = [
+                    f"{row[:-2]},10" if row.startswith("A,") and row[2:12] >= str(week(26)) else row for row in sales
+                ]
+            snapshot = await committed(acme, ("\n".join(sales) + "\n").encode())
+            stock = [(item, day, 10 if back and day >= week(26) else 0) for item, day, _ in EMPTY]
+            inventory = await committed_inventory(acme, balances(*stock))
+            run_id, asked = uuid.uuid4(), replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+            results.append(await everything(storage, acme, run_id))
+            calibrations.append(await forecasting.read_calibration(storage, acme, run_id))
+        one, two = results
+        assert [same(a, b) for a, b in zip(one, two, strict=True)] == [True, True, True, False, True, False]
+        assert same(*calibrations)
 
     run(tenants, scenario)
 

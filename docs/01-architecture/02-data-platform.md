@@ -182,7 +182,8 @@ Its retention is that of demand snapshots too (§2.4), after each commit of an i
 A batch of items, locations, customers or channels is loaded into the catalog's tables (PostgreSQL) as a `full` load (§2.1):
 
 - **Send the whole list.** The file replaces the dataset. An active code that is not in it becomes inactive. Nothing is deleted, and a later file that has the code makes it active again.
-- **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time; nothing reads it as of a date yet.
+- **History (SCD2).** Every row that a load changes is also written to `catalog.<dataset>_history`, with `valid_from`, the time it was committed, and the `batch_id` that made it. A version lasts until the next one of the same code. The runtime roles never update or delete history. A later step refers to master data by batch and time. The API reads it as of a time.
+- **Changes through the API** ([09 §4](09-api-design.md#4-bulk-data-endpoints), [#81](https://github.com/VoryxalSoftworks/project-horizon/issues/81)). An entity added, changed or made inactive through the API writes the same rows and the same history, without a `batch_id`. A change is valid from when it is committed: it cannot be dated in the past or the future. A later file still replaces the dataset: it overwrites the change, and an entity it leaves out becomes inactive.
 - **Order and retries.** Loads of a dataset apply one at a time, under a lock, and the one committed last wins. The rows, their history, the batch's state and the audit event are one transaction, so a retried commit applies once.
 - **Refused rows.** A batch with a row the catalog refuses, such as `attributes` that are not a JSON object, ends `failed` and changes nothing. Its problem has the rule (`attributes`), how many rows and the first row numbers, never a value. It keeps its row count and staged table.
 
@@ -229,6 +230,7 @@ s3://horizon-lake-{env}-{region}/
         backtest_scores/part-*.parquet  # WAPE, bias, MASE per window, model, scope and lag range; holdout coverage and pinball
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
+        items_not_sold/part-*.parquet # with an inventory snapshot: items no longer sold, last day sold (04 §4.2)
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
     exports/{export_id}/...

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
@@ -27,6 +28,7 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     lock_hierarchies,
     missing_codes,
     read_codes,
+    read_ended_items,
     read_entities,
     read_hierarchy,
     read_places,
@@ -59,8 +61,8 @@ async def load_master_data(
     if present and present != set(HIERARCHY_DATASETS):
         raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
     for name, table in datasets.items():
-        _check_contract(name, table)
-    split = _trees(datasets) if present else {}
+        check_contract(name, table)
+    split = check_trees(datasets) if present else {}
 
     rows: dict[str, int] = {}
     versions: dict[str, int] = {}
@@ -82,7 +84,7 @@ async def load_master_data(
                 target = ("tenant", context.tenant_id)
                 await record(connection, context.tenant_id, actor, "master_data.loaded", target=target, details=changed)
     except DBAPIError as error:
-        raise _rejected(error) from None
+        raise rejected(error) from None
     return MasterDataLoad(rows, versions)
 
 
@@ -104,12 +106,12 @@ async def replace_master_data_in(
     """A full load of one entity dataset, in the caller's transaction, under `lock_master_data_in`: upsert every
     row, and mark the active codes that are not among them inactive. Each entity that changes gets a history row
     with `batch_id`. Raises InvalidDataset, InvalidAttributes or MasterDataRejected."""
-    _check_contract(dataset, rows)
+    check_contract(dataset, rows)
     try:
         written = await upsert_entities(connection, context.tenant_id, dataset, rows, batch_id=batch_id)
         deactivated = await deactivate_missing(connection, dataset, rows, batch_id=batch_id)
     except DBAPIError as error:
-        raise _rejected(error) from None
+        raise rejected(error) from None
     details: dict[str, str | int | None] = {dataset: written, "deactivated": deactivated}
     await record(
         connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
@@ -173,15 +175,15 @@ async def replace_hierarchies_in(
     if set(datasets) != set(HIERARCHY_DATASETS):
         raise ValueError(f"hierarchies need {list(HIERARCHY_DATASETS)} together")
     for name, table in datasets.items():
-        _check_contract(name, table)
+        check_contract(name, table)
     versions: dict[str, int] = {}
     try:
-        for hierarchy, tables in _trees(datasets).items():
+        for hierarchy, tables in check_trees(datasets).items():
             versions[hierarchy], _ = await insert_hierarchy_version(
                 connection, context.tenant_id, hierarchy, *(tables[name] for name in HIERARCHY_DATASETS)
             )
     except DBAPIError as error:
-        raise _rejected(error) from None
+        raise rejected(error) from None
     details: dict[str, str | int | None] = {name: str(batch_ids[name]) for name in HIERARCHY_DATASETS}
     details |= {f"{hierarchy}_hierarchy_version": version for hierarchy, version in versions.items()}
     await record(
@@ -190,7 +192,7 @@ async def replace_hierarchies_in(
     return versions
 
 
-def _trees(datasets: Mapping[str, pa.Table]) -> dict[str, dict[str, pa.Table]]:
+def check_trees(datasets: Mapping[str, pa.Table]) -> dict[str, dict[str, pa.Table]]:
     """Levels, nodes and leaves split per hierarchy, each checked as one tree (InvalidHierarchy otherwise)."""
     named = {value for name in HIERARCHY_DATASETS for value in datasets[name].column("hierarchy").unique().to_pylist()}
     split = {
@@ -208,13 +210,15 @@ def _trees(datasets: Mapping[str, pa.Table]) -> dict[str, dict[str, pa.Table]]:
     return split
 
 
-def _check_contract(name: str, table: pa.Table) -> None:
+def check_contract(name: str, table: pa.Table) -> None:
     report = validate(table, CONTRACTS[name])
     if not report.ok:
-        raise InvalidDataset(f"{name} does not pass its contract", report)
+        # Columns and rules only: a value is the tenant's data.
+        broken = ", ".join(dict.fromkeys(f"{v.column or 'key'} ({v.rule})" for v in report.violations))
+        raise InvalidDataset(f"{name} does not pass its contract: {broken}", report)
 
 
-def _rejected(error: DBAPIError) -> MasterDataRejected:
+def rejected(error: DBAPIError) -> MasterDataRejected:
     # The driver's message and DETAIL can quote the failing row, which is the tenant's data: keep the code.
     orig = error.orig
     return MasterDataRejected(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None))
@@ -248,6 +252,14 @@ async def read_location_places(
     """The state (UF) and IBGE municipality code of each location that has either, by location code."""
     async with unit_of_work.transaction(context) as connection:
         return await read_places(connection)
+
+
+async def read_items_no_longer_sold(unit_of_work: UnitOfWork, context: TenantContext, as_of: date) -> pa.Table:
+    """The tenant's items that were no longer sold at `as_of`: `item_code`, and `last_day_sold` or null. An item is no
+    longer sold when its `end_date` has passed, when it is inactive (missing from the last full load), or when it is
+    discontinued without a date. One that is discontinued from a later day on is still sold."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_ended_items(connection, as_of)
 
 
 async def read_known_codes(

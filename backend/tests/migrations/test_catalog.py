@@ -19,7 +19,7 @@ import pytest
 from organizations_support import InMemoryOrganizations
 
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import API, WORKER
+from horizon.core.db_roles import API, OWNER, WORKER
 from horizon.core.http.pagination import PageParams
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
@@ -154,10 +154,17 @@ def test_another_tenant_sees_no_master_data(migrated: str, synthetic: dict[str, 
     assert all(table.num_rows == 0 for table in asyncio.run(scenario()).values())
 
 
-def test_the_api_cannot_write_master_data(migrated: str, synthetic: dict[str, pa.Table]) -> None:
+def test_a_write_the_database_refuses_names_no_value(
+    migrated: str, connect: Connect, synthetic: dict[str, pa.Table]
+) -> None:
     async def scenario() -> None:
         acme, _ = await two_tenants()
-        async with unit_of_work(API) as work:
+        owner = await connect(OWNER, migrated)
+        try:
+            await owner.execute(f'REVOKE INSERT ON catalog.channels FROM "{WORKER}"')
+        finally:
+            await owner.close()
+        async with unit_of_work(WORKER) as work:
             await catalog.load_master_data(work, acme, {"channels": synthetic["channels"]}, actor=ACTOR)
 
     with pytest.raises(catalog.MasterDataRejected) as error:

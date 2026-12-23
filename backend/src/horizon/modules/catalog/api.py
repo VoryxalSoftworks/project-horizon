@@ -13,6 +13,7 @@ from horizon.modules.catalog.application.master_data import (
     load_master_data,
     lock_hierarchies_in,
     lock_master_data_in,
+    read_items_no_longer_sold,
     read_known_codes,
     read_location_places,
     read_master_data,
@@ -28,6 +29,7 @@ from horizon.modules.catalog.domain.errors import (
     InvalidHierarchy,
     MasterDataRejected,
 )
+from horizon.modules.catalog.http.router import router
 
 __all__: list[str] = [
     "ENTITY_DATASETS",
@@ -44,11 +46,13 @@ __all__: list[str] = [
     "load_master_data",
     "lock_hierarchies_in",
     "lock_master_data_in",
+    "read_items_no_longer_sold",
     "read_known_codes",
     "read_location_places",
     "read_master_data",
     "refused_attributes",
     "replace_hierarchies_in",
     "replace_master_data_in",
+    "router",
     "unknown_location_codes_in",
 ]

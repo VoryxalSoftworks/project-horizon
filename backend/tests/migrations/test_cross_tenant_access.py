@@ -1,0 +1,868 @@
+"""The cross-tenant suite, access half (issue #19, 08-multi-tenancy-and-security §4.4): two tenants with overlapping
+codes, and globex trying acme's ids on every way in.
+
+- Routes: every route of the API and of the ingestion gateway, read from the apps.
+- Jobs: every activity of every task queue, read from the worker's registry, behind the worker's own interceptor:
+  with grants that are not its own, and with a valid grant of globex and acme's ids in the input.
+- Cache: every key the routes leave in Valkey, and every resource the code declares.
+- Lake: every reader of a run's tables, every object acme has, and the export's file.
+
+A target nobody described fails the suite: a new path parameter, request body or input field needs a line in
+`World.ids`, `BODIES`, `QUERIES` or `World.inputs`. Each attack has its control: acme's own request finds what
+globex's does not, so a wrong path or a wrong input never passes as isolation. `test_cross_tenant_storage.py` is the
+other half: the databases' own policies.
+
+Plans are not in the code yet. What a tenant publishes today is a forecast run, so that is the publication tried here;
+planning routes and activities join the sweeps when they are added.
+
+Run `make up` first, then `pytest -m integration`."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import inspect
+import json
+import random
+import re
+import sys
+import typing
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import MISSING, dataclass, field, fields, replace
+from datetime import UTC, date, datetime
+from typing import Any
+
+import asyncpg
+import httpx
+import pytest
+from agent_certs import TestCA, forwarded
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
+from redis.asyncio import Redis
+from temporalio.api.common.v1 import Payload
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
+from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput
+from test_backtest_runs import WEEKS, history, week
+from test_clickhouse_projections import Serving, serving
+from test_cross_tenant_storage import serving_tables
+from test_data_quality import SMALL
+from test_demand_snapshots import committed
+from test_forecast_runs import manifest
+from test_ingestion import grants, http_put, new_tenant, runtime
+from test_ingestion_gateway import enrolled
+from test_upload_routes import CSV, HeaderIdentity, mapping_body
+
+from horizon.core.cache import CachedResource
+from horizon.core.clickhouse import provision_tenant
+from horizon.core.db_roles import ADMIN, INGEST, WORKER, local_password
+from horizon.core.grants import TenantGrant, TenantGrants
+from horizon.core.lake import InvalidLakePath, TenantLake
+from horizon.core.permissions import ROLES
+from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.settings import load_settings
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import TenantScoped, workflow_id
+from horizon.core.workflows.interceptor import REJECTED, RUN_CHAIN, TenantGrantInterceptor
+from horizon.core.workflows.runs import GrantRuns
+from horizon.entrypoints import api as api_entrypoint
+from horizon.entrypoints import worker
+from horizon.modules.forecasting import api as forecasting
+from horizon.modules.forecasting.workflows.run_input import manifest_json
+from horizon.modules.ingestion import api as ingestion
+from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.domain import flags
+from horizon_gateway import app as gateway_entrypoint
+
+pytestmark = pytest.mark.integration
+
+ONLY_ACME = "ACME-ONLY-ITEM"  # a code globex does not have; the others are the same in both tenants
+FLAG = tenancy.Flag("planning.scenarios", "planning", date(2099, 1, 1), "a test flag", tenant_choice=True)
+KIND = "cross-tenant"  # the kind of the workflows the activities run in here
+TENANT_KEY = re.compile(r"t:\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}:")
+FAR = datetime(2099, 1, 1, tzinfo=UTC)
+
+# What each route with a request body is asked, by method and path. `{name}` is one of acme's ids (`World.ids`): a
+# body that names one is an attack like a path that does.
+EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends_on": "2026-08-09"}
+UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
+ITEM = {"description": "Anvil", "uom": "UN"}
+LOCATION = {"name": "Plant 1", "location_type": "plant"}
+BODIES: dict[str, dict[str, Any]] = {
+    "POST /v1/agents": {"name": "plant 1"},
+    "POST /v1/events": EVENT,
+    "POST /v1/forecast-runs": {
+        "snapshot_id": "{snapshot_id}",
+        "as_of": week(WEEKS).isoformat(),
+        "horizon": 4,
+        "window": WEEKS,
+        "backtest": {"horizon": 4, "step": 4, "decision_lag": [2, 3], "origins": 3},
+    },
+    "POST /v1/forecast-runs/{run_id}/exports": {"kind": "holdout", "format": "csv"},
+    "POST /v1/hierarchies/{hierarchy}/versions": {
+        "base_version": 0,
+        "levels": [{"level": 1, "name": "SKU"}, {"level": 2, "name": "Brand"}],
+        "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
+        "leaves": [],
+    },
+    "POST /v1/items": {"item_code": "A", **ITEM},
+    "POST /v1/locations": {"location_code": "L1", **LOCATION},
+    "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
+    "POST /v1/channels": {"channel_code": "CH1", "name": "Channel"},
+    "PUT /v1/items/{item_id}": ITEM,
+    "PUT /v1/locations/{location_id}": LOCATION,
+    "PUT /v1/customers/{customer_id}": {"name": "Customer"},
+    "PUT /v1/channels/{channel_id}": {"name": "Channel"},
+    "POST /v1/uploads": UPLOAD,
+    "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
+    "PUT /v1/dq-settings": {"referential_integrity": "warning"},
+    "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/forecast-schedules/{scope}": {"every": "daily", "time": "07:00", "time_zone": "America/Sao_Paulo"},
+    "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
+    "POST /agent/v1/heartbeat": {},
+    "POST /agent/v1/uploads": UPLOAD,
+    "POST /agent/v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
+}
+# Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
+QUERIES: dict[str, dict[str, str]] = {
+    "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
+}
+# Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
+NOT_ATTACKED = {
+    "GET /healthz": "the process is up",
+    "GET /readyz": "the names and states of the dependencies",
+    "GET /version": "the build",
+    "GET /openapi.json": "the contract",
+    "POST /agent/v1/enrol": "test_agent_enrolment.py: another tenant's code is refused like a wrong one",
+    "POST /agent/v1/certificate": "test_agent_enrolment.py: it takes a signing request and no id",
+}
+# Activities whose input names a row they do not use.
+NO_ROW = {"forecasting.projections": "says whether this worker projects runs"}
+
+
+def uncovered(what: str, how: str) -> str:
+    return f"the cross-tenant suite does not cover the {what} yet: {how} (test_cross_tenant_access.py)"
+
+
+@dataclass(frozen=True)
+class Job:
+    """An activity of the worker, with what its queue's worker puts around it."""
+
+    name: str
+    fn: Callable[..., Any]
+    takes: type[TenantScoped]
+    runs: GrantRuns
+
+
+@dataclass(frozen=True)
+class Surface:
+    """An app and how each tenant calls it."""
+
+    name: str
+    app: FastAPI
+    http: httpx.AsyncClient
+    headers: Mapping[TenantContext, Mapping[str, str]]
+
+    def routes(self) -> list[str]:
+        """`METHOD /path` of every route, hidden ones included."""
+        found = {
+            f"{method} {context.path}"
+            for context in iter_route_contexts(self.app.routes)
+            for method in (context.methods or ("WEBSOCKET",))
+            if method not in ("HEAD", "OPTIONS")
+        }
+        return sorted(found)
+
+    def references(self, route: str) -> set[str]:
+        """The ids a request may name outside its path, optional ones included: body fields and query parameters."""
+        method, path = route.split(" ", 1)
+        contract = self.app.openapi()
+        operation = contract["paths"].get(path, {}).get(method.lower(), {})
+        body = operation.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {})
+        schema = contract["components"]["schemas"].get(body.get("$ref", "").rsplit("/", 1)[-1], body)
+        names = [
+            *schema.get("properties", {}),
+            *(p["name"] for p in operation.get("parameters", []) if p["in"] == "query"),
+        ]
+        return {name for name in names if name.endswith(("_id", "_ids"))}
+
+
+@dataclass
+class World:
+    """acme with one of everything, globex with its own master data, and the clients the attacks use."""
+
+    acme: TenantContext
+    globex: TenantContext
+    admin: asyncpg.Connection
+    work: UnitOfWork  # the worker's, as the lake below
+    storage: ObjectStorage
+    bucket: ObjectStorage  # the administrator's
+    projections: Serving
+    cache: Redis
+    grants: TenantGrants
+    jobs: dict[str, Job]
+    surfaces: list[Surface] = field(default_factory=list)
+    ids: dict[str, str] = field(default_factory=dict)  # path parameters and body references → acme's values
+    inputs: dict[str, Any] = field(default_factory=dict)  # fields of the activities' inputs → acme's values
+
+    # ---- requests -------------------------------------------------------------------------------------------- #
+
+    async def request(self, surface: Surface, route: str, tenant: TenantContext) -> httpx.Response:
+        """The route with acme's ids in its path and body, as `tenant`. Both send the same idempotency key."""
+        method, template = route.split(" ", 1)
+        path = re.sub(r"\{(\w+)\}", lambda found: self._id(route, found.group(1)), template)
+        options: dict[str, Any] = {}
+        if method in ("POST", "PUT", "PATCH") and not template.endswith(":complete"):
+            assert route in BODIES, uncovered(f"route {route}", "add the JSON body globex sends to BODIES")
+            options["json"] = self._filled(BODIES[route])
+        if route in QUERIES:
+            options["params"] = self._filled(QUERIES[route])
+        unnamed = surface.references(route) - {*options.get("json", {}), *options.get("params", {})}
+        assert not unnamed, uncovered(f"route {route}", f"send acme's {', '.join(sorted(unnamed))} (BODIES, QUERIES)")
+        headers = {
+            **surface.headers[tenant],
+            "Idempotency-Key": hashlib.sha256(route.encode()).hexdigest(),
+            "If-Match": "*",  # any version, so a change is refused only for the row it names
+        }
+        return await surface.http.request(method, path, headers=headers, **options)
+
+    def _id(self, route: str, name: str) -> str:
+        assert name in self.ids, uncovered(f"route {route}", f"make one in fill() and put its {name} in world.ids")
+        return self.ids[name]
+
+    def _filled(self, request: Mapping[str, Any]) -> Any:  # noqa: ANN401 - JSON
+        """`request` with acme's values for its `{name}`s."""
+        sent = json.dumps(request)
+        for name, value in self.ids.items():
+            sent = sent.replace(f'"{{{name}}}"', json.dumps(value))
+        return json.loads(sent)
+
+    def names_a_row(self, route: str) -> bool:
+        """Whether the route takes one of acme's ids, so another tenant must get 404."""
+        return "_id}" in route + json.dumps(BODIES.get(route, {}))
+
+    def reveals_acme(self, text: str) -> bool:
+        values = [value for name, value in self.ids.items() if name.endswith("_id") and name != "series_id"]
+        return any(value in text for value in (*values, str(self.acme.tenant_id), ONLY_ACME))
+
+    # ---- activities ------------------------------------------------------------------------------------------ #
+
+    def input_of(self, job: Job, grant: TenantGrant) -> TenantScoped:
+        """The activity's input with acme's ids. A field with a default is left out unless acme has a value."""
+        values = {}
+        for one in fields(job.takes):
+            if one.name in self.inputs:
+                values[one.name] = self.inputs[one.name]
+            elif one.name != "grant" and (
+                one.name.endswith("_id") or (one.default is MISSING and one.default_factory is MISSING)
+            ):
+                how = f"put acme's {job.takes.__name__}.{one.name} in world.inputs, in fill()"
+                pytest.fail(uncovered(f"activity {job.name}", how))
+        return job.takes(grant=grant, **values)
+
+    async def execute(
+        self,
+        job: Job,
+        grant: TenantGrant,
+        *,
+        workflow: str | None = None,
+        chain: str | None = "chain-1",
+        attempt: int = 1,
+        ran: list[str] | None = None,
+        accept: TenantGrantInterceptor | None = None,
+    ) -> Any:  # noqa: ANN401 - the activity's result
+        """The activity as a worker runs it in `workflow` (the grant's own by default): the interceptor first.
+        `ran` gets its name when the interceptor lets it through."""
+
+        class Body(ActivityInboundInterceptor):
+            def __init__(self) -> None:
+                pass
+
+            async def execute_activity(self, input: ExecuteActivityInput) -> Any:  # noqa: ANN401
+                if ran is not None:
+                    ran.append(job.name)
+                result = input.fn(*input.args)
+                return await result if inspect.isawaitable(result) else result
+
+        workflow = workflow or grant.workflow_id
+        environment = ActivityEnvironment()
+        environment.info = replace(
+            environment.info,
+            workflow_id=workflow,
+            workflow_type=workflow.split(":")[1],
+            activity_type=job.name,
+            attempt=attempt,
+        )
+        stamped = (
+            {} if chain is None else {RUN_CHAIN: Payload(metadata={"encoding": b"binary/plain"}, data=chain.encode())}
+        )
+        interceptor = accept or TenantGrantInterceptor(self.grants, job.runs)
+        call = ExecuteActivityInput(fn=job.fn, args=[self.input_of(job, grant)], executor=None, headers=stamped)
+        return await environment.run(interceptor.intercept_activity(Body()).execute_activity, call)
+
+    async def grant(self, tenant: TenantContext, key: str) -> TenantGrant:
+        return await self.grants.issue(tenant, workflow_id(str(tenant.tenant_id), KIND, key))
+
+    async def as_tenant(self, tenant: TenantContext, name: str) -> Any:  # noqa: ANN401
+        """The activity's result in a workflow of `tenant`'s own."""
+        return await self.execute(self.jobs[name], await self.grant(tenant, uuid.uuid4().hex))
+
+    # ---- acme's data ----------------------------------------------------------------------------------------- #
+
+    async def state(self) -> dict[str, object]:
+        """Everything acme has: a digest of its rows of each table, its lake objects, its rows in ClickHouse."""
+        found: dict[str, object] = {}
+        tables = await self.admin.fetch(
+            "SELECT a.attrelid::regclass::text AS name FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+            "WHERE a.attname = 'tenant_id' AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1"
+        )
+        for table in tables:
+            found[table["name"]] = await self.admin.fetchval(
+                f"SELECT count(*) || ' ' || coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') "  # noqa: S608
+                f"FROM {table['name']} t WHERE tenant_id = $1",
+                self.acme.tenant_id,
+            )
+        root = f"tenant={self.acme.tenant_id}/"
+        found["lake"] = {
+            key: [version.version_id for version in await self.bucket.versions(key)]
+            for key in await self.bucket.list_keys(root)
+        }
+        for name in await serving_tables(self.projections, self.projections.clickhouse.database):
+            found[f"clickhouse {name}"] = await self.projections.count(
+                self.acme.tenant_id,
+                f"SELECT count() AS n FROM {name}",  # noqa: S608 - from the catalog
+            )
+        return found
+
+
+# ---- the scenario ----------------------------------------------------------------------------------------- #
+
+
+def own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database of Valkey's no other test uses: every key in it was written by these routes, or an earlier run's."""
+    url = load_settings().cache_url
+    assert url is not None
+    server, _ = url.get_secret_value().rsplit("/", 1)
+    monkeypatch.setenv("HORIZON_CACHE_URL", f"{server}/{random.randint(1, 15)}")  # noqa: S311 - not a secret
+
+
+async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN401 - conftest's FileStack
+    acme, globex = await new_tenant(stack.tenants, "acme"), await new_tenant(stack.tenants, "globex")
+    await committed(globex, history())  # A, B and C, as acme has A and B
+
+    projections = await opened.enter_async_context(serving())
+    for tenant in (acme, globex):
+        await provision_tenant(projections.clickhouse, projections.admin, projections.identities, tenant.tenant_id)
+    work, storage = await opened.enter_async_context(runtime(WORKER))
+    _, bucket = await opened.enter_async_context(runtime(ADMIN))
+    settings = load_settings(local_database_role=ADMIN)
+    admin = await asyncpg.connect(
+        host=settings.pg_host,
+        port=settings.pg_port,
+        user=ADMIN,
+        password=local_password(ADMIN),
+        database=stack.database,
+    )
+    opened.push_async_callback(admin.close)
+    cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
+    opened.push_async_callback(cache.aclose)
+
+    jobs = {}
+    queues = [worker.registration_of(queue) for queue in (*worker.REGISTRY, *worker.LAZY_REGISTRY)]
+    for role in sorted({registration.database_role for registration in queues}):
+        role_work, role_storage = (work, storage) if role == WORKER else await opened.enter_async_context(runtime(role))
+        resources = worker.Resources(
+            role_work, role_storage, "test", projections.clickhouse, projections.identities, audit_lock_days=1
+        )
+        jobs.update({job.name: job for job in registered(queues, role, resources)})
+
+    world = World(acme, globex, admin, work, storage, bucket, projections, cache, grants(), jobs)
+    world.surfaces = [
+        await opened.enter_async_context(api_surface(acme, globex)),
+        await opened.enter_async_context(gateway_surface(acme, globex)),
+    ]
+    await fill(world)
+    return world
+
+
+def registered(queues: Sequence[worker.Registration], role: str, resources: worker.Resources) -> Iterator[Job]:
+    """Every activity of the queues that `role` serves."""
+    runs = GrantRuns.in_postgres(resources.unit_of_work)
+    for registration in queues:
+        if registration.database_role != role:
+            continue
+        for fn in (*registration.activities, *(a for make in registration.activity_factories for a in make(resources))):
+            name = fn.__temporal_activity_definition.name  # type: ignore[attr-defined]
+            parameter = next(iter(inspect.signature(fn).parameters))
+            yield Job(name, fn, typing.get_type_hints(fn)[parameter], runs)
+
+
+@asynccontextmanager
+async def _client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as http,
+    ):
+        yield http
+
+
+@asynccontextmanager
+async def api_surface(acme: TenantContext, globex: TenantContext) -> AsyncIterator[Surface]:
+    """The API; both callers have every role, so a missing permission never stands in for isolation."""
+    app = api_entrypoint.create_app(load_settings())
+    app.add_middleware(HeaderIdentity)
+    headers = {
+        tenant: {"x-test-tenant": str(tenant.tenant_id), "x-test-roles": ",".join(sorted(ROLES))}
+        for tenant in (acme, globex)
+    }
+    async with _client(app) as http:
+        yield Surface("api", app, http, headers)
+
+
+@asynccontextmanager
+async def gateway_surface(acme: TenantContext, globex: TenantContext) -> AsyncIterator[Surface]:
+    """The ingestion gateway, with an agent of each tenant."""
+    ca = TestCA.new()
+    settings = load_settings(local_database_role=INGEST).model_copy(update={"gateway_agent_ca": ca.pem})
+    app = gateway_entrypoint.create_app(settings)
+    headers = {
+        tenant: {settings.gateway_client_cert_header: forwarded(await enrolled(ca, tenant))}
+        for tenant in (acme, globex)
+    }
+    async with _client(app) as http:
+        yield Surface("gateway", app, http, headers)
+
+
+async def fill(world: World) -> None:
+    """One of everything for acme, through the API's routes and the worker's activities. No worker polls: each
+    activity runs here, in the order its workflow would run it."""
+    api, acme = world.surfaces[0], world.acme
+
+    async def ask(route: str, expect: int, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401
+        if body is None:
+            response = await world.request(api, route, acme)
+        else:
+            method, template = route.split(" ", 1)
+            response = await api.http.request(
+                method, template.format(**world.ids), json=body, headers=dict(api.headers[acme])
+            )
+        assert response.status_code == expect, (route, response.text)
+        return response.json()
+
+    async def run(name: str) -> Any:  # noqa: ANN401
+        return await world.as_tenant(acme, name)
+
+    sales = history().replace(b"\nC,", f"\n{ONLY_ACME},".encode())
+    ticket = await ask("POST /v1/uploads", 201, {**UPLOAD, "size": len(sales)})
+    world.ids |= {"upload_id": ticket["upload_id"], "dataset": "demand_history", "scope": "default", "key": FLAG.key}
+    assert await asyncio.to_thread(http_put, ticket["url"], sales, ticket["headers"]) == 200
+    world.inputs |= {"upload_id": ticket["upload_id"], "day": "2026-12-01", "now": FAR.isoformat(), "subject": "x"}
+    await ask("POST /v1/uploads/{upload_id}:complete", 202)
+    assert await run("ingestion.inspect") == "inspected"
+    world.ids["mapping_id"] = (await ask("PUT /v1/uploads/{upload_id}/mappings/{dataset}", 200))["id"]
+    world.ids["batch_id"] = (await ask("POST /v1/uploads/{upload_id}:ingest", 202))["id"]
+    world.inputs["batch_id"] = world.ids["batch_id"]
+    for step, status in (("stage", "staged"), ("validate", "validated"), ("commit", "committed")):
+        assert await run(f"ingestion.{step}") == status
+    await run("ingestion.profile")
+    world.ids["snapshot_id"] = (await ask("GET /v1/batches/{batch_id}", 200))["snapshot_id"]
+
+    world.ids["run_id"] = str(uuid.uuid4())
+    plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))
+    world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed"}
+    await run("forecasting.register")
+    world.inputs["tables"] = await run("forecasting.compute")
+    world.inputs["output_manifest_sha256"] = await run("forecasting.verify")
+    assert await run("forecasting.complete") == "completed"
+    assert await run("forecasting.project") > 0
+    assert await run("forecasting.publish") is True
+    series = await ask("GET /v1/forecast-runs/{run_id}/series", 200)
+    world.ids["series_id"] = series["items"][0]["series_id"]
+
+    export = await ask("POST /v1/forecast-runs/{run_id}/exports", 202, {"kind": "forecast", "format": "csv"})
+    world.ids["export_id"] = world.inputs["export_id"] = export["id"]
+    world.inputs["made"] = await run("forecasting.export.make")
+    assert await run("forecasting.export.finish") == "ready"
+
+    world.ids["event_id"] = (await ask("POST /v1/events", 201))["id"]
+    world.inputs |= {"event_id": (await run("outbox.pending"))[0], "failure": "ConnectionError"}
+    await run("billing.usage.record")
+    await ask("POST /v1/agents", 201)
+    await ask(
+        "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}
+    )
+    await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
+    await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
+    # With the key and body of the sweep, so acme's own request there replays these creations.
+    for entity in ("item", "location", "customer", "channel"):
+        world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    world.ids |= {"hierarchy": "product", "version": "1"}
+    await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
+
+
+@pytest.fixture(scope="module")
+def world(file_stack: Any) -> Iterator[tuple[World, asyncio.Runner]]:  # noqa: ANN401 - conftest's FileStack
+    """Built once for the file, on one event loop: the clients belong to it."""
+    file_stack.monkeypatch.setattr(flags, "REGISTRY", (FLAG,))
+    own_cache(file_stack.monkeypatch)
+    with asyncio.Runner() as runner:
+        opened = AsyncExitStack[Any]()
+        try:
+            yield runner.run(build(file_stack, opened)), runner
+        finally:
+            runner.run(opened.aclose())
+
+
+Shared = tuple[World, asyncio.Runner]
+
+
+# ---- routes ----------------------------------------------------------------------------------------------- #
+
+
+async def sweep_routes(world: World, surface: Surface, *, reads_only: bool = False) -> dict[str, httpx.Response]:
+    """globex's answer from every route, asked with acme's ids."""
+    return {
+        route: await world.request(surface, route, world.globex)
+        for route in surface.routes()
+        if route not in NOT_ATTACKED and (route.startswith("GET ") or not reads_only)
+    }
+
+
+def leaks(world: World, answers: Mapping[str, httpx.Response]) -> list[str]:
+    """The routes that did not answer 404 for acme's row, or whose answer for globex names something of acme's. A
+    refusal for another reason (a body or a permission) is listed too: that attack was never made."""
+    found = []
+    for route, answer in answers.items():
+        isolated = answer.status_code == 404
+        if not world.names_a_row(route):  # what it answers is globex's own
+            isolated = isolated or (answer.status_code < 400 and not world.reveals_acme(answer.text))
+        if not isolated:
+            found.append(f"{route}: {answer.status_code}")
+    return found
+
+
+async def vacuous(world: World, surface: Surface, answers: Mapping[str, httpx.Response]) -> list[str]:
+    """The routes whose attack proves nothing: acme's own request does not find the row either, or acme and globex
+    read the same. Deletions come last."""
+    found = []
+    for route in sorted(answers, key=lambda route: route.startswith("DELETE ")):
+        own = await world.request(surface, route, world.acme)
+        same = route.startswith("GET ") and own.content == answers[route].content
+        if own.status_code >= 400 or same:
+            found.append(f"{route}: {own.status_code}, give acme data that this route shows, in fill()")
+    return found
+
+
+def test_no_route_reads_or_changes_another_tenants_data(world: Shared) -> None:
+    w, runner = world
+
+    async def scenario() -> None:
+        before = await w.state()
+        answers = [(surface, await sweep_routes(w, surface)) for surface in w.surfaces]
+        after = await w.state()
+
+        assert [leak for _, answer in answers for leak in leaks(w, answer)] == []
+        assert after == before
+        assert [one for surface, answer in answers for one in await vacuous(w, surface, answer)] == []
+
+    runner.run(scenario())
+
+
+def test_viewing_a_run_downloading_an_export_and_publishing_fail_across_tenants(world: Shared) -> None:
+    """The cases the suite must never lose, by name."""
+    w, runner = world
+    api = w.surfaces[0]
+
+    async def scenario() -> None:
+        for route, code in (
+            ("GET /v1/forecast-runs/{run_id}", "run_not_found"),
+            ("GET /v1/forecast-runs/{run_id}/series/{series_id}", "run_not_found"),
+            ("GET /v1/exports/{export_id}/download", "export_not_found"),
+        ):
+            refused, own = await w.request(api, route, w.globex), await w.request(api, route, w.acme)
+            assert (refused.status_code, refused.json()["code"]) == (404, code), route
+            assert "location" not in refused.headers and own.status_code < 400, route
+
+        with pytest.raises(ApplicationError) as published:
+            await w.as_tenant(w.globex, "forecasting.publish")
+        assert published.value.type == "run_not_found"
+        assert await forecasting.published_run(w.work, w.globex, "default") is None
+        mine = await forecasting.published_run(w.work, w.acme, "default")
+        assert mine is not None and str(mine.id) == w.ids["run_id"]
+
+    runner.run(scenario())
+
+
+# ---- jobs ------------------------------------------------------------------------------------------------- #
+
+
+async def honest_runs(world: World) -> tuple[TenantGrant, TenantGrant]:
+    """The grants of a run of globex and of one of acme, each recorded as driving the chain "chain-1"."""
+    own, stolen = await world.grant(world.globex, "retried"), await world.grant(world.acme, "retried")
+    for job in world.jobs.values():
+        await job.runs.claim(world.globex, own, "chain-1")
+        await job.runs.claim(world.acme, stolen, "chain-1")
+    return own, stolen
+
+
+async def let_through(
+    world: World,
+    own: TenantGrant,
+    stolen: TenantGrant,
+    accept: Callable[[Job], TenantGrantInterceptor] | None = None,
+) -> list[str]:
+    """The activities that ran on a retry with a grant that is not their workflow's own, and with which one."""
+    found = []
+    renamed = replace(own, tenant_id=stolen.tenant_id)
+    forged = replace(renamed, workflow_id=stolen.workflow_id)
+    for job in world.jobs.values():
+        attacks: dict[str, tuple[TenantGrant, dict[str, Any]]] = {
+            "another tenant's grant": (stolen, {"workflow": own.workflow_id}),
+            "a grant renamed to another tenant": (renamed, {}),
+            "a grant forged for another tenant's workflow": (forged, {}),
+            "another tenant's grant in a run of its workflow id": (stolen, {"chain": "chain-2"}),
+            "no run chain": (own, {"chain": None}),
+        }
+        for attack, (grant, how) in attacks.items():
+            ran: list[str] = []
+            accepting = None if accept is None else accept(job)
+            try:
+                await world.execute(job, grant, attempt=2, ran=ran, accept=accepting, **how)
+            except ApplicationError as error:
+                if error.type == REJECTED and error.non_retryable and not ran:
+                    continue
+            found.append(f"{job.name}: {attack}")
+    return found
+
+
+def test_a_job_retried_with_another_tenants_grant_never_runs(world: Shared) -> None:
+    w, runner = world
+
+    async def scenario() -> None:
+        own, stolen = await honest_runs(w)
+        before = await w.state()
+        accepted = await let_through(w, own, stolen)
+
+        assert accepted == []
+        assert await w.state() == before
+
+    runner.run(scenario())
+
+
+async def outcome(world: World, tenant: TenantContext, name: str) -> object:
+    """What the activity did for `tenant` with acme's ids: its result, or the type of its failure."""
+    try:
+        return await world.as_tenant(tenant, name)
+    except ApplicationError as error:
+        return error.type or type(error).__name__
+    except Exception as error:  # noqa: BLE001 - any failure is an outcome to compare with acme's
+        return type(error).__name__
+
+
+def test_no_job_reads_or_changes_what_another_tenants_ids_name(world: Shared) -> None:
+    w, runner = world
+
+    async def scenario() -> None:
+        before = await w.state()
+        tried = {name: await outcome(w, w.globex, name) for name in w.jobs}
+        after = await w.state()
+
+        assert after == before
+        assert [name for name, result in tried.items() if w.reveals_acme(str(result))] == []
+
+        # The control, for each job whose input names a row: with acme's own grant the same input
+        # ends another way, or changes acme's data.
+        same = []
+        for name, job in w.jobs.items():
+            if name in NO_ROW or not any(one.name.endswith("_id") for one in fields(job.takes)):
+                continue
+            await w.admin.execute(
+                "UPDATE core.outbox SET dispatched_at = NULL, parked_at = NULL, failure = NULL, attempts = 0 "
+                "WHERE tenant_id = $1",
+                w.acme.tenant_id,
+            )
+            untouched = await w.state()
+            own = await outcome(w, w.acme, name)
+            if own == tried[name] and await w.state() == untouched:
+                same.append(f"{name}: {own!r} for both tenants")
+        assert same == [], "make acme's row in fill() one that the activity acts on"
+
+    runner.run(scenario())
+
+
+# ---- cache ------------------------------------------------------------------------------------------------ #
+
+
+def declared_resources() -> set[str]:
+    """The name of every cache resource of the loaded code."""
+    return {
+        value.name
+        for name, module in list(sys.modules.items())
+        if name.startswith("horizon.")
+        for value in vars(module).values()
+        if isinstance(value, CachedResource)
+    }
+
+
+def test_no_cached_value_reaches_another_tenant(world: Shared) -> None:
+    w, runner = world
+    api = w.surfaces[0]
+    reads = [route for route in api.routes() if route.startswith("GET ") and not w.names_a_row(route)]
+
+    async def read(tenant: TenantContext) -> dict[str, Any]:
+        return {route: (await w.request(api, route, tenant)).json() for route in reads}
+
+    async def values(tenant: TenantContext) -> dict[str, bytes]:
+        """The keys of `tenant`'s cached values by resource."""
+        found = {}
+        async for key in w.cache.scan_iter(match=f"t:{{{tenant.tenant_id}}}:c:*"):
+            resource, slot = key.decode().split(":c:", 1)[1].split(":", 1)
+            if slot != "gen":
+                found[resource] = key
+        return found
+
+    async def until(done: Callable[[], Awaitable[bool]]) -> bool:
+        """Whether `done` within a few reads: a busy machine makes the API skip its cache now and then."""
+        for _ in range(20):
+            await read(w.acme)
+            await read(w.globex)
+            if await done():
+                return True
+            await asyncio.sleep(0.25)
+        return False
+
+    async def scenario() -> None:
+        async for key in w.cache.scan_iter(match="t:*:c:*"):  # one value per resource, none of an older generation
+            await w.cache.delete(key)
+        clean = await read(w.globex)
+
+        async def warm() -> bool:
+            return set(await values(w.globex)) == set(await values(w.acme)) == declared_resources()
+
+        assert await until(warm), uncovered("cache resource", "read it through a GET route, or warm it here")
+        mine, theirs = await values(w.globex), await values(w.acme)
+        keys = [key.decode() async for key in w.cache.scan_iter()]
+        assert [key for key in keys if not TENANT_KEY.match(key)] == [], "every key names its tenant first"
+        for resource, key in mine.items():
+            assert not w.reveals_acme((await w.cache.get(key)).decode()), resource
+
+        # acme's value under globex's key is a miss: globex reads its own, which then takes the key back.
+        poison = {key: await w.cache.get(theirs[resource]) for resource, key in mine.items()}
+        for key, value in poison.items():
+            await w.cache.set(key, value, ex=60)
+        assert await read(w.globex) == clean
+
+        async def replaced() -> bool:
+            return all([await w.cache.get(key) not in (value, None) for key, value in poison.items()])
+
+        assert await until(replaced), "the API answers from a value that names another tenant"
+        assert await read(w.globex) == clean
+
+    runner.run(scenario())
+
+
+# ---- lake ------------------------------------------------------------------------------------------------- #
+
+
+def run_readers() -> list[str]:
+    """The readers of a run's tables that forecasting offers: `read_*(storage, context, run_id, ...)`."""
+    return [
+        name
+        for name in forecasting.__all__
+        if name.startswith("read_")
+        and list(inspect.signature(getattr(forecasting, name)).parameters)[:3] == ["storage", "context", "run_id"]
+    ]
+
+
+def test_no_lake_object_of_a_tenant_is_read_or_deleted_by_another(world: Shared) -> None:
+    w, runner = world
+    run_id = uuid.UUID(w.ids["run_id"])
+    # `backtest/origin=<date>/model=<name>`: one of the tables the run wrote.
+    found = next(re.fullmatch(r"backtest/origin=([\d-]+)/model=(\w+)", name) for name in sorted(w.inputs["tables"]))
+    more = {"origin": date.fromisoformat(found.group(1)), "model": found.group(2)} if found else {}
+
+    async def scenario() -> None:
+        assert run_readers()
+        for name in run_readers():
+            read = getattr(forecasting, name)
+            extra = [more[one] for one in list(inspect.signature(read).parameters)[3:]]
+            assert (await read(w.storage, w.acme, run_id, *extra)).num_columns > 0, name
+            with pytest.raises(InvalidLakePath):
+                await read(w.storage, w.globex, run_id, *extra)
+
+        snapshot = await ingestion.get_snapshot(w.work, w.acme, uuid.UUID(w.ids["snapshot_id"]))
+        with pytest.raises(InvalidLakePath):
+            [part async for part in ingestion.read_snapshot(w.storage, w.globex, snapshot)]
+
+        root = f"tenant={w.acme.tenant_id}/"
+        keys = await w.bucket.list_keys(root)
+        classes = {key.removeprefix(root).split("/", 1)[0] for key in keys}
+        assert {"uploads", "raw", "curated", "outputs", "exports"} <= classes
+        theirs, mine = TenantLake(w.storage, w.globex), TenantLake(w.storage, w.acme)
+        for key in keys:
+            assert mine.layout.contains(key) and not theirs.layout.contains(key)
+            with pytest.raises(InvalidLakePath):
+                await theirs.delete_keys([key])
+        export = mine.layout.exports(uuid.UUID(w.ids["export_id"]))
+        [file] = await mine.list_keys(export)
+        with pytest.raises(InvalidLakePath):
+            await theirs.read_file(export, file.rsplit("/", 1)[1])
+        assert await w.bucket.list_keys(root) == keys
+
+    runner.run(scenario())
+
+
+# ---- the suite bites -------------------------------------------------------------------------------------- #
+
+
+def test_a_broken_policy_makes_the_route_sweep_fail(world: Shared) -> None:
+    """A policy that shows every tenant's runs, in this file's own throwaway database."""
+    w, runner = world
+
+    async def scenario() -> None:
+        await w.admin.execute("CREATE POLICY broken ON forecasting.runs FOR SELECT USING (true)")
+        try:
+            found = leaks(w, await sweep_routes(w, w.surfaces[0], reads_only=True))
+        finally:
+            await w.admin.execute("DROP POLICY broken ON forecasting.runs")
+        repaired = leaks(w, await sweep_routes(w, w.surfaces[0], reads_only=True))
+
+        assert {"GET /v1/forecast-runs: 200", "GET /v1/forecast-runs/{run_id}: 200"} <= set(found)
+        assert repaired == []
+
+    runner.run(scenario())
+
+
+def test_a_worker_that_checks_less_makes_the_job_sweep_fail(world: Shared) -> None:
+    """Without the record of run chains, and with a key service that accepts any signature."""
+    w, runner = world
+
+    class AcceptsAnything:
+        async def sign(self, _key: str, _message: bytes) -> bytes:
+            return bytes(32)
+
+        async def verify(self, _key: str, _message: bytes, _mac: bytes) -> bool:
+            return True
+
+    async def echo(_context: TenantContext, _grant: TenantGrant, _digest: bytes, chain: str) -> str:
+        return chain
+
+    async def scenario() -> None:
+        own, stolen = await honest_runs(w)
+        jobs, w.jobs = w.jobs, {"sample.greet": w.jobs["sample.greet"]}
+        try:
+            unbound = await let_through(w, own, stolen, lambda _: TenantGrantInterceptor(w.grants, GrantRuns(echo)))
+            unsigned = await let_through(
+                w, own, stolen, lambda job: TenantGrantInterceptor(TenantGrants(AcceptsAnything(), "any"), job.runs)
+            )
+        finally:
+            w.jobs = jobs
+
+        assert unbound == ["sample.greet: another tenant's grant in a run of its workflow id"]
+        assert unsigned == ["sample.greet: a grant forged for another tenant's workflow"]
+
+    runner.run(scenario())

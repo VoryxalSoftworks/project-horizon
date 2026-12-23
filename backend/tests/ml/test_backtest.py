@@ -18,7 +18,7 @@ from horizon.ml.classification import CLASSES, SHORT_HISTORY
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, complete_periods
-from horizon.ml.stockouts import IN_STOCK, NO_BALANCE, OUT_OF_STOCK, mark_stockouts
+from horizon.ml.stockouts import IN_STOCK, NO_BALANCE, OUT_OF_STOCK, mark_stockouts, not_sold
 
 SETTINGS = bt.BacktestSettings(horizon=4, step=3, decision_lag=(2, 3), origins=3)
 CLEANSING = CleansingSettings()
@@ -244,6 +244,15 @@ def test_an_origin_between_two_empty_balances_does_not_use_the_later_one() -> No
     np.testing.assert_array_equal(one.quantiles, two.quantiles)
     np.testing.assert_array_equal(one.scale, two.scale)
     assert not one.scored[0].any() and two.scored[0].all()  # it only says what is not scored
+
+
+def test_the_periods_after_the_end_of_sales_are_scored_and_learnt_as_recorded() -> None:
+    demand, stock = with_empty_shelves(*range(50, 80))
+    items = pa.table({"item_code": ["S000"], "last_day_sold": pa.nulls(1, pa.date32())})
+    known = demand.with_stock(stock)
+    origin = forecast(known.with_not_sold(not_sold(known, items)), 60)
+    assert_same(origin, forecast(demand, 60))
+    assert origin.scored.all() and not forecast(known, 60).scored[0].any()
 
 
 def test_the_stock_of_a_scored_period_reaches_no_model() -> None:
