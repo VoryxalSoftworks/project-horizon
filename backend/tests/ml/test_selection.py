@@ -85,6 +85,7 @@ def test_a_group_weighs_its_series_by_value_and_a_small_one_takes_the_wider() ->
     valued = sel.choose_top_k(errors_of(rows, scored=scored, demand_class=classes, unit_value=dear))
     assert cheap[-2, 1] / cheap[-2, 2] == pytest.approx((1.5 * (size - 1) + 30) / (size - 1 + 40))
     assert valued[-2, 1] / valued[-2, 2] == pytest.approx(1.5)  # the last smooth series is worth nothing
+    assert cheap[-2, 0] == valued[-2, 0] == 0  # the limit holds for a group too: seasonal naive is out
     np.testing.assert_array_equal(valued[-1], valued[-2])  # one lumpy series: the choice of all of them
 
 

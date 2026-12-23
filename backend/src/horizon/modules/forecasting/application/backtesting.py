@@ -297,8 +297,11 @@ async def backtest_series(
             weights = selection.check_weights(await asyncio.to_thread(weigh, errors), errors)
             names = selection.members(weights, errors.models)
             missed = await asyncio.to_thread(_average_error, rolling, without, scopes, settings)
-            if await tables.finished(WEIGHTS) is None:  # a run may have stopped between the two tables
-                await tables.write(WEIGHTS, await asyncio.to_thread(_weights_table, panel, weights, errors.models))
+            weighed = await asyncio.to_thread(_weights_table, panel, weights, errors.models)
+            if (before := await tables.finished(WEIGHTS)) is None:
+                await tables.write(WEIGHTS, weighed)
+            elif not before.equals(weighed):  # a run may have stopped between the two tables
+                raise RunInputsChanged("the run's weights are not those its backtest gives")
             table = await asyncio.to_thread(_selection, panel, errors, names, missed, basis)
             await tables.write(SELECTION, table)
     elif (chosen := await tables.finished(SELECTION)) is not None:
@@ -575,6 +578,8 @@ def weights_of(table: pa.Table, chosen: pa.Table, models: Sequence[str]) -> Matr
         raise RunInputsChanged("the run's weights are of other series or models")
     weights = np.zeros((chosen.num_rows, len(models)))
     weights[rows, np.asarray(position, dtype=np.int64)] = np.asarray(table.column("weight"))
+    if selection.members(weights, models) != chosen.column("model").to_pylist():
+        raise RunInputsChanged("the run's weights are of other models than its selection")
     return weights
 
 
