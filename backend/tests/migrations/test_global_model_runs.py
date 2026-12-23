@@ -107,7 +107,7 @@ def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolli
     before = np.mean([row["forecast"] for row in rows if row["period_start"] == promoted - timedelta(days=7)])
     assert during > 2 * before
 
-    check_the_averages_calibration(every, calibration, selection)
+    check_the_averages_calibration(every[:-1], calibration, selection)  # without the holdout
 
 
 def check_the_averages_calibration(every: list[pa.Table], calibration: pa.Table, selection: pa.Table) -> None:
@@ -127,8 +127,8 @@ def check_the_averages_calibration(every: list[pa.Table], calibration: pa.Table,
     scopes = Scopes(np.zeros(ITEMS, dtype=np.int8), np.zeros(ITEMS, dtype=bool))  # not used: every period is scored
     residuals, missed = [], np.zeros(ITEMS)
     for number, table in enumerate(every):
-        apart = [k for k in range(len(CUTS)) if k != number and abs(CUTS[k] - CUTS[number]) >= horizon]
-        others = apart or [k for k in range(len(CUTS)) if k != number]
+        apart = [k for k in range(len(every)) if k != number and abs(CUTS[k] - CUTS[number]) >= horizon]
+        others = apart or [k for k in range(len(every)) if k != number]
         scored = np.full(ITEMS, len(others) * (last - first + 1))
         seen = RollingErrors(NAMES, sum(errors[k] for k in others), scored, scored, scopes, int(scored[0]))
         weights = choose_top_k(seen).T[:, :, None]
