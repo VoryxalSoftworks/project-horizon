@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-23 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -222,10 +222,11 @@ s3://horizon-lake-{env}-{region}/
     curated/demand_history/snapshot={snapshot_id}/YYYY-MM-*.parquet   # rows of one month each (§2.4)
     features/{config_id}/snapshot={snapshot_id}/panel.parquet
     outputs/forecast_runs/run={run_id}/
-        forecast/part-*.parquet    # one row per series and lag after the as-of date: chosen model, point, quantiles
+        forecast/part-*.parquet    # one row per series and lag after the as-of date: chosen models, point, quantiles
         output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
-        selection/part-*.parquet   # one row per series: model chosen, classes, rolling error
+        selection/part-*.parquet   # one row per series: models chosen, classes, rolling error
+        selection_weights/part-*.parquet  # one row per series and model averaged: its weight (04 §7)
         calibration/part-*.parquet # one row per model, demand class, lag and quantile: its conformal shift (04 §9)
         backtest_scores/part-*.parquet  # WAPE, bias, MASE per window, model, scope and lag range; holdout coverage and pinball
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)

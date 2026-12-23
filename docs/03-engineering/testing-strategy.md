@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-23 |
 | **Related** | [Development workflow](development-workflow.md) · [Forecasting engine §14](../01-architecture/04-forecasting-engine.md#14-model-governance) |
 
 ---
@@ -55,7 +55,7 @@ The planning engine's invariants ([domain model §6](../01-architecture/01-domai
 
 - **Benchmark suite:** a fixed set of datasets (anonymised design-partner data with consent, plus public datasets such as an M5 subset), each with a frozen train / test split and stored manifests in `benchmarks/`.
 - **Metrics:** value-weighted WAPE, bias, MASE, pinball loss, 80 % interval coverage, run time and core-hours.
-- **Gate:** a change to `ml/` cannot be released if any dataset regresses by more than **1 % relative** on WAPE or pinball loss, or coverage leaves the 75 to 85 % band, unless an ADR or written approval from the ML lead accepts the regression with a reason.
+- **Gate:** a change to `ml/` cannot be released if any dataset regresses by more than **1 % relative** on WAPE or pinball loss, or coverage leaves the 75 to 85 % band, unless an ADR or written approval from the ML lead accepts the regression with a reason. The coverage of a demand class or a lag is judged on `m5-ca1-weekly`; on `synthetic-tiny`, which CI runs, it is reported and only the whole is judged, since its classes have too few series ([forecasting engine §9](../01-architecture/04-forecasting-engine.md#9-uncertainty-and-calibration)).
 - **Reproducibility check:** the same input and seed must give identical outputs (tolerance 1e-9) across two runs.
 - Results are published as a pull-request comment and tracked over time on a dashboard.
 

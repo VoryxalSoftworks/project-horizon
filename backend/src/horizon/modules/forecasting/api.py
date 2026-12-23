@@ -6,12 +6,12 @@ forecast run (issue #24); given an inventory snapshot it also finds the stockout
 per series, and a holdout that no choice has seen scores it (issue #25); given an inventory snapshot, the
 stockouts it finds are neither scored nor trained on as recorded (issue #266). `CHALLENGERS` (ETS and TSB, issue
 #150; Croston, SBA and ADIDA, issue #99; Theta and the naive family, issue #26) compete with seasonal naive
-there, and `choose_lowest_error` picks one per series: a caller passes both, and the defaults stay seasonal naive
-alone.
+there, and `choose_top_k` averages the best of them per series (issue #28; `choose_lowest_error` was the rule before): a
+caller passes both, and the defaults stay seasonal naive alone.
 
 A forecast run (issue #101) is `ForecastRunWorkflow` on `FORECAST_TASK_QUEUE`, with its compute step on
 `FORECAST_COMPUTE_QUEUE`: it registers the run and its
-manifest, profiles, backtests with the challengers, forecasts each series with its chosen model, verifies the
+manifest, profiles, backtests with the challengers, forecasts each series with its chosen models, verifies the
 outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
 `cancel_forecast_run` are the API's side; `published_run` is what planners see.
 

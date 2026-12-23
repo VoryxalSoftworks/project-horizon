@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-23 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -204,8 +204,11 @@ Every model change is measured on the same datasets with the same metrics ([test
 ```bash
 make bench                          # synthetic-default: 20 000 series, about 12 s and 630 MB the first time
 make bench DATASET=synthetic-tiny   # the CI sample: 200 series, about 1 s
+uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --chosen   # also what a run would publish
 uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
 ```
+
+`--chosen` adds the forecast a run would publish: the models chosen per series and their calibrated interval, from four rolling origins before the test window ([forecasting engine §7 and §9](../01-architecture/04-forecasting-engine.md#7-model-selection-and-ensembling)). It costs five times the models, about 5 min for `m5-ca1-weekly`, and prints the coverage by demand class and lag with the periods of each.
 
 A pretrained model is scored from a local copy of its pinned weights, which is checked before it loads. The copy is fetched once from its source at the pinned revision (`horizon.ml.foundation`), and the same copy is what the operator publishes to the lake for runs:
 
