@@ -120,14 +120,15 @@ async def apply_change(
     `MemberChangeNotFound`, or `IdentityProviderUnavailable`, which a retry can get past."""
     async with unit_of_work.transaction(context) as connection:
         await members_table.end_lost_changes(connection)  # the tenant's others too: their addresses go
-        change = await members_table.get_change(connection, change_id)
-    if change is None:
-        raise MemberChangeNotFound("no such change")
-    if change.status is not ChangeStatus.RUNNING:
-        return change.status  # an earlier attempt finished it
     changes = _Changes(unit_of_work, context, actor, directory)
     try:
         for _ in range(_DECISIONS):
+            async with unit_of_work.transaction(context) as connection:
+                change = await members_table.get_change(connection, change_id)
+            if change is None:
+                raise MemberChangeNotFound("no such change")
+            if change.status is not ChangeStatus.RUNNING:
+                return change.status  # an earlier attempt finished it
             try:
                 await changes.make(change)
                 break
@@ -135,7 +136,7 @@ async def apply_change(
                 continue
         else:
             raise IdentityProviderUnavailable("the member keeps changing")
-    except IdentityProviderUnavailable:
+    except (MemberChangeNotFound, IdentityProviderUnavailable):
         raise
     except TenancyError as error:
         await fail_change(unit_of_work, context, change_id, error.code)
@@ -159,22 +160,33 @@ async def sync_members(unit_of_work: UnitOfWork, context: TenantContext, *, dire
     `TenantNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
     organization = await _organization(context, directory)
     async with unit_of_work.transaction(context) as connection:
-        known = await members_table.member_users(connection)  # someone invited while this runs is not among them
-    found = [
-        Member(
-            uuid7(),
-            str(account.id),
-            account.email,
-            None,
-            await directory.roles_of(account.id),
-            MemberState.ACTIVE if account.enabled else MemberState.DISABLED,
-            None,
-        )
-        for account in await directory.members_of(organization.id)
-    ]
-    async with unit_of_work.transaction(context) as connection:
-        await members_table.replace_members(connection, context.tenant_id, found, known=known)
-    return len(found)
+        known = await members_table.member_users(connection)
+    found = {str(account.id): account for account in await directory.members_of(organization.id)}
+    listed = 0
+    for user_id in sorted(known | found.keys()):
+        async with unit_of_work.transaction(context) as connection:
+            await lock_user(connection, UUID(user_id), idle_seconds=IDLE_SECONDS)
+            # Read again under the lock: they may have been changed or removed since the list was made.
+            try:
+                member_of = {each.id for each in await directory.organizations_of(UUID(user_id))}
+            except UserNotFound:
+                member_of = set()
+            if organization.id not in member_of:
+                await members_table.delete_member(connection, user_id)
+                continue
+            account = found.get(user_id) or await directory.get_account(UUID(user_id))
+            member = Member(
+                id=uuid7(),
+                user_id=user_id,
+                email=account.email,
+                locale=None,
+                roles=await directory.roles_of(UUID(user_id)),
+                state=MemberState.ACTIVE if account.enabled else MemberState.DISABLED,
+                expires_at=None,
+            )
+            await members_table.write_member(connection, context.tenant_id, member)
+            listed += 1
+    return listed
 
 
 async def _organization(context: TenantContext, directory: MembersDirectory) -> Organization:
@@ -246,8 +258,15 @@ class _Changes:
                         else account.id
                     )
                 await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
+                latest = await members_table.get_change(connection, change.id)
+                if latest != change:  # an attempt given up went on, and wrote it
+                    raise _Stale
                 known = await members_table.member_of_email(connection, change.email)
-                if known is not None and (known.state is not MemberState.INVITED or known.user_id != str(user_id)):
+                if known is not None and (
+                    known.state is not MemberState.INVITED
+                    # An address without an account: the invited one is gone, and the new one takes its place.
+                    or (account is not None and known.user_id != str(user_id))
+                ):
                     raise MemberExists("this address is already a member's")
                 async with asyncio.timeout(CHANGE_SECONDS):
                     if account is None:

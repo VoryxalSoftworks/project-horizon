@@ -17,6 +17,7 @@ identity provider brought in) is refused: Keycloak would delete the user from ev
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 from uuid import UUID
@@ -27,11 +28,12 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
-from horizon.modules.tenancy.domain.errors import TenantNotFound
+from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, TenantNotFound
 from horizon.modules.tenancy.infrastructure.member_lock import lock_user
 from horizon.modules.tenancy.infrastructure.members_table import delete_member, disable_member
 
-IDLE_SECONDS = 60  # a removal's few calls to the identity provider, each with a time limit, while the lock is held
+CHANGE_SECONDS = 20  # the most the identity provider may take to remove a member
+IDLE_SECONDS = 3 * CHANGE_SECONDS  # so the lock on the user outlives it
 
 
 class MemberDirectory(Protocol):
@@ -102,8 +104,12 @@ async def remove_member(
         await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
         if check is not None:
             await check(connection)
-        removed = await directory.remove_member(organization.id, user_id)
-        await directory.end_sessions(user_id)
+        try:
+            async with asyncio.timeout(CHANGE_SECONDS):
+                removed = await directory.remove_member(organization.id, user_id)
+                await directory.end_sessions(user_id)
+        except TimeoutError as error:
+            raise IdentityProviderUnavailable("the identity provider took too long") from error
         details = {"membership": "removed" if removed else "absent"}
         await delete_member(connection, str(user_id))
         await record(

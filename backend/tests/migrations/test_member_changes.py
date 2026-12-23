@@ -332,6 +332,32 @@ def test_a_member_deleted_at_the_identity_provider_can_be_removed(migrated: str,
     with_tenants(tenants, scenario)
 
 
+def test_an_invitation_whose_account_is_gone_is_sent_to_a_new_one(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.make(await acme.ask_invite("viewer"))
+        before = await acme.member()
+        acme.directory.users.clear()
+        assert await acme.make(await acme.ask_invite("approver")) is ChangeStatus.DONE
+        after, user = await acme.member(), acme.directory.of(EMAIL)
+        assert (after.id, after.user_id, after.roles) == (before.id, str(user.id), {"approver"})
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_sync_keeps_what_changed_while_it_ran(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        await acme.joined("viewer")
+        reached, go_on = acme.directory.pause("members_of")
+        syncing = asyncio.create_task(tenancy.sync_members(acme.work, acme.context, directory=acme.directory))
+        await reached.wait()
+        await acme.make(await acme.ask_removal())
+        go_on.set()
+        assert await syncing == 0
+        assert (await requests.list_members(acme.api, acme.context, _page()))[0] == []
+
+    with_tenants(tenants, scenario)
+
+
 def test_someone_invited_during_a_sync_stays_listed(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Tenant, _: Tenant) -> None:
         reached, go_on = acme.directory.pause("members_of")

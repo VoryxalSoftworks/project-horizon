@@ -38,5 +38,6 @@ ADR-0021 refused a tenant admin route that calls Keycloak from the api pods, and
 - **Negative:** a process that runs all the time holds a credential that reaches every user of the realm; before, only one-off jobs did. It takes no input from the internet and acts only under a grant, but Keycloak itself does not limit it to a tenant.
 - **Negative:** the api issues the grants, so an api pod that is taken over can ask this worker for a change in any tenant, such as a new `tenant-admin`. It is audited in that tenant. Before, it could already start any other tenant workflow.
 - **Negative:** changes are asynchronous, and the mail does not name the tenant.
+- **Personal data:** a removed member's row is deleted and a finished change forgets its address. A change whose workflow was lost forgets it at the tenant's next change.
 - **Limits:** roles belong to the account, not to the organization (08 §3), so an address with an account in another tenant cannot be invited.
 - **Follow-ups:** narrow the credential with Keycloak's fine-grained admin permissions ([#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307)); keep one tenant admin at least ([#260](https://github.com/VoryxalSoftworks/project-horizon/issues/260)); the screens ([#86](https://github.com/VoryxalSoftworks/project-horizon/issues/86)). Revisit if roles become a property of the membership.

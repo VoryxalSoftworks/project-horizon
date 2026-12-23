@@ -4,7 +4,6 @@ identity worker and the operator's member commands (`identity_rt`) write the res
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -168,24 +167,18 @@ async def member_users(connection: AsyncConnection) -> frozenset[str]:
     return frozenset((await connection.execute(select(members.c.user_id))).scalars())
 
 
-async def replace_members(
-    connection: AsyncConnection, tenant_id: UUID, found: Sequence[Member], *, known: frozenset[str]
-) -> None:
-    """Write `found`, and forget the users of `known`, those the table had before they were looked up, who are not
-    among them. A pending invitation of one of them stays as it is."""
-    gone = known - {member.user_id for member in found}
-    await connection.execute(delete(members).where(members.c.user_id.in_(gone)))
-    for member in found:
-        values = {"email": member.email, "roles": sorted(member.roles), "state": member.state.value}
-        await connection.execute(
-            insert(members)
-            .values(tenant_id=tenant_id, id=member.id, user_id=member.user_id, locale=member.locale, **values)
-            .on_conflict_do_update(
-                index_elements=["tenant_id", "user_id"],
-                set_={**values, "updated_at": func.now()},
-                where=members.c.state != MemberState.INVITED.value,
-            )
+async def write_member(connection: AsyncConnection, tenant_id: UUID, member: Member) -> None:
+    """Add or update the member of a user, as the identity provider has them. A pending invitation stays as it is."""
+    values = {"email": member.email, "roles": sorted(member.roles), "state": member.state.value}
+    await connection.execute(
+        insert(members)
+        .values(tenant_id=tenant_id, id=member.id, user_id=member.user_id, locale=member.locale, **values)
+        .on_conflict_do_update(
+            index_elements=["tenant_id", "user_id"],
+            set_={**values, "updated_at": func.now()},
+            where=members.c.state != MemberState.INVITED.value,
         )
+    )
 
 
 async def insert_change(connection: AsyncConnection, tenant_id: UUID, change: MemberChange) -> None:
