@@ -49,3 +49,33 @@ class MasterDataRejected(CatalogError):
     def __init__(self, sqlstate: str | None) -> None:
         super().__init__(f"the database refused the master data (SQLSTATE {sqlstate or 'unknown'})")
         self.sqlstate = sqlstate
+
+
+class EntityNotFound(CatalogError):
+    """No item, location, customer or channel of the tenant has this id, or it did not exist yet at that time."""
+
+    code = "entity_not_found"
+    status = 404
+    title = "Master data entity not found"
+
+
+class EntityExists(CatalogError):
+    """The code is taken: active, inactive or a placeholder. Change that entity instead of creating another."""
+
+    code = "entity_exists"
+    status = 409
+    title = "Code already in master data"
+
+
+class HierarchyVersionNotFound(CatalogError):
+    code = "hierarchy_version_not_found"
+    status = 404
+    title = "Hierarchy version not found"
+
+
+class HierarchyVersionConflict(CatalogError):
+    """The tree was made from a version that is no longer the latest one."""
+
+    code = "hierarchy_version_conflict"
+    status = 409
+    title = "Hierarchy changed meanwhile"
