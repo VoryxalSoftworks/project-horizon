@@ -10,6 +10,8 @@ image:
 # deployed environment: the chart refuses to render without them, and the API refuses to start.
 limits: {}
 # Settings from ConfigMaps or Secrets (HORIZON_* variables), e.g. the preview's service addresses.
+# Each tenant's key, `{tenant_id}` in its name (HORIZON_TENANT_KEY_PATTERN). Empty: from the settings' own source.
+tenantKeyPattern: ""
 envFrom: []
 replicaCount: 1
 resources:

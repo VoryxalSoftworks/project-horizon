@@ -1089,3 +1089,35 @@ acceptance = [
   "08 §2, ADR-0021 and infra/keycloak/README.md describe the narrower reach.",
 ]
 prereqs = ["p0-access-revocation"]
+
+# #395
+[[issue]]
+key = "p1-tenant-key-roles"
+milestone = "m1-cloud"
+area = "security"
+title = "security: tenant keys for the ingestion gateway and the audit worker on AWS"
+outcome = "Every runtime that reads or writes encrypted workflow payloads on AWS can do it, with no more access than it needs. #290 lets only the API and worker roles use tenant keys, as its criterion says. The ingestion gateway starts workflows, and the audit worker runs them, each under an identity of its own (08 §4.3), so on AWS neither could seal or open a payload."
+acceptance = [
+  "The gateway's role gets `kms:GenerateDataKey` on tenant keys, and `kms:Decrypt` only if a test shows that starting a workflow needs it",
+  "The audit worker's role gets `kms:GenerateDataKey` and `kms:Decrypt` on tenant keys",
+  "Both keep the conditions of #290 (alias, environment tag, encryption context), and `tools/tests/test_tenant_keys.py` states what each role may do",
+  "Keys made before the change accept the new roles: an operator step updates their policy, or the plan says why none exists yet",
+  "08 §4.3 and §6 name the two roles",
+]
+prereqs = ["p0-tenant-kms-keys"]
+
+# #396
+[[issue]]
+key = "p1-lake-tenant-keys"
+milestone = "m1-cloud"
+area = "infra"
+title = "infra: encrypt each tenant's lake objects under the tenant's key"
+outcome = "Each tenant's lake objects are encrypted under the tenant's own key, so a role without that key cannot read them and deleting the key makes every leftover copy unreadable (08 §6, 02 §3). #290 creates the tenant keys, and only workflow payloads use them: the lake is still encrypted under the environment's key."
+acceptance = [
+  "On AWS, every object written under `tenant={id}/` uses SSE-KMS with that tenant's key, the files a tenant uploads by pre-signed URL included, and a write under another key is refused",
+  "The runtimes' use of tenant keys through S3 is limited to S3 and to the tenant's own prefix by the encryption context",
+  "Objects written before the change stay readable, and the plan says how they move to the tenant's key",
+  "The local stack and sandbox, which have no key per tenant, work unchanged, and 13 §3 says so",
+  "02 §3 and 08 §6 describe the result",
+]
+prereqs = ["p0-tenant-kms-keys"]

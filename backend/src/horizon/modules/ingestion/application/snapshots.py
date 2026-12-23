@@ -22,7 +22,7 @@ from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS, add_placeholders_in, find_missing_codes
 from horizon.modules.ingestion.application.master_data import commit_hierarchy_batch, commit_master_batch
 from horizon.modules.ingestion.application.quality import read_existing_batch
-from horizon.modules.ingestion.domain.errors import SnapshotNotFound
+from horizon.modules.ingestion.domain.errors import InventorySnapshotNotFound, SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
 from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.snapshots import (
@@ -152,13 +152,21 @@ async def latest_demand_snapshot(
         return await snapshot_tables.latest_snapshot(conn, snapshot_tables.DEMAND, grain)
 
 
+async def latest_inventory_snapshot(
+    unit_of_work: UnitOfWork, context: TenantContext, grain: Grain
+) -> InventorySnapshot | None:
+    """The newest inventory snapshot of `grain`, or None before the first one."""
+    async with unit_of_work.transaction(context) as conn:
+        return await snapshot_tables.latest_snapshot(conn, snapshot_tables.INVENTORY, grain)
+
+
 async def get_inventory_snapshot(
     unit_of_work: UnitOfWork, context: TenantContext, snapshot_id: UUID
 ) -> InventorySnapshot:
     async with unit_of_work.transaction(context) as conn:
         snapshot = await snapshot_tables.read_snapshot(conn, snapshot_tables.INVENTORY, snapshot_id)
     if snapshot is None:
-        raise SnapshotNotFound("no such inventory snapshot")
+        raise InventorySnapshotNotFound("no such inventory snapshot")
     return snapshot
 
 

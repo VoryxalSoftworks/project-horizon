@@ -1,0 +1,127 @@
+"""Who may use and create tenants' KMS keys (08-multi-tenancy-and-security §6), read from the Terraform text, and the
+key names the runtimes are given. `terraform validate` checks the syntax; nothing here needs terraform."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "infra/terraform/modules/aws-environment"
+TENANT_KEYS = (MODULE / "tenant_keys.tf").read_text(encoding="utf-8")
+USE = {"kms:GenerateDataKey", "kms:Decrypt"}
+AWS_ENVIRONMENTS = ("dev", "staging", "production")
+
+
+def block(text: str, header: str) -> str:
+    """The body of the block that starts with `header`."""
+    start = text.index(header + " {") + len(header) + 2
+    depth, at = 1, start
+    while depth:
+        depth += {"{": 1, "}": -1}.get(text[at], 0)
+        at += 1
+    return text[start : at - 1]
+
+
+def statements(document: str) -> dict[str, str]:
+    """The statements of a policy document by sid."""
+    body = block(TENANT_KEYS, f'data "aws_iam_policy_document" "{document}"')
+    found = {}
+    for part in body.split("  statement {")[1:]:
+        sid = re.search(r'sid\s+= "(\w+)"', part)
+        assert sid
+        found[sid.group(1)] = part
+    return found
+
+
+def actions(statement: str) -> set[str]:
+    listed = re.search(r"\bactions\s*= \[(.*?)\]", statement, re.DOTALL)
+    assert listed
+    return set(re.findall(r'"([^"]+)"', listed.group(1)))
+
+
+def conditions(statement: str) -> dict[str, tuple[str, str]]:
+    """Condition key → (operator, values)."""
+    found = re.findall(
+        r'condition \{\s*test\s*= "([^"]+)"[^\n]*\s*variable\s*= "([^"]+)"\s*values\s*= (.+)', statement
+    )
+    assert len(found) == statement.count("condition {")
+    return {variable: (test, values) for test, variable, values in found}
+
+
+def test_the_runtimes_get_exactly_two_actions_on_tenant_keys_with_the_encryption_context() -> None:
+    [use] = statements("tenant_keys_use").values()
+
+    assert actions(use) == USE
+    assert conditions(use) == {
+        "kms:RequestAlias": ("StringLike", "[local.tenant_key_aliases]"),
+        "kms:EncryptionContext:horizon:key_ref": ("StringLike", "[local.tenant_key_aliases]"),
+    }
+
+
+def test_a_keys_own_policy_lets_the_named_roles_use_it_for_its_tenant_only() -> None:
+    found = statements("tenant_key")
+
+    assert actions(found["RuntimesUseTheKeyForItsTenant"]) == USE
+    assert conditions(found["RuntimesUseTheKeyForItsTenant"]) == {
+        "aws:PrincipalArn": ("ArnEquals", "var.tenant_key_users"),
+        "kms:EncryptionContext:horizon:key_ref": ("StringEquals", "[local.tenant_key_pattern]"),
+    }
+
+
+@pytest.mark.parametrize("document", ["tenant_key", "tenant_keys_provision"])
+def test_nobody_else_can_use_a_key(document: str) -> None:
+    others = {sid: text for sid, text in statements(document).items() if sid != "RuntimesUseTheKeyForItsTenant"}
+    using = re.compile(r"kms:(\*|.*Encrypt.*|Decrypt|GenerateDataKey.*|CreateGrant|GenerateMac|Sign)")
+
+    assert others
+    for sid, statement in others.items():
+        assert not [action for action in actions(statement) if using.fullmatch(action)], sid
+
+
+def test_the_provisioner_reaches_only_tagged_keys_and_tenant_aliases_and_deletes_none() -> None:
+    found = statements("tenant_keys_provision")
+
+    assert set(found) == {"CreateTaggedKeys", "TagTheKeysItCreates", "FinishAndCheckTenantKeys", "NameTenantKeys"}
+    assert conditions(found["CreateTaggedKeys"]).keys() == {"aws:RequestTag/horizon:environment"}
+    # A tag KMS has not applied yet passes; another environment's, or a key of Terraform's, does not.
+    assert conditions(found["FinishAndCheckTenantKeys"]) == {
+        "aws:ResourceTag/horizon:environment": ("StringEqualsIfExists", "[var.environment]"),
+        "aws:ResourceTag/managed_by": ("Null", '["true"]'),
+    }
+    tagging = conditions(found["TagTheKeysItCreates"])  # a key that has tags already is somebody's: never this one's
+    assert tagging["aws:ResourceTag/horizon:environment"] == ("Null", '["true"]')
+    assert tagging["aws:ResourceTag/managed_by"] == ("Null", '["true"]')
+    assert "${local.tenant_key_aliases}" in found["NameTenantKeys"]
+    assert not {"kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:UpdateAlias", "kms:DeleteAlias", "kms:UntagResource"} & set().union(
+        *(actions(statement) for statement in found.values())
+    )
+
+
+def test_the_grant_keys_alias_is_not_a_tenants() -> None:
+    grants = (MODULE / "grants.tf").read_text(encoding="utf-8")
+    alias = re.search(r'name\s+= "alias/\$\{local\.name\}-tenant-(\w+)"', grants)
+    wildcard = re.search(r'tenant_key_aliases = replace\(local\.tenant_key_pattern, "\{tenant_id\}", "([?-]+)"\)', TENANT_KEYS)
+
+    assert alias and wildcard
+    assert [len(part) for part in wildcard.group(1).split("-")] == [8, 4, 4, 4, 12]  # a UUID's
+    assert len(alias.group(1)) != len(wildcard.group(1))
+
+
+@pytest.mark.parametrize("environment", AWS_ENVIRONMENTS)
+def test_the_runtimes_are_given_the_name_terraform_gives_the_keys(environment: str) -> None:
+    assert 'tenant_key_pattern = "alias/${local.name}-tenant-{tenant_id}"' in TENANT_KEYS
+    assert 'name = "horizon-${var.environment}"' in (MODULE / "main.tf").read_text(encoding="utf-8")
+    main = (ROOT / f"infra/terraform/envs/{environment}/main.tf").read_text(encoding="utf-8")
+
+    assert re.search(rf'environment\s+= "{environment}"\n', main)
+    assert "tenant_key_users = var.tenant_key_users" in main
+    for output in ("tenant_key_pattern", "tenant_grant_key", "tenant_key_policy", "tenant_keys_policy_arns"):
+        assert f"module.environment.{output}" in block(main, f'output "{output}"')
+    for role in ("api", "worker"):
+        values = (ROOT / f"infra/environments/{environment}/{role}.values.yaml").read_text(encoding="utf-8")
+        assert re.findall(r'^  tenantKeyPattern: "(.+)"$', values, re.MULTILINE) == [
+            f"alias/horizon-{environment}-tenant-{{tenant_id}}"
+        ]

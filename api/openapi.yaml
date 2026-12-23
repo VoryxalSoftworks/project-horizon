@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.4.0
+  version: 0.5.0
 paths:
   /v1/agents:
     post:
@@ -6843,7 +6843,7 @@ paths:
                       enum:
                       - forbidden
         '404':
-          description: Demand snapshot not found
+          description: Demand snapshot not found; Inventory snapshot not found
           content:
             application/problem+json:
               schema:
@@ -6855,6 +6855,7 @@ paths:
                       type: string
                       enum:
                       - demand_snapshot_not_found
+                      - inventory_snapshot_not_found
         '409':
           description: Idempotency-Key in use
           content:
@@ -11868,6 +11869,13 @@ components:
           type: string
           format: uuid
           title: Snapshot Id
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+          description: Null for a run without one
         as_of:
           type: string
           format: date
@@ -11903,6 +11911,7 @@ components:
       - scope
       - status
       - snapshot_id
+      - inventory_snapshot_id
       - as_of
       - horizon
       - configuration_sha256
@@ -11927,6 +11936,13 @@ components:
           type: string
           format: uuid
           title: Snapshot Id
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+          description: Null for a run without one
         as_of:
           type: string
           format: date
@@ -11971,6 +11987,7 @@ components:
       - scope
       - status
       - snapshot_id
+      - inventory_snapshot_id
       - as_of
       - horizon
       - configuration_sha256
@@ -12018,6 +12035,13 @@ components:
           format: uuid
           title: Snapshot Id
           description: The committed demand snapshot to forecast from
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+          description: A committed inventory snapshot, whose balances find stockouts that the demand does not mark. Without one the run knows only the stockouts the demand marks
         scope:
           type: string
           pattern: ^[a-z][a-z0-9_-]{0,63}$
@@ -12065,6 +12089,13 @@ components:
           type: string
           format: uuid
           title: Snapshot Id
+        inventory_snapshot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Inventory Snapshot Id
+          description: Null for a run without one
         as_of:
           type: string
           format: date
@@ -12078,6 +12109,7 @@ components:
       - id
       - scope
       - snapshot_id
+      - inventory_snapshot_id
       - as_of
       - horizon
       title: RunStartedOut

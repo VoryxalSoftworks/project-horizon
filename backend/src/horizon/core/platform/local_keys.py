@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -71,3 +72,18 @@ class LocalKeyService:
             return False
         expected = hmac.new(self._mac_key, _mac_input(key_ref, message), hashlib.sha256).digest()
         return hmac.compare_digest(expected, mac)
+
+
+class LocalTenantKeys:
+    """Tenant keys of the local key service: names only, which it binds to what they wrap. There is nothing to
+    create, so this proves that the tenant's reference wraps and unwraps a data key."""
+
+    def __init__(self, keys: LocalKeyService) -> None:
+        self._keys = keys
+
+    async def ensure_key(self, key_ref: str, tenant_id: UUID) -> None:
+        if str(tenant_id) not in key_ref:
+            raise KeyServiceError("the key reference names another tenant")
+        made = await self._keys.generate_data_key(key_ref)
+        if await self._keys.decrypt_data_key(key_ref, made.wrapped) != made.plaintext:
+            raise KeyServiceError("the local key service does not unwrap what it wrapped")

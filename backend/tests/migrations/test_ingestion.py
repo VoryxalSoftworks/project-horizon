@@ -26,7 +26,7 @@ from uuid import UUID
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pytest
-from organizations_support import InMemoryOrganizations
+from organizations_support import InMemoryOrganizations, no_key
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.worker import Worker
 
@@ -115,7 +115,7 @@ async def runtime(role: str) -> AsyncIterator[tuple[UnitOfWork, ObjectStorage]]:
 async def new_tenant(tenants: list[TenantContext], slug: str) -> TenantContext:
     async with runtime(API) as (work, _):
         tenant = await tenancy.create_tenant(
-            work, slug=slug, name=slug.title(), actor=ACTOR, organizations=InMemoryOrganizations()
+            work, slug=slug, name=slug.title(), actor=ACTOR, organizations=InMemoryOrganizations(), create_key=no_key
         )
     tenants.append(TenantContext(tenant.id))
     return tenants[-1]

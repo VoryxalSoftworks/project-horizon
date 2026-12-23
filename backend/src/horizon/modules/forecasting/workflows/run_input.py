@@ -44,9 +44,21 @@ class RunInput(TenantScoped):
     request: str = ""
 
 
+def _inventory(snapshot_id: UUID | None) -> dict[str, str]:
+    """Absent for a run without an inventory snapshot, whose input stays as it was: a request's digest is in the
+    run's id."""
+    return {} if snapshot_id is None else {"inventory_snapshot_id": str(snapshot_id)}
+
+
+def _inventory_of(raw: dict[str, str]) -> UUID | None:
+    found = raw.get("inventory_snapshot_id")
+    return None if found is None else UUID(found)
+
+
 def manifest_json(manifest: RunManifest) -> str:
     return json.dumps(
         {
+            **_inventory(manifest.inventory_snapshot_id),
             "scope": manifest.scope,
             "snapshot_id": str(manifest.snapshot_id),
             "as_of": manifest.as_of.isoformat(),
@@ -65,12 +77,14 @@ def parse_manifest(body: str) -> RunManifest:
         date.fromisoformat(raw["as_of"]),
         int(raw["horizon"]),
         raw["configuration"],
+        _inventory_of(raw),
     )
 
 
 def request_json(request: RunRequest) -> str:
     return json.dumps(
         {
+            **_inventory(request.inventory_snapshot_id),
             "scope": request.scope,
             "snapshot_id": str(request.snapshot_id),
             "as_of": request.as_of.isoformat(),
@@ -101,4 +115,5 @@ def parse_request(body: str) -> RunRequest:
         step=int(backtest["step"]),
         decision_lag=(int(first), int(last)),
         origins=int(backtest["origins"]),
+        inventory_snapshot_id=_inventory_of(raw),
     )
