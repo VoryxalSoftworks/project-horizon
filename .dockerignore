@@ -6,6 +6,7 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
+!api/openapi.yaml
 !apps/web/**
 !packages/**
 !infra/docker/web/**

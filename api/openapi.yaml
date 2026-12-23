@@ -120,6 +120,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: connectors.manage
   /v1/uploads:
     post:
       tags:
@@ -264,6 +265,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -403,6 +405,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/uploads/{upload_id}:
     get:
       tags:
@@ -530,6 +533,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/uploads/{upload_id}/mappings/{dataset}:
     get:
       tags:
@@ -680,6 +684,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - ingestion
@@ -838,6 +843,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/uploads/{upload_id}:ingest:
     post:
       tags:
@@ -992,6 +998,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/batches/{batch_id}:
     get:
       tags:
@@ -1119,6 +1126,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/batches/{batch_id}/dq-report:
     get:
       tags:
@@ -1248,6 +1256,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/batches/{batch_id}/dq-report/series:
     get:
       tags:
@@ -1409,6 +1418,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/dq-settings:
     get:
       tags:
@@ -1502,6 +1512,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - ingestion
@@ -1614,6 +1625,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data_quality.configure
   /v1/data-readiness:
     get:
       tags:
@@ -1708,6 +1720,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/audit-events:
     get:
       tags:
@@ -1902,6 +1915,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: audit.read
   /v1/usage:
     get:
       tags:
@@ -2023,6 +2037,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: usage.read
   /v1/items:
     post:
       tags:
@@ -2168,6 +2183,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -2345,6 +2361,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/items/{item_id}:
     get:
       tags:
@@ -2489,6 +2506,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -2678,6 +2696,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -2816,6 +2835,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/items/{item_id}/versions:
     get:
       tags:
@@ -2976,6 +2996,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/locations:
     post:
       tags:
@@ -3121,6 +3142,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -3298,6 +3320,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/locations/{location_id}:
     get:
       tags:
@@ -3442,6 +3465,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -3631,6 +3655,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -3769,6 +3794,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/locations/{location_id}/versions:
     get:
       tags:
@@ -3929,6 +3955,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/customers:
     post:
       tags:
@@ -4074,6 +4101,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -4251,6 +4279,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/customers/{customer_id}:
     get:
       tags:
@@ -4395,6 +4424,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -4584,6 +4614,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -4722,6 +4753,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/customers/{customer_id}/versions:
     get:
       tags:
@@ -4882,6 +4914,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/channels:
     post:
       tags:
@@ -5027,6 +5060,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -5204,6 +5238,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/channels/{channel_id}:
     get:
       tags:
@@ -5348,6 +5383,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -5537,6 +5573,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -5675,6 +5712,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/channels/{channel_id}/versions:
     get:
       tags:
@@ -5835,6 +5873,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies:
     get:
       tags:
@@ -5975,6 +6014,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions:
     post:
       tags:
@@ -6145,6 +6185,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: hierarchies.configure
     get:
       tags:
       - catalog
@@ -6295,6 +6336,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}:
     get:
       tags:
@@ -6435,6 +6477,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}/nodes:
     get:
       tags:
@@ -6607,6 +6650,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}/leaves:
     get:
       tags:
@@ -6779,6 +6823,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs:
     post:
       tags:
@@ -6939,6 +6984,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_runs.start
       parameters:
       - name: Idempotency-Key
         in: header
@@ -7101,6 +7147,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/exports:
     post:
       tags:
@@ -7250,6 +7297,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/exports/{export_id}:
     get:
       tags:
@@ -7377,6 +7425,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/exports/{export_id}/download:
     get:
       tags:
@@ -7527,6 +7576,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-schedules/{scope}:
     put:
       tags:
@@ -7668,6 +7718,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_schedules.manage
     delete:
       tags:
       - forecasting
@@ -7793,6 +7844,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_schedules.manage
   /v1/forecast-schedules:
     get:
       tags:
@@ -7932,6 +7984,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/events:
     post:
       tags:
@@ -8078,6 +8131,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: events.manage
       parameters:
       - name: Idempotency-Key
         in: header
@@ -8245,6 +8299,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/events/{event_id}:
     get:
       tags:
@@ -8372,6 +8427,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     delete:
       tags:
       - forecasting
@@ -8495,6 +8551,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: events.manage
   /v1/forecast-runs/{run_id}:
     get:
       tags:
@@ -8623,6 +8680,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/series:
     get:
       tags:
@@ -8808,6 +8866,7 @@ paths:
                       - serving_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/series/{series_id}:
     get:
       tags:
@@ -8961,6 +9020,7 @@ paths:
                       - serving_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/feature-flags:
     get:
       tags:
@@ -9055,6 +9115,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/feature-flags/{key}:
     put:
       tags:
@@ -9207,6 +9268,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: feature_flags.manage
   /v1/invitations:
     post:
       tags:
@@ -9355,6 +9417,7 @@ paths:
       x-rate-cost: 20
       security:
       - bearerAuth: []
+      x-permission: users.manage
       parameters:
       - name: Idempotency-Key
         in: header
@@ -9598,6 +9661,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/members/{member_id}:
     get:
       tags:
@@ -9730,6 +9794,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
     delete:
       tags:
       - tenancy
@@ -9873,6 +9938,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/members/{member_id}/roles:
     put:
       tags:
@@ -10057,6 +10123,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/member-changes/{change_id}:
     get:
       tags:
@@ -10185,6 +10252,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/me:
     get:
       tags:
@@ -10410,6 +10478,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: api_keys.manage
     get:
       tags:
       - identity
@@ -10549,6 +10618,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: api_keys.manage
   /v1/api-keys/{key_id}:
     delete:
       tags:
@@ -10673,6 +10743,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: api_keys.manage
   /healthz:
     get:
       summary: Healthz

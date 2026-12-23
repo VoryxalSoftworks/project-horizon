@@ -10,6 +10,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
 COPY packages/api-client-ts/package.json packages/api-client-ts/package.json
 RUN pnpm install --frozen-lockfile --filter @horizon/web...
+# Published next to the developer portal (apps/web/contract.ts).
+COPY api/openapi.yaml api/openapi.yaml
 COPY apps/web apps/web
 COPY packages/api-client-ts packages/api-client-ts
 # The app alone: Storybook is built by CI, not shipped.

@@ -15,7 +15,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 | Aspect | Decision |
 |---|---|
 | Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo and diffed in CI. Breaking changes fail the build unless the API version changes. |
+| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. |
 | Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
 | Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
 | Naming | Plural nouns, kebab-case paths, snake_case JSON fields |
@@ -322,6 +322,8 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 
 ## 7. Documentation
 
-- Public reference generated from OpenAPI (Redoc / Scalar), with examples in curl, Python and TypeScript.
+- **Developer portal** ([#106](https://github.com/VoryxalSoftworks/project-horizon/issues/106)): `/developers` in the web app, open to anyone, in the app's three languages. It says how to make and use an API key, and covers pages, retries, limits, errors and versions. Its list of the operations a key can call, by permission, is built from the contract, so it cannot fall behind.
+- **The contract** is served next to it, at `/openapi.yaml`: the file of the repository, byte for byte. The page and the file come from the app's own origin, so the Content-Security-Policy stays as it is ([frontend §2.1](10-frontend.md#21-sign-in-and-route-guards)).
+- Later: a full reference rendered from the contract, with examples in Python and TypeScript.
 - Guides: "Load your sales history", "Pull the published plan into your ERP", "React to webhooks".
 - A sandbox tenant with sample data for every partner and API customer.
