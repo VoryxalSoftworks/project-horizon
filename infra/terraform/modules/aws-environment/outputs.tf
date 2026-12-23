@@ -29,3 +29,21 @@ output "audit_policy_arn" {
   description = "The audit worker's bucket policy, for its workload role."
   value       = aws_iam_policy.audit_runtime.arn
 }
+
+output "tenant_key_pattern" {
+  description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes, and of the operator job."
+  value       = local.tenant_key_pattern
+}
+
+output "tenant_key_policy" {
+  description = "HORIZON_TENANT_KEY_POLICY of the operator job. Null until the roles that use the keys are known: a key made before would be of no use to them."
+  value       = length(var.tenant_key_users) > 0 ? data.aws_iam_policy_document.tenant_key.json : null
+}
+
+output "tenant_keys_policy_arns" {
+  description = "Who may do what with tenant keys: `use` for the api and worker workload roles, `provision` for the operator job."
+  value = {
+    use       = aws_iam_policy.tenant_keys_use.arn
+    provision = aws_iam_policy.tenant_keys_provision.arn
+  }
+}

@@ -36,3 +36,18 @@ module "environment" {
 output "cluster_name" {
   value = module.environment.cluster_name
 }
+
+output "tenant_grant_key" {
+  description = "HORIZON_GRANT_KEY of the api and worker runtimes."
+  value       = module.environment.tenant_grant_key
+}
+
+output "tenant_key_pattern" {
+  description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes."
+  value       = module.environment.tenant_key_pattern
+}
+
+output "tenant_key_policy" {
+  description = "HORIZON_TENANT_KEY_POLICY of the operator job that creates tenants."
+  value       = module.environment.tenant_key_policy
+}

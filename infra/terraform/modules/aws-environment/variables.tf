@@ -48,3 +48,9 @@ variable "tenant_grant_verifiers" {
   type        = list(string)
   default     = []
 }
+
+variable "tenant_key_users" {
+  description = "IAM role ARNs that may use tenant keys: the api and worker runtimes' workload roles."
+  type        = list(string)
+  default     = []
+}
