@@ -6,6 +6,8 @@
   of the owner.
 - `audit_rt`, the audit worker that seals and checks the audit log's days (08 §10): reads the log, one tenant
   at a time, and nothing else. A runtime of its own, so the worker keeps inserting events without reading them.
+- `identity_rt`, the identity worker and the operator's member commands (ADR-0023): writes a tenant's members, whose
+  e-mails no other runtime but the API reads, and records what it changed.
 
 Roles belong to the cluster, not to the schema, so migrations never create them (that would put passwords in the
 history). `bootstrap_statements` creates or updates them and prepares one database: locally and in CI through
@@ -30,7 +32,8 @@ API = "api_rt"
 WORKER = "worker_rt"
 INGEST = "ingest_rt"  # the ingestion gateway (ADR-0014): agents, uploads and batches, nothing else
 AUDITOR = "audit_rt"  # the audit worker: reads the audit log, nothing else
-RUNTIME_ROLES: tuple[str, ...] = (API, WORKER, INGEST, AUDITOR)
+IDENTITY = "identity_rt"  # the identity worker (ADR-0023): the tenants' members, nothing else
+RUNTIME_ROLES: tuple[str, ...] = (API, WORKER, INGEST, AUDITOR, IDENTITY)
 ADMIN = "horizon"  # the local stack's superuser (compose POSTGRES_USER): runs the bootstrap, never a runtime
 LOCAL_DATABASE_ROLES: frozenset[str] = frozenset({OWNER, *RUNTIME_ROLES, ADMIN})
 

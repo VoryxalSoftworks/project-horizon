@@ -1,6 +1,9 @@
 """The forecast of a run: each series by the model its backtest chose, after the as-of date (04-forecasting-engine
 §12.1). The run's backtest must be finished: its `selection` names the model of every series.
 
+Given an inventory snapshot, the series are trained as in the backtest: the stockouts it finds are filled with their
+expected demand, up to the end of an item's sales (§4.2; #353).
+
 The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format.
 """
 
@@ -23,13 +26,14 @@ from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, forecast, global_model
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
 from horizon.ml.backtest import AnyModel, BacktestSettings, GlobalModel, Runner
 from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.panel import PanelBuilder
 from horizon.modules.forecasting.application.backtesting import SELECTION, calibration_of, read_calibration
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
+from horizon.modules.forecasting.application.inventory import with_balances
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -68,6 +72,7 @@ class ForecastInputs:
     horizon: int
     quantiles: tuple[float, ...] = (0.1, 0.5, 0.9)
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
+    inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
     def as_json(self, models: Sequence[str]) -> bytes:
         methods = {
@@ -76,9 +81,13 @@ class ForecastInputs:
             "forecast": forecast.METHOD,
             "global_model": global_model.METHOD,
         }
-        return json.dumps(
-            {**asdict(self), "methods": methods, "models": list(models)}, default=str, sort_keys=True
-        ).encode()
+        fields = asdict(self)
+        if fields["inventory_snapshot_id"] is None:  # the inputs of a run without inventory stay as they were
+            del fields["inventory_snapshot_id"]
+        else:
+            methods["stockouts"] = stockouts.METHOD
+        body = {**fields, "methods": methods, "models": list(models)}
+        return json.dumps(body, default=str, sort_keys=True).encode()
 
 
 async def forecast_series(
@@ -106,6 +115,17 @@ async def forecast_series(
         panel = panel.with_explained((await explained_periods(storage, context, run_id, panel)).mask)
     if any(isinstance(model, GlobalModel) for model in zoo.values()):  # the calendar ahead, for a global model
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, inputs.horizon))
+    if inputs.inventory_snapshot_id is not None:
+        panel, ended = await with_balances(
+            unit_of_work,
+            storage,
+            context,
+            run_id,
+            panel,
+            inventory_snapshot_id=inputs.inventory_snapshot_id,
+            as_of=inputs.as_of,
+        )
+        panel = panel.with_not_sold(await asyncio.to_thread(stockouts.not_sold, panel, ended))
     keys = panel.series.column_names
     if not selection.select(keys).cast(panel.series.schema).equals(panel.series):
         raise RunInputsChanged("the run's selection is of other series")

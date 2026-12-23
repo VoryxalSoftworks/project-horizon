@@ -8,7 +8,7 @@
   tenant.
 
 Revision ID: 2d7f4b9c1e60
-Revises: 4b8e1d6f2a97
+Revises: 9c3e7a1d5b28
 Create Date: 2026-12-23 15:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "2d7f4b9c1e60"
-down_revision: str | Sequence[str] | None = "4b8e1d6f2a97"
+down_revision: str | Sequence[str] | None = "9c3e7a1d5b28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

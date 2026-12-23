@@ -1,12 +1,18 @@
 """A run's settings, read back from the configuration it was registered with; a pretrained model also names its
 weights' version (#100)."""
 
+import json
+from dataclasses import replace
+from datetime import date
+from uuid import uuid4
+
 import pytest
 
-from horizon.ml import cleansing
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
 from horizon.ml.backtest import BacktestSettings
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.foundation import CHRONOS_BOLT_SMALL
+from horizon.modules.forecasting.application.forecast import ForecastInputs
 from horizon.modules.forecasting.application.runs import RunSettings
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
 
@@ -93,3 +99,57 @@ def test_a_model_the_worker_cannot_load_stops_the_run_without_retries(monkeypatc
 def test_an_unknown_model_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown challengers"):
         RunSettings(window=60, backtest=BACKTEST, challengers=("chronos_2",))
+
+
+def test_a_run_without_inventory_is_as_before() -> None:
+    """The configuration of the code before runs could have inventory (#353), written out: its SHA-256 is in the
+    manifest of every run already registered."""
+    configuration = RunSettings(window=104, backtest=SETTINGS, challengers=("ets", "tsb")).configuration()
+    assert configuration == {
+        "window": 104,
+        "backtest": {
+            "horizon": 13,
+            "step": 13,
+            "decision_lag": [5, 13],
+            "lag_ranges": [],
+            "origins": 4,
+            "quantiles": [0.1, 0.5, 0.9],
+        },
+        "cleansing": {"outliers": True, "outlier_k": 4.0, "stockouts": True, "respect_events": True},
+        "models": ["seasonal_naive", "ets", "tsb"],
+        "choose": "horizon.ml.backtest.choose_lowest_error",
+        "methods": {
+            "backtest": backtest.METHOD,
+            "calibration": calibration.METHOD,
+            "cleansing": cleansing.METHOD,
+            "forecast": forecast.METHOD,
+            "global_model": global_model.METHOD,
+        },
+    }
+
+
+def test_the_stockout_rule_is_in_the_configuration_only_with_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS)
+    without, given = settings.configuration(), replace(settings, inventory=True).configuration()
+    methods = {"backtest", "calibration", "cleansing", "forecast", "global_model"}
+    assert set(without["methods"]) == methods  # type: ignore[arg-type]
+    assert given == {**without, "methods": {**without["methods"], "stockouts": stockouts.METHOD}}  # type: ignore[dict-item]
+    assert RunSettings.from_configuration(given).inventory and not RunSettings.from_configuration(without).inventory
+
+    monkeypatch.setattr(stockouts, "METHOD", "another-rule")
+    assert RunSettings.from_configuration(without) == settings
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration(given)
+
+
+def test_the_forecast_names_inventory_in_its_inputs_only_when_it_has_some() -> None:
+    inputs = ForecastInputs(uuid4(), date(2026, 12, 7), 104, 4)
+    without = json.loads(inputs.as_json(["ets"]))
+    assert set(without) == {
+        "snapshot_id", "as_of", "window", "horizon", "quantiles", "cleansing", "methods", "models"
+    }  # fmt: skip
+    assert "stockouts" not in without["methods"]
+    snapshot_id = uuid4()
+    given = json.loads(replace(inputs, inventory_snapshot_id=snapshot_id).as_json(["ets"]))
+    methods = {**without["methods"], "stockouts": stockouts.METHOD}
+    assert given == {**without, "inventory_snapshot_id": str(snapshot_id), "methods": methods}

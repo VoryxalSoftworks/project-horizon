@@ -15,6 +15,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
+from horizon.core.logging import configure_logging
 from horizon.core.settings import Settings, load_settings
 from horizon.core.telemetry import Telemetry, build_telemetry
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant, use_tenant
@@ -117,6 +118,27 @@ def test_export_targets_the_configured_otlp_endpoint(loopback: Received) -> None
     assert resource["service.name"] == "horizon-api"
     assert resource["deployment.environment.name"] == "local"
     assert traces.resource_spans[0].scope_spans[0].spans[0].name == "unit of work"
+
+
+def test_no_url_is_exported_or_logged_with_its_query(loopback: Received, caplog: pytest.LogCaptureFixture) -> None:
+    """A query can hold a person's address: the identity provider's user search (issue #77)."""
+    telemetry = build_telemetry(Settings(otlp_endpoint=loopback.url), role="worker")
+    configure_logging(level="INFO", environment="test")
+    logging.getLogger().addHandler(caplog.handler)
+    try:
+        attributes = dict.fromkeys(("http.url", "url.full"), "http://kc.test/users?email=ana@example.test")
+        attributes |= {"http.target": "/users?email=ana@example.test", "url.query": "email=ana@example.test"}
+        tracer = telemetry.tracer_provider.get_tracer("test")
+        with tracer.start_as_current_span("GET", attributes=attributes), httpx.Client() as client:
+            client.get(f"{loopback.url}/users", params={"email": "ana@example.test"})
+        telemetry.force_flush()
+    finally:
+        logging.getLogger().removeHandler(caplog.handler)
+        stop(telemetry)
+
+    traces = next(body for path, _, body in loopback.requests if path == "/v1/traces")
+    assert b"http://kc.test/users" in traces and b"example.test" not in traces.replace(b"kc.test", b"")
+    assert "example.test" not in caplog.text
 
 
 def test_no_endpoint_exports_nothing(loopback: Received, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -29,7 +29,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ```
 /v1
 ├── /me, /feature-flags, /feature-flags/{key}
-├── /users, /groups, /roles, /api-keys
+├── /invitations, /invitations:accept (POST)
+├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
+├── /groups, /api-keys
 ├── /items, /locations, /customers, /channels      (GET, POST; /{id}: GET, PUT, DELETE; /{id}/versions)
 ├── /suppliers
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
@@ -128,6 +130,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `idempotent_response_too_large` | 500 | Internal error | `core.http.errors` |
 | `ingestion_error` | 400 | Ingestion request rejected | `modules.ingestion.domain.errors` |
 | `internal_error` | 500 | Internal error | `core.errors` |
+| `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
+| `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
 | `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
@@ -158,8 +162,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
+| `member_change_not_found` | 404 | Member change not found | `modules.tenancy.domain.errors` |
+| `member_changed` | 409 | Member changed meanwhile | `modules.tenancy.domain.errors` |
+| `member_exists` | 409 | Already a member | `modules.tenancy.domain.errors` |
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
+| `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
@@ -194,6 +202,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
@@ -247,7 +256,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
-A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
+A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, optionally an inventory snapshot whose balances find stockouts ([forecasting §4.2](04-forecasting-engine.md#42-stockouts-found-from-inventory)), the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, or `404 inventory_snapshot_not_found` for the inventory one, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
 
 Master data is also managed one entity at a time ([data platform §2.5](02-data-platform.md#25-inventory-and-master-data)). `/v1/items`, `/v1/locations`, `/v1/customers` and `/v1/channels` have the same operations:
 
@@ -262,6 +271,15 @@ A unit cost or price is `{ "amount": "12.50" }`, in the tenant's currency. `curr
 `GET /v1/hierarchies` lists the latest version of each of `product`, `location`, `customer` and `channel`, and `…/{hierarchy}/versions/{v}`, `/nodes` and `/leaves` read any version. `POST /v1/hierarchies/{hierarchy}/versions` takes a whole tree (levels, nodes and leaves) and makes it the next version (`201`); a tree equal to the latest version adds none (`200`). A tree is refused (`422 invalid_hierarchy`) when a node is not one level below its parent, which a cycle also breaks, when a leaf is not under a level-2 node, or when a leaf names a code the tenant does not have. A tree larger than a request body (1 MiB) comes by file.
 
 Entities need `data.ingest`, as their files do; a new hierarchy version needs `hierarchies.configure`; any role reads.
+
+Members are managed by tenant admins (`users.manage`), and every change is made in the background by the identity worker ([security §2](08-multi-tenancy-and-security.md#2-identity)):
+
+1. `POST /v1/invitations` with an e-mail, the roles and the mail's language (`pt-BR` or `en`). The same address again sends a new link. A member's address is `409 member_exists`.
+2. The invitee opens the link, sets a password, signs in and calls `POST /v1/invitations:accept`. It needs no permission and takes no id: the invitation is the token's own. The roles come with the next access token.
+3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`.
+4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`.
+
+Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

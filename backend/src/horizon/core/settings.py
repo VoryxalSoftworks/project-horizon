@@ -70,6 +70,8 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "oidc_issuer": "http://127.0.0.1:8080/realms/horizon",  # the Compose Keycloak, realm infra/keycloak
     # The provisioner's client secret in the Compose Keycloak; `make up` sets it (tools/keycloak_local.py).
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
+    "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way
+    "web_url": "http://localhost:5173/",  # the web app's dev server
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
     "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
@@ -168,6 +170,13 @@ class Settings(BaseSettings):
     # the operator job (horizon.entrypoints.admin), never by api or worker pods. None: no tenant can be created.
     keycloak_provisioner_client_id: str = "horizon-provisioner"
     keycloak_provisioner_secret: SecretStr | None = None
+    # The identity worker's client of the realm (ADR-0023): its service account manages users and their memberships.
+    # Read by the worker of the queue `horizon-identity` only; every other runtime refuses to start with it.
+    keycloak_members_client_id: str = "horizon-members"
+    keycloak_members_secret: SecretStr | None = None
+    # Where an invitation's link leads once the password is set: a redirect URI of the realm's `horizon-web`.
+    # None: Keycloak's own page ends it.
+    web_url: str | None = None
     # The development identity (horizon.core.http.dev_identity): the caller of every request without a token,
     # for the local web app until Keycloak. Only with `HORIZON_ENVIRONMENT=local`; anywhere else, no start.
     dev_tenant: UUID | None = None
@@ -292,7 +301,7 @@ class Settings(BaseSettings):
             raise ValueError("must be an http:// or https:// URL")
         return value
 
-    @field_validator("oidc_issuer", "oidc_jwks_url")
+    @field_validator("oidc_issuer", "oidc_jwks_url", "web_url")
     @classmethod
     def _oidc_urls(cls, value: str | None) -> str | None:
         if value is not None and not value.startswith(("http://", "https://")):
@@ -301,7 +310,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _oidc_over_tls(self) -> Settings:
-        for name in ("oidc_issuer", "oidc_jwks_url"):
+        for name in ("oidc_issuer", "oidc_jwks_url", "web_url"):
             value = getattr(self, name)
             if value is not None and not self.is_local and not value.startswith("https://"):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
@@ -494,13 +503,19 @@ def _load() -> Settings:
         raise SettingsError(f"invalid configuration: {problems}") from None
 
 
-def refuse_job_credentials(settings: Settings) -> None:
-    """Refuse a runtime (api, worker) that holds what tenant provisioning works with, outside the local environments:
-    - its Keycloak secret, whose service account manages every organization, and an organization's `tenant_id` is
-      what the API binds a request to (08 §2);
-    - the policy of tenant keys, which only what creates them needs (08 §6).
-    Only the operator job (horizon.entrypoints.admin) holds them."""
-    if not settings.is_local and settings.keycloak_provisioner_secret is not None:
+def refuse_job_credentials(settings: Settings, *, manages_members: bool = False) -> None:
+    """Refuse a runtime (api, gateway, worker) that holds a Keycloak admin secret that is not its own, outside the
+    local environments. Tenant provisioning's service account manages every organization, and an organization's
+    `tenant_id` is what the API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it
+    (08 §2). The members client's reaches every user, so only the identity worker holds it (`manages_members`,
+    ADR-0023). The policy of tenant keys is only for what creates them (08 §6)."""
+    if settings.is_local:
+        return
+    if settings.keycloak_members_secret is not None and not manages_members:
+        raise SettingsError(
+            "the members client's secret (HORIZON_KEYCLOAK_MEMBERS_SECRET) is for the identity worker only"
+        )
+    if settings.keycloak_provisioner_secret is not None:
         raise SettingsError(
             "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"
         )

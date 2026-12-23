@@ -28,4 +28,5 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0020](0020-scheduled-tenant-starts.md) | Start scheduled tenant workflows from a scheduler under the API's identity | Accepted | 2026-12-13 |
 | [0021](0021-operator-tenant-context.md) | Let operator commands make the tenant context they act for | Accepted | 2026-12-17 |
 | [0022](0022-agent-enrolment-and-agent-ca.md) | Enrol Bridge Agents with one-time codes and sign their certificates at the gateway | Accepted | 2026-12-20 |
+| [0023](0023-identity-worker.md) | Change tenants' members through a worker that alone holds a Keycloak credential | Accepted | 2026-12-23 |
 | [0024](0024-api-keys-as-a-second-credential.md) | Accept API keys as a second credential of the API | Accepted | 2026-12-23 |

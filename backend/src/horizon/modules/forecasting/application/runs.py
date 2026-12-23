@@ -31,7 +31,7 @@ from horizon.core.outbox import write_event
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.ml import backtest, calibration, cleansing, forecast, global_model
+from horizon.ml import backtest, calibration, cleansing, forecast, global_model, stockouts
 from horizon.ml.backtest import BacktestSettings, Runner
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
@@ -86,6 +86,7 @@ class RunSettings:
     backtest: BacktestSettings
     cleansing: CleansingSettings = field(default_factory=CleansingSettings)
     challengers: tuple[str, ...] = tuple(CHALLENGERS)
+    inventory: bool = False  # whether the run has an inventory snapshot; its manifest says which
 
     def __post_init__(self) -> None:
         if unknown := set(self.challengers) - set(CHALLENGERS) - set(PRETRAINED):
@@ -107,19 +108,22 @@ class RunSettings:
             "quantiles": list(self.backtest.quantiles),
         }
         cleansing_settings: dict[str, Json] = dict(asdict(self.cleansing))
+        methods: dict[str, Json] = {
+            "backtest": backtest.METHOD,
+            "calibration": calibration.METHOD,
+            "cleansing": cleansing.METHOD,
+            "forecast": forecast.METHOD,
+            "global_model": global_model.METHOD,
+        }
+        if self.inventory:  # absent otherwise, so runs without it keep their configuration
+            methods["stockouts"] = stockouts.METHOD
         configuration: dict[str, Json] = {
             "window": self.window,
             "backtest": backtest_settings,
             "cleansing": cleansing_settings,
             "models": [backtest.BENCHMARK, *(name for name in self.challengers if name != backtest.BENCHMARK)],
             "choose": rule_name(backtest.choose_lowest_error),
-            "methods": {
-                "backtest": backtest.METHOD,
-                "calibration": calibration.METHOD,
-                "cleansing": cleansing.METHOD,
-                "forecast": forecast.METHOD,
-                "global_model": global_model.METHOD,
-            },
+            "methods": methods,
         }
         if self.pretrained:  # absent otherwise, so runs without them keep their configuration
             configuration["weights"] = self.pretrained
@@ -148,6 +152,7 @@ class RunSettings:
                     respect_events=bool(raw_cleansing["respect_events"]),
                 ),
                 challengers=tuple(str(m) for m in _list(configuration["models"]) if m != backtest.BENCHMARK),
+                inventory="stockouts" in _object(configuration["methods"]),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise RunInputsChanged("the run's configuration cannot be read") from error
@@ -156,14 +161,29 @@ class RunSettings:
         return settings
 
     def profiling(self, manifest: RunManifest) -> ProfilingInputs:
-        return ProfilingInputs(manifest.snapshot_id, manifest.as_of, self.window, self.cleansing)
+        return ProfilingInputs(
+            manifest.snapshot_id, manifest.as_of, self.window, self.cleansing, manifest.inventory_snapshot_id
+        )
 
     def backtesting(self, manifest: RunManifest) -> BacktestInputs:
-        return BacktestInputs(manifest.snapshot_id, manifest.as_of, self.window, self.backtest, self.cleansing)
+        return BacktestInputs(
+            manifest.snapshot_id,
+            manifest.as_of,
+            self.window,
+            self.backtest,
+            self.cleansing,
+            manifest.inventory_snapshot_id,
+        )
 
     def forecasting(self, manifest: RunManifest) -> ForecastInputs:
         return ForecastInputs(
-            manifest.snapshot_id, manifest.as_of, self.window, manifest.horizon, self.backtest.quantiles, self.cleansing
+            manifest.snapshot_id,
+            manifest.as_of,
+            self.window,
+            manifest.horizon,
+            self.backtest.quantiles,
+            self.cleansing,
+            manifest.inventory_snapshot_id,
         )
 
 
@@ -208,8 +228,16 @@ def manifest_of(request: RunRequest) -> RunManifest:
                 decision_lag=request.decision_lag,
                 origins=request.origins,
             ),
+            inventory=request.inventory_snapshot_id is not None,
         )
-        return RunManifest(request.scope, request.snapshot_id, request.as_of, request.horizon, settings.configuration())
+        return RunManifest(
+            request.scope,
+            request.snapshot_id,
+            request.as_of,
+            request.horizon,
+            settings.configuration(),
+            request.inventory_snapshot_id,
+        )
     except ValueError as error:
         raise InvalidRunRequest(str(error)) from None
 
@@ -228,11 +256,16 @@ async def register_run(
     settings = RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, first
     if settings.pretrained and max(manifest.horizon, settings.backtest.horizon) > MAX_HORIZON:
         raise ForecastingError(f"a run with a pretrained model forecasts at most {MAX_HORIZON} periods")
+    if settings.inventory != (manifest.inventory_snapshot_id is not None):
+        raise RunInputsChanged("the run's configuration and its inventory snapshot do not go together")
     await ingestion.get_snapshot(unit_of_work, context, manifest.snapshot_id)  # raises for a snapshot not here
+    if manifest.inventory_snapshot_id is not None:
+        await ingestion.get_inventory_snapshot(unit_of_work, context, manifest.inventory_snapshot_id)
     async with unit_of_work.transaction(context) as connection:
         values: dict[str, object] = {
             "scope": manifest.scope,
             "snapshot_id": manifest.snapshot_id,
+            "inventory_snapshot_id": manifest.inventory_snapshot_id,
             "as_of": manifest.as_of,
             "horizon": manifest.horizon,
             "configuration": dict(manifest.configuration),
@@ -242,6 +275,8 @@ async def register_run(
         inserted = await runs_table.insert_run(connection, context.tenant_id, run_id, values)
         if inserted:
             details = {"snapshot_id": str(manifest.snapshot_id), "configuration_sha256": manifest.configuration_sha256}
+            if manifest.inventory_snapshot_id is not None:
+                details["inventory_snapshot_id"] = str(manifest.inventory_snapshot_id)
             await audit.record(
                 connection, context.tenant_id, actor, "forecast_run.registered", target=(RUN, run_id), details=details
             )
@@ -285,7 +320,9 @@ async def compute_run(
     """Profile, backtest and forecast the run; returns the names of its tables. Raises `RunNotRunning` for a run
     that failed or was cancelled, and `ModelWeightsUnavailable` for a pretrained model without its weights."""
     run = await _running(unit_of_work, context, run_id)
-    manifest = RunManifest(run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration)
+    manifest = RunManifest(
+        run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration, run.inventory_snapshot_id
+    )
     settings = RunSettings.from_configuration(run.configuration)
     models = await run_models(storage, settings.challengers, model_cache)
     calendar_inputs = CalendarInputs(

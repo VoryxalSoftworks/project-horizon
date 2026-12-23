@@ -40,6 +40,7 @@ import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
+from members_support import InMemoryDirectory
 from redis.asyncio import Redis
 from temporalio.api.common.v1 import Payload
 from temporalio.exceptions import ApplicationError
@@ -53,6 +54,8 @@ from test_demand_snapshots import committed
 from test_forecast_runs import manifest
 from test_ingestion import grants, http_put, new_tenant, runtime
 from test_ingestion_gateway import enrolled
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import CSV, HeaderIdentity, mapping_body
 
 from horizon.core.cache import CachedResource
@@ -94,12 +97,16 @@ EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
+INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
+# Open to a key, but no key can succeed there: an invitation is a user's.
+FOR_USERS = "POST /v1/invitations:accept"
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
     "POST /v1/events": EVENT,
     "POST /v1/forecast-runs": {
         "snapshot_id": "{snapshot_id}",
+        "inventory_snapshot_id": "{inventory_snapshot_id}",
         "as_of": week(WEEKS).isoformat(),
         "horizon": 4,
         "window": WEEKS,
@@ -120,6 +127,9 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/locations/{location_id}": LOCATION,
     "PUT /v1/customers/{customer_id}": {"name": "Customer"},
     "PUT /v1/channels/{channel_id}": {"name": "Channel"},
+    "POST /v1/invitations": INVITATION,
+    "POST /v1/invitations:accept": {},
+    "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
@@ -393,7 +403,13 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
     for role in sorted({registration.database_role for registration in queues}):
         role_work, role_storage = (work, storage) if role == WORKER else await opened.enter_async_context(runtime(role))
         resources = worker.Resources(
-            role_work, role_storage, "test", projections.clickhouse, projections.identities, audit_lock_days=1
+            role_work,
+            role_storage,
+            "test",
+            projections.clickhouse,
+            projections.identities,
+            audit_lock_days=1,
+            members=InMemoryDirectory(acme.tenant_id, globex.tenant_id),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -505,6 +521,7 @@ async def fill(world: World) -> None:
         assert await run(f"ingestion.{step}") == status
     await run("ingestion.profile")
     world.ids["snapshot_id"] = (await ask("GET /v1/batches/{batch_id}", 200))["snapshot_id"]
+    world.ids["inventory_snapshot_id"] = str((await committed_inventory(acme, balances(("A", week(1), 5)))).id)
 
     world.ids["run_id"] = str(uuid.uuid4())
     plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))
@@ -536,6 +553,19 @@ async def fill(world: World) -> None:
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
         world.ids[f"{entity}_id"] = (await ask(f"POST /v1/{entity}s", 201))["id"]
+    member = await ask("POST /v1/invitations", 202, {**INVITATION, "email": "bia@example.test"})
+    world.inputs["change_id"] = member["id"]
+    assert await run("tenancy.member_change.apply") == "done"
+    world.ids["member_id"] = member["member_id"]
+    # The caller's own invitation, for the route that accepts it, and a change the jobs have yet to make.
+    await world.admin.execute(
+        "INSERT INTO tenancy.members (tenant_id, id, user_id, roles, state, expires_at) "
+        "VALUES ($1, $2, 'user-1', '{viewer}', 'invited', now() + interval '1 day')",
+        acme.tenant_id,
+        uuid.uuid4(),
+    )
+    change = await ask("POST /v1/invitations", 202)
+    world.ids["change_id"] = world.inputs["change_id"] = change["id"]
     world.ids |= {"hierarchy": "product", "version": "1"}
     await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
 
@@ -588,6 +618,8 @@ async def vacuous(world: World, swept: Sequence[tuple[Surface, Mapping[str, http
     asked = [(surface, route, answer) for surface, answers in swept for route, answer in answers.items()]
     order = {"GET": 0, "DELETE": 2}
     for surface, route, answer in sorted(asked, key=lambda one: order.get(one[1].split(" ")[0], 1)):
+        if surface.by_key and route == FOR_USERS:  # test_a_key_opens_no_route_beyond_what_a_key_can_hold
+            continue
         own = await world.request(surface, route, world.acme)
         same = route.startswith("GET ") and own.content == answer.content
         if own.status_code >= 400 or same:
@@ -621,6 +653,8 @@ def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
         for route in keys.closed():
             answer = await w.request(keys, route, w.acme)
             assert (answer.status_code, answer.json()["code"]) == (403, "forbidden"), route
+        answer = await w.request(keys, FOR_USERS, w.acme)
+        assert (answer.status_code, answer.json()["code"]) == (404, "invitation_not_found")
 
     runner.run(scenario())
 

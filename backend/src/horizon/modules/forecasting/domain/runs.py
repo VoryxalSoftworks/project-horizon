@@ -73,6 +73,7 @@ class RunRequest:
     step: int  # periods between rolling origins
     decision_lag: tuple[int, int]  # the lead times planners decide at: they choose the model
     origins: int
+    inventory_snapshot_id: UUID | None = None  # its balances find stockouts the demand does not mark
 
     def __post_init__(self) -> None:
         if not SCOPE.fullmatch(self.scope):
@@ -94,6 +95,7 @@ class RunManifest:
     as_of: date
     horizon: int
     configuration: Mapping[str, Json]
+    inventory_snapshot_id: UUID | None = None  # none: the run knows only the stockouts the tenant's file marks
 
     def __post_init__(self) -> None:
         if not SCOPE.fullmatch(self.scope):
@@ -140,11 +142,14 @@ class RunRecord:
     output_manifest_sha256: str | None
     created_at: datetime
     finished_at: datetime | None
+    inventory_snapshot_id: UUID | None = None
 
     def has_manifest(self, manifest: RunManifest) -> bool:
-        return (self.scope, self.snapshot_id, self.as_of, self.horizon, self.configuration_sha256) == (
+        mine = (self.scope, self.snapshot_id, self.inventory_snapshot_id, self.as_of, self.horizon)
+        return (*mine, self.configuration_sha256) == (
             manifest.scope,
             manifest.snapshot_id,
+            manifest.inventory_snapshot_id,
             manifest.as_of,
             manifest.horizon,
             manifest.configuration_sha256,

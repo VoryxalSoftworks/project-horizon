@@ -75,7 +75,7 @@ from horizon.modules.forecasting.domain.schedules import (
 from horizon.modules.forecasting.workflows.export_starter import start_export
 from horizon.modules.forecasting.workflows.run_input import request_json
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
-from horizon.modules.ingestion.api import SnapshotNotFound
+from horizon.modules.ingestion.api import InventorySnapshotNotFound, SnapshotNotFound
 
 router = api_router(tags=["forecasting"])
 
@@ -167,6 +167,11 @@ class BacktestRequest(_Model):
 
 class RunStartRequest(_Model):
     snapshot_id: UUID = Field(description="The committed demand snapshot to forecast from")
+    inventory_snapshot_id: UUID | None = Field(
+        default=None,
+        description="A committed inventory snapshot, whose balances find stockouts that the demand does not mark. "
+        "Without one the run knows only the stockouts the demand marks",
+    )
     scope: str = Field(default="default", pattern=SCOPE_PATTERN, description="What the run publishes for")
     as_of: date = Field(description="The day the forecast is made at; its first period is the one after the history")
     horizon: int = Field(ge=1, le=260, description="Periods forecast")
@@ -178,6 +183,7 @@ class RunStartedOut(_Model):
     id: UUID
     scope: str
     snapshot_id: UUID
+    inventory_snapshot_id: UUID | None = Field(description="Null for a run without one")
     as_of: date
     horizon: int
 
@@ -189,7 +195,7 @@ class RunStartedOut(_Model):
     dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
 )
 @audited("forecast_run.requested")
-@raises(SnapshotNotFound)
+@raises(SnapshotNotFound, InventorySnapshotNotFound)
 async def start_run(
     body: RunStartRequest,
     identity: Identity,
@@ -204,6 +210,7 @@ async def start_run(
     request = RunRequest(
         scope=body.scope,
         snapshot_id=body.snapshot_id,
+        inventory_snapshot_id=body.inventory_snapshot_id,
         as_of=body.as_of,
         horizon=body.horizon,
         window=body.window,
@@ -227,6 +234,7 @@ async def start_run(
                 id=run_id,
                 scope=request.scope,
                 snapshot_id=request.snapshot_id,
+                inventory_snapshot_id=request.inventory_snapshot_id,
                 as_of=request.as_of,
                 horizon=request.horizon,
             )
@@ -494,6 +502,7 @@ class RunOut(_Model):
     scope: str
     status: str = Field(description="running, completed, failed or cancelled")
     snapshot_id: UUID
+    inventory_snapshot_id: UUID | None = Field(description="Null for a run without one")
     as_of: date = Field(description="The first forecast period")
     horizon: int
     configuration_sha256: str
@@ -511,6 +520,7 @@ class RunOut(_Model):
             scope=run.scope,
             status=run.status.value,
             snapshot_id=run.snapshot_id,
+            inventory_snapshot_id=run.inventory_snapshot_id,
             as_of=run.as_of,
             horizon=run.horizon,
             configuration_sha256=run.configuration_sha256,
