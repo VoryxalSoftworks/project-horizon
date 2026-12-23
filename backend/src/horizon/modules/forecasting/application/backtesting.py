@@ -197,9 +197,9 @@ async def backtest_series(
     periods = complete_periods(grain.bucket, inputs.as_of, inputs.window)
     written = [_origin_name(periods[cut], model) for cut in cuts for model in zoo]
     published = tuple(zoo) if weigh is None else (*zoo, CHOSEN)  # what is calibrated and scored on the holdout
-    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
     if weigh is not None:
         written.append(WEIGHTS)
+    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
     if await tables.finished(SCORES) is not None:
         return written
 
@@ -297,7 +297,8 @@ async def backtest_series(
             weights = selection.check_weights(await asyncio.to_thread(weigh, errors), errors)
             names = selection.members(weights, errors.models)
             missed = await asyncio.to_thread(_average_error, rolling, without, scopes, settings)
-            await tables.write(WEIGHTS, await asyncio.to_thread(_weights_table, panel, weights, errors.models))
+            if await tables.finished(WEIGHTS) is None:  # a run may have stopped between the two tables
+                await tables.write(WEIGHTS, await asyncio.to_thread(_weights_table, panel, weights, errors.models))
             table = await asyncio.to_thread(_selection, panel, errors, names, missed, basis)
             await tables.write(SELECTION, table)
     elif (chosen := await tables.finished(SELECTION)) is not None:

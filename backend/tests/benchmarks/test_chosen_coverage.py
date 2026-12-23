@@ -1,8 +1,8 @@
 """The interval of what a run would publish, on the CI sample (issue #28).
 
 Only the whole is judged here. A class of the sample has too few series to judge: with seed 42 its lumpy class, 36
-series, is covered 88.5 % of the time, and with four other seeds 82 to 83 %. Classes and lags are judged on
-`m5-ca1-weekly` (benchmarks/README.md)."""
+series, is covered 88.5 % of the time, and with four other seeds 82.4 to 82.8 %. Classes and lags are judged on
+`m5-ca1-weekly` (docs/03-engineering/testing-strategy.md §5)."""
 
 from pathlib import Path
 

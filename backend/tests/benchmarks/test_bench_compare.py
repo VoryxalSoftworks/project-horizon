@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from horizon.benchmarks.compare import compare
-from horizon.benchmarks.results import ModelResult, Result, Split
+from horizon.benchmarks.compare import compare, outside_band
+from horizon.benchmarks.results import Coverage, ModelResult, Result, Split
 
 METRICS: dict[str, float | None] = {
     "wape": 0.5,
@@ -63,6 +63,25 @@ def test_a_gated_metric_rising_from_zero_is_flagged() -> None:
 def test_coverage_outside_75_to_85_percent_is_flagged() -> None:
     assert flagged(result("base"), result("head", coverage_80=0.7)) == {"coverage_80"}
     assert flagged(result("base"), result("head", coverage_80=0.86)) == {"coverage_80"}
+
+
+def test_the_chosen_forecast_is_judged_by_class_and_lag_except_on_the_ci_sample() -> None:
+    scopes = (
+        Coverage("all", 2600, 0.86),
+        Coverage("smooth", 2000, 0.75),
+        Coverage("lumpy", 200, 0.86),
+        Coverage("erratic", 199, 0.1),  # too few periods to judge
+        Coverage("unclassified", 0, None),
+        Coverage("lag 3", 200, 0.7),
+    )
+    sample = replace(result("head"), chosen_coverage=scopes)
+    assert [scope.scope for scope in outside_band(sample)] == ["all"]
+    assert [scope.scope for scope in outside_band(replace(sample, dataset="m5-ca1-weekly"))] == [
+        "all",
+        "lumpy",
+        "lag 3",
+    ]
+    assert outside_band(result("head")) == []  # a result without `--chosen`
 
 
 def test_every_metric_is_reported_with_its_relative_change() -> None:

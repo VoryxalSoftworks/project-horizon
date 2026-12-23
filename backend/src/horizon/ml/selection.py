@@ -71,10 +71,13 @@ def check_weights(weights: Matrix, errors: RollingErrors) -> Matrix:
 def weights_without(
     known: Panel, origins: Sequence[Origin], scopes: Scopes, settings: BacktestSettings, weigh: Weigh
 ) -> list[Matrix]:
-    """For each rolling origin, the weights `weigh` gives from the others. A single origin has no others: its own."""
+    """For each rolling origin, the weights `weigh` gives from the others: those that forecast none of its periods, or
+    all the others when each of them does (a step shorter than the horizon). A single origin has only its own."""
     found = []
-    for left_out in range(len(origins)):
-        others = [origin for number, origin in enumerate(origins) if number != left_out] or list(origins)
+    for number, left_out in enumerate(origins):
+        others = [origin for k, origin in enumerate(origins) if k != number] or list(origins)
+        apart = [origin for origin in others if abs(origin.cut - left_out.cut) >= settings.horizon]
+        others = apart or others
         errors = rolling_errors(known, others, scopes, settings)
         found.append(check_weights(weigh(errors), errors))
     return found

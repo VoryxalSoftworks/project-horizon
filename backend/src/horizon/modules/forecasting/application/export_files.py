@@ -2,8 +2,8 @@
 
 - `forecast`: one row per series and period, the history the run used and then its forecast. History rows have
   the recorded quantity, its state and the quantity after the run's cleansing (the `corrections` table); forecast
-  rows have the point forecast and its quantiles. Every row names the series' chosen model and classes. A long
-  layout: a pivot on `period_start` gives the spreadsheet's one row per series.
+  rows have the point forecast and its quantiles. Every row names the series' chosen models (`ets+lgbm+tsb`) and
+  classes. A long layout: a pivot on `period_start` gives the spreadsheet's one row per series.
 - `holdout`: one row per segment and lag range of the holdout window, the chosen models' WAPE, bias and MASE next
   to seasonal naive's, from the run's `backtest_scores`.
 

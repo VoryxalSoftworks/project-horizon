@@ -155,8 +155,11 @@ def test_an_origins_residuals_use_weights_learned_without_it() -> None:
     rolling = [bt.forecast_origin(known, cut, SETTINGS, ZOO, CLEANSING) for cut in cuts]
     without = sel.weights_without(known, rolling, scopes, SETTINGS, sel.choose_top_k)
     for number, weights in enumerate(without):
-        others = [origin for k, origin in enumerate(rolling) if k != number]
+        others = [origin for origin in rolling if abs(origin.cut - cuts[number]) >= SETTINGS.horizon]
+        others = others or [origin for k, origin in enumerate(rolling) if k != number]
         expected = sel.choose_top_k(bt.rolling_errors(known, others, scopes, SETTINGS))
         np.testing.assert_array_equal(weights, expected)
+    # With a step shorter than the horizon, only the origins that forecast none of the same periods are used.
+    assert SETTINGS.step < SETTINGS.horizon and len(cuts) == 3
     whole_choice = sel.choose_top_k(bt.rolling_errors(known, rolling, scopes, SETTINGS))
     assert any((weights != whole_choice).any() for weights in without)

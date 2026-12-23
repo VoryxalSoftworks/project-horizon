@@ -39,6 +39,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import workflow_id
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
+from horizon.ml.calibration import Calibration
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
@@ -154,7 +155,18 @@ def test_the_same_manifest_gives_the_same_results(migrated: str, tenants: list[T
     scenario_with(tenants, scenario)
 
 
-def test_a_run_publishes_the_weighted_forecast_of_its_members(migrated: str, tenants: list[TenantContext]) -> None:
+def test_a_run_publishes_the_weighted_forecast_of_its_members(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shifted: list[set[str]] = []  # by each use of the calibration, whose shifts it takes
+    apply = Calibration.apply
+
+    def seen(shifts: Calibration, model: Any, *how: Any) -> Any:  # noqa: ANN401
+        shifted.append({shifts.models[number] for number in model})
+        return apply(shifts, model, *how)
+
+    monkeypatch.setattr(Calibration, "apply", seen)
+
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
         plan = manifest(snapshot.id, settings=EVERY_MODEL)
         run_id, _ = await produced(work, storage, acme, plan)
@@ -163,6 +175,7 @@ def test_a_run_publishes_the_weighted_forecast_of_its_members(migrated: str, ten
         for row in (await forecasting.read_selection_weights(storage, acme, run_id)).to_pylist():
             weights.setdefault(row["item_code"], {})[row["model"]] = row["weight"]
         assert set(weights) == set(selection) == set("ABC")
+        assert shifted[-1] == {"chosen"}  # the last use is the final forecast: the average's own shifts
         assert any(len(used) > 1 for used in weights.values())
         for item, used in weights.items():
             assert selection[item]["model"] == "+".join(sorted(used))
@@ -211,8 +224,9 @@ def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, 
     scenario_with(tenants, scenario)
 
 
-def test_a_run_stopped_before_its_average_is_stored_gives_the_same(
-    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("table", ["selection", "calibration", "model=chosen", "backtest_scores"])
+def test_a_run_stopped_between_two_tables_gives_the_same(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str
 ) -> None:
     """The members' quantiles are stored shifted, and the average needs them as they were: a retry makes them again."""
 
@@ -221,16 +235,16 @@ def test_a_run_stopped_before_its_average_is_stored_gives_the_same(
         whole, _ = await produced(work, storage, acme, plan)
         write = RunTables.write
 
-        async def stops(tables: RunTables, name: str, table: Any) -> None:  # noqa: ANN401
-            if name.endswith("model=chosen"):
+        async def stops(tables: RunTables, name: str, rows: Any) -> None:  # noqa: ANN401
+            if name.endswith(table):
                 raise ConnectionError(name)
-            await write(tables, name, table)
+            await write(tables, name, rows)
 
         run_id = uuid.uuid4()
         await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
         with monkeypatch.context() as patched:
             patched.setattr(RunTables, "write", stops)
-            with pytest.raises(ConnectionError, match="chosen"):
+            with pytest.raises(ConnectionError, match=table):
                 await runs.compute_run(work, storage, acme, run_id)
         names = await runs.compute_run(work, storage, acme, run_id)
         await runs.verify_run(storage, acme, run_id, names)

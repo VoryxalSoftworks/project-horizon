@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from horizon.benchmarks.compare import compare
+from horizon.benchmarks.compare import COVERAGE_BAND, compare, outside_band
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
@@ -48,10 +48,17 @@ def _run(args: argparse.Namespace) -> int:
     if result.chosen_coverage:
         print("  coverage of the chosen forecast's 80 % interval, by scope (share, periods):")
         print("    " + "  ".join(f"{c.scope} {_number(c.share)} ({c.periods})" for c in result.chosen_coverage))
+        _print_outside(result)
     print(f"written to {path}")
     if result.commit == "unknown":
         print("warning: not in a git repository, so the result records no commit", file=sys.stderr)
     return 0
+
+
+def _print_outside(result: Result) -> None:
+    for scope in outside_band(result):
+        band = f"{COVERAGE_BAND[0]:.0%}-{COVERAGE_BAND[1]:.0%}"
+        print(f"  coverage of the chosen forecast, {scope.scope}: {_number(scope.share)}  <- outside {band}")
 
 
 def _compare(args: argparse.Namespace) -> int:
@@ -63,6 +70,7 @@ def _compare(args: argparse.Namespace) -> int:
         relative = "" if change.relative is None else f" ({change.relative:+.2%})"
         flag = f"  <- {change.reason}" if change.flagged else ""
         print(f"  {change.model} {change.metric}: {_number(change.base)} -> {_number(change.head)}{relative}{flag}")
+    _print_outside(head)
     return 0
 
 
