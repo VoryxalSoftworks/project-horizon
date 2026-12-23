@@ -4,8 +4,8 @@ From the rolling origins alone, at the decision lag:
 
 1. A model with a larger absolute error than seasonal naive is out. Seasonal naive stays alone where nothing beats it.
 2. The `TOP` best of the others are averaged, weighted by the inverse of their error.
-3. A series scored in less than `MIN_SHARE` of the periods says too little about itself: it takes the choice of its demand
-   class and value class, made the same way from the value-weighted errors of the group. A group of fewer than
+3. A series scored in less than `MIN_SHARE` of the periods says too little about itself: it takes the choice of its
+   demand class and value class, made the same way from the value-weighted errors of the group. A group of fewer than
    `MIN_SERIES` series takes the choice of the demand class, and that one, if it is small too, the choice of all series.
 
 Ties go to the order of the models, so the same errors give the same choice.
@@ -50,6 +50,13 @@ def choose_top_k(errors: RollingErrors) -> Matrix:
     few = (errors.scored == 0) | (errors.scored < MIN_SHARE * errors.possible)
     if few.any():
         weights[few] = _of_groups(absolute, errors, benchmark)[few]
+    return weights
+
+
+def one_model(choice: Indices, models: int) -> Matrix:
+    """The weights of a rule that takes a single model per series: all on the one at position `choice`."""
+    weights = np.zeros((len(choice), models))
+    weights[np.arange(len(choice)), choice] = 1.0
     return weights
 
 
@@ -103,9 +110,7 @@ def _top(absolute: Matrix, benchmark: int) -> Matrix:
     best = np.argsort(left, axis=1, kind="stable")[:, :TOP]
     error = np.take_along_axis(left, best, axis=1)
     lowest = error[:, :1]
-    with np.errstate(
-        divide="ignore", invalid="ignore"
-    ):  # relative to the best, so that no error is too small to invert
+    with np.errstate(divide="ignore", invalid="ignore"):  # relative to the best: none is too small to invert
         relative = np.where(lowest > 0, lowest / error, (error == 0).astype(np.float64))
     weights = np.zeros_like(absolute)
     np.put_along_axis(weights, best, relative / relative.sum(axis=1, keepdims=True), axis=1)
@@ -125,7 +130,8 @@ def _of_groups(absolute: Matrix, errors: RollingErrors, benchmark: int) -> Matri
         rows = says[inside[says]]
         worth = value[rows] if value[rows].sum() > 0 else np.ones(len(rows))
         used = worth > 0  # an error that is not a number must not count as none in a series without value
-        return _top((absolute[rows][used] * worth[used][:, None]).sum(axis=0)[None], benchmark)[0]
+        found: Matrix = _top((absolute[rows][used] * worth[used][:, None]).sum(axis=0)[None], benchmark)[0]
+        return found
 
     every = np.ones(len(absolute), dtype=bool)
     overall = of(every)

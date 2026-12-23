@@ -33,15 +33,18 @@ def test_only_the_periods_asked_for_count_over_all_files() -> None:
             ("A", date(2026, 3, 1), 9.0, None),
         ]
     )
-    worth, basis = found.by_series(SERIES)
+    worth, basis, unit = found.by_series(SERIES)
     assert basis == "value" and worth.tolist() == [3.0, 42.0, 0.0]
+    assert unit is not None and unit.tolist() == [3 / 18, 21.0, 0.0]  # per unit, so C has none
 
 
 def test_the_quantity_is_used_when_no_row_has_a_value() -> None:
-    worth, basis = totals([("A", date(2026, 2, 1), 9.0, None), ("C", date(2026, 3, 1), 2.0, None)]).by_series(SERIES)
-    assert basis == "quantity" and worth.tolist() == [9.0, 0.0, 2.0]
+    worth, basis, unit = totals([("A", date(2026, 2, 1), 9.0, None), ("C", date(2026, 3, 1), 2.0, None)]).by_series(
+        SERIES
+    )
+    assert basis == "quantity" and worth.tolist() == [9.0, 0.0, 2.0] and unit is None
 
 
 def test_a_history_without_rows_is_worth_nothing() -> None:
-    worth, _ = totals([]).by_series(SERIES)
+    worth, _, _ = totals([]).by_series(SERIES)
     assert worth.tolist() == [0.0, 0.0, 0.0]

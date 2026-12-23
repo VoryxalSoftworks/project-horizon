@@ -1,10 +1,11 @@
-"""The forecast of a run: each series by the model the backtest chose for it (04-forecasting-engine §6, §12.1).
+"""The forecast of a run: each series by the models the backtest chose for it, averaged with their weights
+(04-forecasting-engine §7, §12.1).
 
 The model sees the whole history of the panel, cleansed as at every backtest origin, and forecasts the periods
 after it. A panel with `stock` has the stockouts that inventory finds filled too (`horizon.ml.stockouts`; #353), as at
 the origins. Series are computed in blocks, so memory stays at one block, and the blocks go to a `Runner`, so the
-same code runs on one core, on several or on a cluster. A block's series are grouped by their model: each model
-is called once per block with all of its series.
+same code runs on one core, on several or on a cluster. Each model is called once per block, with every series that it
+has a weight for, and only with those.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from horizon.ml.backtest import AnyModel, GlobalModel, Indices, Model, Runner, c
 from horizon.ml.cleansing import CleansingSettings, cleanse, training_target
 from horizon.ml.metrics import Matrix, naive_scale
 from horizon.ml.panel import SEASON_LENGTH, Panel, Periods, blocks, periods_after
+from horizon.ml.selection import weigh_one
 from horizon.ml.stockouts import mark_stockouts
 
 METHOD = "chosen-model-1"  # changes with any change to the numbers this module gives
@@ -27,10 +29,9 @@ METHOD = "chosen-model-1"  # changes with any change to the numbers this module 
 
 @dataclass(frozen=True, slots=True)
 class Future:
-    """The forecast of the series with a known period. `model` is a position in the models, per row."""
+    """The forecast of the series with a known period."""
 
     series: Indices  # rows of the panel
-    model: Indices
     periods: Periods  # first day of each period forecast
     point: Matrix  # (series, horizon)
     quantiles: np.ndarray  # (series, horizon, quantiles)
@@ -39,7 +40,7 @@ class Future:
 
 def forecast_future(
     panel: Panel,
-    choice: Indices,
+    weights: Matrix,
     models: Mapping[str, AnyModel],
     *,
     horizon: int,
@@ -47,23 +48,23 @@ def forecast_future(
     cleansing: CleansingSettings,
     runner: Runner = map,
 ) -> Future:
-    """Forecast `horizon` periods after `panel` for every series with a known period, each with the model at
-    position `choice[row]` of `models`. A series without a known period has no forecast."""
+    """Forecast `horizon` periods after `panel` for every series with a known period: the average of `models`, the
+    points and the quantiles, by `weights` (series, model). A series without a known period has no forecast."""
     count = panel.series.num_rows
-    if choice.shape != (count,) or ((choice < 0) | (choice >= len(models))).any():
-        raise ValueError("a choice is the position of one of the models for every series")
+    if weights.shape != (count, len(models)) or (weights < 0).any() or not (weights.sum(axis=1) > 0).all():
+        raise ValueError("every series needs a weight for each model, zero or more, and one above zero")
     if not len(panel.periods):
         raise ValueError("a forecast needs a history")
     trained = {
         number: (name, model)
         for number, (name, model) in enumerate(models.items())
-        if isinstance(model, GlobalModel) and (choice == number).any()
+        if isinstance(model, GlobalModel) and (weights[:, number] > 0).any()
     }
     local = {name: (None if isinstance(model, GlobalModel) else model) for name, model in models.items()}
     parts = list(blocks(panel))
     function = partial(
         _forecast_part,
-        choice=choice,
+        weights=weights,
         models=local,
         horizon=horizon,
         quantiles=tuple(quantiles),
@@ -72,7 +73,6 @@ def forecast_future(
     )
     done = list(runner(function, (_part(panel, rows) for rows in parts)))
     series = np.concatenate([part.future.series + rows.start for part, rows in zip(done, parts, strict=True)])
-    chosen = np.concatenate([part.future.model for part in done])
     point = np.concatenate([part.future.point for part in done])
     spread = np.concatenate([part.future.quantiles for part in done])
     scale = np.concatenate([part.future.scale for part in done])
@@ -92,9 +92,10 @@ def forecast_future(
                 (len(series), horizon),
                 len(quantiles),
             )
-            rows = chosen == number
-            point[rows], spread[rows] = made.point[rows], made.quantiles[rows]
-    return Future(series, chosen, periods_after(panel.bucket, panel.periods[-1], horizon), point, spread, scale)
+            share = weights[series, number]
+            point += weigh_one(made.point, share)
+            spread += weigh_one(made.quantiles, share)
+    return Future(series, periods_after(panel.bucket, panel.periods[-1], horizon), point, spread, scale)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +106,7 @@ class _Part:
 
 @dataclass(frozen=True, slots=True)
 class _Done:
-    future: Future  # with the rows of global models left to fill
+    future: Future  # without what the global models add
     history: Matrix  # (series, periods): the cleansed target, kept for a global model; empty otherwise
     demand_class: npt.NDArray[np.int8]  # (series,)
 
@@ -118,23 +119,23 @@ def _part(panel: Panel, rows: slice) -> _Part:
 def _forecast_part(
     part: _Part,
     *,
-    choice: Indices,
+    weights: Matrix,
     models: dict[str, Model | None],
     horizon: int,
     quantiles: tuple[float, ...],
     cleansing: CleansingSettings,
     keep_history: bool = False,
 ) -> _Done:
-    """Forecast the series of the local models; a global model's (None here) are filled after."""
+    """What the local models give; a global model's part (None here) is added after."""
     panel, classes, _ = mark_stockouts(part.panel, cleansing)
     target = training_target(panel, cleanse(panel, classes, cleansing))
     series = known_series(panel, len(panel.periods))
-    chosen = choice[part.start + series]
-    point = np.full((len(series), horizon), np.nan)
-    spread = np.full((len(series), horizon, len(quantiles)), np.nan)
+    share = weights[part.start + series]
+    point = np.zeros((len(series), horizon))
+    spread = np.zeros((len(series), horizon, len(quantiles)))
     season = SEASON_LENGTH[panel.bucket]
     for number, (name, model) in enumerate(models.items()):
-        rows = np.flatnonzero(chosen == number)
+        rows = np.flatnonzero(share[:, number] > 0)
         if model is None or not len(rows):
             continue
         made = checked(
@@ -143,8 +144,9 @@ def _forecast_part(
             (len(rows), horizon),
             len(quantiles),
         )
-        point[rows], spread[rows] = made.point, made.quantiles
+        point[rows] += weigh_one(made.point, share[rows, number])
+        spread[rows] += weigh_one(made.quantiles, share[rows, number])
     kept = target[series] if keep_history else np.empty((0, len(panel.periods)))
     scale = naive_scale(target[series], season)
-    future = Future(series, chosen, np.empty(0, dtype="datetime64[D]"), point, spread, scale)
+    future = Future(series, np.empty(0, dtype="datetime64[D]"), point, spread, scale)
     return _Done(future, kept, classes.code[series])

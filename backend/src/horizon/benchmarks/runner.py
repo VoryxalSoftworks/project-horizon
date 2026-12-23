@@ -15,11 +15,12 @@ import numpy as np
 import polars as pl
 import pyarrow as pa
 
+from horizon.benchmarks.chosen import forecast_chosen
 from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha256_file, split
 from horizon.benchmarks.manifest import Manifest
-from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, ModelResult, Result, Split
+from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, Coverage, ModelResult, Result, Split
 from horizon.ml import metrics
-from horizon.ml.backtest import AnyModel, GlobalInputs, GlobalModel
+from horizon.ml.backtest import CHOSEN, AnyModel, GlobalInputs, GlobalModel
 from horizon.ml.baselines import Forecast, seasonal_naive
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.challengers import MODELS as ALL
@@ -116,18 +117,28 @@ def run(
     *,
     every_model: bool = False,
     extra: Mapping[str, Model] | None = None,
+    chosen: bool = False,
 ) -> tuple[Result, Path]:
     """Score every model, and the `extra` ones, on one dataset; write the result file and return it with its path.
 
     `open_storage` is called only for a dataset in object storage that is not on disk yet. `every_model` adds
-    the models a run may name besides the challengers every run computes."""
+    the models a run may name besides the challengers every run computes. `chosen` adds what a run would publish: the
+    models of each series and the intervals from four rolling origins, so it costs five times the models."""
     dataset = manifest.get(name)
     panel = load_panel(dataset, data_dir, open_storage)
     history, actual = split(panel, dataset)
 
     subset = _intermittent(history)
     models: dict[str, ModelResult] = {}
-    for model_name, model in {**(ALL_MODELS if every_model else MODELS), **(extra or {})}.items():
+    covered: list[Coverage] = []
+
+    def published(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
+        made, found = forecast_chosen(history, actual, panel.price, dataset, CHALLENGERS, tuple(quantiles))
+        covered.extend(found)
+        return made
+
+    scored = {**(ALL_MODELS if every_model else MODELS), **(extra or {}), **({CHOSEN: published} if chosen else {})}
+    for model_name, model in scored.items():
         started = time.perf_counter()
         forecast = model(history, dataset.horizon, dataset.season_length, QUANTILES)
         seconds = time.perf_counter() - started
@@ -182,6 +193,7 @@ def run(
         ),
         quantiles=QUANTILES,
         models=models,
+        chosen_coverage=tuple(covered),
     )
     path = data_dir / "results" / dataset.name / f"{commit[:12]}{'-dirty' if dirty else ''}.json"
     result.write(path)

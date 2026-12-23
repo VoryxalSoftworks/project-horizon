@@ -440,14 +440,17 @@ def _score(
 def _with_chosen(origin: Origin, choice: Indices) -> Origin:
     number = choice[origin.series]
     rows = np.arange(len(origin.series))
+    return with_forecast(origin, origin.point[number, rows], origin.quantiles[number, rows])
+
+
+def with_forecast(origin: Origin, point: Matrix, quantiles: npt.NDArray[np.float64]) -> Origin:
+    """`origin` with one forecast more, `CHOSEN`: what the choice gives."""
     return Origin(
         origin.cut,
         (*origin.models, CHOSEN),
         origin.series,
-        np.concatenate([origin.point, origin.point[number, rows][None]]),
-        np.concatenate([origin.quantiles, origin.quantiles[number, rows][None]])
-        if origin.quantiles.shape[-1]
-        else origin.quantiles,
+        np.concatenate([origin.point, point[None]]),
+        np.concatenate([origin.quantiles, quantiles[None]]) if origin.quantiles.shape[-1] else origin.quantiles,
         origin.recorded,
         origin.scored,
         origin.scale,

@@ -36,6 +36,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
+from horizon.ml.selection import choose_top_k
 from horizon.modules.forecasting.application.backtesting import (
     SCORES_SCHEMA,
     SELECTION_SCHEMA,
@@ -46,6 +47,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_backtest_scores,
     read_calibration,
     read_selection,
+    read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
 from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
@@ -210,6 +212,7 @@ __all__ = [
     "Runner",
     "backtest_series",
     "choose_lowest_error",
+    "choose_top_k",
     "origin_schema",
     "profile_series",
     "read_backtest",
@@ -218,4 +221,5 @@ __all__ = [
     "read_corrections",
     "read_profiles",
     "read_selection",
+    "read_selection_weights",
 ]

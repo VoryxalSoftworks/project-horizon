@@ -42,7 +42,7 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
-from horizon.modules.forecasting.application.run_tables import read_run_table
+from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
 from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
@@ -150,6 +150,93 @@ def test_the_same_manifest_gives_the_same_results(migrated: str, tenants: list[T
         assert {r["item_code"]: r["model"] for r in rows} == selection
         assert all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
         assert {t["name"] for t in listed[0]["tables"]} >= {"profiles", "selection", "backtest_scores", "forecast"}
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_publishes_the_weighted_forecast_of_its_members(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        plan = manifest(snapshot.id, settings=EVERY_MODEL)
+        run_id, _ = await produced(work, storage, acme, plan)
+        selection = {r["item_code"]: r for r in (await forecasting.read_selection(storage, acme, run_id)).to_pylist()}
+        weights: dict[str, dict[str, float]] = {}
+        for row in (await forecasting.read_selection_weights(storage, acme, run_id)).to_pylist():
+            weights.setdefault(row["item_code"], {})[row["model"]] = row["weight"]
+        assert set(weights) == set(selection) == set("ABC")
+        assert any(len(used) > 1 for used in weights.values())
+        for item, used in weights.items():
+            assert selection[item]["model"] == "+".join(sorted(used))
+            assert sum(used.values()) == pytest.approx(1) and 1 <= len(used) <= 3
+
+        # The holdout: the points of the average are those of its members, which the run stores too.
+        holdout = week(WEEKS - RUN_SETTINGS.backtest.horizon)
+        average = (await forecasting.read_backtest(storage, acme, run_id, holdout, "chosen")).to_pylist()
+        members = {
+            model: {(r["item_code"], r["lag"]): r["forecast"] for r in rows}
+            for model in {name for used in weights.values() for name in used}
+            for rows in [(await forecasting.read_backtest(storage, acme, run_id, holdout, model)).to_pylist()]
+        }
+        for row in average:
+            at = row["item_code"], row["lag"]
+            expected = sum(weight * members[model][at] for model, weight in weights[at[0]].items())
+            assert row["forecast"] == pytest.approx(expected)
+            assert 0 <= row["p10"] <= row["p50"] <= row["p90"]
+        scores = (await forecasting.read_backtest_scores(storage, acme, run_id)).to_pylist()
+        scored = [s for s in scores if (s["window"], s["model"], s["scope"]) == ("holdout", "chosen", "all")]
+        lags = (1, RUN_SETTINGS.backtest.horizon)
+        total = next(s["absolute_error"] for s in scored if (s["lag_first"], s["lag_last"]) == lags)
+        assert total == pytest.approx(sum(abs(r["forecast"] - r["recorded_quantity"]) for r in average if r["scored"]))
+
+        rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert {r["item_code"]: r["model"] for r in rows} == {item: s["model"] for item, s in selection.items()}
+        assert all(0 <= r["p10"] <= r["p50"] <= r["p90"] for r in rows)
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        plan = manifest(snapshot.id, settings=replace(EVERY_MODEL, rule="horizon.ml.backtest.choose_lowest_error"))
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        tables = await runs.compute_run(work, storage, acme, run_id)
+        assert "selection_weights" not in tables and not any("model=chosen" in name for name in tables)
+        selection = (await forecasting.read_selection(storage, acme, run_id)).to_pylist()
+        assert all("+" not in row["model"] for row in selection)
+        models = {row["model"] for row in (await forecasting.read_calibration(storage, acme, run_id)).to_pylist()}
+        assert "chosen" not in models
+        rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert {r["item_code"]: r["model"] for r in rows} == {r["item_code"]: r["model"] for r in selection}
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_stopped_before_its_average_is_stored_gives_the_same(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The members' quantiles are stored shifted, and the average needs them as they were: a retry makes them again."""
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        plan = manifest(snapshot.id)
+        whole, _ = await produced(work, storage, acme, plan)
+        write = RunTables.write
+
+        async def stops(tables: RunTables, name: str, table: Any) -> None:  # noqa: ANN401
+            if name.endswith("model=chosen"):
+                raise ConnectionError(name)
+            await write(tables, name, table)
+
+        run_id = uuid.uuid4()
+        await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
+        with monkeypatch.context() as patched:
+            patched.setattr(RunTables, "write", stops)
+            with pytest.raises(ConnectionError, match="chosen"):
+                await runs.compute_run(work, storage, acme, run_id)
+        names = await runs.compute_run(work, storage, acme, run_id)
+        await runs.verify_run(storage, acme, run_id, names)
+        for name in names:
+            one, two = [await read_run_table(storage, acme, made, name) for made in (whole, run_id)]
+            assert one.equals(two), name
 
     scenario_with(tenants, scenario)
 

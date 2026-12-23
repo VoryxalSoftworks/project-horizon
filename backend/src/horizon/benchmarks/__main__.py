@@ -31,7 +31,9 @@ def _run(args: argparse.Namespace) -> int:
         except KeyError:
             print(f"run: {model} is not a pretrained model", file=sys.stderr)
             return 2
-    result, path = run(manifest, args.dataset, args.data_dir, every_model=args.every_model, extra=extra)
+    result, path = run(
+        manifest, args.dataset, args.data_dir, every_model=args.every_model, extra=extra, chosen=args.chosen
+    )
     split = result.split
     print(
         f"{result.dataset}: {split.series} series, {split.train_periods} training periods, "
@@ -43,6 +45,9 @@ def _run(args: argparse.Namespace) -> int:
         print(f"  {name} ({model.seconds:.2f} s): " + "  ".join(f"{m} {_number(v)}" for m, v in whole.items()))
         if apart:
             print("    intermittent and lumpy: " + "  ".join(f"{m} {_number(v)}" for m, v in apart.items()))
+    if result.chosen_coverage:
+        print("  coverage of the chosen forecast's 80 % interval, by scope (share, periods):")
+        print("    " + "  ".join(f"{c.scope} {_number(c.share)} ({c.periods})" for c in result.chosen_coverage))
     print(f"written to {path}")
     if result.commit == "unknown":
         print("warning: not in a git repository, so the result records no commit", file=sys.stderr)
@@ -95,6 +100,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run_parser.add_argument(
         "--every-model", action="store_true", help="also score the models runs compute only on request (AutoARIMA)"
+    )
+    run_parser.add_argument(
+        "--chosen",
+        action="store_true",
+        help="also score what a run would publish: the models chosen per series and their calibrated intervals",
     )
     run_parser.add_argument(
         "--pretrained",

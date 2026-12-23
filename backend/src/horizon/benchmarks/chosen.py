@@ -4,12 +4,12 @@ on the test window (04-forecasting-engine §7, §9; #28). The same functions as 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import numpy as np
 import pyarrow as pa
 
 from horizon.benchmarks.manifest import Dataset
+from horizon.benchmarks.results import Coverage
 from horizon.ml import backtest, calibration, selection
 from horizon.ml.backtest import AnyModel, BacktestSettings
 from horizon.ml.baselines import Forecast
@@ -18,29 +18,20 @@ from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
 
-MIN_CELLS = 200  # fewer periods say too little about a coverage to judge it
-
-
-@dataclass(frozen=True, slots=True)
-class Coverage:
-    """How often the test window's demand is between the lowest and the highest quantile."""
-
-    scope: str  # "all", a demand class, "unclassified", or a lag such as "lag 3"
-    cells: int
-    share: float | None
-
 
 def forecast_chosen(
     history: Matrix, actual: Matrix, price: Matrix, dataset: Dataset, models: Mapping[str, AnyModel],
     quantiles: tuple[float, ...],
 ) -> tuple[Forecast, list[Coverage]]:  # fmt: skip
     """The forecast of the test window, chosen and calibrated on four rolling origins of `history`."""
+    if dataset.bucket != "week":
+        raise ValueError(f"{dataset.name}: only weekly datasets have a choice scored")
     whole = np.concatenate([history, actual], axis=1)
     started = np.maximum.accumulate(whole > 0, axis=1)  # before the first sale a series is not launched, not at zero
     count, periods = whole.shape
     panel = Panel(
         pa.table({"series": np.arange(count)}),
-        dataset.bucket,
+        "week",
         np.arange(periods).astype("datetime64[W]").astype("datetime64[D]"),
         np.where(started, whole, np.nan),
         np.where(started, OBSERVED, MISSING).astype(np.int8),
