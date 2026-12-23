@@ -32,7 +32,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Uploads
+         * @description The tenant's uploads, newest first.
+         */
+        get: operations["list_uploads_v1_uploads_get"];
         put?: never;
         /**
          * Create Upload
@@ -60,6 +64,26 @@ export interface paths {
          * @description The file is sent: inspect it (size, type from its bytes, checksum, header). Poll the upload for the result.
          */
         post: operations["complete_upload_v1_uploads__upload_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Datasets
+         * @description The canonical datasets a file can be mapped to, and their columns. The same for every tenant.
+         */
+        get: operations["list_datasets_v1_datasets_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1844,6 +1868,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[UploadOut] */
+        CursorPage_UploadOut_: {
+            /** Items */
+            items: components["schemas"]["UploadOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CustomerIn */
         CustomerIn: {
             /**
@@ -1981,6 +2012,66 @@ export interface components {
              * @description Each grain of demand history, the one committed last first
              */
             grains: components["schemas"]["GrainReadinessOut"][];
+        };
+        /** DatasetColumnOut */
+        DatasetColumnOut: {
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "string" | "date" | "int64" | "float64";
+            /**
+             * Required
+             * @description A mapping must map it or give it a value
+             */
+            required: boolean;
+            /** Description */
+            description: string;
+            /**
+             * Allowed
+             * @description The only values it takes; empty when any value of its type will do
+             */
+            allowed: string[];
+        };
+        /** DatasetGrainOut */
+        DatasetGrainOut: {
+            /**
+             * Period
+             * @description The column that holds the start of the row's period
+             */
+            period: string;
+            /**
+             * Keys
+             * @description The columns a grain may use as keys
+             */
+            keys: string[];
+            /**
+             * Required Keys
+             * @description The ones every grain uses
+             */
+            required_keys: string[];
+            /** Buckets */
+            buckets: ("day" | "week" | "month")[];
+        };
+        /** DatasetOut */
+        DatasetOut: {
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+            /** Description */
+            description: string;
+            /** Columns */
+            columns: components["schemas"]["DatasetColumnOut"][];
+            /** @description Null for master data, whose mapping declares no grain */
+            grain: components["schemas"]["DatasetGrainOut"] | null;
+        };
+        /** DatasetsOut */
+        DatasetsOut: {
+            /** Datasets */
+            datasets: components["schemas"]["DatasetOut"][];
         };
         /** DayOut */
         DayOut: {
@@ -3472,6 +3563,18 @@ export interface components {
             /** Leaves */
             leaves: components["schemas"]["LeafModel"][];
         };
+        /** UploadBatchOut */
+        UploadBatchOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Dataset */
+            dataset: string;
+            /** Status */
+            status: string;
+        };
         /** UploadOut */
         UploadOut: {
             /**
@@ -3502,6 +3605,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** @description What the upload was ingested as; null until then */
+            batch: components["schemas"]["UploadBatchOut"] | null;
         };
         /** UploadRequest */
         UploadRequest: {
@@ -3648,6 +3753,125 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "invalid_agent" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_uploads_v1_uploads_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_UploadOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };
@@ -3937,6 +4161,86 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_datasets_v1_datasets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetsOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
                     };
                 };
             };

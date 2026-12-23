@@ -12,6 +12,9 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { NewUploadPage } from "../features/data/NewUploadPage";
+import { UploadPage } from "../features/data/UploadPage";
+import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { useLocale } from "../i18n/I18nProvider";
@@ -34,6 +37,7 @@ declare module "@tanstack/react-router" {
 /** The side navigation. A feature adds its route below and its entry here; an entry shows to those its route is open to. */
 export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/", labelId: "home.navLabel" },
+  { to: "/data/uploads", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
 ];
 
@@ -111,7 +115,51 @@ const runReviewRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([homeRoute, runsRoute, runReviewRoute]);
+const uploadsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads",
+  staticData: { openTo: "data.read" },
+  component: function UploadsRoute() {
+    return <UploadsPage canIngest={useCan()("data.ingest")} />;
+  },
+});
+
+const newUploadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads/new",
+  staticData: { openTo: "data.ingest" },
+  component: function NewUploadRoute() {
+    const navigate = newUploadRoute.useNavigate();
+    return (
+      <NewUploadPage
+        onSent={(uploadId) => {
+          void navigate({ to: "/data/uploads/$uploadId", params: { uploadId } });
+        }}
+      />
+    );
+  },
+});
+
+const uploadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data/uploads/$uploadId",
+  staticData: { openTo: "data.read" },
+  component: function UploadRoute() {
+    const uploadId = uploadRoute.useParams({
+      select: (params: { uploadId: string }) => params.uploadId,
+    });
+    return <UploadPage key={uploadId} uploadId={uploadId} canIngest={useCan()("data.ingest")} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([
+  homeRoute,
+  uploadsRoute,
+  newUploadRoute,
+  uploadRoute,
+  runsRoute,
+  runReviewRoute,
+]);
 
 /** The app's router; tests pass a memory history. */
 export function createAppRouter(history?: RouterHistory) {

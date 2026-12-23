@@ -5,6 +5,7 @@
 import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
+import { body, type Page } from "../../lib/apiError";
 
 export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
@@ -12,33 +13,6 @@ export type Series = components["schemas"]["RunSeriesOut"];
 export type Chart = components["schemas"]["ChartOut"];
 export type Export = components["schemas"]["ExportOut"];
 export type ExportFormat = "csv" | "xlsx";
-
-export interface Page<T> {
-  items: T[];
-  next_cursor: string | null;
-}
-
-/** An answer of the API that is not a success: its problem `code`, or `unreachable`. */
-export class ApiError extends Error {
-  constructor(readonly code: string) {
-    super(code);
-    this.name = "ApiError";
-  }
-}
-
-async function body<T>(call: Promise<{ data?: T; error?: unknown }>): Promise<T> {
-  let answer: { data?: T; error?: unknown };
-  try {
-    answer = await call;
-  } catch {
-    throw new ApiError("unreachable");
-  }
-  if (answer.data === undefined) {
-    const problem = answer.error as { code?: unknown } | undefined;
-    throw new ApiError(typeof problem?.code === "string" ? problem.code : "unexpected");
-  }
-  return answer.data;
-}
 
 export function listRuns(cursor?: string): Promise<Page<Run>> {
   return body(api.GET("/v1/forecast-runs", { params: { query: { limit: 50, cursor } } }));

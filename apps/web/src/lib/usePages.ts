@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, type Page } from "./api";
+import { ApiError, type Page } from "./apiError";
 
 export interface Pages<T> {
   state: "loading" | "ready" | "failed";

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Button } from "../../design-system";
-import { ApiError, downloadExport, getExport, requestExport, type ExportFormat } from "./api";
+import { ApiError } from "../../lib/apiError";
+import { downloadExport, getExport, requestExport, type ExportFormat } from "./api";
 import { errorMessage } from "./messages";
 
 /** How often a queued export is asked about, and for how long. */

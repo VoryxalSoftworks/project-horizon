@@ -40,6 +40,7 @@ storybook-static/
 
 # Data (never commit customer or benchmark data)
 data/
+!apps/web/src/features/data/
 *.parquet
 *.csv
 !**/fixtures/**/*.csv

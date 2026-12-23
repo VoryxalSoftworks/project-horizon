@@ -24,7 +24,15 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from horizon.core.auditing import audited, not_audited
-from horizon.core.canonical.contracts import Bucket, Grain, InvalidGrain
+from horizon.core.canonical.contracts import (
+    BUCKETS,
+    CONTRACTS,
+    Bucket,
+    ColumnType,
+    DatasetContract,
+    Grain,
+    InvalidGrain,
+)
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.errors import ServingBusy
@@ -106,6 +114,12 @@ class UploadTicketOut(_Model):
     expires_at: datetime
 
 
+class UploadBatchOut(_Model):
+    id: UUID
+    dataset: str
+    status: str
+
+
 class UploadOut(_Model):
     id: UUID
     filename: str
@@ -115,6 +129,7 @@ class UploadOut(_Model):
     rejection: str | None = Field(description="Why the upload was rejected: a stable code")
     header: list[str] | None = Field(description="The file's column names, once inspected")
     created_at: datetime
+    batch: UploadBatchOut | None = Field(description="What the upload was ingested as; null until then")
 
     @classmethod
     def of(cls, upload: Upload) -> UploadOut:
@@ -127,7 +142,64 @@ class UploadOut(_Model):
             rejection=upload.rejection.value if upload.rejection is not None else None,
             header=list(upload.header) if upload.header is not None else None,
             created_at=upload.created_at,
+            batch=None
+            if upload.batch is None
+            else UploadBatchOut(id=upload.batch.id, dataset=upload.batch.dataset, status=upload.batch.status.value),
         )
+
+
+class DatasetColumnOut(_Model):
+    name: str
+    type: ColumnType
+    required: bool = Field(description="A mapping must map it or give it a value")
+    description: str
+    allowed: list[str] = Field(description="The only values it takes; empty when any value of its type will do")
+
+
+class DatasetGrainOut(_Model):
+    period: str = Field(description="The column that holds the start of the row's period")
+    keys: list[str] = Field(description="The columns a grain may use as keys")
+    required_keys: list[str] = Field(description="The ones every grain uses")
+    buckets: list[Bucket]
+
+
+class DatasetOut(_Model):
+    name: str
+    version: int
+    description: str
+    columns: list[DatasetColumnOut]
+    grain: DatasetGrainOut | None = Field(description="Null for master data, whose mapping declares no grain")
+
+    @classmethod
+    def of(cls, contract: DatasetContract) -> DatasetOut:
+        fact = contract.fact
+        return cls(
+            name=contract.name,
+            version=contract.version,
+            description=contract.description,
+            columns=[
+                DatasetColumnOut(
+                    name=column.name,
+                    type=column.type,
+                    required=column.required,
+                    description=column.description,
+                    allowed=list(column.allowed),
+                )
+                for column in contract.columns
+            ],
+            grain=None
+            if fact is None
+            else DatasetGrainOut(
+                period=fact.period,
+                keys=list(fact.keys),
+                required_keys=list(fact.required_keys),
+                buckets=list(BUCKETS),
+            ),
+        )
+
+
+class DatasetsOut(_Model):
+    datasets: list[DatasetOut]
 
 
 class OptionsIn(_Model):
@@ -450,6 +522,23 @@ async def create_upload(
 async def complete_upload(upload_id: UUID, identity: Identity, database: Database, starter: Starter) -> UploadOut:
     """The file is sent: inspect it (size, type from its bytes, checksum, header). Poll the upload for the result."""
     return UploadOut.of(await service.complete_upload(database, starter, identity.tenant, upload_id))
+
+
+@router.get("/datasets", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises()
+async def list_datasets() -> DatasetsOut:
+    """The canonical datasets a file can be mapped to, and their columns. The same for every tenant."""
+    return DatasetsOut(datasets=[DatasetOut.of(contract) for contract in CONTRACTS.values()])
+
+
+@router.get("/uploads", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises()
+async def list_uploads(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[UploadOut]:
+    """The tenant's uploads, newest first."""
+    found, cursor = await service.list_uploads(database, identity.tenant, page)
+    return CursorPage(items=[UploadOut.of(upload) for upload in found], next_cursor=cursor)
 
 
 @router.get("/uploads/{upload_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
