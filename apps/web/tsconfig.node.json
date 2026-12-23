@@ -8,6 +8,7 @@
     "moduleDetection": "force",
     "types": ["node"],
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
@@ -17,5 +18,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "vite.config.test.ts"]
+  "include": ["vite.config.ts", "vite.config.test.ts", "contract.ts", "contract.test.ts"]
 }

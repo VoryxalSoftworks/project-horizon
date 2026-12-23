@@ -47,7 +47,7 @@ async def limited(user: int, tenant: int, url: str | None = None) -> AsyncIterat
     cache_url = url or load_settings().cache_url.get_secret_value()  # type: ignore[union-attr]
     cache = Redis.from_url(cache_url, socket_connect_timeout=0.2, socket_timeout=0.2)
     try:
-        limiter = RateLimiter(cache, user_per_minute=user, tenant_per_minute=tenant)
+        limiter = RateLimiter(cache, user_per_minute=user, key_per_minute=2 * user, tenant_per_minute=tenant)
         if url is None:
             await limiter.warm_up()  # as the API does at start
         app = app_with(limiter)
@@ -91,6 +91,26 @@ def test_the_tenant_bucket_is_shared_by_its_users() -> None:
 
 
 @pytest.mark.integration
+def test_a_key_has_a_bucket_of_its_own_and_shares_the_tenants() -> None:
+    tenant = TenantContext(uuid.uuid4())
+    user = RequestIdentity(tenant, "user-1")
+    keys = [RequestIdentity(tenant, str(uuid.uuid4()), key_permissions=frozenset()) for _ in range(2)]
+
+    async def scenario() -> list[bool]:
+        cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
+        try:
+            limiter = RateLimiter(cache, user_per_minute=1, key_per_minute=2, tenant_per_minute=4)
+            await limiter.warm_up()
+            callers = [keys[0], keys[0], keys[0], user, user, keys[1], keys[1]]
+            return [d is not None and d.allowed for d in [await limiter.check(caller) for caller in callers]]
+        finally:
+            await cache.aclose()
+
+    # The first key's two, the user's one, and one of the second key's two: the tenant's four are then spent.
+    assert asyncio.run(scenario()) == [True, True, False, True, False, True, False]
+
+
+@pytest.mark.integration
 def test_a_route_can_cost_more() -> None:
     me = as_caller(uuid.uuid4())
     responses = run_requests(10, 100, [("POST", "/v1/exports", me)] * 3)
@@ -117,7 +137,7 @@ def test_concurrent_requests_never_overspend() -> None:
     async def scenario() -> int:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
-            limiter = RateLimiter(cache, user_per_minute=50, tenant_per_minute=1_000)
+            limiter = RateLimiter(cache, user_per_minute=50, key_per_minute=2 * 50, tenant_per_minute=1_000)
             await limiter.warm_up()
             decisions = await asyncio.gather(*(limiter.check(identity) for _ in range(200)))
             return sum(1 for d in decisions if d is not None and d.allowed)
@@ -165,7 +185,7 @@ def test_a_cache_that_forgot_the_script_is_taught_it_again() -> None:
     async def scenario() -> list[bool]:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
-            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            limiter = RateLimiter(cache, user_per_minute=10, key_per_minute=2 * 10, tenant_per_minute=100)
             await limiter.warm_up()
             first = await limiter.check(identity)
             await cache.script_flush()  # as after a restart or a failover
@@ -195,7 +215,7 @@ def test_a_cache_that_hangs_fails_open_quickly() -> None:
         port = server.sockets[0].getsockname()[1]
         cache = Redis.from_url(f"redis://127.0.0.1:{port}/0", socket_connect_timeout=0.2, socket_timeout=0.2)
         try:
-            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            limiter = RateLimiter(cache, user_per_minute=10, key_per_minute=2 * 10, tenant_per_minute=100)
             started = asyncio.get_running_loop().time()
             decisions = await asyncio.gather(*(limiter.check(identity) for _ in range(20)))
             return list(decisions), asyncio.get_running_loop().time() - started
@@ -252,7 +272,7 @@ def test_a_burst_on_a_busy_process_is_checked() -> None:
     async def scenario() -> int:
         cache = Redis.from_url(load_settings().cache_url.get_secret_value())  # type: ignore[union-attr]
         try:
-            limiter = RateLimiter(cache, user_per_minute=10, tenant_per_minute=100)
+            limiter = RateLimiter(cache, user_per_minute=10, key_per_minute=2 * 10, tenant_per_minute=100)
             await limiter.warm_up()
 
             async def request(number: int) -> bool:

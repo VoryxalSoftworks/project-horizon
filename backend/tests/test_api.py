@@ -15,7 +15,7 @@ def test_version_reports_build_identity(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("HORIZON_ENVIRONMENT", "ci")
 
     with TestClient(create_app(load_settings(), readiness_checks={})) as client:
-        assert client.get("/version").json() == {"version": "0.5.0", "commit": "abc123", "environment": "ci"}
+        assert client.get("/version").json() == {"version": "0.6.0", "commit": "abc123", "environment": "ci"}
 
 
 def test_no_range_is_offered_above_the_series() -> None:

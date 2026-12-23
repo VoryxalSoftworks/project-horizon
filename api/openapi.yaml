@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.5.0
+  version: 0.6.0
 paths:
   /v1/agents:
     post:
@@ -120,6 +120,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: connectors.manage
   /v1/uploads:
     post:
       tags:
@@ -264,6 +265,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -403,6 +405,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/uploads/{upload_id}:
     get:
       tags:
@@ -530,6 +533,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/uploads/{upload_id}/mappings/{dataset}:
     get:
       tags:
@@ -680,6 +684,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - ingestion
@@ -838,6 +843,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/uploads/{upload_id}:ingest:
     post:
       tags:
@@ -992,6 +998,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/batches/{batch_id}:
     get:
       tags:
@@ -1119,6 +1126,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/batches/{batch_id}/dq-report:
     get:
       tags:
@@ -1248,6 +1256,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/batches/{batch_id}/dq-report/series:
     get:
       tags:
@@ -1409,6 +1418,195 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
+  /v1/demand-snapshots/{snapshot_id}/rows:
+    get:
+      tags:
+      - ingestion
+      summary: List Snapshot Rows
+      description: 'The validated demand history of a snapshot, the newest month first and by series within a file. `search`
+
+        keeps the rows whose item, location, customer or channel code contains it (case ignored).'
+      operationId: list_snapshot_rows_v1_demand_snapshots__snapshot_id__rows_get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Snapshot Id
+      - name: search
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          title: Search
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_DemandRowOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Demand snapshot not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_snapshot_not_found
+        '409':
+          description: Demand snapshot not loaded
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - snapshot_not_projected
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/dq-settings:
     get:
       tags:
@@ -1502,6 +1700,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - ingestion
@@ -1614,6 +1813,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data_quality.configure
   /v1/data-readiness:
     get:
       tags:
@@ -1708,6 +1908,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/audit-events:
     get:
       tags:
@@ -1902,6 +2103,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: audit.read
   /v1/usage:
     get:
       tags:
@@ -2023,6 +2225,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: usage.read
   /v1/items:
     post:
       tags:
@@ -2168,6 +2371,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -2345,6 +2549,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/items/{item_id}:
     get:
       tags:
@@ -2489,6 +2694,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -2678,6 +2884,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -2816,6 +3023,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/items/{item_id}/versions:
     get:
       tags:
@@ -2976,6 +3184,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/locations:
     post:
       tags:
@@ -3121,6 +3330,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -3298,6 +3508,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/locations/{location_id}:
     get:
       tags:
@@ -3442,6 +3653,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -3631,6 +3843,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -3769,6 +3982,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/locations/{location_id}/versions:
     get:
       tags:
@@ -3929,6 +4143,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/customers:
     post:
       tags:
@@ -4074,6 +4289,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -4251,6 +4467,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/customers/{customer_id}:
     get:
       tags:
@@ -4395,6 +4612,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -4584,6 +4802,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -4722,6 +4941,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/customers/{customer_id}/versions:
     get:
       tags:
@@ -4882,6 +5102,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/channels:
     post:
       tags:
@@ -5027,6 +5248,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
       parameters:
       - name: Idempotency-Key
         in: header
@@ -5204,6 +5426,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/channels/{channel_id}:
     get:
       tags:
@@ -5348,6 +5571,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     put:
       tags:
       - catalog
@@ -5537,6 +5761,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
     delete:
       tags:
       - catalog
@@ -5675,6 +5900,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.ingest
   /v1/channels/{channel_id}/versions:
     get:
       tags:
@@ -5835,6 +6061,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies:
     get:
       tags:
@@ -5975,6 +6202,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions:
     post:
       tags:
@@ -6145,6 +6373,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: hierarchies.configure
     get:
       tags:
       - catalog
@@ -6295,6 +6524,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}:
     get:
       tags:
@@ -6435,6 +6665,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}/nodes:
     get:
       tags:
@@ -6607,6 +6838,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/hierarchies/{hierarchy}/versions/{version}/leaves:
     get:
       tags:
@@ -6779,6 +7011,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs:
     post:
       tags:
@@ -6939,6 +7172,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_runs.start
       parameters:
       - name: Idempotency-Key
         in: header
@@ -7101,6 +7335,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/exports:
     post:
       tags:
@@ -7250,6 +7485,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/exports/{export_id}:
     get:
       tags:
@@ -7377,6 +7613,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/exports/{export_id}/download:
     get:
       tags:
@@ -7527,6 +7764,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-schedules/{scope}:
     put:
       tags:
@@ -7668,6 +7906,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_schedules.manage
     delete:
       tags:
       - forecasting
@@ -7793,6 +8032,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: forecast_schedules.manage
   /v1/forecast-schedules:
     get:
       tags:
@@ -7932,6 +8172,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/events:
     post:
       tags:
@@ -8078,6 +8319,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: events.manage
       parameters:
       - name: Idempotency-Key
         in: header
@@ -8245,6 +8487,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/events/{event_id}:
     get:
       tags:
@@ -8372,6 +8615,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
     delete:
       tags:
       - forecasting
@@ -8495,6 +8739,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: events.manage
   /v1/forecast-runs/{run_id}:
     get:
       tags:
@@ -8623,6 +8868,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/series:
     get:
       tags:
@@ -8808,6 +9054,7 @@ paths:
                       - serving_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/forecast-runs/{run_id}/series/{series_id}:
     get:
       tags:
@@ -8961,6 +9208,1197 @@ paths:
                       - serving_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions:
+    post:
+      tags:
+      - planning
+      summary: Create Plan Version
+      description: Make a draft on its scope's published forecast run, with the latest version of each hierarchy.
+      operationId: create_plan_version_v1_plan_versions_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanVersionIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Idempotency-Key in use; Forecast run is not the published one
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_in_use
+                      - run_not_published
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+    get:
+      tags:
+      - planning
+      summary: List Plan Versions
+      description: The newest first.
+      operationId: list_plan_versions_v1_plan_versions_get
+      parameters:
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+          - type: 'null'
+          description: Only this scope's
+          title: Scope
+        description: Only this scope's
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/PlanStatus'
+          - type: 'null'
+          description: Only those in this state
+          title: Status
+        description: Only those in this state
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_PlanVersionOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}:
+    get:
+      tags:
+      - planning
+      summary: Read Plan Version
+      operationId: read_plan_version_v1_plan_versions__plan_version_id__get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+          headers:
+            ETag:
+              description: The revision, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}:submit:
+    post:
+      tags:
+      - planning
+      summary: Submit Plan Version
+      description: Send a draft to review.
+      operationId: submit_plan_version_v1_plan_versions__plan_version_id__submit_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+          headers:
+            ETag:
+              description: The revision, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_wrong_state
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}:reopen:
+    post:
+      tags:
+      - planning
+      summary: Reopen Plan Version
+      description: Send a version under review back to draft.
+      operationId: reopen_plan_version_v1_plan_versions__plan_version_id__reopen_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+          headers:
+            ETag:
+              description: The revision, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_wrong_state
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: plans.publish
+  /v1/plan-versions/{plan_version_id}:publish:
+    post:
+      tags:
+      - planning
+      summary: Publish Plan Version
+      description: 'Publish a version under review. It never goes back to draft, and the scope''s published version, if there is one,
+
+        becomes `superseded`. A frozen one stays.'
+      operationId: publish_plan_version_v1_plan_versions__plan_version_id__publish_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+          headers:
+            ETag:
+              description: The revision, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_wrong_state
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: plans.publish
+  /v1/plan-versions/{plan_version_id}:freeze:
+    post:
+      tags:
+      - planning
+      summary: Freeze Plan Version
+      description: 'Freeze a published version: no later publication supersedes it.'
+      operationId: freeze_plan_version_v1_plan_versions__plan_version_id__freeze_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: The ETag of the version the change was made from (09-api-design §3.5)
+          title: If-Match
+        description: The ETag of the version the change was made from (09-api-design §3.5)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+          headers:
+            ETag:
+              description: The revision, for If-Match (09-api-design §3.5)
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_wrong_state
+        '412':
+          description: Resource changed meanwhile
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_failed
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '428':
+          description: If-Match required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - precondition_required
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: plans.publish
   /v1/feature-flags:
     get:
       tags:
@@ -9055,6 +10493,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: data.read
   /v1/feature-flags/{key}:
     put:
       tags:
@@ -9207,6 +10646,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: feature_flags.manage
   /v1/invitations:
     post:
       tags:
@@ -9355,6 +10795,7 @@ paths:
       x-rate-cost: 20
       security:
       - bearerAuth: []
+      x-permission: users.manage
       parameters:
       - name: Idempotency-Key
         in: header
@@ -9598,6 +11039,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/members/{member_id}:
     get:
       tags:
@@ -9730,6 +11172,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
     delete:
       tags:
       - tenancy
@@ -9873,6 +11316,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/members/{member_id}/roles:
     put:
       tags:
@@ -10057,6 +11501,7 @@ paths:
                       - workflows_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/member-changes/{change_id}:
     get:
       tags:
@@ -10185,6 +11630,7 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+      x-permission: users.manage
   /v1/me:
     get:
       tags:
@@ -10192,7 +11638,7 @@ paths:
       summary: Read Me
       description: 'The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
 
-        may call it, also one with no role, which gets no permissions.'
+        or API key may call it, also a token with no role, which gets no permissions.'
       operationId: read_me_v1_me_get
       responses:
         '200':
@@ -10281,6 +11727,401 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /v1/api-keys:
+    post:
+      tags:
+      - identity
+      summary: Create Api Key
+      description: 'An API key for one of the tenant''s own systems, shown in this answer only. It acts for this tenant, with the
+
+        permissions given here, until it expires or is revoked. At most 20 keys work at a time.'
+      operationId: create_api_key_v1_api_keys_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewApiKeyOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '409':
+          description: API key limit reached
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - api_key_limit_reached
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid API key; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_api_key
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: api_keys.manage
+    get:
+      tags:
+      - identity
+      summary: List Api Keys
+      description: The tenant's keys, the newest first, expired and revoked ones included. Never the keys themselves.
+      operationId: list_api_keys_v1_api_keys_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_ApiKeyOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: api_keys.manage
+  /v1/api-keys/{key_id}:
+    delete:
+      tags:
+      - identity
+      summary: Revoke Api Key
+      description: 'Revoke a key: it stops working within 30 seconds. Revoking it again changes nothing.'
+      operationId: revoke_api_key_v1_api_keys__key_id__delete
+      parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Key Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: API key not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - api_key_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: api_keys.manage
   /healthz:
     get:
       summary: Healthz
@@ -10416,6 +12257,83 @@ components:
       required:
       - name
       title: AgentIn
+    ApiKeyIn:
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Name
+          description: Which system uses the key, for the admins
+        permissions:
+          items:
+            type: string
+            enum:
+            - data.read
+            - data.ingest
+            - forecast_runs.start
+          type: array
+          maxItems: 3
+          minItems: 1
+          title: Permissions
+          description: What the key may do; only permissions you hold
+        expires_in_days:
+          type: integer
+          maximum: 365.0
+          minimum: 1.0
+          title: Expires In Days
+          description: When the key stops working
+          default: 365
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - permissions
+      title: ApiKeyIn
+    ApiKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        permissions:
+          items:
+            $ref: '#/components/schemas/Permission'
+          type: array
+          title: Permissions
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - permissions
+      - created_by
+      - created_at
+      - expires_at
+      - revoked_at
+      title: ApiKeyOut
     AuditEventOut:
       properties:
         id:
@@ -10433,11 +12351,12 @@ components:
           - system
           - operator
           - agent
+          - api_key
           title: Actor Type
         actor_id:
           type: string
           title: Actor Id
-          description: The user's id in the identity provider, the workflow's id, the command, or the agent's id
+          description: The id of the user (at the identity provider), workflow, agent or API key, or the command
         action:
           type: string
           title: Action
@@ -10789,6 +12708,23 @@ components:
       required:
       - id
       title: CreatedOut
+    CursorPage_ApiKeyOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ApiKeyOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[ApiKeyOut]
     CursorPage_AuditEventOut_:
       properties:
         items:
@@ -10874,6 +12810,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[CustomerVersionOut]
+    CursorPage_DemandRowOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DemandRowOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[DemandRowOut]
     CursorPage_EventOut_:
       properties:
         items:
@@ -11027,6 +12980,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[NodeModel]
+    CursorPage_PlanVersionOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PlanVersionOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[PlanVersionOut]
     CursorPage_RunOut_:
       properties:
         items:
@@ -11327,6 +13297,42 @@ components:
       - day
       - quantity
       title: DayOut
+    DemandRowOut:
+      properties:
+        keys:
+          additionalProperties:
+            type: string
+          type: object
+          title: Keys
+          description: The grain's key columns and this series' codes
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        quantity:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Quantity
+          description: Null only when the period is missing
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+        observation_state:
+          type: string
+          title: Observation State
+          description: observed, censored (by a stockout) or missing
+      type: object
+      required:
+      - keys
+      - period_start
+      - quantity
+      - value
+      - observation_state
+      title: DemandRowOut
+      description: One period of one series, as the tenant sent it and the checks accepted it.
     DqReportOut:
       properties:
         batch_id:
@@ -12550,7 +14556,7 @@ components:
         user_id:
           type: string
           title: User Id
-          description: 'The identity provider''s subject: opaque and stable'
+          description: 'The identity provider''s subject, or the API key''s id: opaque and stable'
         display_name:
           anyOf:
           - type: string
@@ -12559,19 +14565,19 @@ components:
           description: The user's name; null when the access token was issued without the `profile` scope
         tenant:
           $ref: '#/components/schemas/ActiveTenantOut'
-          description: The tenant the access token was issued for
+          description: The tenant the access token or API key was issued for
         roles:
           items:
             type: string
           type: array
           title: Roles
-          description: The caller's roles, in order
+          description: The caller's roles, in order; an API key has none
         permissions:
           items:
             $ref: '#/components/schemas/Permission'
           type: array
           title: Permissions
-          description: Every permission those roles grant, in order
+          description: Every permission the caller holds, in order
       additionalProperties: false
       type: object
       required:
@@ -12744,6 +14750,55 @@ components:
       - enrolment_code
       - expires_at
       title: NewAgentOut
+    NewApiKeyOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        permissions:
+          items:
+            $ref: '#/components/schemas/Permission'
+          type: array
+          title: Permissions
+        created_by:
+          type: string
+          title: Created By
+          description: The id of the user who made it
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+          description: Null while it is not revoked
+        key:
+          type: string
+          title: Key
+          description: 'Send it as `Authorization: Bearer <key>`. Shown once: it cannot be read again'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - name
+      - permissions
+      - created_by
+      - created_at
+      - expires_at
+      - revoked_at
+      - key
+      title: NewApiKeyOut
     NodeModel:
       properties:
         node_code:
@@ -12815,6 +14870,7 @@ components:
       type: string
       enum:
       - users.manage
+      - api_keys.manage
       - sso.manage
       - connectors.manage
       - billing.manage
@@ -12841,6 +14897,132 @@ components:
       - plans.publish
       title: Permission
       description: '`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.'
+    PlanStatus:
+      type: string
+      enum:
+      - draft
+      - in_review
+      - published
+      - superseded
+      - frozen
+      title: PlanStatus
+    PlanVersionIn:
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+          description: The published forecast run of its scope. The version keeps it
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - run_id
+      - name
+      title: PlanVersionIn
+    PlanVersionOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        scope:
+          type: string
+          title: Scope
+          description: The forecast run's
+        version:
+          type: integer
+          title: Version
+          description: 1, 2, 3… within the scope
+        name:
+          type: string
+          title: Name
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        hierarchies:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Hierarchies
+          description: The version of each hierarchy the plan was made with, by the hierarchy's name
+        status:
+          type: string
+          title: Status
+          description: draft, in_review, published, superseded or frozen
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        created_by:
+          type: string
+          title: Created By
+        submitted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Submitted At
+          description: The last time, also when it was sent back to draft since
+        submitted_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submitted By
+        published_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Published At
+        published_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Published By
+        superseded_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Superseded At
+        frozen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Frozen At
+        frozen_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Frozen By
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - scope
+      - version
+      - name
+      - run_id
+      - hierarchies
+      - status
+      - created_at
+      - created_by
+      - submitted_at
+      - submitted_by
+      - published_at
+      - published_by
+      - superseded_at
+      - frozen_at
+      - frozen_by
+      title: PlanVersionOut
     Problem:
       type: object
       description: RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed.
@@ -13596,4 +15778,4 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)

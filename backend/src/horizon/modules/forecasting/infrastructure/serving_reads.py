@@ -6,8 +6,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from horizon.core.clickhouse import RETRYABLE, ClickHouseError, Row, Serving, Value
-from horizon.core.http.errors import ServingBusy
+from horizon.core.clickhouse import Row, Serving, Value
+from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.forecasting.domain.review import ForecastPoint, SeriesKeys
 
@@ -37,14 +37,14 @@ async def list_series(
     params: dict[str, Value] = {"run": run_id, "start": start, "limit": limit}
     if search:
         params["search"] = search
-    rows = await _query(serving, context, sql, params)
+    rows = await query_serving(serving, context, sql, params)
     return [_keys(row) for row in rows]
 
 
 async def series_forecast(
     serving: Serving, context: TenantContext, run_id: UUID, series_id: int
 ) -> tuple[SeriesKeys | None, list[ForecastPoint]]:
-    rows = await _query(
+    rows = await query_serving(
         serving,
         context,
         "SELECT series_id, item_code, location_code, customer_code, channel_code, demand_type, period_start, lag, "
@@ -72,7 +72,7 @@ async def series_history(
 ) -> dict[date, float | None]:
     """The recorded quantity of each period of the series in the snapshot, from `first` to before `before`. A
     snapshot's files cover distinct periods of a series, so the sum adds no period twice."""
-    rows = await _query(
+    rows = await query_serving(
         serving,
         context,
         "SELECT period_start, sum(quantity) AS quantity FROM demand_history "
@@ -85,16 +85,6 @@ async def series_history(
         date.fromisoformat(str(row["period_start"])): None if row["quantity"] is None else float(str(row["quantity"]))
         for row in rows
     }
-
-
-async def _query(serving: Serving, context: TenantContext, sql: str, params: dict[str, Value]) -> list[Row]:
-    """`serving.query`, with the refusals a later attempt may not get answered as `ServingBusy` (503)."""
-    try:
-        return await serving.query(context, sql, params)
-    except ClickHouseError as error:
-        if error.code in RETRYABLE:
-            raise ServingBusy("the serving store did not answer; try again") from error
-        raise
 
 
 def _keys(row: Row) -> SeriesKeys:

@@ -31,6 +31,7 @@ REQUESTS = {
     "/assets/": [("/assets/app.js", 200), ("/assets/missing.js", 404)],
     "= /config.json": [("/config.json", 200)],
     "= /version.json": [("/version.json", 200)],
+    "= /openapi.yaml": [("/openapi.yaml", 200)],
     "/": [("/", 200), ("/forecast-runs/1", 200)],
 }
 
@@ -72,6 +73,7 @@ def _serve(folder: Path, extra: dict[str, str]) -> Iterator[Ask]:
         f"{WEB_ROOT}/index.html": "<div id=root></div>",
         f"{WEB_ROOT}/assets/app.js": "",
         f"{WEB_ROOT}/version.json": "{}",
+        f"{WEB_ROOT}/openapi.yaml": "openapi: 3.1.0",
     }
     for source, target in re.findall(r"^COPY (infra/\S+) (\S+)$", DOCKERFILE, re.MULTILINE):
         files[target] = (ROOT / source).read_text(encoding="utf-8")

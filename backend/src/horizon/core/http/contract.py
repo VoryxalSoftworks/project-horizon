@@ -5,7 +5,8 @@ FastAPI's schema knows the success responses. `install_contract` adds the rest f
   is an enum of the codes that can answer it, so a generated client branches on typed codes. The errors come
   from the operation's dependencies (identity, rate limits, roles, idempotency, pages, workflows) and from the
   route's own `raises(...)`. They replace FastAPI's default `422`, whose shape the API never answers;
-- the bearer token every `/v1` operation needs;
+- the bearer token every `/v1` operation needs, and the permission, as `x-permission` (absent from an operation open
+  to every signed-in caller). The developer portal lists what an API key can call from it;
 - the optional `Idempotency-Key` header of a `POST` that takes `Depends(idempotency)`.
 
 `contract_violations(app)` lists the operations that miss any of this. A test runs it on the real app, so a new
@@ -26,9 +27,11 @@ from horizon.core.http.conventions import PREFIX, calls
 from horizon.core.http.errors import RequestTooLarge, ValidationFailed, declared_errors, raises
 from horizon.core.http.idempotency import HEADER as IDEMPOTENCY_KEY
 from horizon.core.http.idempotency import idempotency
+from horizon.core.http.permissions import declared_permission
 from horizon.core.http.problems import PROBLEM_JSON
 
 BEARER = "bearerAuth"
+PERMISSION = "x-permission"  # the permission an operation needs; absent from one open to every signed-in caller
 _PROBLEM_REF = "#/components/schemas/Problem"
 _FASTAPI_SCHEMAS = ("HTTPValidationError", "ValidationError")
 
@@ -58,6 +61,11 @@ _FIELD_ERROR: dict[str, Any] = {
         "location": {"type": "array", "items": {"type": ["string", "integer"]}},
         "type": {"type": "string"},
     },
+}
+_CREDENTIAL: dict[str, Any] = {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "A user's access token (a JWT), or an API key of the tenant (`hzk_...`, 08 §2)",
 }
 _IDEMPOTENCY_HEADER: dict[str, Any] = {
     "name": IDEMPOTENCY_KEY,
@@ -99,6 +107,9 @@ def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
     for method, path, route, found in _routes(app):
         operation = spec["paths"][path][method]
         operation["security"] = [{BEARER: []}]
+        for call in found:
+            if (permission := declared_permission(call)) is not None:
+                operation[PERMISSION] = str(permission)
         errors: set[type[HorizonError]] = set(declared_errors(route.endpoint) or ())
         for call in found:
             errors.update(declared_errors(call) or ())
@@ -116,7 +127,7 @@ def _declare(app: FastAPI, spec: dict[str, Any]) -> None:
         schemas.pop(name, None)
     schemas.update({"Problem": _PROBLEM, "ProblemFieldError": _FIELD_ERROR})
     components["schemas"] = dict(sorted(schemas.items()))
-    components["securitySchemes"] = {BEARER: {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}}
+    components["securitySchemes"] = {BEARER: _CREDENTIAL}
 
 
 def _validated(operation: dict[str, Any]) -> bool:

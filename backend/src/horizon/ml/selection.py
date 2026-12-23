@@ -3,7 +3,9 @@
 From the rolling origins alone, at the decision lag:
 
 1. A model with a larger absolute error than seasonal naive is out. Seasonal naive stays alone where nothing beats it.
-2. The `TOP` best of the others are averaged, weighted by the inverse of their error.
+2. The `TOP` best of the others are averaged, weighted by the inverse of their error. One with more than `LIMIT` times
+   the error of the best is left out: where a single model knows what drives a series, such as its promotions, the
+   others only blur it.
 3. A series scored in less than `MIN_SHARE` of the periods says too little about itself: it takes the choice of its
    demand class and value class, made the same way from the value-weighted errors of the group. A group of fewer than
    `MIN_SERIES` series takes the choice of the demand class, and that one, if it is small too, the choice of all series.
@@ -36,6 +38,7 @@ from horizon.ml.panel import Panel
 
 METHOD = "top-inverse-error-1"  # changes with any change to the numbers this module gives
 TOP = 3
+LIMIT = 2.0
 MIN_SHARE = 0.5
 MIN_SERIES = 30
 
@@ -113,6 +116,7 @@ def _top(absolute: Matrix, benchmark: int) -> Matrix:
     best = np.argsort(left, axis=1, kind="stable")[:, :TOP]
     error = np.take_along_axis(left, best, axis=1)
     lowest = error[:, :1]
+    error = np.where(error <= LIMIT * lowest, error, np.inf)  # a best error of zero leaves only those without error
     with np.errstate(divide="ignore", invalid="ignore"):  # relative to the best: none is too small to invert
         relative = np.where(lowest > 0, lowest / error, (error == 0).astype(np.float64))
     weights = np.zeros_like(absolute)

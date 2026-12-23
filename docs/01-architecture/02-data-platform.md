@@ -142,12 +142,13 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
 
 6. **Commit.** A validated batch ends `committed`: demand history and inventory in a new snapshot (§2.4, §2.5), items, locations, customers, channels and hierarchies in the catalog (§2.5). A hierarchy file holds one of levels, nodes or leaves, and the three load together: a hierarchy batch waits, `validated`, until each of the three has one.
 7. **Profile.** After a demand history commit, the workflow reads the new snapshot for the readiness score (§2.6). If this fails the batch stays `committed`, and the next snapshot is profiled again.
+8. **Load.** Last, the new demand snapshot's month files are loaded into ClickHouse (§4), so that its rows can be browsed without a forecast run. If this fails the batch stays `committed`, and the files are loaded with the next snapshot that lists them, or before a forecast run on this one is published. The step is skipped when the ingest worker has no ClickHouse settings, so give both the ingest and the projection workers the same ones. Inventory is not loaded.
 
 One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
 
 A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. Asking again (`complete_upload`, or `start_ingestion` with the same dataset and mapping) resumes it: when the attempt's workflow ended without completing, the API takes the next attempt with a compare-and-set on the row's `run_attempt` and starts it under its own workflow id (`<upload_id>.r<n>`, with its own grant). Of concurrent requests only one takes it, and the others start the same id, which runs once. A resumed stage workflow starts from the batch's state, so a validated batch goes on to its commit. A workflow that failed, timed out or was terminated counts as ended; one that completed does not, so a validated hierarchy batch waiting for the others is not resumed: the last of the three is, and its commit loads all three. An attempt that keeps failing is started at most 100 times. A finished upload or batch is never resumed.
 
-The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`. Load (step 5 of §2) follows in later work.
+The API serves this flow at `/v1/uploads` and `/v1/batches` ([API design §4](09-api-design.md#4-bulk-data-endpoints)). Run the ingest worker locally with `python -m horizon.entrypoints.worker --task-queue horizon-ingest`.
 
 ### 2.4 Demand snapshots
 
@@ -253,13 +254,13 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
 - **Schema.** Versioned migrations in `horizon/core/clickhouse_sql/` (`horizon.core.clickhouse_migrations`; `make migrate` applies them). `schema_migrations` records each file with its SHA-256, and a file changed after it was applied stops the runner.
 - **Tables.** `forecast` (per run), `demand_history` (per snapshot file) and `snapshot_files` (each projected snapshot's files). A month of history is a file shared by every later snapshot that kept it, so it is projected once, not once per snapshot. Keys are the grain's codes, and `series_id` is `cityHash64` of them, computed by ClickHouse, so forecast and history join on it. `qty_cleansed` belongs to a run (its corrections), not to a snapshot, so `demand_history` does not have it. `series_dim` and `plan_cell` come with planning.
 - **Tenant users and profiles** are those of [security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store) and §4.5 below. The `interactive` profile (readers): `priority` 1, 10 s, 8 threads, 1 GB, 1 M result rows, 20 queries per user. The `batch` profile (loaders): `priority` 10, 600 s, 4 threads, 1 GB, 1 query per user, so one load per tenant. Limits are `CONST` or `MAX`, so a client cannot lift them.
-- **Loads.** A completed run is loaded before it is published, on the `horizon-projection-load` queue (4 loads per process).
+- **Loads.** A demand snapshot is loaded when it is committed (§2.3), and a completed run before it is published, both on the `horizon-projection-load` queue (4 loads per process). A run sends only the files of its snapshot that are not there.
   - The worker sends each Parquet part of the run's `forecast` table, and each file of its snapshot, as it is (checked against its SHA-256, never decoded), as the tenant's batch user. ClickHouse takes the tenant from the user.
   - Each part is one insert of one block, so it is in ClickHouse whole or not at all.
   - Rows carry their part's or file's SHA-256 (`source`). The tenant's reader counts the rows of each source first, and a part whose rows are all there is not sent again.
-  - An insert repeated after a lost answer is dropped by its deduplication token. The table remembers its last 10,000 inserts across tenants, so the token guards a quick retry only; the counts guard the rest.
+  - An insert repeated after a lost answer is dropped by its deduplication token. The table remembers its last 10,000 inserts across tenants, so the token guards a quick retry only; the counts guard the rest. It remembers the token of rows that were deleted too, so the token of a history file holds the day of the load.
   - The tenant's reader then counts each source again against the lake's manifests, and `forecasting.run_projections` records the load. Publication waits for that row. A count that differs fails the load (`projection_mismatch`), and the run stays completed and unpublished.
-  - An insert may run for the batch profile's 600 s; the activity heartbeats every 30 s meanwhile. No answer from ClickHouse is retried; a memory limit is not.
+  - An insert may run for the batch profile's 600 s; the activity heartbeats every 30 s meanwhile. No answer from ClickHouse, or an earlier load of the tenant that still runs, is retried for an hour; a memory limit is not.
   - A deployed worker that publishes runs refuses to start without ClickHouse, so a missing variable never publishes a run without its projections. Locally, without ClickHouse settings, runs publish without projections.
   - A load holds about two parts in memory (one sent, the next downloading): with 1M-row parts and 4 loads, size the pod for 8 parts.
 - **Replication:** with `HORIZON_CH_CLUSTER` set, the migrations make `Replicated*MergeTree` tables, created `ON CLUSTER` (the server's default replica path and name); without it (the local stack, CI) they stay single-node. A migration's checksum is that of its single-node text, so it is the same on every environment (`horizon.core.clickhouse_migrations`). Users, roles and row policies live in the cluster's replicated access storage. The settings each environment sets: [13 §3.1](13-hosting-substrates-and-sandbox.md#31-clickhouse-settings).
@@ -337,7 +338,7 @@ ORDER BY (tenant_id, run_id, series_id, period_start);
 CREATE TABLE plan_cell
 (
     tenant_id       UUID,
-    plan_version_id UInt64,
+    plan_version_id UUID,
     series_id       UInt64,
     period_start    Date,
     measure         LowCardinality(String),  -- 'consensus' | 'sales_input' | 'marketing_input' | ...
@@ -369,7 +370,7 @@ LEFT JOIN forecast AS f
     ON f.tenant_id = c.tenant_id AND f.run_id = {base_run_id:UInt64}
    AND f.series_id = c.series_id AND f.period_start = c.period_start
 WHERE c.tenant_id = {tenant_id:UUID}
-  AND c.plan_version_id = {plan_version_id:UInt64}
+  AND c.plan_version_id = {plan_version_id:UUID}
   AND c.measure = 'consensus'
   AND has(d.location_path, {region_se_node:UInt64})
   AND c.period_start BETWEEN {from:Date} AND {to:Date}
@@ -381,15 +382,16 @@ ORDER BY category_id, month;
 
 ClickHouse partitions group rows by month, and one partition holds many runs of many tenants. **Dropping a partition is therefore never a retention mechanism**: retention deletes run by run, for one tenant at a time.
 
-Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, from the run records PostgreSQL holds in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
+Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
 
 The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
-1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run; plans, which pin the runs they are built on for the life of the contract, extend the pin when they exist. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
-2. Deletes those runs' `forecast` rows, then the `snapshot_files` rows of the snapshots no kept run uses, then the `demand_history` rows of the month files only those snapshots listed: a file a kept snapshot shares stays. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
-3. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
+1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run, and for good once a plan version is built on it (`forecasting.run_pins`, written in the transaction that creates the version; nothing removes a pin yet). The pass and that transaction take the same lock, so no run is pruned while a plan is being made from it. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
+2. Finds the snapshots to delete among those ClickHouse lists, read as the tenant's reader. A snapshot stays while it is the newest of its grain, or the newest that is loaded, which users browse; while a kept run uses it; and for 7 days after its commit. Every other one goes, whether or not a run ever used it, also when ingestion already removed it from PostgreSQL (§6).
+3. Deletes the pruned runs' `forecast` rows, then the deleted snapshots' `snapshot_files` rows, then the `demand_history` rows of every month file that no kept snapshot has, also those a failed load left. A reader takes a snapshot only while all its files are listed, so it never sees part of one. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
+4. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
 
-The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way once plans pin runs; until then, only published runs are kept.
+The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way, except those that a plan pins; until that is built, only published and pinned runs are kept.
 
 **Re-drive.** `admin projection-redrive --tenant <id> --run <id>` starts the load of one completed run once more, as its own workflow on the projection queue (`ProjectionRedriveWorkflow`, `t-<tenant>:projection-redrive:<run>.<time>`), with a grant the operator command issues under the API's identity. The load is idempotent: what is in ClickHouse is not sent again. It refuses a run that is unknown, not completed or pruned, before anything starts. The request is audited by the operator (`projection.redrive_requested`) and the load by the workflow (`projection.reloaded`). It loads rows only: it does not publish the run.
 
@@ -457,8 +459,8 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
-| Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; plans reference none themselves: the run a plan is built on holds its own |
+| Forecast runs | 400 days; runs a plan version is built on are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |

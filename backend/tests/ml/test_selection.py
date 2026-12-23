@@ -37,22 +37,29 @@ def errors_of(
 
 
 def test_the_best_three_are_weighted_by_inverse_error() -> None:
-    weights = sel.choose_top_k(errors_of([[10, 4, 2, 1, 5]]))
-    # a, b and c: 1/4, 1/2 and 1, over 7/4
-    np.testing.assert_allclose(weights, [[0, 1 / 7, 2 / 7, 4 / 7, 0]])
+    weights = sel.choose_top_k(errors_of([[10, 4, 3, 2, 5]]))
+    # a, b and c: 1/4, 1/3 and 1/2, over 13/12
+    np.testing.assert_allclose(weights, [[0, 3 / 13, 4 / 13, 6 / 13, 0]])
+
+
+def test_a_model_with_more_than_twice_the_error_of_the_best_is_left_out() -> None:
+    weights = sel.choose_top_k(errors_of([[10, 1, 2, 2.001, 9], [10, 1, 4, 4.3, 4.5], [9, 0, 1e-9, 5, 0]]))
+    np.testing.assert_allclose(weights[0], [0, 2 / 3, 1 / 3, 0, 0])  # exactly twice stays
+    np.testing.assert_array_equal(weights[1], [0, 1, 0, 0, 0])
+    np.testing.assert_array_equal(weights[2], [0, 0.5, 0, 0, 0.5])  # twice nothing is nothing
 
 
 def test_a_model_worse_than_seasonal_naive_is_never_a_member() -> None:
     weights = sel.choose_top_k(errors_of([[3, 9, 1, 8, np.nan], [2, 3, 3, 3, 3], [2, 2, 2, 3, 3], [0, 0, 1, 1, 1]]))
-    np.testing.assert_allclose(weights[0], [0.25, 0, 0.75, 0, 0])
+    np.testing.assert_array_equal(weights[0], [0, 0, 1, 0, 0])
     for row in weights[1:]:  # nothing beats it, also on a tie
         np.testing.assert_array_equal(row, [1, 0, 0, 0, 0])
 
 
 def test_a_model_without_error_takes_the_whole_weight() -> None:
-    weights = sel.choose_top_k(errors_of([[5, 0, 2, 0, 1], [5e-300, 1e-300, 9, 9, 9]]))
+    weights = sel.choose_top_k(errors_of([[5, 0, 2, 0, 1], [2e-300, 1e-300, 9, 9, 9]]))
     np.testing.assert_allclose(weights[0], [0, 0.5, 0, 0.5, 0])
-    np.testing.assert_allclose(weights[1], [1 / 6, 5 / 6, 0, 0, 0])
+    np.testing.assert_allclose(weights[1], [1 / 3, 2 / 3, 0, 0, 0])
 
 
 def test_a_series_with_little_data_takes_the_choice_of_its_class() -> None:
@@ -70,14 +77,14 @@ def test_a_series_with_little_data_takes_the_choice_of_its_class() -> None:
 
 def test_a_group_weighs_its_series_by_value_and_a_small_one_takes_the_wider() -> None:
     size = sel.MIN_SERIES
-    rows = [[9.0, 1, 5, 9.5, 9.5]] * (size - 1) + [[90.0, 80, 10, 95, 95]] + [[9.0, 9.5, 9.5, 1, 9.5]] * 2
+    rows = [[9.0, 1, 1.5, 9.5, 9.5]] * (size - 1) + [[90.0, 40, 30, 95, 95]] + [[9.0, 9.5, 9.5, 1, 9.5]] * 2
     scored = [10] * size + [0, 0]
     classes = [SMOOTH] * size + [SMOOTH, LUMPY]
     cheap = sel.choose_top_k(errors_of(rows, scored=scored, demand_class=classes, unit_value=[1.0] * size + [0, 0]))
     dear = [100.0] * (size - 1) + [0.0, 0.0, 0.0]
     valued = sel.choose_top_k(errors_of(rows, scored=scored, demand_class=classes, unit_value=dear))
-    assert cheap[-2, 1] / cheap[-2, 2] == pytest.approx((5 * (size - 1) + 10) / (size - 1 + 80))
-    assert valued[-2, 1] / valued[-2, 2] == pytest.approx(5)  # the last smooth series is worth nothing
+    assert cheap[-2, 1] / cheap[-2, 2] == pytest.approx((1.5 * (size - 1) + 30) / (size - 1 + 40))
+    assert valued[-2, 1] / valued[-2, 2] == pytest.approx(1.5)  # the last smooth series is worth nothing
     np.testing.assert_array_equal(valued[-1], valued[-2])  # one lumpy series: the choice of all of them
 
 

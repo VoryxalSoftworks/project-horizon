@@ -15,7 +15,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 | Aspect | Decision |
 |---|---|
 | Protocol | HTTPS, REST, JSON (UTF-8). WebSocket for server-to-client events. |
-| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo and diffed in CI. Breaking changes fail the build unless the API version changes. |
+| Contract | **OpenAPI 3.1**, generated from FastAPI / Pydantic models, committed to the repo ([`api/openapi.yaml`](../../api/openapi.yaml)) and diffed in CI. Each operation names the permission it needs (`x-permission`). Breaking changes fail the build unless the API version changes. |
 | Base URL | `https://api.{region}.horizon.app/v1` (domain placeholder) |
 | Tenancy | Implicit from the token. **Tenant IDs never appear in public URLs.** |
 | Naming | Plural nouns, kebab-case paths, snake_case JSON fields |
@@ -40,14 +40,15 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
+├── /demand-snapshots/{id}/rows
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
-├── /plan-versions
+├── /plan-versions                  (POST, GET list; /{id}: GET)
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
 │   ├── /{id}/locks, /{id}/comments
-│   ├── /{id}:publish               (POST, custom method)
+│   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
@@ -103,6 +104,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `agent_not_found` | 404 | Agent not found | `modules.ingestion.domain.agents` |
 | `agent_refused` | 401 | Agent not recognised | `modules.ingestion.domain.agents` |
 | `already_ingested` | 409 | Upload already ingested | `modules.ingestion.domain.errors` |
+| `api_key_limit_reached` | 409 | API key limit reached | `modules.identity.domain.keys` |
+| `api_key_not_found` | 404 | API key not found | `modules.identity.domain.keys` |
 | `audit_error` | 400 | Audit request rejected | `modules.audit.domain.errors` |
 | `batch_not_found` | 404 | Batch not found | `modules.ingestion.domain.errors` |
 | `billing_error` | 400 | Billing request rejected | `modules.billing.domain.errors` |
@@ -120,6 +123,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
 | `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
+| `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
 | `idempotency_key_in_use` | 409 | Idempotency-Key in use | `core.http.errors` |
@@ -130,6 +134,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invitation_not_found` | 404 | Invitation not found | `modules.tenancy.domain.errors` |
 | `invitation_not_possible` | 409 | Invitation not possible | `modules.tenancy.domain.errors` |
 | `invalid_agent` | 422 | Invalid agent | `modules.ingestion.domain.agents` |
+| `invalid_api_key` | 422 | Invalid API key | `modules.identity.domain.keys` |
 | `invalid_attributes` | 422 | Invalid attributes | `modules.catalog.domain.errors` |
 | `invalid_csr` | 422 | Invalid certificate signing request | `horizon_gateway.authority` |
 | `invalid_cursor` | 400 | Invalid cursor | `core.http.errors` |
@@ -164,9 +169,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
+| `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
+| `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
-| `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
+| `projection_mismatch` | 409 | Projection does not match the lake | `core.clickhouse_loads` |
 | `projection_pruned` | 409 | Forecast run projections were pruned | `modules.forecasting.application.projections` |
 | `quota_exceeded` | 429 | Ingestion quota exceeded | `modules.ingestion.domain.agents` |
 | `rate_limited` | 429 | Too many requests | `core.http.errors` |
@@ -176,12 +184,14 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
+| `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
 | `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
 | `serving_busy` | 503 | Serving store busy | `core.http.errors` |
 | `serving_unavailable` | 503 | Serving store unavailable | `core.http.errors` |
+| `snapshot_not_projected` | 409 | Demand snapshot not loaded | `modules.ingestion.domain.errors` |
 | `tenancy_error` | 400 | Tenancy request rejected | `modules.tenancy.domain.errors` |
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
@@ -234,7 +244,7 @@ Clients poll `/jobs/{id}` or, better, subscribe to WebSocket / webhook events. J
 
 ### 3.7 Rate limits
 
-Token buckets in Valkey, per user and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user and 6,000 per tenant (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API; 1,200 per API key when API keys arrive. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
+Token buckets in Valkey, per user or API key and per tenant (`horizon.core.http.rate_limits`), under the cache's tenant prefix (`t:{<tenant>}:rl:…`, §4.2 of 08). Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (IETF draft), for the bucket that refused the request, or else the one with the smallest share left. Over the limit: `429 rate_limited` with `Retry-After`. Defaults: 600 requests / minute per user, 1,200 per API key and 6,000 per tenant, its users and keys together (`HORIZON_RATE_LIMIT_USER_PER_MINUTE`, `HORIZON_RATE_LIMIT_KEY_PER_MINUTE`, `HORIZON_RATE_LIMIT_TENANT_PER_MINUTE`), so one tenant cannot take the whole API. Expensive endpoints cost more tokens per request (`grid:query` 5, so 120 / minute; exports 60, so 10 / minute); a cost above a bucket's size is a fault of the route (`500`), since the request could never run.
 
 One Lua script checks and spends both buckets atomically with the server's clock; the keys share a hash tag per tenant, so it holds on a cluster. Checks go to Valkey in pipelines of at most 100, one after the other on one connection (`horizon.core.valkey`, shared with the cache), so a burst does not cost a connection per request. When Valkey does not answer a pipeline within 100 ms, its requests pass (fail open): the limits protect capacity, not isolation, and a cache outage must not stop the API. The 100 ms are Valkey's time: the wait in the queue and the time the API itself is busy (event-loop lag) do not count, so load does not turn the limits off. A check waits for its turn at most 0.75 s of Valkey's time, then passes; a pipeline that fails halves the size of the next ones, which grow back as they succeed. With every core busy, 2,000 concurrent checks all get an answer, where one pipeline for the whole burst let all 2,000 pass (measured on the local stack). After three failed pipelines in a row, checks are skipped for 1 second, then one pipeline probes Valkey. The API opens the connection and loads the scripts before it serves. The scripts run by `EVALSHA`: one round trip, and a Valkey that forgot the script after a restart gets it once more. The span records it, and a warning is logged at most every 10 seconds. Every `/v1` route is built with `api_router`, which applies the caller's identity and the limits.
 
@@ -249,6 +259,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `committed`, `quarantined` or `failed`; `staging` and `staged` are still in progress. A batch that passes its checks goes through `validated` on its way to `committed`. For demand history and inventory, `snapshot_id` then names its [snapshot](02-data-platform.md#24-demand-snapshots); items, locations, customers, channels and hierarchies are loaded into the [catalog](02-data-platform.md#25-inventory-and-master-data) and have none. Levels, nodes and leaves load together: until each has a validated batch, a hierarchy batch stays `validated` and `waiting_for` names the missing datasets, so stop polling there too. A hierarchy set whose tree is invalid also stays `validated`. A batch with a row the catalog refuses (`attributes` that are not a JSON object) ends `failed`, and its problems say how many rows and which.
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
+8. `GET /v1/demand-snapshots/{id}/rows` pages through a demand snapshot's rows, from ClickHouse: the newest month first, by series and period within a file (a month above 1,000,000 rows has several), with an optional `search` in the codes. The id is the batch's `snapshot_id`, or the one that `GET /v1/data-readiness` gives per grain. The rows are there shortly after the commit. Until then, and once the snapshot was replaced and its rows deleted ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), the answer is `409 snapshot_not_projected`.
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
@@ -318,6 +329,8 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 
 ## 7. Documentation
 
-- Public reference generated from OpenAPI (Redoc / Scalar), with examples in curl, Python and TypeScript.
+- **Developer portal** ([#106](https://github.com/VoryxalSoftworks/project-horizon/issues/106)): `/developers` in the web app, open to anyone, in the app's three languages. It says how to make and use an API key, and covers pages, retries, limits, errors and versions. Its list of the operations a key can call, by permission, is built from the contract, so it cannot fall behind.
+- **The contract** is served next to it, at `/openapi.yaml`: the file of the repository, byte for byte. The page and the file come from the app's own origin, so the Content-Security-Policy stays as it is ([frontend §2.1](10-frontend.md#21-sign-in-and-route-guards)).
+- Later: a full reference rendered from the contract, with examples in Python and TypeScript.
 - Guides: "Load your sales history", "Pull the published plan into your ERP", "React to webhooks".
 - A sandbox tenant with sample data for every partner and API customer.

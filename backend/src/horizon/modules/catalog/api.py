@@ -30,6 +30,7 @@ from horizon.modules.catalog.domain.errors import (
     MasterDataRejected,
 )
 from horizon.modules.catalog.http.router import router
+from horizon.modules.catalog.infrastructure.hierarchy_reads import read_latest as read_latest_hierarchy_versions_in
 
 __all__: list[str] = [
     "ENTITY_DATASETS",
@@ -48,6 +49,7 @@ __all__: list[str] = [
     "lock_master_data_in",
     "read_items_no_longer_sold",
     "read_known_codes",
+    "read_latest_hierarchy_versions_in",
     "read_location_places",
     "read_master_data",
     "refused_attributes",

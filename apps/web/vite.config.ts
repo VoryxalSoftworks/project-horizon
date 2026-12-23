@@ -2,6 +2,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+import { apiContract } from "./contract.ts";
+
 /** The local API (`make api`). 127.0.0.1, not localhost: localhost is unreliable on Windows. */
 export const DEFAULT_API_URL = "http://127.0.0.1:8000";
 
@@ -11,7 +13,7 @@ export function apiTarget(env: Record<string, string | undefined>): string {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), apiContract()],
   server: {
     host: "127.0.0.1",
     proxy: {

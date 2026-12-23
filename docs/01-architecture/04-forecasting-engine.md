@@ -292,7 +292,7 @@ flowchart LR
 **Implemented** (`horizon.ml.selection`; #28), from the rolling origins alone, at the decision lag:
 
 1. A model with a larger absolute error than seasonal naive is out. Where nothing beats seasonal naive, it stays alone.
-2. The best 3 of the others are averaged, points and quantiles, weighted by the inverse of their error.
+2. The best 3 of the others are averaged, points and quantiles, weighted by the inverse of their error. One with more than twice the error of the best is left out.
 3. A series scored in less than half of the periods takes the choice of its demand class × value class, made the same way from the group's value-weighted errors. A group of fewer than 30 series takes its demand class's choice, and a demand class that small takes the choice of all series.
 4. Ties go to the order of the models, so the same errors give the same choice.
 

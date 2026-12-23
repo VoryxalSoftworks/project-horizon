@@ -39,7 +39,7 @@ import httpx
 import pytest
 from agent_certs import TestCA, forwarded
 from fastapi import FastAPI
-from fastapi.routing import iter_route_contexts
+from fastapi.routing import APIRoute, iter_route_contexts
 from members_support import InMemoryDirectory
 from redis.asyncio import Redis
 from temporalio.api.common.v1 import Payload
@@ -62,6 +62,8 @@ from horizon.core.cache import CachedResource
 from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import ADMIN, INGEST, WORKER, local_password
 from horizon.core.grants import TenantGrant, TenantGrants
+from horizon.core.http.conventions import calls
+from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage
@@ -75,6 +77,7 @@ from horizon.entrypoints import api as api_entrypoint
 from horizon.entrypoints import worker
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.workflows.run_input import manifest_json
+from horizon.modules.identity.domain.keys import GRANTABLE
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
@@ -95,7 +98,10 @@ UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
+# Open to a key, but no key can succeed there: an invitation is a user's.
+FOR_USERS = "POST /v1/invitations:accept"
 BODIES: dict[str, dict[str, Any]] = {
+    "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
     "POST /v1/events": EVENT,
     "POST /v1/forecast-runs": {
@@ -113,6 +119,8 @@ BODIES: dict[str, dict[str, Any]] = {
         "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
         "leaves": [],
     },
+    "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
+    **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
     "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
@@ -173,16 +181,27 @@ class Surface:
     app: FastAPI
     http: httpx.AsyncClient
     headers: Mapping[TenantContext, Mapping[str, str]]
+    by_key: bool = False  # the callers are API keys
 
     def routes(self) -> list[str]:
-        """`METHOD /path` of every route, hidden ones included."""
-        found = {
-            f"{method} {context.path}"
-            for context in iter_route_contexts(self.app.routes)
-            for method in (context.methods or ("WEBSOCKET",))
-            if method not in ("HEAD", "OPTIONS")
-        }
-        return sorted(found)
+        """`METHOD /path` of every route, hidden ones included. For keys, those a key may be given."""
+        return sorted(route for route, callable_by_key in self._routes().items() if callable_by_key or not self.by_key)
+
+    def closed(self) -> list[str]:
+        """The `/v1` routes that need a permission no key can hold."""
+        return sorted(route for route, by_key in self._routes().items() if not by_key and " /v1/" in route)
+
+    def _routes(self) -> dict[str, bool]:
+        """Every route, and whether a key with every permission it can hold may call it."""
+        found = {}
+        for context in iter_route_contexts(self.app.routes):
+            api_route = isinstance(context.original_route, APIRoute)  # not the framework's own, such as the contract
+            needs = list(calls(context.dependant)) if api_route else []
+            by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
+            for method in context.methods or ("WEBSOCKET",):
+                if method not in ("HEAD", "OPTIONS"):
+                    found[f"{method} {context.path}"] = by_key
+        return found
 
     def references(self, route: str) -> set[str]:
         """The ids a request may name outside its path, optional ones included: body fields and query parameters."""
@@ -226,20 +245,23 @@ class World:
         if method in ("POST", "PUT", "PATCH") and not template.endswith(":complete"):
             assert route in BODIES, uncovered(f"route {route}", "add the JSON body globex sends to BODIES")
             options["json"] = self._filled(BODIES[route])
+            if surface.by_key:  # a row of its own, not the one the users' surface makes
+                own = {name: f"{value}-K" for name, value in options["json"].items() if name.endswith("_code")}
+                options["json"] |= own
         if route in QUERIES:
             options["params"] = self._filled(QUERIES[route])
         unnamed = surface.references(route) - {*options.get("json", {}), *options.get("params", {})}
         assert not unnamed, uncovered(f"route {route}", f"send acme's {', '.join(sorted(unnamed))} (BODIES, QUERIES)")
         headers = {
             **surface.headers[tenant],
-            "Idempotency-Key": hashlib.sha256(route.encode()).hexdigest(),
+            "Idempotency-Key": hashlib.sha256(f"{surface.name} {route}".encode()).hexdigest(),
             "If-Match": "*",  # any version, so a change is refused only for the row it names
         }
         return await surface.http.request(method, path, headers=headers, **options)
 
     def _id(self, route: str, name: str) -> str:
         assert name in self.ids, uncovered(f"route {route}", f"make one in fill() and put its {name} in world.ids")
-        return self.ids[name]
+        return self.ids.get(f"{route} {name}", self.ids[name])  # a row of the route's own, where it needs one
 
     def _filled(self, request: Mapping[str, Any]) -> Any:  # noqa: ANN401 - JSON
         """`request` with acme's values for its `{name}`s."""
@@ -399,6 +421,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
         await opened.enter_async_context(gateway_surface(acme, globex)),
     ]
     await fill(world)
+    world.surfaces.append(await opened.enter_async_context(key_surface(world)))
     return world
 
 
@@ -435,6 +458,22 @@ async def api_surface(acme: TenantContext, globex: TenantContext) -> AsyncIterat
     }
     async with _client(app) as http:
         yield Surface("api", app, http, headers)
+
+
+@asynccontextmanager
+async def key_surface(world: World) -> AsyncIterator[Surface]:
+    """The API as a tenant's own systems call it: a key of each tenant, with every permission a key can hold."""
+    users = world.surfaces[0]
+    headers = {}
+    for tenant in (world.acme, world.globex):
+        made = await users.http.post(
+            "/v1/api-keys", json=BODIES["POST /v1/api-keys"], headers=dict(users.headers[tenant])
+        )
+        assert made.status_code == 201, made.text
+        headers[tenant] = {"Authorization": f"Bearer {made.json()['key']}"}
+    app = api_entrypoint.create_app(load_settings())
+    async with _client(app) as http:
+        yield Surface("keys", app, http, headers, by_key=True)
 
 
 @asynccontextmanager
@@ -483,6 +522,8 @@ async def fill(world: World) -> None:
     for step, status in (("stage", "staged"), ("validate", "validated"), ("commit", "committed")):
         assert await run(f"ingestion.{step}") == status
     await run("ingestion.profile")
+    assert await run("ingestion.has_history") is True
+    assert await run("ingestion.load_history") > 0
     world.ids["snapshot_id"] = (await ask("GET /v1/batches/{batch_id}", 200))["snapshot_id"]
     world.ids["inventory_snapshot_id"] = str((await committed_inventory(acme, balances(("A", week(1), 5)))).id)
 
@@ -507,6 +548,7 @@ async def fill(world: World) -> None:
     world.inputs |= {"event_id": (await run("outbox.pending"))[0], "failure": "ConnectionError"}
     await run("billing.usage.record")
     await ask("POST /v1/agents", 201)
+    world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
     await ask(
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}
     )
@@ -530,6 +572,20 @@ async def fill(world: World) -> None:
     world.ids["change_id"] = world.inputs["change_id"] = change["id"]
     world.ids |= {"hierarchy": "product", "version": "1"}
     await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
+    # A plan version in the state each move starts from.
+    move, ready = "POST /v1/plan-versions/{plan_version_id}", {}
+    for last, steps in (
+        ("submit", ()),
+        ("reopen", ("submit",)),
+        ("publish", ("submit",)),
+        ("freeze", ("submit", "publish")),
+    ):
+        made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
+        world.ids["plan_version_id"] = ready[f"{move}:{last} plan_version_id"] = made["id"]
+        for step in steps:
+            response = await world.request(api, f"{move}:{step}", acme)
+            assert response.status_code == 200, response.text
+    world.ids |= ready
 
 
 @pytest.fixture(scope="module")
@@ -573,15 +629,19 @@ def leaks(world: World, answers: Mapping[str, httpx.Response]) -> list[str]:
     return found
 
 
-async def vacuous(world: World, surface: Surface, answers: Mapping[str, httpx.Response]) -> list[str]:
+async def vacuous(world: World, swept: Sequence[tuple[Surface, Mapping[str, httpx.Response]]]) -> list[str]:
     """The routes whose attack proves nothing: acme's own request does not find the row either, or acme and globex
-    read the same. Deletions come last."""
+    read the same. Every surface's reads come first, before a change gives both the same values, and deletions last."""
     found = []
-    for route in sorted(answers, key=lambda route: route.startswith("DELETE ")):
+    asked = [(surface, route, answer) for surface, answers in swept for route, answer in answers.items()]
+    order = {"GET": 0, "DELETE": 2}
+    for surface, route, answer in sorted(asked, key=lambda one: order.get(one[1].split(" ")[0], 1)):
+        if surface.by_key and route == FOR_USERS:  # test_a_key_opens_no_route_beyond_what_a_key_can_hold
+            continue
         own = await world.request(surface, route, world.acme)
-        same = route.startswith("GET ") and own.content == answers[route].content
+        same = route.startswith("GET ") and own.content == answer.content
         if own.status_code >= 400 or same:
-            found.append(f"{route}: {own.status_code}, give acme data that this route shows, in fill()")
+            found.append(f"{surface.name} {route}: {own.status_code}, give acme data that this route shows, in fill()")
     return found
 
 
@@ -590,12 +650,29 @@ def test_no_route_reads_or_changes_another_tenants_data(world: Shared) -> None:
 
     async def scenario() -> None:
         before = await w.state()
-        answers = [(surface, await sweep_routes(w, surface)) for surface in w.surfaces]
+        # Keys first: globex's own changes, made with a user's wider permissions, would show in its later reads.
+        surfaces = sorted(w.surfaces, key=lambda surface: not surface.by_key)
+        answers = [(surface, await sweep_routes(w, surface)) for surface in surfaces]
         after = await w.state()
 
         assert [leak for _, answer in answers for leak in leaks(w, answer)] == []
         assert after == before
-        assert [one for surface, answer in answers for one in await vacuous(w, surface, answer)] == []
+        assert await vacuous(w, answers) == []
+
+    runner.run(scenario())
+
+
+def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
+    w, runner = world
+    keys = next(surface for surface in w.surfaces if surface.by_key)
+
+    async def scenario() -> None:
+        assert {"POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"} <= set(keys.closed())
+        for route in keys.closed():
+            answer = await w.request(keys, route, w.acme)
+            assert (answer.status_code, answer.json()["code"]) == (403, "forbidden"), route
+        answer = await w.request(keys, FOR_USERS, w.acme)
+        assert (answer.status_code, answer.json()["code"]) == (404, "invitation_not_found")
 
     runner.run(scenario())
 

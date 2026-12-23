@@ -4,6 +4,7 @@ This is the only file other modules may import (repository-structure §2, enforc
 The permission matrix is in `horizon.core.permissions`, since every module's routes declare a permission.
 """
 
+from horizon.modules.identity.application.keys import find_key
 from horizon.modules.identity.http.router import router
 
-__all__: list[str] = ["router"]
+__all__: list[str] = ["find_key", "router"]

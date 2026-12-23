@@ -11,6 +11,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request
@@ -23,6 +24,7 @@ from horizon.core.clickhouse import ClickHouse, Serving, TenantIdentities, check
 from horizon.core.database import create_database_engine
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.http.access_tokens import AccessTokenVerifier
+from horizon.core.http.api_keys import ApiKeyVerifier, KeyRecord
 from horizon.core.http.body_limit import BodyLimitMiddleware
 from horizon.core.http.contract import install_contract
 from horizon.core.http.dev_identity import dev_identity
@@ -42,15 +44,18 @@ from horizon.core.readiness import (
 from horizon.core.settings import Settings, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect
+from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
+from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
 from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.api")
@@ -89,6 +94,7 @@ async def _rate_limiter(settings: Settings) -> AsyncIterator[RateLimiter | None]
         limiter = RateLimiter(
             cache,
             user_per_minute=settings.rate_limit_user_per_minute,
+            key_per_minute=settings.rate_limit_key_per_minute,
             tenant_per_minute=settings.rate_limit_tenant_per_minute,
         )
         await limiter.warm_up()
@@ -188,6 +194,17 @@ async def _token_verifier(settings: Settings) -> AsyncIterator[AccessTokenVerifi
         yield verifier
 
 
+def _key_verifier(unit_of_work: UnitOfWork | None) -> ApiKeyVerifier | None:
+    """What accepts API keys, by their records in the database; None without one."""
+    if unit_of_work is None:
+        return None
+
+    async def find(context: TenantContext, key_id: UUID) -> KeyRecord | None:
+        return await identity.find_key(unit_of_work, context, key_id)
+
+    return ApiKeyVerifier(find)
+
+
 def _identity_check(verifier: AccessTokenVerifier | None) -> ReadinessCheck:
     async def check() -> CheckOutcome:
         if verifier is None:
@@ -247,6 +264,7 @@ def create_app(
                     "workflows": _workflows_check(tenant_workflows, timeout=settings.readiness_timeout_seconds / 2),
                 }
                 app.state.token_verifier = token_verifier
+                app.state.key_verifier = _key_verifier(unit_of_work)
                 app.state.unit_of_work = unit_of_work
                 app.state.rate_limiter = rate_limiter
                 yield
@@ -260,6 +278,7 @@ def create_app(
     app.state.unit_of_work = None  # set by the lifespan when the database is configured
     app.state.rate_limiter = None  # set by the lifespan when the cache is configured
     app.state.token_verifier = None  # set by the lifespan when an OIDC issuer is configured
+    app.state.key_verifier = None  # set by the lifespan when the database is configured
     app.state.dev_identity = development  # the caller of requests without a token, local only
     app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
     app.state.object_storage = None  # set by the lifespan when object storage is configured
@@ -276,6 +295,8 @@ def create_app(
     app.include_router(billing.router)
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
+    app.include_router(planning.creation_router(run_pinner))
+    app.include_router(planning.router)
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(identity.router)
