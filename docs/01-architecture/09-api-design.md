@@ -44,11 +44,11 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
-├── /plan-versions
+├── /plan-versions                  (POST, GET list; /{id}: GET)
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
 │   ├── /{id}/locks, /{id}/comments
-│   ├── /{id}:publish               (POST, custom method)
+│   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
@@ -169,6 +169,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
+| `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
+| `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
 | `projection_mismatch` | 409 | Projection does not match the lake | `core.clickhouse_loads` |
@@ -181,6 +184,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
+| `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |

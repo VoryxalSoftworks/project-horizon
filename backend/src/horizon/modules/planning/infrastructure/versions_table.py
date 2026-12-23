@@ -1,0 +1,170 @@
+"""`planning.plan_versions` and `planning.plan_version_hierarchies` (migration 5a1c8e3d7b46). Every function runs
+inside a tenant transaction."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    RowMapping,
+    Select,
+    Table,
+    Text,
+    Uuid,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
+
+_metadata = MetaData(schema="planning")
+plan_versions = Table(
+    "plan_versions",
+    _metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("scope", Text, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("run_id", Uuid, nullable=False),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True)),
+    Column("status", Text),
+    Column("revision", Integer),
+    Column("submitted_at", DateTime(timezone=True)),
+    Column("submitted_by", Text),
+    Column("published_at", DateTime(timezone=True)),
+    Column("published_by", Text),
+    Column("superseded_at", DateTime(timezone=True)),
+    Column("frozen_at", DateTime(timezone=True)),
+    Column("frozen_by", Text),
+)
+plan_version_hierarchies = Table(
+    "plan_version_hierarchies",
+    _metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("plan_version_id", Uuid, primary_key=True),
+    Column("hierarchy", Text, primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column("hierarchy_version_id", Uuid, nullable=False),
+)
+_STAMPS = {Move.SUBMIT: "submitted", Move.PUBLISH: "published", Move.FREEZE: "frozen"}  # reopening leaves none
+
+
+def _versions() -> Select[Any]:
+    pinned = plan_version_hierarchies
+    hierarchies = (
+        select(func.jsonb_object_agg(pinned.c.hierarchy, pinned.c.version))
+        .where(pinned.c.tenant_id == plan_versions.c.tenant_id, pinned.c.plan_version_id == plan_versions.c.id)
+        .scalar_subquery()
+    )
+    return select(plan_versions, hierarchies.label("hierarchies"))
+
+
+def _version(row: RowMapping) -> PlanVersion:
+    values = {name: value for name, value in row.items() if name != "tenant_id"}
+    return PlanVersion(
+        **{
+            **values,
+            "status": PlanStatus(row["status"]),
+            "hierarchies": dict(sorted((row["hierarchies"] or {}).items())),
+        }
+    )
+
+
+async def lock_scope(connection: AsyncConnection, tenant_id: UUID, scope: str) -> None:
+    """Until this transaction ends, no other creates or moves a version of the scope."""
+    key = f"planning.plan_versions:{tenant_id}:{scope}"
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+async def next_number(connection: AsyncConnection, scope: str) -> int:
+    """The number of the scope's next version. Under `lock_scope`."""
+    query = select(func.coalesce(func.max(plan_versions.c.version), 0) + 1).where(plan_versions.c.scope == scope)
+    number: int = (await connection.execute(query)).scalar_one()
+    return number
+
+
+async def insert_version(connection: AsyncConnection, tenant_id: UUID, values: Mapping[str, object]) -> None:
+    await connection.execute(insert(plan_versions).values(tenant_id=tenant_id, **values))
+
+
+async def insert_hierarchies(
+    connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, latest: Mapping[str, tuple[UUID, int]]
+) -> None:
+    rows = [
+        {
+            "tenant_id": tenant_id,
+            "plan_version_id": plan_version_id,
+            "hierarchy": hierarchy,
+            "version": number,
+            "hierarchy_version_id": version_id,
+        }
+        for hierarchy, (version_id, number) in latest.items()
+    ]
+    if rows:
+        await connection.execute(insert(plan_version_hierarchies), rows)
+
+
+async def get_version(connection: AsyncConnection, plan_version_id: UUID) -> PlanVersion | None:
+    row = (await connection.execute(_versions().where(plan_versions.c.id == plan_version_id))).mappings().first()
+    return None if row is None else _version(row)
+
+
+async def published_version(connection: AsyncConnection, scope: str) -> PlanVersion | None:
+    query = _versions().where(plan_versions.c.scope == scope, plan_versions.c.status == PlanStatus.PUBLISHED.value)
+    row = (await connection.execute(query)).mappings().first()
+    return None if row is None else _version(row)
+
+
+async def move_version(connection: AsyncConnection, version: PlanVersion, move: Move, to: PlanStatus, by: str) -> None:
+    """Under `lock_scope`, with `version` read after it."""
+    stamp = _STAMPS.get(move)
+    stamps = {} if stamp is None else {f"{stamp}_at": func.now(), f"{stamp}_by": by}
+    await _update(connection, version, to, stamps)
+
+
+async def supersede_version(connection: AsyncConnection, version: PlanVersion) -> None:
+    """Under `lock_scope`, with `version` read after it."""
+    await _update(connection, version, PlanStatus.SUPERSEDED, {"superseded_at": func.now()})
+
+
+async def _update(
+    connection: AsyncConnection, version: PlanVersion, to: PlanStatus, stamps: Mapping[str, object]
+) -> None:
+    await connection.execute(
+        update(plan_versions)
+        .where(plan_versions.c.id == version.id)
+        .values(status=to.value, revision=version.revision + 1, **stamps)
+    )
+
+
+async def read_page(
+    connection: AsyncConnection, page: PageParams, *, scope: str | None, status: PlanStatus | None
+) -> tuple[list[PlanVersion], str | None]:
+    """One page of the tenant's versions, the newest first."""
+    query = _versions()
+    if scope is not None:
+        query = query.where(plan_versions.c.scope == scope)
+    if status is not None:
+        query = query.where(plan_versions.c.status == status.value)
+    rows, cursor = await paginate(
+        connection,
+        query,
+        [plan_versions.c.created_at, plan_versions.c.id],
+        page,
+        query_id=query_digest("planning.plan-versions", scope or "", status.value if status else ""),
+        descending=True,
+    )
+    return [_version(row._mapping) for row in rows], cursor

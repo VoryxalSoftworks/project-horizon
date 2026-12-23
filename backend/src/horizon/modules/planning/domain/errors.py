@@ -1,0 +1,27 @@
+"""Typed errors of the planning module. Raise them instead of returning error codes."""
+
+from horizon.core.errors import HorizonError
+
+
+class PlanningError(HorizonError):
+    """Base of every planning error; subclasses set a stable `code`."""
+
+    code = "planning_error"
+    status = 400
+    title = "Planning request rejected"
+
+
+class PlanVersionNotFound(PlanningError):
+    """No such plan version for the tenant: never another tenant's."""
+
+    code = "plan_version_not_found"
+    status = 404
+    title = "Plan version not found"
+
+
+class PlanVersionWrongState(PlanningError):
+    """The lifecycle has no such move from the version's state."""
+
+    code = "plan_version_wrong_state"
+    status = 409
+    title = "Plan version is in another state"

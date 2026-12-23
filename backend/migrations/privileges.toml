@@ -3,6 +3,25 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"forecasting.run_pins" = ["INSERT", "SELECT"]
+"planning.plan_version_hierarchies" = ["INSERT", "SELECT"]
+"planning.plan_versions" = ["SELECT"]
+"planning.plan_versions(tenant_id)" = ["INSERT"]
+"planning.plan_versions(id)" = ["INSERT"]
+"planning.plan_versions(scope)" = ["INSERT"]
+"planning.plan_versions(version)" = ["INSERT"]
+"planning.plan_versions(name)" = ["INSERT"]
+"planning.plan_versions(run_id)" = ["INSERT"]
+"planning.plan_versions(created_by)" = ["INSERT"]
+"planning.plan_versions(status)" = ["UPDATE"]
+"planning.plan_versions(revision)" = ["UPDATE"]
+"planning.plan_versions(submitted_at)" = ["UPDATE"]
+"planning.plan_versions(submitted_by)" = ["UPDATE"]
+"planning.plan_versions(published_at)" = ["UPDATE"]
+"planning.plan_versions(published_by)" = ["UPDATE"]
+"planning.plan_versions(superseded_at)" = ["UPDATE"]
+"planning.plan_versions(frozen_at)" = ["UPDATE"]
+"planning.plan_versions(frozen_by)" = ["UPDATE"]
 "audit.events" = ["INSERT", "SELECT"]
 "identity.api_keys" = ["SELECT", "INSERT"]
 "identity.api_keys(revoked_at)" = ["UPDATE"]  # a key changes only by being revoked
@@ -70,6 +89,7 @@
 "tenancy.member_changes" = ["INSERT", "SELECT"]
 
 [worker_rt]
+"forecasting.run_pins" = ["SELECT"]
 "audit.events" = ["INSERT"]
 "billing.subscriptions" = ["SELECT"]
 "billing.usage_daily" = ["INSERT", "SELECT"]

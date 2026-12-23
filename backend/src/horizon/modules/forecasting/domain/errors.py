@@ -35,6 +35,14 @@ class RunInputsChanged(ForecastingError):
     title = "Forecast run inputs changed"
 
 
+class RunNotPublished(ForecastingError):
+    """A plan can be built only on its scope's published run."""
+
+    code = "run_not_published"
+    status = 409
+    title = "Forecast run is not the published one"
+
+
 class InvalidEvent(ForecastingError):
     """A tenant event breaks a rule: its kind, name, dates or locations."""
 
