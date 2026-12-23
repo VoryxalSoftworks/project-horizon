@@ -12,15 +12,28 @@ Adapters, selected by `HORIZON_KEY_SERVICE`:
 - `local`: AES-256-GCM with a key from the settings, for the local environments only (local_keys.py).
 - `aws-kms`: AWS KMS (aws_kms.py).
 Unset means not configured. The OCI Vault adapter is #166.
+
+Creating tenants' keys is a port of its own, `TenantKeyProvisioner`: only the operator job holds it, and what it
+runs as cannot use a key, so no process both creates and uses them (08 §6).
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
 
 if TYPE_CHECKING:
     from horizon.core.settings import Settings
+
+
+# Below the database's statement and idle-in-transaction timeouts (30 s and 60 s).
+KEY_TIMEOUT = 25.0
+
+logger = logging.getLogger("horizon.keys")
 
 
 class KeyServiceError(Exception):
@@ -50,6 +63,52 @@ class KeyService(Protocol):
         """Whether `mac` authenticates `message` under `key_ref`. False for a wrong MAC; raises
         `KeyServiceError` only when the key service cannot answer, so the caller may retry."""
         ...
+
+
+class TenantKeyProvisioner(Protocol):
+    async def ensure_key(self, key_ref: str, tenant_id: UUID) -> None:
+        """Make the tenant's key, which `key_ref` then names, unless it exists. Safe to repeat. Raises
+        `KeyServiceError` when it could not, or when what `key_ref` names is not a working key of the tenant."""
+        ...
+
+
+def tenant_key_creator(settings: Settings) -> Callable[[UUID], Awaitable[None]]:
+    """What makes a tenant's key in the configured key service, under the reference the payload codec will use.
+    It gives up after `KEY_TIMEOUT`, since tenant provisioning waits for it inside a database transaction.
+
+    Raises `SettingsError` where the settings name no key service or no pattern: a tenant without a key could run no
+    workflow. Sandbox is the exception until its key service exists (#166): it runs no workflow, and creating the
+    tenant again then makes its key."""
+    from horizon.core.settings import SettingsError
+
+    pattern = settings.tenant_key_pattern
+    if settings.environment == "sandbox" and settings.key_service is None:
+
+        async def none(tenant_id: UUID) -> None:
+            logger.warning("the tenant has no key: this environment has no key service yet")
+
+        return none
+    if settings.key_service is None or pattern is None:
+        raise SettingsError("a tenant gets its own key; set HORIZON_KEY_SERVICE and HORIZON_TENANT_KEY_PATTERN")
+    provisioner: TenantKeyProvisioner
+    match settings.key_service:
+        case "local":
+            from horizon.core.platform.local_keys import LocalKeyService, LocalTenantKeys
+
+            provisioner = LocalTenantKeys(LocalKeyService(settings.local_key_bytes))
+        case "aws-kms":
+            from horizon.core.platform.aws_kms import AwsKmsTenantKeys
+
+            provisioner = AwsKmsTenantKeys.from_settings(settings)
+
+    async def create(tenant_id: UUID) -> None:
+        try:
+            async with asyncio.timeout(KEY_TIMEOUT):
+                await provisioner.ensure_key(pattern.replace("{tenant_id}", str(tenant_id)), tenant_id)
+        except TimeoutError:
+            raise KeyServiceError("the key service did not make the tenant's key in time") from None
+
+    return create
 
 
 def key_service_from_settings(settings: Settings) -> KeyService | None:

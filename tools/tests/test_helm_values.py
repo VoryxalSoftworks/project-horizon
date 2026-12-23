@@ -271,3 +271,15 @@ def test_preview_reads_the_service_addresses_of_its_workflow_check() -> None:
         assert re.search(
             r"envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: horizon-services", manifests[(kind, resource)]
         ), name
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "production"])
+def test_the_api_and_every_worker_get_the_name_of_tenant_keys(env: str) -> None:
+    documents = rendered(env)
+    pattern = f'- name: HORIZON_TENANT_KEY_PATTERN\n              value: "alias/horizon-{env}-tenant-{{tenant_id}}"'
+    pods = {name: text for (kind, name), text in documents.items() if kind == "Deployment"}
+    containers = {name: text.count("- name: HORIZON_ENVIRONMENT") for name, text in pods.items()}
+    given = {name: text.count(pattern) for name, text in pods.items()}
+
+    assert {name for name, count in given.items() if count} == {name for name in pods if not name.endswith("web")}
+    assert all(given[name] == containers[name] for name in given if given[name])
