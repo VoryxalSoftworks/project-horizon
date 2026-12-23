@@ -12,6 +12,7 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
 import { UploadsPage } from "../features/data/UploadsPage";
@@ -37,7 +38,7 @@ declare module "@tanstack/react-router" {
 /** The side navigation. A feature adds its route below and its entry here; an entry shows to those its route is open to. */
 export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/", labelId: "home.navLabel" },
-  { to: "/data/uploads", labelId: "data.nav" },
+  { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
 ];
 
@@ -115,6 +116,13 @@ const runReviewRoute = createRoute({
   },
 });
 
+const dataRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data",
+  staticData: { openTo: "data.read" },
+  component: DataBrowserPage,
+});
+
 const uploadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/data/uploads",
@@ -154,6 +162,7 @@ const uploadRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   homeRoute,
+  dataRoute,
   uploadsRoute,
   newUploadRoute,
   uploadRoute,

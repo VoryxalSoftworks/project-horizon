@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { Session } from "../auth/session";
 import type { Batch, Upload } from "../features/data/api";
-import { BATCH_ID, demand, ingestedAs, upload, UPLOAD_ID } from "../features/data/fixtures";
+import { BATCH_ID, demand, ingestedAs, report, upload, UPLOAD_ID } from "../features/data/fixtures";
 import { LATE_MS } from "../features/data/UploadPage";
 import { POLL_LIMIT, POLL_MS } from "../features/data/usePolled";
 import { I18nProvider } from "../i18n/I18nProvider";
@@ -38,6 +38,9 @@ function open(path: string, me = writer) {
     if (pathname === `/api/v1/uploads/${UPLOAD_ID}` && failure !== undefined)
       return Response.json({ code: failure }, { status: 503 });
     if (pathname.startsWith(`/api/v1/uploads/${UPLOAD_ID}`)) return Response.json(now.upload);
+    if (pathname === `/api/v1/batches/${BATCH_ID}/dq-report`) return Response.json(report);
+    if (pathname === "/api/v1/data-readiness")
+      return Response.json({ score: null, as_of: "2026-12-23", grains: [] });
     if (pathname === `/api/v1/batches/${BATCH_ID}`) return Response.json(now.batch);
     if (pathname === "/api/v1/datasets") return Response.json({ datasets: [demand] });
     return apiFor(me)(request);
@@ -103,7 +106,41 @@ describe("the list of uploads", () => {
   });
 });
 
+describe("the data browser", () => {
+  it("opens from the navigation to who may read data, and leads to the uploads", async () => {
+    const router = open("/", viewer);
+    fireEvent.click(await screen.findByRole("link", { name: ptBR["data.nav"] }));
+    expect(
+      await screen.findByRole("heading", { name: ptBR["data.browser.title"] }),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("link", { name: ptBR["data.browser.uploads"] }));
+    expect(await screen.findByRole("link", { name: "vendas.csv" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/data/uploads");
+  });
+
+  it("is not open to a user without the permission", async () => {
+    open("/data", meFixture({ roles: ["another"], permissions: ["comments.write"] }));
+    expect(
+      await screen.findByRole("heading", { name: ptBR["access.denied.title"] }),
+    ).toBeInTheDocument();
+    expect(asked("/api/v1/data-readiness")).toBe(0);
+  });
+});
+
 describe("an upload's page", () => {
+  it("shows the quality report of a checked batch, and none for one that failed before", async () => {
+    now = ingestedAs({ status: "quarantined" });
+    open(PAGE);
+    expect(
+      await screen.findByRole("region", { name: ptBR["data.report.title"] }),
+    ).toBeInTheDocument();
+    cleanup();
+    now = ingestedAs({ status: "failed" });
+    open(PAGE);
+    await screen.findByText(ptBR["data.status.failed"]);
+    expect(asked(`/api/v1/batches/${BATCH_ID}/dq-report`)).toBe(1);
+  });
+
   it("opens at the mapping for who may ingest", async () => {
     open(PAGE);
     expect(await screen.findByLabelText(ptBR["data.mapping.dataset"])).toBeInTheDocument();

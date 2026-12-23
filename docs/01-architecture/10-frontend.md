@@ -49,7 +49,9 @@ Features import shared code from `design-system` and `lib`, never from each othe
 
 The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
 
-The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
+The data browser (`features/data`, #21) at `/data` shows, for each grain of the demand history, its [readiness score](02-data-platform.md#26-data-readiness-score) and the rows of its latest snapshot, from ClickHouse, a page at a time and with a search by code. It shows demand history only: other datasets are not in ClickHouse.
+
+The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
 - The mapping form is built from `GET /v1/datasets`, so a new column of a contract appears in it. Its label comes from the catalogues; `tools/tests/test_web_labels.py` fails without one.

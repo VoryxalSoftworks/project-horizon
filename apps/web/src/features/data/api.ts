@@ -15,6 +15,46 @@ export type Ticket = components["schemas"]["UploadTicketOut"];
 export type SavedMapping = components["schemas"]["MappingOut"];
 export type MappingBody = components["schemas"]["MappingIn"];
 
+export type DqReport = components["schemas"]["DqReportOut"];
+export type Finding = components["schemas"]["FindingOut"];
+export type SeriesCounts = components["schemas"]["SeriesOut"];
+export type GrainReadiness = components["schemas"]["GrainReadinessOut"];
+export type DemandRow = components["schemas"]["DemandRowOut"];
+
+export function getDqReport(batchId: string): Promise<DqReport> {
+  return body(
+    api.GET("/v1/batches/{batch_id}/dq-report", { params: { path: { batch_id: batchId } } }),
+  );
+}
+
+export function listDqSeries(batchId: string, cursor?: string): Promise<Page<SeriesCounts>> {
+  return body(
+    api.GET("/v1/batches/{batch_id}/dq-report/series", {
+      params: { path: { batch_id: batchId }, query: { limit: 25, cursor } },
+    }),
+  );
+}
+
+/** Each grain of the demand history, with its latest snapshot; the one committed last comes first. */
+export async function listGrains(): Promise<GrainReadiness[]> {
+  return (await body(api.GET("/v1/data-readiness"))).grains;
+}
+
+export function listRows(
+  snapshotId: string,
+  search: string,
+  cursor?: string,
+): Promise<Page<DemandRow>> {
+  return body(
+    api.GET("/v1/demand-snapshots/{snapshot_id}/rows", {
+      params: {
+        path: { snapshot_id: snapshotId },
+        query: { limit: 50, cursor, search: search === "" ? undefined : search },
+      },
+    }),
+  );
+}
+
 export function listUploads(cursor?: string): Promise<Page<Upload>> {
   return body(api.GET("/v1/uploads", { params: { query: { limit: 50, cursor } } }));
 }
