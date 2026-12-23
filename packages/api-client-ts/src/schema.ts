@@ -2551,6 +2551,11 @@ export interface components {
              */
             snapshot_id: string;
             /**
+             * Inventory Snapshot Id
+             * @description Null for a run without one
+             */
+            inventory_snapshot_id: string | null;
+            /**
              * As Of
              * Format: date
              * @description The first forecast period
@@ -2592,6 +2597,11 @@ export interface components {
              * Format: uuid
              */
             snapshot_id: string;
+            /**
+             * Inventory Snapshot Id
+             * @description Null for a run without one
+             */
+            inventory_snapshot_id: string | null;
             /**
              * As Of
              * Format: date
@@ -2649,6 +2659,11 @@ export interface components {
              */
             snapshot_id: string;
             /**
+             * Inventory Snapshot Id
+             * @description A committed inventory snapshot, whose balances find stockouts that the demand does not mark. Without one the run knows only the stockouts the demand marks
+             */
+            inventory_snapshot_id?: string | null;
+            /**
              * Scope
              * @description What the run publishes for
              * @default default
@@ -2686,6 +2701,11 @@ export interface components {
              * Format: uuid
              */
             snapshot_id: string;
+            /**
+             * Inventory Snapshot Id
+             * @description Null for a run without one
+             */
+            inventory_snapshot_id: string | null;
             /**
              * As Of
              * Format: date
@@ -8898,7 +8918,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Demand snapshot not found */
+            /** @description Demand snapshot not found; Inventory snapshot not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8906,7 +8926,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "demand_snapshot_not_found";
+                        code?: "demand_snapshot_not_found" | "inventory_snapshot_not_found";
                     };
                 };
             };

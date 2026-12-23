@@ -13,12 +13,15 @@ from datetime import UTC, date, datetime, timedelta
 
 import asyncpg
 import pytest
+from alembic import command
 from conftest import Connect
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_data_quality import staged
+from test_demand_snapshots import committed as committed_demand
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_inventory_snapshots import balances, body, committed
+from test_migrations import alembic_config
 from test_snapshot_retention import _uuid7_at, exists
 
 from horizon.core.canonical.contracts import Grain
@@ -27,6 +30,7 @@ from horizon.core.http.pagination import PageParams
 from horizon.core.lake import TenantLake
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
+from horizon.modules.forecasting.infrastructure import runs_table
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.ingestion.application import retention
 from horizon.modules.ingestion.application.quality import validate_batch
@@ -95,6 +99,47 @@ def test_old_inventory_versions_go_and_the_newest_26_stay(migrated: str, tenants
         assert (await retain(acme, made[-1].batch_id)).snapshots == 0  # a retry removes nothing more
 
     asyncio.run(scenario())
+
+
+async def referenced_by_a_run(context: TenantContext, inventory_id: uuid.UUID) -> None:
+    demand = await committed_demand(context, b"sku,week,qty\nA,2026-01-05,1\n")
+    values: dict[str, object] = {
+        "scope": "default",
+        "snapshot_id": demand.id,
+        "inventory_snapshot_id": inventory_id,
+        "as_of": date(2026, 1, 12),
+        "horizon": 1,
+        "configuration": {},
+        "configuration_sha256": "0" * 64,
+        "code_version": "test",
+    }
+    async with runtime(WORKER) as (work, _), work.transaction(context) as conn:
+        await runs_table.insert_run(conn, context.tenant_id, uuid.uuid4(), values)
+
+
+def test_an_inventory_snapshot_that_a_run_references_stays(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        made = await versions(acme, 29)
+        await referenced_by_a_run(acme, made[1].id)
+        await retain(acme, made[-1].batch_id)
+        assert (await remaining(acme))["week"] == [2, *range(4, 30)]
+        assert await balances(acme, made[1])  # its files are there
+
+    asyncio.run(scenario())
+
+
+def test_a_downgrade_stops_while_a_run_has_an_inventory_snapshot(migrated: str, tenants: list[TenantContext]) -> None:
+    async def made(name: str) -> tuple[TenantContext, uuid.UUID]:
+        tenant = await new_tenant(tenants, name)
+        return tenant, (await committed(tenant, HISTORY)).id
+
+    acme, inventory_id = asyncio.run(made("acme"))  # an inventory snapshot alone does not stop it
+    command.downgrade(alembic_config(), "4b8e1d6f2a97")
+    command.upgrade(alembic_config(), "head")
+    asyncio.run(referenced_by_a_run(acme, inventory_id))
+    with pytest.raises(DBAPIError, match="runs_downgrade_check"):
+        command.downgrade(alembic_config(), "4b8e1d6f2a97")
 
 
 def test_a_newer_inventory_snapshot_reads_whole_after_one_it_shares_files_with_goes(

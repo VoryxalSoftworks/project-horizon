@@ -16,8 +16,10 @@ import pytest
 from sqlalchemy import text
 from test_backtest_runs import history, week
 from test_demand_snapshots import committed
-from test_forecast_runs import AS_OF, manifest, released
+from test_forecast_runs import AS_OF, manifest, released, with_inventory
 from test_ingestion import grants, new_tenant, runtime
+from test_inventory_snapshots import body as balances
+from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import VIEWER, Api, HeaderIdentity
 
 from horizon.core.db_roles import API, WORKER
@@ -126,6 +128,26 @@ def test_a_new_snapshot_is_used_by_the_next_start(migrated: str, tenants: list[T
         await s.tick(FIRST_DUE + timedelta(seconds=1))
 
         assert s.started.runs[0][1].snapshot_id == newer.id
+
+    scheduling(tenants, scenario)
+
+
+def test_a_scheduled_run_takes_the_newest_inventory_when_its_published_run_had_one(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(s: Scheduling) -> None:
+        await s.save()
+        older = await committed_inventory(s.acme, balances(("A", week(20), 0)))
+        await s.tick(FIRST_DUE + timedelta(seconds=1))
+        assert s.started.runs[0][1].inventory_snapshot_id is None  # the published run had none
+
+        async with runtime(WORKER) as (work, storage):
+            await released(work, storage, s.acme, with_inventory(s.snapshot.id, older.id))
+        newer = await committed_inventory(s.acme, balances(("A", week(21), 0)))
+        await s.tick(FIRST_DUE + timedelta(days=7, seconds=1))
+        plan = s.started.runs[1][1]
+        assert plan.inventory_snapshot_id == newer.id
+        assert dict(plan.configuration) == dict(with_inventory(s.snapshot.id, older.id).configuration)
 
     scheduling(tenants, scenario)
 

@@ -103,7 +103,8 @@ async def start_scheduled_run(
     """Start the scope's run due at `due_at`, and return when the schedule is due next (None: not any more).
 
     The run repeats the scope's published run (configuration, horizon, grain) on the newest snapshot of its grain,
-    as of the period of the due date in the schedule's time zone. Nothing is started, and the schedule stays, when
+    as of the period of the due date in the schedule's time zone. When that run had an inventory snapshot, this one
+    has the newest of its grain; when it had none, this one has none. Nothing is started, and the schedule stays, when
     the scope has no published run (nothing to repeat), when that run exists already (a daily schedule on weekly
     data, say: same snapshot, same as-of date), or when `due_at` is not one of the schedule's due times."""
     async with unit_of_work.transaction(context) as connection:
@@ -122,10 +123,16 @@ async def start_scheduled_run(
     based_on = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     latest = await ingestion.latest_demand_snapshot(unit_of_work, context, based_on.grain) or based_on
     as_of = period_start(schedule.recurrence.local_date(due_at), latest.grain.bucket)
-    manifest = RunManifest(scope, latest.id, as_of, run.horizon, run.configuration)
+    inventory_id = run.inventory_snapshot_id
+    if inventory_id is not None:
+        inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inventory_id)
+        newest = await ingestion.latest_inventory_snapshot(unit_of_work, context, inventory.grain)
+        inventory_id = (newest or inventory).id
+    manifest = RunManifest(scope, latest.id, as_of, run.horizon, run.configuration, inventory_id)
     values = {
         "scope": scope,
         "snapshot_id": latest.id,
+        "inventory_snapshot_id": inventory_id,
         "as_of": as_of,
         "horizon": run.horizon,
         "configuration_sha256": manifest.configuration_sha256,

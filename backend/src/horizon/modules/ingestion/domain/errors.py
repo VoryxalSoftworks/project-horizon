@@ -86,6 +86,11 @@ class SnapshotNotFound(IngestionError):
     title = "Demand snapshot not found"
 
 
+class InventorySnapshotNotFound(SnapshotNotFound):
+    code = "inventory_snapshot_not_found"
+    title = "Inventory snapshot not found"
+
+
 class AlreadyIngested(IngestionError):
     """The upload already has a batch of another dataset or with another mapping: one upload, one batch."""
 

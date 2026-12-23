@@ -55,15 +55,14 @@ from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
-from horizon.ml.stockouts import StockBuilder, mark_stockouts, not_sold
+from horizon.ml.stockouts import mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
-from horizon.modules.forecasting.application.items_not_sold import items_not_sold
+from horizon.modules.forecasting.application.inventory import with_balances
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
     keyed_table,
     read_history,
-    read_inventory,
     read_run_table,
 )
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
@@ -199,11 +198,15 @@ async def backtest_series(
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, 0))
 
     if inputs.inventory_snapshot_id is not None:
-        inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
-        stock = StockBuilder(panel)
-        await read_inventory(storage, context, inventory, stock)
-        ended = await items_not_sold(unit_of_work, storage, context, run_id, inputs.as_of)
-        panel = panel.with_stock(stock.build())
+        panel, ended = await with_balances(
+            unit_of_work,
+            storage,
+            context,
+            run_id,
+            panel,
+            inventory_snapshot_id=inputs.inventory_snapshot_id,
+            as_of=inputs.as_of,
+        )
 
     async def with_end_of_sales(history: Panel) -> Panel:
         """`history` with the periods after the end of sales. An end that master data does not date is deduced from
