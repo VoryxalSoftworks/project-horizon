@@ -38,6 +38,22 @@ stateDiagram-v2
 - Creating a version **does not copy cells eagerly**. The new version starts with the base run's `statistical` measure and, if configured, *carries forward* the previous cycle's adjustments that are still in the horizon (re-applied as events, see §5.4).
 - **Published versions are immutable.** That is what makes them auditable and what makes accuracy-at-lag meaningful.
 
+**Implemented** (`horizon.modules.planning`, #29): the versions and their lifecycle, without plan values yet.
+
+| Move | From → to | Permission |
+|---|---|---|
+| `POST /v1/plan-versions` | → draft | `consensus.edit` |
+| `:submit` | draft → in review | `consensus.edit` |
+| `:reopen` | in review → draft | `plans.publish` |
+| `:publish` | in review → published | `plans.publish` |
+| `:freeze` | published → frozen | `plans.publish` |
+
+- **What it is made from.** A version is built on its scope's published forecast run (`409 run_not_published` for another), which it pins for good ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), and records the latest version of each hierarchy. It has a number within its scope. None of this ever changes.
+- **One published version per scope.** Publishing another makes it superseded, in the same transaction. A frozen version stays frozen.
+- **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and a trigger checks the move.
+- **Audit.** Each move is a `plan_version.*` event: `created`, `submitted`, `reopened`, `published`, `superseded`, `frozen`.
+- **Not yet:** the automatic freeze with its snapshots (#32), copying a version and carrying edits forward (#31), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+
 ## 3. Event-sourced adjustments
 
 All changes to plan values are **adjustment events** stored in PostgreSQL (`planning.adjustment`). Leaf values in ClickHouse (`plan_cell`) are a **materialised projection** of the base forecast plus the ordered events. See [ADR-0009](../02-adr/0009-event-sourced-adjustments.md).

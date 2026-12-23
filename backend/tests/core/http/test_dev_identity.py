@@ -54,8 +54,9 @@ def test_an_unknown_role_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_app_refuses_to_start_with_it_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_DEV_TENANT", str(TENANT))
-    # Past the settings validator, and without the operator job's secret, which no runtime starts with either.
-    forged = load_settings().model_copy(update={"environment": "staging", "keycloak_provisioner_secret": None})
+    # Past the settings validator, and without the Keycloak secrets that the api does not start with either.
+    without_secrets = {"keycloak_provisioner_secret": None, "keycloak_members_secret": None}
+    forged = load_settings().model_copy(update={"environment": "staging", **without_secrets})
 
     with pytest.raises(SettingsError, match="HORIZON_DEV_TENANT"):
         create_app(forged)

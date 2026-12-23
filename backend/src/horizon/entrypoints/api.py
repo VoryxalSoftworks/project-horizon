@@ -281,6 +281,7 @@ def create_app(
     app.include_router(planning.creation_router(run_pinner))
     app.include_router(planning.router)
     app.include_router(tenancy.router)
+    app.include_router(tenancy.members_router)
     app.include_router(identity.router)
 
     @app.get("/healthz")

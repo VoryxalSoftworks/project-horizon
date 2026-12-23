@@ -384,11 +384,11 @@ Row policies do not limit deletes, so no tenant user may delete: the tenant batc
 
 The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
-1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run; plans, which pin the runs they are built on for the life of the contract, extend the pin when they exist. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
+1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run, and for good once a plan version is built on it (`forecasting.run_pins`, written in the transaction that creates the version; nothing removes a pin yet). The pass and that transaction take the same lock, so no run is pruned while a plan is being made from it. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
 2. Deletes those runs' `forecast` rows, then the `snapshot_files` rows of the snapshots no kept run uses, then the `demand_history` rows of the month files only those snapshots listed: a file a kept snapshot shares stays. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
 3. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
 
-The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way once plans pin runs; until then, only published runs are kept.
+The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way, except those that a plan pins; until that is built, only published and pinned runs are kept.
 
 **Re-drive.** `admin projection-redrive --tenant <id> --run <id>` starts the load of one completed run once more, as its own workflow on the projection queue (`ProjectionRedriveWorkflow`, `t-<tenant>:projection-redrive:<run>.<time>`), with a grant the operator command issues under the API's identity. The load is idempotent: what is in ClickHouse is not sent again. It refuses a run that is unknown, not completed or pruned, before anything starts. The request is audited by the operator (`projection.redrive_requested`) and the load by the workflow (`projection.reloaded`). It loads rows only: it does not publish the run.
 
@@ -456,8 +456,8 @@ The first production cell is sized from the result of this test ([infrastructure
 | Uploads | 30 days | Parsed into raw batches; the file is kept only for re-parsing and support |
 | Exports | 7 days | The download link expires sooner ([§7](#7-data-exports-and-sharing)) |
 | Old object versions, unfinished multipart uploads | 7 days | Versioning protects against a bad overwrite or delete, not as a backup |
-| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; runs reference only demand snapshots, and plans none yet |
-| Forecast runs | 400 days; runs referenced by a published plan are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
+| Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; plans reference none themselves: the run a plan is built on holds its own |
+| Forecast runs | 400 days; runs a plan version is built on are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |

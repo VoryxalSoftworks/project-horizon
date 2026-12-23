@@ -20,6 +20,7 @@ import secrets
 import struct
 import time
 import uuid
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -134,17 +135,33 @@ def totp(secret: str, at: float | None = None) -> str:
     return f"{(struct.unpack('>I', digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}"
 
 
-class Admin:
-    """The realm's admin API, as the local bootstrap admin."""
+class _AdminToken(httpx.Auth):
+    """The bootstrap admin's access token, renewed when Keycloak refuses it: it lives 60 seconds, less than some test
+    modules take."""
 
     def __init__(self) -> None:
+        self._token = ""
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers["Authorization"] = f"Bearer {self._token}"
+        if self._token and (yield request).status_code != 401:
+            return
         token = httpx.post(
             f"{KEYCLOAK}/realms/master/protocol/openid-connect/token",
             data={"client_id": "admin-cli", "grant_type": "password", "username": _ADMIN[0], "password": _ADMIN[1]},
         ).raise_for_status()
-        headers = {"Authorization": f"Bearer {token.json()['access_token']}"}
-        self._root = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms", headers=headers, timeout=30)
-        self._http = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms/{REALM}", headers=headers, timeout=10)
+        self._token = token.json()["access_token"]
+        request.headers["Authorization"] = f"Bearer {self._token}"
+        yield request
+
+
+class Admin:
+    """The realm's admin API, as the local bootstrap admin."""
+
+    def __init__(self) -> None:
+        self._auth = _AdminToken()
+        self._root = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms", auth=self._auth, timeout=30)
+        self._http = httpx.Client(base_url=f"{KEYCLOAK}/admin/realms/{REALM}", auth=self._auth, timeout=10)
         self._created: list[str] = []  # admin API paths of what the tests made, deleted on close
         self._customer: httpx.Client | None = None
         self._made_customer_realm = False
@@ -310,7 +327,7 @@ class Admin:
         domain = domains[0]["name"] if domains else "customer.example.test"
         if self._customer is None:
             self._customer = httpx.Client(
-                base_url=f"{KEYCLOAK}/admin/realms/{self._customer_realm}", headers=self._http.headers, timeout=10
+                base_url=f"{KEYCLOAK}/admin/realms/{self._customer_realm}", auth=self._auth, timeout=10
             )
         username = f"f-{secrets.token_hex(6)}"
         password = secrets.token_urlsafe(18)
@@ -358,6 +375,7 @@ class LoginResult:
 
 
 _ORGANIZATION_CHOICE = re.compile(r'name="kc.org"[^>]*value="([^"]*)"')
+_ACTION_TOKEN = re.compile(r'href="([^"]*/login-actions/action-token[^"]*)"')
 _RESET_LINK = re.compile(r'href="(/realms/[^"]*/login-actions/reset-credentials[^"]*)"')
 
 
@@ -487,6 +505,15 @@ class Browser:
         )
         return walked.answer.text
 
+    def follow_access_link(self, link: str, *, new_password: str) -> str:
+        """Open an invitation's link: go on from the page that says what it will do, and set the password it asks for.
+        The last page."""
+        nobody = User("", "", "", None)
+        page = self._send("GET", link)
+        onward = _ACTION_TOKEN.search(page.text)
+        answer = self._send("GET", html.unescape(onward.group(1))) if onward else page
+        return self._walk(answer, nobody, new_password=new_password).answer.text
+
     def _walk(
         self,
         answer: httpx.Response,
@@ -564,6 +591,11 @@ class Mailbox:
 
     def close(self) -> None:
         self._http.close()
+
+    def newest(self, address: str) -> dict[str, Any]:
+        """The newest mail to the address, with its `Subject`, `Text` and `HTML`."""
+        found = self._http.get("/search", params={"query": f"to:{address}", "limit": "1"}).raise_for_status().json()
+        return dict(self._http.get(f"/message/{found['messages'][0]['ID']}").raise_for_status().json())
 
     def link_to(self, address: str, *, after: int = 0, wait: float = 15) -> str:
         """The first Keycloak link of the newest mail to the address, once more than `after` mails have come."""

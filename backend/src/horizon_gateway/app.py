@@ -28,7 +28,7 @@ from horizon.core.http.problems import install_problem_handlers
 from horizon.core.logging import RequestContextMiddleware, configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.readiness import ReadinessCheck, database_check, not_configured, run_checks
-from horizon.core.settings import Settings, load_settings
+from horizon.core.settings import Settings, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry, instrument_app
 from horizon.core.temporal import connect
 from horizon.core.unit_of_work import UnitOfWork
@@ -47,6 +47,7 @@ def create_app(
     """Build the gateway. `readiness_checks` replaces the real dependency checks (tests only)."""
     settings = settings or load_settings(local_database_role=INGEST)
     settings.limits  # noqa: B018 - the upload size cap: refuse to start without the caps
+    refuse_job_credentials(settings)  # Keycloak admin secrets
     telemetry = configure_telemetry(settings, role="gateway")
     log_handlers = [telemetry.log_handler] if telemetry.log_handler is not None else []
     configure_logging(level=settings.log_level, environment=settings.environment, extra_handlers=log_handlers)

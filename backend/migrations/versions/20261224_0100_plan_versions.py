@@ -8,7 +8,7 @@
 - `planning.plan_version_hierarchies`: the hierarchy versions a plan version was made with (01-domain-model §5).
 
 Revision ID: 5a1c8e3d7b46
-Revises: 7e2c9b4d1f58
+Revises: 9c3e7a1d5b28
 Create Date: 2026-12-24 01:00:00
 """
 
@@ -19,7 +19,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5a1c8e3d7b46"
-down_revision: str | Sequence[str] | None = "7e2c9b4d1f58"
+down_revision: str | Sequence[str] | None = "9c3e7a1d5b28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
