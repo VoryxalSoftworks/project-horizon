@@ -31,7 +31,8 @@ router = api_router(tags=["audit"])
 async def request_actor(request: Request, identity: Identity) -> Actor:
     """The caller. The address is the connection's; behind a proxy, uvicorn replaces it with the one the proxy
     reports, and only for the proxies in `FORWARDED_ALLOW_IPS`, so a caller cannot choose it."""
-    return Actor.user(
+    made = Actor.api_key if identity.is_key else Actor.user
+    return made(
         identity.user_id,
         host=request.client.host if request.client is not None else None,
         user_agent=request.headers.get("user-agent"),
@@ -46,9 +47,9 @@ class AuditEventOut(BaseModel):
 
     id: UUID
     occurred_at: datetime
-    actor_type: Literal["user", "system", "operator", "agent"]
+    actor_type: Literal["user", "system", "operator", "agent", "api_key"]
     actor_id: str = Field(
-        description="The user's id in the identity provider, the workflow's id, the command, or the agent's id"
+        description="The id of the user (at the identity provider), workflow, agent or API key, or the command"
     )
     action: str = Field(description="For example upload.requested")
     target_type: str

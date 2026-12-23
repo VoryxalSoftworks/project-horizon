@@ -2,7 +2,8 @@
 
 Roles are the client roles of `horizon-api` that an access token carries (infra/keycloak/horizon-realm.json).
 Every `/v1` route needs one permission (`horizon.core.http.permissions.require_permission`) or says why it needs
-none, and a caller holds the permissions of all their roles. `permissions_for` is the one way to get them;
+none. A user holds the permissions of all their roles, and `permissions_for` is the one way to get them; an API key
+holds the ones it was given (ADR-0024). `RequestIdentity.permissions` answers for both;
 `GET /v1/me` answers with it. Data scopes and stage-based narrowing (08 §3) come later, on top of it.
 
 A test keeps `MATRIX` equal to the table in 08 §3, and `ROLES` equal to the realm's roles.
@@ -28,6 +29,7 @@ class Permission(StrEnum):
 
     # Tenant administration
     USERS_MANAGE = "users.manage"
+    API_KEYS_MANAGE = "api_keys.manage"
     SSO_MANAGE = "sso.manage"
     CONNECTORS_MANAGE = "connectors.manage"
     BILLING_MANAGE = "billing.manage"
@@ -66,6 +68,7 @@ MATRIX: Mapping[str, frozenset[Permission]] = MappingProxyType(
         TENANT_ADMIN: frozenset(
             {
                 P.USERS_MANAGE,
+                P.API_KEYS_MANAGE,
                 P.SSO_MANAGE,
                 P.CONNECTORS_MANAGE,
                 P.BILLING_MANAGE,
