@@ -5,6 +5,7 @@ import { Badge, Button, Card } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { usePages } from "../../lib/usePages";
 import { listUploads } from "./api";
+import { MoreButton } from "./MoreButton";
 import { datasetName, errorMessage, statusName, statusOf, statusTone } from "./messages";
 
 /** The tenant's uploads, newest first; each opens at the step it is at. */
@@ -74,14 +75,7 @@ export function UploadsPage({ canIngest }: { canIngest: boolean }) {
               </tbody>
             </table>
           </div>
-          {uploads.more !== undefined && (
-            <Button size="sm" variant="secondary" className="mt-3" onClick={uploads.more}>
-              {intl.formatMessage({ id: "data.more" })}
-            </Button>
-          )}
-          {uploads.code !== undefined && (
-            <p role="alert">{intl.formatMessage({ id: errorMessage(uploads.code) })}</p>
-          )}
+          <MoreButton pages={uploads} />
         </Card>
       )}
     </div>

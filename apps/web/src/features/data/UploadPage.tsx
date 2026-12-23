@@ -5,11 +5,13 @@ import { useIntl } from "react-intl";
 import { Badge, Button, Card } from "../../design-system";
 import { ApiError } from "../../lib/apiError";
 import { completeUpload, getBatch, ingestAgain, getUpload, type Batch, type Upload } from "./api";
+import { DqReport } from "./DqReport";
 import { MappingForm } from "./MappingForm";
 import {
   columnName,
   datasetName,
   errorMessage,
+  lineList,
   rejectionMessage,
   statusName,
   statusOf,
@@ -33,6 +35,9 @@ async function read(uploadId: string): Promise<Progress> {
   const batch = await getBatch(upload.batch.id);
   return { upload, batch, late: Date.now() - new Date(batch.created_at).getTime() > LATE_MS };
 }
+
+/** The statuses of a batch that has a quality report. One that failed has it only if it failed after the check. */
+const CHECKED = new Set(["validated", "committed", "quarantined", "failed"]);
 
 /** Nothing changes on its own any more. A hierarchy batch waits, validated, while other hierarchy files are missing. */
 function settled({ upload, batch }: Progress): boolean {
@@ -96,6 +101,7 @@ function Step({ progress: { upload, batch, late }, canIngest, onChange }: StepPr
     return (
       <>
         <Ingestion batch={batch} late={late} />
+        {CHECKED.has(batch.status) && <DqReport batch={batch} />}
         {late && canIngest && !settled({ upload, batch, late }) && (
           <Ask
             label={intl.formatMessage({ id: "data.upload.resume" })}
@@ -231,14 +237,12 @@ function Ingestion({ batch, late }: { batch: Batch; late: boolean }) {
           ? "data.problem.required"
           : "data.problem.other";
     const first = problem.first_rows ?? [];
-    const more = (problem.rows ?? 0) > first.length ? ["…"] : []; // the API names the first ten
     return intl.formatMessage(
       { id },
       {
         column: columnName(intl, problem.column ?? ""),
         rows: problem.rows ?? 0,
-        // Rows count from 0 after the header; a spreadsheet shows the first of them as line 2.
-        lines: intl.formatList([...first.map((row) => String(row + 2)), ...more]),
+        lines: lineList(intl, first, problem.rows ?? 0),
       },
     );
   }

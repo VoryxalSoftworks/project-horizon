@@ -33,6 +33,20 @@ export const columnName = named("data.column");
 export const valueName = named("data.value");
 export const statusName = named("data.status");
 
+/** A rule of the quality check; the message takes `column` and `count`. */
+export function ruleMessage(rule: string): MessageId {
+  return known("data.rule", rule) ?? "data.rule.other";
+}
+
+export const partName = named("data.readiness.part");
+
+/** Rows of a file as its reader counts them: from 0 after the header here, from line 2 there. The API names the first
+ * ten; `…` says there are more. */
+export function lineList(intl: IntlShape, firstRows: readonly number[], rows: number): string {
+  const more = rows > firstRows.length ? ["…"] : [];
+  return intl.formatList([...firstRows.map((row) => String(row + 2)), ...more]);
+}
+
 /** Where an upload is: its batch's status once it has one. */
 export function statusOf(upload: Upload, batch?: Batch): string {
   return batch?.status ?? upload.batch?.status ?? upload.status;
