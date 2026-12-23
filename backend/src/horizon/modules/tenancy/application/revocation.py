@@ -24,6 +24,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.organizations import Organization
 from horizon.modules.tenancy.domain.errors import TenantNotFound
+from horizon.modules.tenancy.infrastructure.members_table import delete_member, disable_member
 
 
 class MemberDirectory(Protocol):
@@ -67,28 +68,38 @@ async def deactivate_user(
     await directory.end_sessions(user_id)
     for tenant_id in tenants:
         async with unit_of_work.transaction(contexts(tenant_id)) as connection:
+            await disable_member(connection, str(user_id))
             await record(connection, tenant_id, actor, "user.deactivated", target=("user", user_id))
     return tenants
 
 
 async def remove_member(
-    unit_of_work: UnitOfWork, context: TenantContext, *, user_id: UUID, actor: Actor, directory: MemberDirectory
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    *,
+    user_id: UUID,
+    actor: Actor,
+    directory: MemberDirectory,
+    change_id: UUID | None = None,
 ) -> bool:
     """Remove the user from the context's tenant, end their sessions and record `member.removed` there. `False`
     when they were not a member (the sessions end all the same). Raises `TenantNotFound` when no organization names
-    the tenant, `ManagedMember`, `UserNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
+    the tenant, `ManagedMember`, `UserNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`.
+    `change_id` names the change a tenant admin asked for."""
     organization = await directory.organization_of_tenant(context.tenant_id)
     if organization is None:
         raise TenantNotFound("no organization names this tenant")
     removed = await directory.remove_member(organization.id, user_id)
     await directory.end_sessions(user_id)
+    details = {"membership": "removed" if removed else "absent"}
     async with unit_of_work.transaction(context) as connection:
+        await delete_member(connection, str(user_id))
         await record(
             connection,
             context.tenant_id,
             actor,
             "member.removed",
             target=("user", user_id),
-            details={"membership": "removed" if removed else "absent"},
+            details=details if change_id is None else {**details, "change_id": str(change_id)},
         )
     return removed

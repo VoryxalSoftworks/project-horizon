@@ -1,0 +1,303 @@
+"""Making a requested change of a tenant's members in the identity provider: the identity worker's side (issue #77,
+ADR-0023).
+
+The worker's credential reaches every user of the realm, so each change starts from the tenant of the verified grant and
+is checked with the identity provider before anything is written: the target must belong to that tenant's organization,
+and to no other when roles change, since roles belong to the user (08 §3).
+
+An invited user gets an account that is a member of the organization and holds no role, so their token names the tenant
+and opens nothing. Accepting grants the roles. The identity provider mails the link that confirms the address and sets
+the password: neither passes through here. The account is made and then added to the organization, never registered
+through the identity provider's own invitation: that makes a managed member, whose removal deletes the account.
+
+Every step can be repeated: a change that failed in between is completed by the next attempt, which may record its
+event, or send its mail, again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+from uuid import UUID
+
+from horizon.core.ids import uuid7
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit.api import Actor, record
+from horizon.modules.tenancy.application.member_requests import open_invitation
+from horizon.modules.tenancy.application.member_roles import CHANGE_SECONDS, IDLE_SECONDS, RoleDirectory
+from horizon.modules.tenancy.application.member_roles import set_member_roles as _set_member_roles
+from horizon.modules.tenancy.application.organizations import Organization
+from horizon.modules.tenancy.application.revocation import MemberDirectory
+from horizon.modules.tenancy.application.revocation import remove_member as _remove_member
+from horizon.modules.tenancy.domain.errors import (
+    IdentityProviderUnavailable,
+    InvitationNotFound,
+    InvitationNotPossible,
+    MemberChanged,
+    MemberChangeNotFound,
+    MemberExists,
+    MemberNotFound,
+    OwnMembership,
+    TenancyError,
+    TenantNotFound,
+)
+from horizon.modules.tenancy.domain.members import (
+    INVITATION_TTL,
+    ChangeKind,
+    ChangeStatus,
+    Member,
+    MemberChange,
+    MemberState,
+)
+from horizon.modules.tenancy.infrastructure import members_table
+from horizon.modules.tenancy.infrastructure.member_lock import lock_email
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """A user of the identity provider."""
+
+    id: UUID
+    email: str | None
+    enabled: bool
+
+
+class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
+    """The identity provider's users and memberships, as inviting them needs."""
+
+    async def find_account(self, email: str) -> Account | None:
+        """The user with exactly this address."""
+        ...
+
+    async def create_account(self, email: str, locale: str) -> UUID:
+        """A user with this address who has yet to confirm it and set a password. Raises `InvitationNotPossible` for
+        an address the identity provider does not take."""
+        ...
+
+    async def set_locale(self, user_id: UUID, locale: str) -> None:
+        """The language of the user's mail."""
+        ...
+
+    async def is_federated(self, user_id: UUID) -> bool:
+        """Whether the user signs in through a tenant's identity provider."""
+        ...
+
+    async def add_member(self, organization_id: str, user_id: UUID) -> None:
+        """Make the user a member; one who is stays one."""
+        ...
+
+    async def mail_access_link(self, user_id: UUID) -> None:
+        """Mail the user a link, for `INVITATION_TTL`, to confirm the address and to set a password if they have
+        none."""
+        ...
+
+    async def members_of(self, organization_id: str) -> list[Account]:
+        """Every member of the organization."""
+        ...
+
+
+async def apply_change(
+    unit_of_work: UnitOfWork, context: TenantContext, change_id: UUID, *, actor: Actor, directory: MembersDirectory
+) -> ChangeStatus:
+    """Make the change and record how it ended. A refusal ends it as failed with the refusal's code. Raises
+    `MemberChangeNotFound`, or `IdentityProviderUnavailable`, which a retry can get past."""
+    async with unit_of_work.transaction(context) as connection:
+        change = await members_table.get_change(connection, change_id)
+    if change is None:
+        raise MemberChangeNotFound("no such change")
+    if change.status is not ChangeStatus.RUNNING:
+        return change.status  # an earlier attempt finished it
+    changes = _Changes(unit_of_work, context, actor, directory)
+    try:
+        member_id = await changes.make(change)
+    except IdentityProviderUnavailable:
+        raise
+    except TenancyError as error:
+        await fail_change(unit_of_work, context, change_id, error.code)
+        return ChangeStatus.FAILED
+    async with unit_of_work.transaction(context) as connection:
+        await members_table.finish_change(connection, change_id, error_code=None, member_id=member_id)
+    return ChangeStatus.DONE
+
+
+async def fail_change(unit_of_work: UnitOfWork, context: TenantContext, change_id: UUID, error_code: str) -> None:
+    """End a change that could not be made."""
+    async with unit_of_work.transaction(context) as connection:
+        await members_table.finish_change(connection, change_id, error_code=error_code)
+
+
+async def sync_members(unit_of_work: UnitOfWork, context: TenantContext, *, directory: MembersDirectory) -> int:
+    """Make the tenant's list of members the identity provider's, for a tenant whose members came another way (an
+    operator, its own identity provider). Pending invitations stay. How many members it found. Raises
+    `TenantNotFound`, `OrganizationConflict` or `IdentityProviderUnavailable`."""
+    organization = await _organization(context, directory)
+    found = [
+        Member(
+            uuid7(),
+            str(account.id),
+            account.email,
+            None,
+            await directory.roles_of(account.id),
+            MemberState.ACTIVE if account.enabled else MemberState.DISABLED,
+            None,
+        )
+        for account in await directory.members_of(organization.id)
+    ]
+    async with unit_of_work.transaction(context) as connection:
+        await members_table.replace_members(connection, context.tenant_id, found)
+    return len(found)
+
+
+async def _organization(context: TenantContext, directory: MembersDirectory) -> Organization:
+    organization = await directory.organization_of_tenant(context.tenant_id)
+    if organization is None:
+        raise TenantNotFound("no organization names this tenant")
+    return organization
+
+
+@dataclass(frozen=True, slots=True)
+class _Changes:
+    unit_of_work: UnitOfWork
+    context: TenantContext
+    actor: Actor
+    directory: MembersDirectory
+
+    async def make(self, change: MemberChange) -> UUID:
+        """Make the change; the id of the member it was made to."""
+        if change.kind is ChangeKind.INVITE:
+            return await self._invite(change)
+        async with self.unit_of_work.transaction(self.context) as connection:
+            member = await members_table.get_member(connection, change.member_id)
+        if change.kind is ChangeKind.ACCEPT:
+            await self._accept(change, member)
+        elif change.kind is ChangeKind.ROLES:
+            await self._change_roles(change, member)
+        elif member is not None:  # an earlier attempt, or another removal, was first
+            await self._remove(change, member)
+        return change.member_id
+
+    async def _invite(self, change: MemberChange) -> UUID:
+        if change.email is None or change.locale is None:
+            raise InvitationNotPossible("the invitation has no address")
+        organization = await _organization(self.context, self.directory)
+        try:
+            async with self.unit_of_work.transaction(self.context) as connection:
+                await lock_email(connection, change.email, idle_seconds=IDLE_SECONDS)
+                known = await members_table.member_of_email(connection, change.email)
+                if known is not None and known.state is not MemberState.INVITED:
+                    raise MemberExists("this address is already a member's")
+                async with asyncio.timeout(CHANGE_SECONDS):
+                    user_id = await self._account_without_roles(organization, change.email, change.locale, known)
+                member_id = await members_table.write_invited(
+                    connection,
+                    self.context.tenant_id,
+                    Member(
+                        id=change.member_id,
+                        user_id=str(user_id),
+                        email=change.email,
+                        locale=change.locale,
+                        roles=change.roles,
+                        state=MemberState.INVITED,
+                        expires_at=datetime.now(UTC) + INVITATION_TTL,
+                    ),
+                )
+                await record(
+                    connection,
+                    self.context.tenant_id,
+                    self.actor,
+                    "member.invited",
+                    target=("user", user_id),
+                    details={"change_id": str(change.id), "roles": ",".join(sorted(change.roles))},
+                )
+        except TimeoutError as error:
+            raise IdentityProviderUnavailable("the identity provider took too long") from error
+        await self.directory.mail_access_link(user_id)  # after the commit: no mail for an invitation that is not there
+        return member_id
+
+    async def _account_without_roles(
+        self, organization: Organization, email: str, locale: str, known: Member | None
+    ) -> UUID:
+        """The address's account, a member of the organization with no role; made when there is none. An account of
+        another tenant, a disabled one and a federated one are refused alike."""
+        account = await self.directory.find_account(email)
+        if account is None:
+            user_id = await self.directory.create_account(email, locale)
+            await self.directory.add_member(organization.id, user_id)
+            return user_id
+        tenants = {each.id for each in await self.directory.organizations_of(account.id)}
+        if not account.enabled or tenants - {organization.id} or await self.directory.is_federated(account.id):
+            raise InvitationNotPossible("this address cannot be invited")
+        held = await self.directory.roles_of(account.id)
+        if organization.id in tenants:
+            if held or (known is not None and known.user_id != str(account.id)):
+                raise MemberExists("this address is already a member's")
+        else:
+            # What the account could do in a tenant it has left never comes along.
+            if held:
+                await self.directory.revoke_roles(account.id, held)
+            await self.directory.end_sessions(account.id)
+            await self.directory.add_member(organization.id, account.id)
+        await self.directory.set_locale(account.id, locale)
+        return account.id
+
+    async def _accept(self, change: MemberChange, member: Member | None) -> None:
+        if member is None or member.user_id != change.requested_by:
+            raise InvitationNotFound("the invitation is gone")
+        if member.state is MemberState.ACTIVE:
+            return  # an earlier attempt granted the roles
+        if not open_invitation(member, change.created_at):  # accepted in time, however long the worker took
+            raise InvitationNotFound("the invitation has expired")
+        await self._grant(change, member, member.roles, end_sessions=False)
+
+    async def _change_roles(self, change: MemberChange, member: Member | None) -> None:
+        if member is None:
+            raise MemberNotFound("the member is gone")
+        if member.user_id == change.requested_by:
+            raise OwnMembership("nobody changes their own roles")
+        if member.roles == change.roles and change.roles != change.roles_before:
+            return  # an earlier attempt changed them
+        if member.roles != change.roles_before:
+            raise MemberChanged("the member's roles changed meanwhile")
+        if member.state is not MemberState.INVITED:
+            await self._grant(change, member, change.roles)
+            return
+        async with self.unit_of_work.transaction(self.context) as connection:  # what accepting will grant
+            await members_table.write_invited_roles(connection, member.id, change.roles)
+            details = {"change_id": str(change.id), "roles": ",".join(sorted(change.roles))}
+            await record(
+                connection,
+                self.context.tenant_id,
+                self.actor,
+                "member.invited",
+                target=("user", member.user_id),
+                details=details,
+            )
+
+    async def _grant(
+        self, change: MemberChange, member: Member, roles: frozenset[str], *, end_sessions: bool = True
+    ) -> None:
+        await _set_member_roles(
+            self.unit_of_work,
+            self.context,
+            user_id=UUID(member.user_id),
+            roles=roles,
+            actor=self.actor,
+            directory=self.directory,
+            end_sessions=end_sessions,
+            change_id=change.id,
+        )
+
+    async def _remove(self, change: MemberChange, member: Member) -> None:
+        if member.user_id == change.requested_by:
+            raise OwnMembership("nobody removes themselves")
+        await _remove_member(
+            self.unit_of_work,
+            self.context,
+            user_id=UUID(member.user_id),
+            actor=self.actor,
+            directory=self.directory,
+            change_id=change.id,
+        )

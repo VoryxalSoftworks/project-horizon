@@ -358,6 +358,7 @@ class LoginResult:
 
 
 _ORGANIZATION_CHOICE = re.compile(r'name="kc.org"[^>]*value="([^"]*)"')
+_ACTION_TOKEN = re.compile(r'href="([^"]*/login-actions/action-token[^"]*)"')
 _RESET_LINK = re.compile(r'href="(/realms/[^"]*/login-actions/reset-credentials[^"]*)"')
 
 
@@ -487,6 +488,15 @@ class Browser:
         )
         return walked.answer.text
 
+    def follow_access_link(self, link: str, *, new_password: str) -> str:
+        """Open an invitation's link: go on from the page that says what it will do, and set the password it asks for.
+        The last page."""
+        nobody = User("", "", "", None)
+        page = self._send("GET", link)
+        onward = _ACTION_TOKEN.search(page.text)
+        answer = self._send("GET", html.unescape(onward.group(1))) if onward else page
+        return self._walk(answer, nobody, new_password=new_password).answer.text
+
     def _walk(
         self,
         answer: httpx.Response,
@@ -564,6 +574,11 @@ class Mailbox:
 
     def close(self) -> None:
         self._http.close()
+
+    def newest(self, address: str) -> dict[str, Any]:
+        """The newest mail to the address, with its `Subject`, `Text` and `HTML`."""
+        found = self._http.get("/search", params={"query": f"to:{address}", "limit": "1"}).raise_for_status().json()
+        return dict(self._http.get(f"/message/{found['messages'][0]['ID']}").raise_for_status().json())
 
     def link_to(self, address: str, *, after: int = 0, wait: float = 15) -> str:
         """The first Keycloak link of the newest mail to the address, once more than `after` mails have come."""

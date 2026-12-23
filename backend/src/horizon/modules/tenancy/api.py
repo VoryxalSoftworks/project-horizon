@@ -11,11 +11,15 @@ calls it, and the HTTP endpoint comes with authentication.
 same adapter); `set-member-roles` calls it.
 `reset_second_factor` deletes a local account's second factor (`SecondFactorDirectory`, the same adapter), for the
 operator command `reset-second-factor`.
+Invitations and the changes a tenant admin asks for (issue #77, ADR-0023) are requested through `members_router` and
+made by the identity worker: `member_activities` on `IDENTITY_TASK_QUEUE`, with a `MembersDirectory`. `sync_members`
+fills a tenant's list of members for the operator command `members-sync`.
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
+from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.organizations import (
     IdentityProviderRefused,
@@ -48,14 +52,20 @@ from horizon.modules.tenancy.domain.errors import (
 )
 from horizon.modules.tenancy.domain.flags import Flag
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
+from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
+from horizon.modules.tenancy.workflows.member_activities import member_activities
+from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
+
+WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
     "FederatedUser",
     "Flag",
     "FlagNotFound",
     "FlagNotTenantChoice",
+    "IDENTITY_TASK_QUEUE",
     "IdentityProviderRefused",
     "IdentityProviderUnavailable",
     "InvalidSlug",
@@ -64,6 +74,7 @@ __all__: list[str] = [
     "ManagedMember",
     "MemberDirectory",
     "MemberNotFound",
+    "MembersDirectory",
     "Organization",
     "OrganizationConflict",
     "OrganizationDirectory",
@@ -78,14 +89,18 @@ __all__: list[str] = [
     "TenantSlugTaken",
     "TenantStatus",
     "UserNotFound",
+    "WORKFLOWS",
     "create_tenant",
     "deactivate_user",
     "feature_flags",
     "flag_enabled",
     "get_tenant",
+    "member_activities",
+    "members_router",
     "remove_member",
     "reset_second_factor",
     "router",
     "set_flag",
     "set_member_roles",
+    "sync_members",
 ]
