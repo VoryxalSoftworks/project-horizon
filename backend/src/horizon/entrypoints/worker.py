@@ -173,7 +173,7 @@ def _projection() -> Registration:
     # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
     return Registration(
         workflows=forecasting.PROJECTION_WORKFLOWS,
-        activity_factories=[forecasting.projection_activities],
+        activity_factories=[forecasting.projection_activities, ingestion.projection_activities],
         max_concurrent_activities=forecasting.LOADS_AT_ONCE,
     )
 

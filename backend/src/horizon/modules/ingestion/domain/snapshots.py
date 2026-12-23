@@ -79,6 +79,15 @@ class InventorySnapshot(Snapshot):
 
 
 @dataclass(frozen=True, slots=True)
+class SnapshotVersion:
+    """A snapshot without its files, for who decides what to keep of it."""
+
+    id: UUID
+    created_at: datetime
+    newest: bool  # the latest version of its grain
+
+
+@dataclass(frozen=True, slots=True)
 class Merged:
     """A batch merged into the months of its window. It holds for every base whose files in the window's first
     and last month are `edges`: nothing else of the base was read."""

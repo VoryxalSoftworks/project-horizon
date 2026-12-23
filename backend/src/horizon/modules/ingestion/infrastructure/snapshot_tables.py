@@ -11,7 +11,21 @@ from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import ARRAY, BigInteger, Column, Date, DateTime, Integer, RowMapping, Table, Text, Uuid, select, text
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Column,
+    Date,
+    DateTime,
+    Integer,
+    RowMapping,
+    Table,
+    Text,
+    Uuid,
+    func,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -29,6 +43,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     InventorySnapshot,
     Snapshot,
     SnapshotFile,
+    SnapshotVersion,
     Window,
     rows_in,
 )
@@ -167,6 +182,14 @@ async def latest_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotSto
     query = select(table).where(table.c.grain == _grain_json(grain)).order_by(table.c.version.desc()).limit(1)
     row = (await conn.execute(query)).mappings().first()
     return None if row is None else await _with_files(conn, store, row)
+
+
+async def list_versions[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S]) -> list[SnapshotVersion]:
+    """Every snapshot of the tenant (RLS), of every grain."""
+    table = store.snapshots
+    last = func.max(table.c.version).over(partition_by=table.c.grain)
+    found = await conn.execute(select(table.c.id, table.c.created_at, (table.c.version == last).label("newest")))
+    return [SnapshotVersion(row.id, row.created_at, row.newest) for row in found]
 
 
 async def read_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], snapshot_id: UUID) -> S | None:

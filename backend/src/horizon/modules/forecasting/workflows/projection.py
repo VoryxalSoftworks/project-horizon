@@ -117,6 +117,7 @@ class ProjectionActivities:
             pruned = await prune_projections(
                 self._unit_of_work,
                 self._clickhouse,
+                await self._identities.reader(_tenant().tenant_id),
                 await self._identities.retention(self._clickhouse.database),
                 _tenant(),
                 now=datetime.fromisoformat(arg.now),

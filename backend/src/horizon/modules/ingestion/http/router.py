@@ -6,8 +6,9 @@
 - Writing (asking for a URL, completing, saving a mapping, ingesting) needs `tenant-admin` or
   `planning-admin`; reading needs any role of the tenant (08 §3, until the identity module's policy engine).
 - Responses carry statuses, codes, counts, row numbers and the tenant's own column names, never a value from
-  the file. One exception: the data quality counts per series name each series by its codes, or the tenant
-  could not act on them. The routes log nothing of their own.
+  the file. Two exceptions: the data quality counts per series name each series by its codes, or the tenant
+  could not act on them, and the rows of a demand snapshot are the validated data itself. The routes log nothing
+  of their own.
 - A Bridge Agent is created by a tenant admin (`POST /v1/agents`), which answers its one-time enrolment code once
   (#34, ADR-0022). The agent spends the code at the ingestion gateway, never here.
 """
@@ -18,7 +19,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -26,14 +27,15 @@ from horizon.core.auditing import audited, not_audited
 from horizon.core.canonical.contracts import Bucket, Grain, InvalidGrain
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import ServingBusy
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
-from horizon.core.http.resources import Database, Lake, Workflows
+from horizon.core.http.resources import Database, Lake, ServingStore, Workflows
 from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
-from horizon.modules.ingestion.application import agents, quality, readiness
+from horizon.modules.ingestion.application import agents, quality, readiness, serving
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.agents import InvalidAgent
 from horizon.modules.ingestion.domain.errors import (
@@ -42,6 +44,8 @@ from horizon.modules.ingestion.domain.errors import (
     InvalidMapping,
     MappingNotFound,
     ReportNotFound,
+    SnapshotNotFound,
+    SnapshotNotProjected,
     UnsupportedFile,
     UploadNotFound,
     UploadNotReady,
@@ -295,6 +299,16 @@ class SeriesOut(BaseModel):
         return cls.model_validate(series, from_attributes=True)
 
 
+class DemandRowOut(BaseModel):
+    """One period of one series, as the tenant sent it and the checks accepted it."""
+
+    keys: dict[str, str] = Field(description="The grain's key columns and this series' codes")
+    period_start: date
+    quantity: float | None = Field(description="Null only when the period is missing")
+    value: float | None
+    observation_state: str = Field(description="observed, censored (by a stockout) or missing")
+
+
 # ---- routes ----------------------------------------------------------------------------------------------- #
 
 
@@ -518,6 +532,35 @@ async def list_dq_series(
     """What is known about each series' periods, the most missing first."""
     series, cursor = await quality.list_series(database, identity.tenant, batch_id, page)
     return CursorPage(items=[SeriesOut.of(one) for one in series], next_cursor=cursor)
+
+
+@router.get("/demand-snapshots/{snapshot_id}/rows", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises(SnapshotNotFound, SnapshotNotProjected, ServingBusy)
+async def list_snapshot_rows(
+    snapshot_id: UUID,
+    identity: Identity,
+    database: Database,
+    store: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    search: Annotated[str | None, Query(min_length=1, max_length=serving.MAX_SEARCH)] = None,
+) -> CursorPage[DemandRowOut]:
+    """The validated demand history of a snapshot, the newest month first and by series within a month. `search`
+    keeps the rows whose item, location, customer or channel code contains it (case ignored)."""
+    snapshot, rows, cursor = await serving.list_rows(database, store, identity.tenant, snapshot_id, page, search)
+    keys = sorted(snapshot.grain.keys)
+    return CursorPage(
+        items=[
+            DemandRowOut(
+                keys={key: row.codes[key] for key in keys},
+                period_start=row.period_start,
+                quantity=row.quantity,
+                value=row.value,
+                observation_state=row.observation_state,
+            )
+            for row in rows
+        ],
+        next_cursor=cursor,
+    )
 
 
 @router.get("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_READ))])

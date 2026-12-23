@@ -9,6 +9,7 @@ verified grant (`current_tenant()`), never from the input.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
@@ -19,6 +20,15 @@ from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from horizon.core.auditing import audited, not_audited
+    from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
+    from horizon.core.clickhouse_loads import (
+        BEAT_EVERY_SECONDS,
+        LOAD_ATTEMPT,
+        LOAD_HEARTBEAT_TIMEOUT,
+        LOAD_WINDOW,
+        PROJECTION_TASK_QUEUE,
+        ProjectionMismatch,
+    )
     from horizon.core.platform.object_storage import ObjectStorage
     from horizon.core.tenancy import TenantContext, current_tenant
     from horizon.core.unit_of_work import UnitOfWork
@@ -35,7 +45,8 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
     from horizon.modules.ingestion.application.retention import retain_snapshots
-    from horizon.modules.ingestion.application.snapshots import commit_batch
+    from horizon.modules.ingestion.application.serving import load_history
+    from horizon.modules.ingestion.application.snapshots import commit_batch, demand_snapshot_of
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
 
@@ -47,6 +58,7 @@ MAX_CONCURRENT_FILES = 4
 # Each is the workflow's type and the `kind` of its id: a grant names both, and activities check them.
 INSPECT_KIND = "upload-inspect"
 STAGE_KIND = "upload-stage"
+LOAD_HISTORY = "ingestion.load_history"
 # Parsing and conforming the largest accepted file takes well under this; a stuck attempt is retried.
 STAGE_TIMEOUT = timedelta(minutes=15)
 # Inspection waits for a file that has not arrived while its URL still works (FileNotYetReceived), then
@@ -82,9 +94,10 @@ def _tenant() -> TenantContext:
 class IngestionActivities:
     """The activities, holding the worker's database and lake clients."""
 
-    def __init__(self, unit_of_work: UnitOfWork, storage: ObjectStorage) -> None:
+    def __init__(self, unit_of_work: UnitOfWork, storage: ObjectStorage, *, serves: bool = False) -> None:
         self._unit_of_work = unit_of_work
         self._storage = storage
+        self._serves = serves  # this environment has ClickHouse
 
     @activity.defn(name="ingestion.inspect")
     @audited("upload.inspected", "upload.rejected")
@@ -151,8 +164,58 @@ class IngestionActivities:
             raise _final(error) from None
         return retained.snapshots
 
+    @activity.defn(name="ingestion.has_history")
+    @not_audited("reads the batch and this worker's configuration")
+    async def has_history(self, arg: BatchInput) -> bool:
+        """Whether the batch made a demand snapshot to load into ClickHouse, in an environment that has it."""
+        try:
+            snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
+        except IngestionError as error:
+            raise _final(error) from None
+        return self._serves and snapshot is not None
 
-def _final(error: IngestionError | CatalogError) -> ApplicationError:
+
+class HistoryActivities:
+    """The load of a committed demand snapshot, for the workers of the projection queue, which hold ClickHouse."""
+
+    def __init__(
+        self, unit_of_work: UnitOfWork, storage: ObjectStorage, clickhouse: ClickHouse, identities: TenantIdentities
+    ) -> None:
+        self._unit_of_work = unit_of_work
+        self._storage = storage
+        self._clickhouse = clickhouse
+        self._identities = identities
+
+    @activity.defn(name=LOAD_HISTORY)
+    @not_audited("copies a committed snapshot into the serving store; its creation is audited")
+    async def load(self, arg: BatchInput) -> int:
+        """The rows of the batch's demand snapshot, loaded and checked; 0 for a batch that made none."""
+        activity.heartbeat()
+        beats = asyncio.create_task(_beating())
+        try:
+            snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
+            if snapshot is None:
+                return 0
+            loaded = await load_history(
+                self._storage, self._clickhouse, self._identities, _tenant(), snapshot, activity.heartbeat
+            )
+        except (IngestionError, ProjectionMismatch) as error:
+            raise _final(error) from None
+        except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: retried
+            retryable = error.code in RETRYABLE
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=not retryable) from None
+        finally:
+            beats.cancel()
+        return loaded.rows
+
+
+async def _beating() -> None:
+    while True:
+        await asyncio.sleep(BEAT_EVERY_SECONDS)
+        activity.heartbeat()
+
+
+def _final(error: IngestionError | CatalogError | ProjectionMismatch) -> ApplicationError:
     """A domain error as a failure Temporal does not retry: asking again cannot change it (no upload or batch of
     this tenant has that id, or the catalog refuses the batch's rows). The message carries nothing from the file."""
     return ApplicationError(str(error), type=error.code, non_retryable=True)
@@ -208,4 +271,26 @@ class StageBatchWorkflow:
                 )
             except ActivityError:  # the batch is committed; the next commit of the grain retains again
                 workflow.logger.warning("old snapshots were not retained")
+        # Patched: a workflow that started before the load at commit replays without it. Last, since it may wait for
+        # a load worker: everything else of the batch is done.
+        if status == BatchStatus.COMMITTED.value and workflow.patched("history-load"):
+            try:
+                await self._load_history(arg)
+            except ActivityError:  # the batch is committed; the next snapshot or a forecast run loads its files
+                workflow.logger.warning("the snapshot was not loaded for browsing")
         return status
+
+    async def _load_history(self, arg: BatchInput) -> None:
+        if not await workflow.execute_activity_method(
+            IngestionActivities.has_history, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+        ):
+            return
+        await workflow.execute_activity(
+            LOAD_HISTORY,
+            arg,
+            task_queue=PROJECTION_TASK_QUEUE,
+            start_to_close_timeout=LOAD_ATTEMPT,
+            schedule_to_close_timeout=LOAD_WINDOW,
+            heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
+            retry_policy=RETRY_POLICY,
+        )
