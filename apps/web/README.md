@@ -22,6 +22,10 @@ The dev server proxies `/api/*` to the local API (`make api`) and drops the pref
 
 Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-client-ts`](../../packages/api-client-ts/README.md): the types come from `api/openapi.yaml`, so don't write `fetch` calls by hand. The client sends the signed-in user's token and refreshes it when needed.
 
+## Developer portal
+
+`/developers` (`src/features/developers/`) is the one page that needs no sign-in. `contract.ts`, a Vite plugin, reads `api/openapi.yaml`: it serves the file at `/openapi.yaml` and gives the page the operations an API key can be given. A route's permission reaches the page through the contract (`x-permission`), so a new operation shows up by itself. A new permission for keys needs its words in the catalogues, and a test fails without them.
+
 ## Sign-in and permissions
 
 `src/auth/` signs the user in at Keycloak and keeps the session ([10 Frontend §2.1](../../docs/01-architecture/10-frontend.md#21-sign-in-and-route-guards) has the rules).

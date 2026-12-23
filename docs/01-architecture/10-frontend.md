@@ -39,6 +39,7 @@ apps/web/src/
 │   ├── sop/          # cycles, stages, decisions
 │   ├── data/         # connectors, imports, DQ reports, mapping wizard
 │   ├── copilot/      # side panel
+│   ├── developers/   # the developer portal, open without a sign-in
 │   └── admin/        # users, roles, SSO, usage, billing
 ├── lib/              # api client, ws client, formatting, telemetry
 └── i18n/             # pt-BR, en, es-419 message catalogues
@@ -50,7 +51,7 @@ The first feature screen is the forecast review (`features/forecasting`, #102): 
 
 ### 2.1 Sign-in and route guards
 
-The app signs users in at the environment's Keycloak ([security §2](08-multi-tenancy-and-security.md#2-identity)) with OIDC Authorization Code + PKCE (`auth/session.ts`, on `oauth4webapi`). Nothing of the app renders before `GET /v1/me` has said who is signed in.
+The app signs users in at the environment's Keycloak ([security §2](08-multi-tenancy-and-security.md#2-identity)) with OIDC Authorization Code + PKCE (`auth/session.ts`, on `oauth4webapi`). Nothing of the app renders before `GET /v1/me` has said who is signed in. The one exception is the developer portal, `/developers` ([API §7](09-api-design.md#7-documentation)): it is outside the router and the sign-in, holds nothing of a tenant and asks the API nothing.
 
 | Topic | Rule |
 |---|---|

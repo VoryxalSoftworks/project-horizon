@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { useId, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
-import { LOCALES, isLocale, type Locale } from "../i18n/locales";
+import type { Locale } from "../i18n/locales";
 import { ApiVersion } from "./ApiVersion";
+import { LanguageSelect } from "./LanguageSelect";
+import { DEVELOPERS_PATH } from "./PublicPage";
 
 export interface NavItem {
   to: string;
@@ -31,17 +33,6 @@ export interface AppShellProps {
 
 const MAIN_ID = "main";
 
-/** Each language in its own name ("Português (Brasil)", "English"), so anyone can find theirs. */
-function nameOf(locale: Locale): string {
-  const name = new Intl.DisplayNames([locale], { type: "language" }).of(locale) ?? locale;
-  return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
-}
-
-/** Computed once: the names don't change with the UI language. */
-const languageNames = Object.fromEntries(
-  LOCALES.map((locale) => [locale, nameOf(locale)]),
-) as Record<Locale, string>;
-
 function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
   // Move focus ourselves: following "#main" would also change the router's location.
   event.preventDefault();
@@ -62,12 +53,6 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const intl = useIntl();
-  const languageId = useId();
-
-  function changeLocale(event: ChangeEvent<HTMLSelectElement>) {
-    if (isLocale(event.target.value)) onLocaleChange(event.target.value);
-  }
-
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <a
@@ -100,24 +85,7 @@ export function AppShell({
               {intl.formatMessage({ id: "shell.switchOrganization" })}
             </Button>
           )}
-          <label htmlFor={languageId} className="sr-only">
-            {intl.formatMessage({ id: "shell.language" })}
-          </label>
-          <select
-            id={languageId}
-            value={locale}
-            onChange={changeLocale}
-            className={cx(
-              "rounded-control border border-line bg-surface px-2 py-1 text-xs font-medium text-fg",
-              focusRing,
-            )}
-          >
-            {LOCALES.map((option) => (
-              <option key={option} value={option} lang={option}>
-                {languageNames[option]}
-              </option>
-            ))}
-          </select>
+          <LanguageSelect locale={locale} onLocaleChange={onLocaleChange} />
           <ThemeToggle
             value={themeChoice}
             onValueChange={onThemeChange}
@@ -158,6 +126,15 @@ export function AppShell({
             ))}
           </ul>
           <ApiVersion />
+          <a
+            href={DEVELOPERS_PATH}
+            className={cx(
+              "mt-2 block rounded-control px-3 py-2 text-xs text-fg-muted underline hover:text-fg",
+              focusRing,
+            )}
+          >
+            {intl.formatMessage({ id: "shell.developers" })}
+          </a>
         </nav>
         <main id={MAIN_ID} tabIndex={-1} className="min-w-0 flex-1 p-6 focus:outline-none">
           {children}
