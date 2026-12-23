@@ -64,6 +64,16 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
     assert "HTTPValidationError" not in str(spec) and "ValidationError" not in spec["components"]["schemas"]
 
 
+def test_every_operation_names_the_permission_it_needs() -> None:
+    spec = _spec()
+    open_to_all = {path for _, path, operation in _operations(spec) if "x-permission" not in operation}
+    assert open_to_all == {"/v1/me", "/v1/invitations:accept"}
+    assert {operation.get("x-permission") for _, _, operation in _operations(spec)} <= {None, *map(str, Permission)}
+    assert spec["paths"]["/v1/forecast-runs"]["get"]["x-permission"] == "data.read"
+    assert spec["paths"]["/v1/forecast-runs"]["post"]["x-permission"] == "forecast_runs.start"
+    assert spec["paths"]["/v1/api-keys"]["get"]["x-permission"] == "api_keys.manage"
+
+
 def test_an_operation_names_the_errors_its_use_case_raises() -> None:
     operation = _spec()["paths"]["/v1/uploads/{upload_id}/mappings/{dataset}"]["get"]
     assert _codes(operation, "404") == ["mapping_not_found", "upload_not_found"]
