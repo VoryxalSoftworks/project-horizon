@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
@@ -31,11 +33,24 @@ logger = logging.getLogger("horizon.tenancy")
 # invalidates it after commit (`TENANT.invalidate`). Creation needs none: a missing tenant is never cached.
 TENANT: CachedResource[Tenant] = CachedResource("tenancy.tenant", TypeAdapter(Tenant), ttl=60)
 
+# Makes the key of the tenant with this id, or does nothing when it has one.
+type CreateKey = Callable[[UUID], Awaitable[None]]
+
 
 async def create_tenant(
-    unit_of_work: UnitOfWork, *, slug: str, name: str, actor: Actor, organizations: OrganizationDirectory
+    unit_of_work: UnitOfWork,
+    *,
+    slug: str,
+    name: str,
+    actor: Actor,
+    organizations: OrganizationDirectory,
+    create_key: CreateKey,
 ) -> Tenant:
-    """Create an active tenant and its organization in the identity provider, the organization first.
+    """Create an active tenant, with its organization in the identity provider and its encryption key.
+
+    The organization comes first, since it settles the tenant's id. The key is made inside the transaction, after the
+    row and before the commit: a taken slug is found before any key is made, and a tenant that can be read has its
+    key. A key that cannot be made leaves no tenant, and `create_key`'s error is raised as it is.
 
     Idempotent per slug and name: a call that failed after the organization was made, or one that succeeded, is
     completed or answered by a call with the same slug and name. Raises InvalidSlug, InvalidTenantName,
@@ -49,14 +64,16 @@ async def create_tenant(
         async with provisioning_transaction(unit_of_work, tenant_id) as connection:
             tenant = await insert_tenant(connection, tenant_id, slug, name)
             await record(connection, tenant_id, actor, "tenant.created", target=("tenant", tenant_id))
+            await create_key(tenant_id)
     except TenantSlugTaken:
         async with provisioning_transaction(unit_of_work, tenant_id) as connection:
             existing = await select_tenant(connection, tenant_id)
         if existing is not None:
             if existing.slug != slug:
                 raise OrganizationConflict("the organization's tenant has another slug") from None
-            if existing.name == name:
-                return existing  # made before: by an earlier call, or a concurrent one
+            if existing.name == name:  # made before: by an earlier call, or a concurrent one
+                await create_key(tenant_id)  # nothing to do, unless the tenant predates tenant keys
+                return existing
             raise TenantSlugTaken("the tenant of this slug exists with another name") from None
         if created:  # the slug is another tenant's, which predates its organization: undo this call's one
             try:

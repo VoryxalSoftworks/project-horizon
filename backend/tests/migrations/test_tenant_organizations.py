@@ -16,6 +16,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from organizations_support import no_key
 
 from horizon.core.database import create_database_engine
 from horizon.core.http.access_tokens import AccessTokenVerifier
@@ -81,7 +82,9 @@ def test_creating_a_tenant_creates_its_organization_with_its_id(migrated: str, a
 
     async def scenario() -> tenancy.Tenant:
         async with provisioning(admin) as (work, organizations):
-            return await tenancy.create_tenant(work, slug=name, name="Acme", actor=ACTOR, organizations=organizations)
+            return await tenancy.create_tenant(
+                work, slug=name, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     tenant = asyncio.run(scenario())
     made = organization(admin, name)
@@ -95,8 +98,12 @@ def test_a_retry_finds_the_organization_and_makes_no_second_one(migrated: str, a
 
     async def scenario() -> tuple[tenancy.Tenant, tenancy.Tenant]:
         async with provisioning(admin) as (work, organizations):
-            first = await tenancy.create_tenant(work, slug=name, name="Acme", actor=ACTOR, organizations=organizations)
-            again = await tenancy.create_tenant(work, slug=name, name="Acme", actor=ACTOR, organizations=organizations)
+            first = await tenancy.create_tenant(
+                work, slug=name, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
+            again = await tenancy.create_tenant(
+                work, slug=name, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
             return first, again
 
     first, again = asyncio.run(scenario())
@@ -142,7 +149,9 @@ def test_an_organization_that_names_no_single_tenant_is_refused(
 
     async def scenario() -> None:
         async with provisioning(admin) as (work, organizations):
-            await tenancy.create_tenant(work, slug=name, name="Acme", actor=ACTOR, organizations=organizations)
+            await tenancy.create_tenant(
+                work, slug=name, name="Acme", actor=ACTOR, organizations=organizations, create_key=no_key
+            )
 
     with pytest.raises(tenancy.OrganizationConflict):
         asyncio.run(scenario())
@@ -207,7 +216,7 @@ def test_a_member_of_a_new_tenant_signs_in_and_the_api_binds_the_tenant(migrated
     async def create() -> tenancy.Tenant:
         async with provisioning(admin) as (work, organizations):
             return await tenancy.create_tenant(
-                work, slug=name, name="Acme Foods", actor=ACTOR, organizations=organizations
+                work, slug=name, name="Acme Foods", actor=ACTOR, organizations=organizations, create_key=no_key
             )
 
     tenant = asyncio.run(create())

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -219,6 +220,9 @@ class Settings(BaseSettings):
     # `{tenant_id}` is replaced by the tenant's id, e.g. `alias/horizon-dev-tenant-{tenant_id}` on AWS.
     # None: not configured, and no client of Temporal connects (payloads are never sent in plaintext).
     tenant_key_pattern: str | None = None
+    # The KMS policy of each tenant's key, JSON with `{tenant_id}` (Terraform's `tenant_key_policy`). Read by the
+    # operator job, which creates the keys (`admin create-tenant`), never by a runtime. `aws-kms` only.
+    tenant_key_policy: str | None = None
 
     limits_series_per_run: int | None = Field(default=None, gt=0)
     limits_run_concurrency: int | None = Field(default=None, gt=0)
@@ -306,6 +310,18 @@ class Settings(BaseSettings):
     def _pattern_names_the_tenant(cls, value: str | None) -> str | None:
         if value is not None and (value.count("{tenant_id}") != 1 or "{" in value.replace("{tenant_id}", "")):
             raise ValueError("must name {tenant_id} once and nothing else in braces")
+        return value
+
+    @field_validator("tenant_key_policy")
+    @classmethod
+    def _policy_is_a_template(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                document = json.loads(value)
+            except ValueError:
+                raise ValueError("must be JSON") from None
+            if not isinstance(document, dict) or "Statement" not in document or "{tenant_id}" not in value:
+                raise ValueError("must be a key policy that names {tenant_id}")
         return value
 
     @field_validator("local_key")
@@ -477,10 +493,14 @@ def _load() -> Settings:
 
 
 def refuse_job_credentials(settings: Settings) -> None:
-    """Refuse a runtime (api, worker) that holds tenant provisioning's Keycloak secret, outside the local
-    environments. Its service account manages every organization, and an organization's `tenant_id` is what the
-    API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it (08 §2)."""
+    """Refuse a runtime (api, worker) that holds what tenant provisioning works with, outside the local environments:
+    - its Keycloak secret, whose service account manages every organization, and an organization's `tenant_id` is
+      what the API binds a request to (08 §2);
+    - the policy of tenant keys, which only what creates them needs (08 §6).
+    Only the operator job (horizon.entrypoints.admin) holds them."""
     if not settings.is_local and settings.keycloak_provisioner_secret is not None:
         raise SettingsError(
             "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"
         )
+    if not settings.is_local and settings.tenant_key_policy is not None:
+        raise SettingsError("creating tenant keys (HORIZON_TENANT_KEY_POLICY) is for jobs, never a runtime")
