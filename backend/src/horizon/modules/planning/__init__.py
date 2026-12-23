@@ -1,1 +1,1 @@
-"""The planning module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The planning module: plan versions and their lifecycle (05-planning-engine)."""

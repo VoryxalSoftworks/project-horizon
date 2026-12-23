@@ -119,6 +119,8 @@ BODIES: dict[str, dict[str, Any]] = {
         "nodes": [{"node_code": "ACME", "name": "Acme", "level": 2}],
         "leaves": [],
     },
+    "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
+    **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
     "POST /v1/customers": {"customer_code": "C1", "name": "Customer"},
@@ -260,7 +262,7 @@ class World:
 
     def _id(self, route: str, name: str) -> str:
         assert name in self.ids, uncovered(f"route {route}", f"make one in fill() and put its {name} in world.ids")
-        return self.ids[name]
+        return self.ids.get(f"{route} {name}", self.ids[name])  # a row of the route's own, where it needs one
 
     def _filled(self, request: Mapping[str, Any]) -> Any:  # noqa: ANN401 - JSON
         """`request` with acme's values for its `{name}`s."""
@@ -571,6 +573,20 @@ async def fill(world: World) -> None:
     world.ids["change_id"] = world.inputs["change_id"] = change["id"]
     world.ids |= {"hierarchy": "product", "version": "1"}
     await ask("POST /v1/hierarchies/{hierarchy}/versions", 201)
+    # A plan version in the state each move starts from.
+    move, ready = "POST /v1/plan-versions/{plan_version_id}", {}
+    for last, steps in (
+        ("submit", ()),
+        ("reopen", ("submit",)),
+        ("publish", ("submit",)),
+        ("freeze", ("submit", "publish")),
+    ):
+        made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
+        world.ids["plan_version_id"] = ready[f"{move}:{last} plan_version_id"] = made["id"]
+        for step in steps:
+            response = await world.request(api, f"{move}:{step}", acme)
+            assert response.status_code == 200, response.text
+    world.ids |= ready
 
 
 @pytest.fixture(scope="module")

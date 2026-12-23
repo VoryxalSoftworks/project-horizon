@@ -56,10 +56,10 @@ Two dimensions: **what** you can do (roles → permissions) and **where** you ca
 |---|---|---|
 | Tenant admin (`tenant-admin`) | Manage users, SSO, connectors, billing, feature flags; read the audit log and usage; configure data quality; start and schedule forecast runs; load data; no plan editing unless also a planner | `users.manage` · `api_keys.manage` · `sso.manage` · `connectors.manage` · `billing.manage` · `audit.read` · `usage.read` · `feature_flags.manage` · `forecast_runs.start` · `forecast_schedules.manage` · `data_quality.configure` · `data.ingest` · `data.read` |
 | Planning admin (`planning-admin`) | Configure hierarchies, forecast configs, S&OP templates, policies; start and schedule forecast runs; manage events; load data | `hierarchies.configure` · `forecast_configs.configure` · `sop_templates.configure` · `planning_policies.configure` · `forecast_runs.start` · `forecast_schedules.manage` · `events.manage` · `data.ingest` · `data.read` |
-| Demand planner (`demand-planner`) | Edit `statistical` overrides, `consensus`; manage events | `overrides.edit` · `consensus.edit` · `events.manage` · `data.read` |
+| Demand planner (`demand-planner`) | Create plan versions and submit them for review; edit `statistical` overrides, `consensus`; manage events | `overrides.edit` · `consensus.edit` · `events.manage` · `data.read` |
 | Supply planner (`supply-planner`) | Inventory policies, recommendations | `inventory_policies.manage` · `recommendations.manage` · `data.read` |
 | Contributor (`contributor`) | Edit specific input measures (for example `sales_input`) within a data scope; comment | `input_measures.edit` · `comments.write` · `data.read` |
-| Approver (`approver`) | Approve stages and publish plans | `stages.approve` · `plans.publish` · `data.read` |
+| Approver (`approver`) | Approve stages; publish and freeze plans, or send them back to draft | `stages.approve` · `plans.publish` · `data.read` |
 | Viewer (`viewer`) | Read | `data.read` |
 
 - **Data scopes** restrict any permission to a set of hierarchy nodes, for example "Contributor on `sales_input` for location region = South, channel = Key Accounts".

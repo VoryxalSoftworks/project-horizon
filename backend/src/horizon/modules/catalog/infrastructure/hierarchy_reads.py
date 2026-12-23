@@ -31,22 +31,32 @@ def _versions() -> Select[Any]:
     ).select_from(hierarchy_versions.join(hierarchies, of_hierarchy))
 
 
+def _latest() -> Select[Any]:
+    """The latest version of each hierarchy."""
+    newer = hierarchy_versions.alias("newer")
+    return _versions().where(
+        ~(
+            select(newer.c.id)
+            .where(
+                newer.c.tenant_id == hierarchy_versions.c.tenant_id,
+                newer.c.hierarchy_id == hierarchy_versions.c.hierarchy_id,
+                newer.c.version > hierarchy_versions.c.version,
+            )
+            .exists()
+        )
+    )
+
+
+async def read_latest(connection: AsyncConnection) -> dict[str, tuple[UUID, int]]:
+    """The id and number of each hierarchy's latest version, by the hierarchy's name."""
+    rows = await connection.execute(_latest().order_by(hierarchies.c.dimension))
+    return {row.dimension: (row.id, row.version) for row in rows}
+
+
 async def read_latest_page(connection: AsyncConnection, page: PageParams) -> tuple[list[HierarchyVersion], str | None]:
     """The latest version of each hierarchy the tenant has, by name."""
-    newer = hierarchy_versions.alias("newer")
-    latest = ~(
-        select(newer.c.id)
-        .where(
-            newer.c.tenant_id == hierarchy_versions.c.tenant_id,
-            newer.c.hierarchy_id == hierarchy_versions.c.hierarchy_id,
-            newer.c.version > hierarchy_versions.c.version,
-        )
-        .exists()
-    )
     key = [hierarchies.c.dimension]
-    rows, cursor = await paginate(
-        connection, _versions().where(latest), key, page, query_id=query_digest("catalog.hierarchies")
-    )
+    rows, cursor = await paginate(connection, _latest(), key, page, query_id=query_digest("catalog.hierarchies"))
     return [HierarchyVersion(row.dimension, row.version, row.created_at) for row in rows], cursor
 
 
