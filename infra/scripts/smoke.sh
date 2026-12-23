@@ -37,6 +37,8 @@ restarts="$(kubectl -n "$ns" get pod -l "app.kubernetes.io/name=horizon-worker,a
 # web: serves the app, and the expected commit.
 forward "$release-web" 18081
 curl -fsS http://127.0.0.1:18081/ | grep -q '<div id="root">' || { echo "web: no app at /"; exit 1; }
+curl -fsS -o /dev/null -D - http://127.0.0.1:18081/ | grep -qi "^content-security-policy:.*script-src 'self';" \
+  || { echo "web: no Content-Security-Policy at /"; exit 1; }
 web_version="$(curl -fsS http://127.0.0.1:18081/version.json)"
 echo "web version: $web_version"
 if [ -n "$want_commit" ]; then echo "$web_version" | grep -q "\"commit\":\"$want_commit\"" || { echo "web: wrong commit"; exit 1; }; fi

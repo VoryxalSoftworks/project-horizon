@@ -117,10 +117,60 @@ def test_the_web_app_learns_its_identity_provider_from_the_values(env: str) -> N
     assert checksum.findall(deployment) != checksum.findall(unset[("Deployment", "horizon-web")])  # pods restart
 
 
+def mounted_files(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
+    """What the `web` pod mounts from its ConfigMap: path in the container → text."""
+    config, deployment = manifests[("ConfigMap", "horizon-web")], manifests[("Deployment", "horizon-web")]
+    blocks = re.findall(r"^  (\S+): \|\n((?:    .*\n?|\n)+)", config, re.MULTILINE)
+    data = {name: re.sub(r"^    ", "", text, flags=re.MULTILINE) for name, text in blocks}
+    mounts = re.findall(r"mountPath: ([^\s,]+), subPath: ([^\s,]+)", deployment)
+    return {path: data[name] for path, name in mounts}
+
+
 def _web_config(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
-    found = re.search(r"config\.json: \|\n\s+(\{.*\})", manifests[("ConfigMap", "horizon-web")])
-    assert found is not None
-    return dict(json.loads(found.group(1)))
+    return dict(json.loads(mounted_files(manifests)["/usr/share/nginx/html/config.json"]))
+
+
+def _policy_origins(manifests: dict[tuple[str, str], str]) -> dict[str, str]:
+    text = mounted_files(manifests)["/etc/nginx/conf.d/csp-origins.inc"]
+    return dict(re.findall(r'^set \$(\w+) "([^"]*)";$', text, re.MULTILINE))
+
+
+@pytest.mark.parametrize("env", ("preview", *DEPLOYED))
+def test_the_web_apps_security_policy_learns_its_origins_from_the_values(env: str) -> None:
+    provider, store = "https://id.example.com:8443", "https://lake.example.com"
+    values = (f"--set=web.signIn.issuer={provider}/realms/horizon", f"--set=web.objectStore.origin={store}")
+    manifests = rendered(env, *values)
+
+    assert _policy_origins(manifests) == {"csp_identity_provider": provider, "csp_object_store": store}
+    assert _policy_origins(rendered(env)) == {"csp_identity_provider": "", "csp_object_store": ""}
+
+
+@pytest.mark.parametrize("name", ("signIn.issuer", "objectStore.origin"))
+@pytest.mark.parametrize(
+    "value",
+    (
+        "*",
+        "https:",
+        "https://*.example.com",
+        "id.example.com",
+        "https://a.example.com; script-src *",
+        'https://a.example.com"',
+        "https://$host",
+    ),
+)
+def test_a_value_that_would_widen_the_security_policy_does_not_render(name: str, value: str) -> None:
+    result = _render("dev", f"--set-string=web.{name}={value}")
+
+    assert result.returncode != 0
+    assert f"web.{name}" in result.stderr
+
+
+def test_an_object_store_with_a_path_does_not_render() -> None:
+    # A path in a policy's source allows only that exact file.
+    result = _render("dev", "--set=web.objectStore.origin=https://lake.example.com/bucket")
+
+    assert result.returncode != 0
+    assert "web.objectStore.origin" in result.stderr
 
 
 @pytest.mark.parametrize("env", DEPLOYED)
