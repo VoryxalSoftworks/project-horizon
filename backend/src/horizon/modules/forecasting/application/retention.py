@@ -1,8 +1,8 @@
 """Projection retention (issue #281, 02-data-platform §4.4): delete the ClickHouse rows of runs planners no longer
 see, one tenant at a time.
 
-A run is pinned while it is its scope's published run (plans, which pin runs for the life of the contract, are
-not built yet). The pass deletes the projections of every other completed run that finished at least `GRACE` ago
+A run is pinned while it is its scope's published run, and for good once a plan is built on it (issue #29).
+The pass deletes the projections of every other completed run that finished at least `GRACE` ago
 (failed and cancelled runs never load any; a run
 being loaded or just published is never touched, and a failed load can be re-driven within it), then the history
 of the snapshots that no kept run uses: a month file that a kept snapshot shares stays.
@@ -55,7 +55,7 @@ async def prune_projections(
     now: datetime,
     actor: audit.Actor,
 ) -> Pruned:
-    """Delete the projections of the tenant's runs that are not published and finished at least `GRACE` before
+    """Delete the projections of the tenant's runs that are not pinned and finished at least `GRACE` before
     `now`, and the history only they used; record and audit them. A repeat deletes nothing."""
     async with unit_of_work.transaction(context) as connection:
         every = await runs_table.runs_for_retention(connection)
@@ -64,6 +64,7 @@ async def prune_projections(
         for run in every
         if run.status is RunStatus.COMPLETED
         and not run.published
+        and not run.pinned
         and not run.pruned
         and run.finished_at is not None
         and run.finished_at <= now - GRACE

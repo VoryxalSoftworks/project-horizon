@@ -156,6 +156,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
+| `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
+| `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
+| `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
 | `precondition_failed` | 412 | Resource changed meanwhile | `core.http.errors` |
 | `precondition_required` | 428 | If-Match required | `core.http.errors` |
 | `projection_mismatch` | 409 | Forecast run projection does not match its results | `modules.forecasting.application.projections` |
@@ -168,6 +171,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_completed` | 409 | Forecast run is not completed | `modules.forecasting.domain.runs` |
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
+| `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |

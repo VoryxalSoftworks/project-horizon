@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.modules.forecasting.domain.runs import RunRecord, RunStatus
+from horizon.modules.forecasting.infrastructure.pins_table import lock_pins, run_pins
 from horizon.modules.forecasting.infrastructure.projections_table import pruned_projections
 
 _metadata = MetaData(schema="forecasting")
@@ -101,7 +102,8 @@ async def published_runs_of_tenant(connection: AsyncConnection) -> list[RunRecor
 
 @dataclass(frozen=True, slots=True)
 class RetentionView:
-    """What retention needs of a run: its snapshot and status, when it finished, whether planners see it."""
+    """What retention needs of a run: its snapshot and status, when it finished, whether planners see it or a plan is
+    built on it."""
 
     id: UUID
     snapshot_id: UUID
@@ -109,17 +111,29 @@ class RetentionView:
     finished_at: datetime | None
     published: bool
     pruned: bool
+    pinned: bool
 
 
 async def runs_for_retention(connection: AsyncConnection) -> list[RetentionView]:
-    """Every run of the tenant (RLS), with whether it is published and whether its projections were pruned."""
+    """Every run of the tenant (RLS), with whether it is published, whether its projections were pruned, and whether a
+    plan is built on it. A plan being made from a run is waited for, so its pin is seen."""
+    await lock_pins(connection)
     published = select(published_runs.c.run_id).where(published_runs.c.run_id == runs.c.id).exists()
     pruned = select(pruned_projections.c.run_id).where(pruned_projections.c.run_id == runs.c.id).exists()
+    pinned = select(run_pins.c.run_id).where(run_pins.c.run_id == runs.c.id).exists()
     query = select(
-        runs.c.id, runs.c.snapshot_id, runs.c.status, runs.c.finished_at, published.label("p"), pruned.label("x")
+        runs.c.id,
+        runs.c.snapshot_id,
+        runs.c.status,
+        runs.c.finished_at,
+        published.label("p"),
+        pruned.label("x"),
+        pinned.label("plan"),
     )
     return [
-        RetentionView(row.id, row.snapshot_id, RunStatus(row.status), row.finished_at, bool(row.p), bool(row.x))
+        RetentionView(
+            row.id, row.snapshot_id, RunStatus(row.status), row.finished_at, bool(row.p), bool(row.x), bool(row.plan)
+        )
         for row in await connection.execute(query.order_by(runs.c.id))
     ]
 

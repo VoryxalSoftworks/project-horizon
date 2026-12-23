@@ -48,9 +48,11 @@ from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
+from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
 from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.api")
@@ -276,6 +278,8 @@ def create_app(
     app.include_router(billing.router)
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
+    app.include_router(planning.creation_router(run_pinner))
+    app.include_router(planning.router)
     app.include_router(tenancy.router)
     app.include_router(identity.router)
 

@@ -36,8 +36,10 @@ from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.application.pins import pin_published_run_in
 from horizon.modules.forecasting.application.projections import ProjectionPruned, redrive_run, request_redrive
 from horizon.modules.forecasting.application.retention import Pruned, enroll_retention, prune_projections
+from horizon.modules.forecasting.domain.errors import RunNotPublished
 from horizon.modules.forecasting.domain.retention import GRACE, RETENTION_KIND
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_redrive
@@ -139,6 +141,63 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         with pytest.raises(ProjectionPruned):
             await x.project(old)
         assert not await forecasting.projection_ready(x.work)(x.acme, old)  # never published again
+
+    with_retention(tenants, scenario)
+
+
+async def planned(api: UnitOfWork, x: Loading, run_id: uuid.UUID) -> None:
+    async with api.transaction(x.acme) as connection:
+        await pin_published_run_in(connection, x.acme, run_id)
+
+
+async def replaced(x: Loading) -> uuid.UUID:
+    """A newer run takes the pointer."""
+    new = await x.completed_run()
+    await x.project(new)
+    await published(x, new)
+    return new
+
+
+def test_a_run_a_plan_is_built_on_is_never_pruned(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        old = await x.completed_run()
+        await x.project(old)
+        await published(x, old)
+        await planned(api, x, old)
+        await planned(api, x, old)  # a second plan on the same run
+        middle = await replaced(x)
+        new = await replaced(x)
+
+        done = await prune(x, datetime.now(UTC) + LATER)
+
+        assert done.runs == 1  # the one between them, which no plan uses
+        assert await forecast_rows(x, middle) == 0
+        for kept in (old, new):
+            assert await forecast_rows(x, kept) == await lake_rows(x.storage, x.acme, kept) > 0
+        with pytest.raises(RunNotPublished):
+            await planned(api, x, middle)
+
+    with_retention(tenants, scenario)
+
+
+def test_retention_waits_for_a_plan_being_made(
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(x: Loading, api: UnitOfWork) -> None:
+        old = await x.completed_run()
+        await x.project(old)
+        await published(x, old)
+        async with api.transaction(x.acme) as connection:
+            await pin_published_run_in(connection, x.acme, old)
+            await replaced(x)
+            pruning = asyncio.create_task(prune(x, datetime.now(UTC) + LATER))
+            await asyncio.sleep(1)
+            assert not pruning.done()  # it cannot see the plan yet, and does not decide without it
+
+        assert await pruning == Pruned(0, 0, 0)
+        assert await forecast_rows(x, old) > 0
 
     with_retention(tenants, scenario)
 
