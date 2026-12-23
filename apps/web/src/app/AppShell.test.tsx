@@ -88,7 +88,7 @@ describe("AppShell", () => {
     const links = Object.fromEntries(
       [...nav.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("aria-current")]),
     );
-    expect(links).toEqual({ Início: null, Outra: "page" });
+    expect(links).toEqual({ Início: null, Outra: "page", [ptBR["shell.developers"]]: null });
   });
 
   it("shows the API version in the side navigation", async () => {
