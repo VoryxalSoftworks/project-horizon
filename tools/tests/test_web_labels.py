@@ -1,15 +1,20 @@
 """The web app has words for every dataset, column, allowed value, status and refusal the ingestion API can name
-(issue #394). Its own tests check that its three catalogues have the same messages, so one is enough here."""
+(issue #394). Its own tests check that its three catalogues have the same messages, so one is enough here. The `workbot`
+job has no backend environment: what this imports of the backend is standard library only."""
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-from horizon.core.canonical.contracts import CONTRACTS
-from horizon.modules.ingestion.domain.uploads import BatchStatus, Rejection, UploadStatus
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend/src"))
 
-CATALOGUE = Path(__file__).resolve().parents[2] / "apps/web/src/i18n/en.json"
+from horizon.core.canonical.contracts import CONTRACTS  # noqa: E402
+from horizon.modules.ingestion.domain.uploads import BatchStatus, Rejection, UploadStatus  # noqa: E402
+
+CATALOGUE = ROOT / "apps/web/src/i18n/en.json"
 UNLABELLED = {("locations", "state")}  # its values are the states' own codes
 
 
