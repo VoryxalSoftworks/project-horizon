@@ -124,8 +124,10 @@ async def apply_change(
 
 
 async def fail_change(unit_of_work: UnitOfWork, context: TenantContext, change_id: UUID, error_code: str) -> None:
-    """End a change that could not be made."""
+    """End a change that could not be made. Raises `MemberChangeNotFound`."""
     async with unit_of_work.transaction(context) as connection:
+        if await members_table.get_change(connection, change_id) is None:
+            raise MemberChangeNotFound("no such change")
         await members_table.finish_change(connection, change_id, error_code=error_code)
 
 

@@ -1,0 +1,114 @@
+"""An identity provider in memory, for tests of the identity worker that need no Keycloak (issue #77)."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.application.member_changes import Account
+from horizon.modules.tenancy.domain.errors import InvitationNotPossible
+
+
+@dataclass
+class User:
+    id: UUID
+    email: str
+    locale: str = "pt-BR"
+    enabled: bool = True
+    federated: bool = False
+    roles: set[str] = field(default_factory=set)
+    organizations: set[str] = field(default_factory=set)
+    sessions_ended: int = 0
+    links: int = 0  # access links mailed
+
+
+class InMemoryDirectory:
+    """Tenants with an organization each, and their users. `fail` names calls that fail, once each."""
+
+    def __init__(self, *tenants: UUID) -> None:
+        self.organizations = {tenant: tenancy.Organization(f"kc-{tenant}", f"t-{tenant}", tenant) for tenant in tenants}
+        self.users: dict[UUID, User] = {}
+        self.fail: list[str] = []
+
+    def user(self, email: str, *tenants: UUID, **values: object) -> User:
+        user = User(uuid.uuid4(), email, organizations={f"kc-{each}" for each in tenants}, **values)  # type: ignore[arg-type]
+        self.users[user.id] = user
+        return user
+
+    def of(self, email: str) -> User:
+        return next(user for user in self.users.values() if user.email == email)
+
+    def _call(self, name: str) -> None:
+        if name in self.fail:
+            self.fail.remove(name)
+            raise tenancy.IdentityProviderUnavailable(f"{name} failed")
+
+    def _user(self, user_id: UUID) -> User:
+        if user_id not in self.users:
+            raise tenancy.UserNotFound("no such user")
+        return self.users[user_id]
+
+    async def organization_of_tenant(self, tenant_id: UUID) -> tenancy.Organization | None:
+        return self.organizations.get(tenant_id)
+
+    async def organizations_of(self, user_id: UUID) -> list[tenancy.Organization]:
+        held = self._user(user_id).organizations
+        return [each for each in self.organizations.values() if each.id in held]
+
+    async def roles_of(self, user_id: UUID) -> frozenset[str]:
+        return frozenset(self._user(user_id).roles)
+
+    async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
+        self._call("grant_roles")
+        self._user(user_id).roles |= roles
+
+    async def revoke_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
+        self._user(user_id).roles -= roles
+
+    async def end_sessions(self, user_id: UUID) -> None:
+        self._user(user_id).sessions_ended += 1
+
+    async def disable_user(self, user_id: UUID) -> None:
+        self._user(user_id).enabled = False
+
+    async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
+        user = self._user(user_id)
+        if organization_id not in user.organizations:
+            return False
+        if user.federated:
+            raise tenancy.ManagedMember("the member came through the tenant's identity provider")
+        user.organizations.remove(organization_id)
+        return True
+
+    async def find_account(self, email: str) -> Account | None:
+        self._call("find_account")
+        found = [Account(user.id, user.email, user.enabled) for user in self.users.values() if user.email == email]
+        return found[0] if found else None
+
+    async def create_account(self, email: str, locale: str) -> UUID:
+        if email.startswith("refused"):
+            raise InvitationNotPossible("the identity provider does not take this address")
+        return self.user(email, locale=locale).id
+
+    async def set_locale(self, user_id: UUID, locale: str) -> None:
+        self._user(user_id).locale = locale
+
+    async def is_federated(self, user_id: UUID) -> bool:
+        return self._user(user_id).federated
+
+    async def add_member(self, organization_id: str, user_id: UUID) -> None:
+        self._call("add_member")
+        self._user(user_id).organizations.add(organization_id)
+
+    async def mail_access_link(self, user_id: UUID) -> None:
+        self._call("mail_access_link")
+        self._user(user_id).links += 1
+
+    async def members_of(self, organization_id: str) -> list[Account]:
+        return [
+            Account(user.id, user.email, user.enabled)
+            for user in self.users.values()
+            if organization_id in user.organizations
+        ]

@@ -54,7 +54,10 @@ class MemberChangeActivities:
     @activity.defn(name=FAIL)
     @not_audited("says that a change was not made; the request for it is audited")
     async def fail(self, arg: MemberChangeInput) -> str:
-        await fail_change(self._unit_of_work, _tenant(), UUID(arg.change_id), NOT_MADE)
+        try:
+            await fail_change(self._unit_of_work, _tenant(), UUID(arg.change_id), NOT_MADE)
+        except MemberChangeNotFound as error:
+            raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
         return ChangeStatus.FAILED.value
 
 

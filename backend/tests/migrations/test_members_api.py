@@ -30,7 +30,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
-from horizon.modules.audit.api import ActorType
+from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 
 __all__ = ["admin"]  # the fixture
@@ -83,6 +83,9 @@ class Stack:
     async def member(self, email: str) -> dict[str, Any] | None:
         found = (await self.http.get("/v1/members?limit=100", headers=self.me)).json()["items"]
         return next((each for each in found if each["email"] == email), None)
+
+    async def events(self) -> list[audit.Event]:
+        return await asyncio.to_thread(events, self.tenant.id)
 
     async def set_up(self, email: str) -> Any:  # noqa: ANN401 - keycloak_support.User
         """Follow the mailed link, set a password, and sign in with a new second factor. The user and their tokens."""
@@ -332,7 +335,7 @@ def test_a_member_of_another_tenant_is_not_found_or_changed(migrated: str, admin
         assert (change["status"], change["error_code"]) == ("failed", "invitation_not_possible")
         login = await asyncio.to_thread(support.browser_login, theirs)
         assert login.tokens is not None and roles_of(login.tokens["access_token"]) == {"viewer"}
-        assert not [event for event in events(stack.tenant.id) if theirs.email in str(event)]
+        assert not [event for event in await stack.events() if theirs.email in str(event)]
 
     with_stack(admin, mailbox, scenario)
 
@@ -380,7 +383,7 @@ def test_a_retried_change_applies_once(migrated: str, admin: Any, mailbox: Any) 
         assert (await stack.ended(first))["status"] == "done"
         for account in stack.keycloak.get("/users", email=email, exact="true"):
             stack.keycloak.track(f"/users/{account['id']}")
-        invited = [event for event in events(stack.tenant.id) if event.action == "member.invited"]
+        invited = [event for event in await stack.events() if event.action == "member.invited"]
         assert len(invited) == 1
 
     with_stack(admin, mailbox, scenario)
@@ -396,7 +399,7 @@ def test_every_change_is_audited_with_who_asked_and_no_email(migrated: str, admi
         await stack.ended(await stack.http.put(f"{path}/roles", json={"roles": ["approver"]}, headers=any_version))
         await stack.ended(await stack.http.delete(path, headers=stack.me))
 
-        found = [each for each in reversed(events(stack.tenant.id)) if "change_id" in each.details]
+        found = [each for each in reversed(await stack.events()) if "change_id" in each.details]
         by_action = {each.action: each for each in found}
         asked = {
             "invitation.requested": stack.admin_user.id,
@@ -405,9 +408,9 @@ def test_every_change_is_audited_with_who_asked_and_no_email(migrated: str, admi
             "member.removal_requested": stack.admin_user.id,
         }
         for action, who in asked.items():
-            assert (by_action[action].actor_type, by_action[action].actor_id) == (ActorType.USER, who), action
-        made = [(each.action, each.details["change_id"]) for each in found if each.actor_type is ActorType.SYSTEM]
-        requested = [each.details["change_id"] for each in found if each.actor_type is ActorType.USER]
+            assert (by_action[action].actor_type, by_action[action].actor_id) == (audit.ActorType.USER, who), action
+        made = [(each.action, each.details["change_id"]) for each in found if each.actor_type is audit.ActorType.SYSTEM]
+        requested = [each.details["change_id"] for each in found if each.actor_type is audit.ActorType.USER]
         assert [action for action, _ in made] == [
             "member.invited",
             "member.roles_changed",
@@ -415,7 +418,7 @@ def test_every_change_is_audited_with_who_asked_and_no_email(migrated: str, admi
             "member.removed",
         ]
         assert [change for _, change in made] == requested
-        assert email not in str(events(stack.tenant.id))
+        assert email not in str(await stack.events())
 
         # Nothing of the person stays in the tables either.
         async with operator() as (work, _), work.transaction(operator_context(stack.tenant.id)) as connection:
