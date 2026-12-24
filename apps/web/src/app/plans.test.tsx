@@ -147,6 +147,11 @@ const asked = async (step: "submit" | "reopen" | "publish" | "freeze") => {
   await click(ptBR[`planning.move.${step}`]);
   return screen.findByRole("form", { name: ptBR[`planning.move.${step}`] });
 };
+/** The focus moves in an effect, which may run after the element is there to be found. */
+const focused = (element: HTMLElement | null) =>
+  waitFor(() => {
+    expect(element).toHaveFocus();
+  });
 const statusOf = (id = PLAN_ID) => plans.get(id)?.plan.status;
 
 beforeEach(() => {
@@ -401,7 +406,7 @@ describe("moving a plan", () => {
     keep({ id: "other", name: "Exportação", scope: "export", status: "published" });
     open(PAGE, approver);
     const form = await asked("publish");
-    expect(form).toHaveFocus();
+    await focused(form);
     expect(form).toHaveTextContent(ptBR["planning.about.publish"]);
     expect(form).toHaveTextContent("Dezembro, versão 2");
     expect(form).not.toHaveTextContent(ptBR["planning.about.replacesNewer"]);
@@ -409,7 +414,7 @@ describe("moving a plan", () => {
     expect(await axeViolations()).toEqual([]);
     await click(ptBR["planning.confirm.publish"]);
     const said = await screen.findByText(ptBR["planning.moved.publish"]);
-    expect(said.parentElement).toHaveFocus();
+    await focused(said.parentElement);
     expect([statusOf(), statusOf("old"), statusOf("other")]).toEqual([
       "published",
       "superseded",
@@ -512,7 +517,7 @@ describe("moving a plan", () => {
     const alert = await screen.findByText(ptBR["planning.error.replaced_plan_changed"]);
     fireEvent.click(confirm);
     expect(confirm).not.toBeInTheDocument();
-    expect(alert.parentElement).toHaveFocus();
+    await focused(alert.parentElement);
     expect([statusOf(), statusOf("new")]).toEqual(["in_review", "published"]);
     expect(await asked("publish")).toHaveTextContent("Fevereiro, versão 4");
     await click(ptBR["planning.confirm.publish"]);
