@@ -181,7 +181,17 @@ const plansRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/plans",
   staticData: { openTo: "data.read" },
-  component: PlansPage,
+  component: function PlansRoute() {
+    const navigate = plansRoute.useNavigate();
+    return (
+      <PlansPage
+        canCreate={useCan()("consensus.edit")}
+        onMade={(plan) => {
+          void navigate({ to: "/plans/$planId", params: { planId: plan.id } });
+        }}
+      />
+    );
+  },
 });
 
 const planGridRoute = createRoute({

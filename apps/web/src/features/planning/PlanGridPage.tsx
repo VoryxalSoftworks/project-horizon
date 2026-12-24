@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Badge } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
 import { getPlan, type Plan } from "./api";
 import { GridTable } from "./GridTable";
-import { errorMessage, statusName } from "./messages";
+import { errorMessage } from "./messages";
+import { PlanHeader } from "./PlanHeader";
 import { useGrid } from "./useGrid";
 import { ViewControls } from "./ViewControls";
 import {
@@ -86,16 +86,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
   };
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{plan.name}</h1>
-        <Badge>{statusName(intl, plan.status)}</Badge>
-        <p className="text-fg-muted">
-          {intl.formatMessage(
-            { id: "planning.version" },
-            { scope: plan.scope, version: plan.version },
-          )}
-        </p>
-      </div>
+      <PlanHeader plan={plan} />
       <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.noEdits" })}</p>
       <ViewControls planId={plan.id} levels={levels} view={view} onView={show} />
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}

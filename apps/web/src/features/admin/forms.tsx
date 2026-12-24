@@ -1,9 +1,10 @@
 /** The three things asked of the members screen. Each stays open, with the reason, when the API refuses what it asks;
  * `onAsk` answers that reason, or undefined once the change is accepted. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Button, TextField } from "../../design-system";
+import { TextField } from "../../design-system";
+import { ActionForm } from "../../lib/ActionForm";
 import { ApiError } from "../../lib/apiError";
 import { Failure } from "../../lib/Failure";
 import { SelectField } from "../../lib/SelectField";
@@ -26,60 +27,6 @@ export type Ask = (
   /** The address an invitation goes to. */
   invited?: string,
 ) => Promise<string | undefined>;
-
-interface FormProps {
-  /** Names the form. */
-  label: string;
-  action: string;
-  danger?: boolean;
-  code?: string;
-  children: ReactNode;
-  /** Sends the form, unless something is missing. */
-  onSubmit: () => Promise<void>;
-  onClose: () => void;
-}
-
-/** Takes the focus as it opens, which also brings it into view. */
-function Form({ label, action, danger = false, code, children, onSubmit, onClose }: FormProps) {
-  const intl = useIntl();
-  const [sending, setSending] = useState(false);
-  const form = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    form.current?.focus();
-  }, []);
-  return (
-    <form
-      ref={form}
-      tabIndex={-1}
-      aria-label={label}
-      noValidate
-      className="flex flex-col gap-4 focus:outline-none"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (sending) return;
-        setSending(true);
-        void onSubmit().finally(() => {
-          setSending(false);
-        });
-      }}
-    >
-      {children}
-      {code !== undefined && (
-        <p role="alert" className="text-sm font-medium text-danger">
-          {intl.formatMessage({ id: errorMessage(code) })}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-3">
-        <Button type="submit" variant={danger ? "danger" : "primary"} aria-disabled={sending}>
-          {action}
-        </Button>
-        <Button variant="secondary" disabled={sending} onClick={onClose}>
-          {intl.formatMessage({ id: "admin.members.close" })}
-        </Button>
-      </div>
-    </form>
-  );
-}
 
 export interface InviteFormProps {
   /** Someone invited before, to invite again. */
@@ -111,7 +58,8 @@ export function InviteForm({ member, onAsk, onClose }: InviteFormProps) {
   }
 
   return (
-    <Form
+    <ActionForm
+      message={errorMessage}
       label={intl.formatMessage({ id: "admin.members.invite" })}
       action={intl.formatMessage({ id: "admin.members.send" })}
       code={code}
@@ -140,7 +88,7 @@ export function InviteForm({ member, onAsk, onClose }: InviteFormProps) {
         <option value="pt-BR">Português (Brasil)</option>
         <option value="en">English</option>
       </SelectField>
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -193,7 +141,8 @@ function RolesFields({ member, version, onAsk, onClose }: MemberFormProps & { ve
   const [missing, setMissing] = useState(false);
   const [code, setCode] = useState<string>();
   return (
-    <Form
+    <ActionForm
+      message={errorMessage}
       label={intl.formatMessage(
         { id: "admin.members.actionOn" },
         {
@@ -216,7 +165,7 @@ function RolesFields({ member, version, onAsk, onClose }: MemberFormProps & { ve
           {intl.formatMessage({ id: "admin.members.rolesEffect" })}
         </p>
       )}
-    </Form>
+    </ActionForm>
   );
 }
 
@@ -240,7 +189,8 @@ export function RemoveForm({ member, onAsk, onClose }: MemberFormProps) {
   }
 
   return (
-    <Form
+    <ActionForm
+      message={errorMessage}
       danger
       label={intl.formatMessage(
         { id: "admin.members.actionOn" },
@@ -260,6 +210,6 @@ export function RemoveForm({ member, onAsk, onClose }: MemberFormProps) {
           { member: member.email ?? member.user_id },
         )}
       </p>
-    </Form>
+    </ActionForm>
   );
 }
