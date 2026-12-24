@@ -3,6 +3,8 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"planning.grid_load_failures" = ["SELECT"]
+"planning.grid_loads" = ["SELECT"]
 "forecasting.run_pins" = ["INSERT", "SELECT"]
 "planning.plan_version_hierarchies" = ["INSERT", "SELECT"]
 "planning.plan_versions" = ["SELECT"]
@@ -89,6 +91,12 @@
 "tenancy.member_changes" = ["INSERT", "SELECT"]
 
 [worker_rt]
+"planning.grid_load_failures" = ["INSERT", "SELECT"]
+"planning.grid_load_failures(code)" = ["UPDATE"]
+"planning.grid_load_failures(failed_at)" = ["UPDATE"]
+"planning.grid_loads" = ["INSERT", "SELECT"]
+"planning.plan_versions" = ["SELECT"]
+"planning.plan_version_hierarchies" = ["SELECT"]
 "forecasting.run_pins" = ["SELECT"]
 "audit.events" = ["INSERT"]
 "billing.subscriptions" = ["SELECT"]

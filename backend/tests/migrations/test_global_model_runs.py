@@ -23,6 +23,7 @@ from horizon.ml.backtest import RollingErrors, Scopes
 from horizon.ml.selection import choose_top_k
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.application.run_tables import read_run_table
 from horizon.modules.forecasting.domain.events import EventKind
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -79,9 +80,11 @@ def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolli
                 await forecasting.read_selection(storage, acme, run_id),
                 await forecasting.read_backtest_scores(storage, acme, run_id),
                 await forecasting.read_forecast(storage, acme, run_id),
+                await read_run_table(storage, acme, run_id, "rolling_errors"),
+                await forecasting.read_forecast_errors(storage, acme, run_id),
             )
 
-    *stored, calibration, selection, scores, forecast = asyncio.run(main())
+    *stored, calibration, selection, scores, forecast, rolling, final = asyncio.run(main())
 
     every, origins = stored[: len(CUTS)], stored[len(CUTS) :]
     assert [table.num_rows for table in origins] == [ITEMS * RUN_SETTINGS.backtest.horizon] * len(CUTS)
@@ -107,11 +110,17 @@ def test_the_global_model_competes_and_its_quantiles_are_calibrated_on_the_rolli
     before = np.mean([row["forecast"] for row in rows if row["period_start"] == promoted - timedelta(days=7)])
     assert during > 2 * before
 
-    check_the_averages_calibration(every[:-1], calibration, selection)  # without the holdout
+    in_scales, in_units = [np.array(table.column("errors").to_pylist()) for table in (rolling, final)]
+    # The same errors, at the level each series has now.
+    np.testing.assert_allclose(in_units, in_scales * (in_units[:, :1] / in_scales[:, :1]), rtol=1e-3, atol=1e-3)
+    assert (in_units[:, 0] / in_scales[:, 0] > 0).all()
+    check_the_averages_calibration(every[:-1], calibration, selection, in_scales)  # without the holdout
 
 
-def check_the_averages_calibration(every: list[pa.Table], calibration: pa.Table, selection: pa.Table) -> None:
-    """The shifts and the error of the average, worked out again from the stored origins: those of an origin come from
+def check_the_averages_calibration(
+    every: list[pa.Table], calibration: pa.Table, selection: pa.Table, stored: np.ndarray
+) -> None:
+    """The shifts and the errors of the average, worked out again from the stored origins: those of an origin come from
     weights learned without it."""
     horizon, (first, last) = RUN_SETTINGS.backtest.horizon, RUN_SETTINGS.backtest.decision_lag
     lags = slice(first - 1, last)
@@ -125,7 +134,7 @@ def check_the_averages_calibration(every: list[pa.Table], calibration: pa.Table,
         for table, actual in zip(every, recorded, strict=True)
     ]
     scopes = Scopes(np.zeros(ITEMS, dtype=np.int8), np.zeros(ITEMS, dtype=bool))  # not used: every period is scored
-    residuals, missed = [], np.zeros(ITEMS)
+    residuals, missed, by_series = [], np.zeros(ITEMS), []
     for number, table in enumerate(every):
         apart = [k for k in range(len(every)) if k != number and abs(CUTS[k] - CUTS[number]) >= horizon]
         others = apart or [k for k in range(len(every)) if k != number]
@@ -134,9 +143,11 @@ def check_the_averages_calibration(every: list[pa.Table], calibration: pa.Table,
         weights = choose_top_k(seen).T[:, :, None]
         point = (weights * column(table, "forecast")).sum(axis=0)
         missed += np.abs(point - recorded[number])[:, lags].sum(axis=1)
+        by_series.append((recorded[number] - point) / column(table, "mase_scale")[0])
         low = (weights * column(table, "p10")).sum(axis=0)
         residuals.append((recorded[number] - low) / column(table, "mase_scale")[0])
     np.testing.assert_allclose(selection.column("absolute_error").to_numpy(), missed)
+    np.testing.assert_allclose(stored, np.concatenate(by_series, axis=1), rtol=1e-4, atol=1e-4)  # in 32 bits
     expected = np.quantile(np.concatenate(residuals), 0.1, axis=0, method="inverted_cdf")
     shifts = [
         row["shift"]

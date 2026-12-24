@@ -122,6 +122,15 @@ async def get_version(connection: AsyncConnection, plan_version_id: UUID) -> Pla
     return None if row is None else _version(row)
 
 
+async def hierarchy_version_ids(connection: AsyncConnection, plan_version_id: UUID) -> dict[str, UUID]:
+    """The hierarchy versions the plan version was made with, by the hierarchy's name."""
+    made_with = plan_version_hierarchies
+    query = select(made_with.c.hierarchy, made_with.c.hierarchy_version_id).where(
+        made_with.c.plan_version_id == plan_version_id
+    )
+    return {row.hierarchy: row.hierarchy_version_id for row in await connection.execute(query)}
+
+
 async def published_version(connection: AsyncConnection, scope: str) -> PlanVersion | None:
     query = _versions().where(plan_versions.c.scope == scope, plan_versions.c.status == PlanStatus.PUBLISHED.value)
     row = (await connection.execute(query)).mappings().first()

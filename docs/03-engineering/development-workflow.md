@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-23 |
+| **Last reviewed** | 2026-12-24 |
 | **Related** | [Infrastructure §5](../01-architecture/11-infrastructure.md#5-infrastructure-as-code-and-delivery) · [Testing strategy](testing-strategy.md) · [Work management](work-management.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 ---
@@ -208,7 +208,7 @@ uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --chosen
 uv run --project backend python -m horizon.benchmarks compare <base.json> <head.json>
 ```
 
-`--chosen` adds the forecast a run would publish: the models chosen per series and their calibrated interval, from four rolling origins before the test window ([forecasting engine §7 and §9](../01-architecture/04-forecasting-engine.md#7-model-selection-and-ensembling)). It costs five times the models, about 5 min for `m5-ca1-weekly`, and prints the coverage by demand class and lag with the periods of each.
+`--chosen` adds the forecast a run would publish: the models chosen per series and their calibrated interval, from four rolling origins before the test window ([forecasting engine §7 and §9](../01-architecture/04-forecasting-engine.md#7-model-selection-and-ensembling)). It costs five times the models, about 5 min for `m5-ca1-weekly`, and prints the coverage by demand class and lag with the periods of each, and that of the ranges of groups of series by level. `m5-weekly`, the ten stores, is what judges the levels: about 45 min on one process.
 
 A pretrained model is scored from a local copy of its pinned weights, which is checked before it loads. The copy is fetched once from its source at the pinned revision (`horizon.ml.foundation`), and the same copy is what the operator publishes to the lake for runs:
 
@@ -218,6 +218,8 @@ uv run --project backend hf download amazon/chronos-bolt-small --revision 772f3d
 uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --pretrained chronos_bolt_small=<directory>
 uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
 ```
+
+**The planning grid** has a benchmark of its own: `uv run --project backend python -m horizon.benchmarks grid` times `grid:query` on 200,000 series × 52 weeks, one request at a time, through the API and in throwaway databases on the local stack. It prints p50 and p95 per kind of query, the machine, and how busy it was, and exits with 1 when a p95 is over 300 ms. Close everything else first: a busy machine measures itself. It needs PostgreSQL, ClickHouse and Valkey from the stack.
 
 | Piece | Where |
 |---|---|

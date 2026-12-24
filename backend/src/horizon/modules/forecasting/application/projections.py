@@ -1,6 +1,7 @@
-"""The serving projections of a forecast run (issue #18, 02-data-platform §4): its forecast, and the demand history
-of its snapshot, loaded into ClickHouse for interactive queries. PostgreSQL still decides what is published: the
-run's pointer moves only once `forecasting.run_projections` says its projections are loaded and checked.
+"""The serving projections of a forecast run (issue #18, 02-data-platform §4): its forecast, the errors of its backtest
+(#401) and the demand history of its snapshot, loaded into ClickHouse for interactive queries. PostgreSQL still decides
+what is published: the run's pointer moves only once `forecasting.run_projections` says its projections are loaded and
+checked.
 
 A load sends the lake's Parquet as it is, part by part (each part checked against its SHA-256 first, never decoded
 in Python), as the tenant's batch user, whose tenant ClickHouse takes from the user, never from the file or the
@@ -49,7 +50,8 @@ from horizon.modules.forecasting.infrastructure import projections_table, runs_t
 from horizon.modules.forecasting.infrastructure.projections_table import Loaded
 from horizon.modules.ingestion import api as ingestion
 
-FORECAST_TABLE = "forecast"  # the run's table in the lake (application.forecast.FORECAST)
+FORECAST_TABLE = "forecast"  # the run's tables in the lake (application.forecast.FORECAST and ERRORS), and those here
+ERRORS_TABLE = "forecast_errors"
 _QUANTILE = re.compile(r"p(\d+(?:\.\d+)?)")
 
 
@@ -97,14 +99,12 @@ async def project_run(
         return done
     lake = TenantLake(storage, context)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
-    parts = (await lake.table_manifest(lake.layout.forecast_run_table(run.id, FORECAST_TABLE))).parts
-    if any(part.sha256 is None for part in parts):
-        raise ProjectionMismatch(f"run {run.id}: a forecast part has no checksum to load it by")
-    expected = {str(part.sha256): part.rows for part in parts if part.rows}  # an empty part adds nothing
-    await _load_forecast(clickhouse, identities, lake, context.tenant_id, run, expected, beat)
+    if await lake.has_table(lake.layout.forecast_run_table(run.id, ERRORS_TABLE)):  # not in a run before #401
+        await _load(clickhouse, identities, lake, context.tenant_id, run, ERRORS_TABLE, beat)
+    rows = await _load(clickhouse, identities, lake, context.tenant_id, run, FORECAST_TABLE, beat)
     # Loaded when the snapshot was committed, unless that load failed: then its files are sent now.
     history = await ingestion.load_history(storage, clickhouse, identities, context, snapshot, beat)
-    loaded = Loaded(sum(expected.values()), history.files, history.rows)
+    loaded = Loaded(rows, history.files, history.rows)
     async with unit_of_work.transaction(context) as connection:
         await projections_table.record_loaded(connection, context.tenant_id, run_id, loaded)
     return loaded
@@ -180,50 +180,55 @@ async def redrive_run(
     return loaded
 
 
-async def _load_forecast(
+async def _load(
     clickhouse: ClickHouse,
     identities: TenantIdentities,
     lake: TenantLake,
     tenant: UUID,
     run: RunRecord,
-    expected: dict[str, int],
+    table: str,
     beat: Beat,
-) -> None:
+) -> int:
+    """Load one of the run's tables, check it, and return its rows."""
+    parts = (await lake.table_manifest(lake.layout.forecast_run_table(run.id, table))).parts
+    if any(part.sha256 is None for part in parts):
+        raise ProjectionMismatch(f"run {run.id}: a {table} part has no checksum to load it by")
+    expected = {str(part.sha256): part.rows for part in parts if part.rows}  # an empty part adds nothing
     reader, batch = await identities.reader(tenant), await identities.batch(tenant)
-    prefix = lake.layout.forecast_run_table(run.id, FORECAST_TABLE)
-    sent = complete(await _forecast_counts(clickhouse, reader, run), expected, f"run {run.id}")
+    prefix = lake.layout.forecast_run_table(run.id, table)
+    sent = complete(await _counts(clickhouse, reader, run, table), expected, f"run {run.id}")
     async for part, data in lake.read_part_bytes(prefix, skip=sent):
         if not part.rows:
             continue
         schema = pq.read_schema(pa.BufferReader(pa.py_buffer(data)))  # the footer only
-        quantiles = [name for name in schema.names if _QUANTILE.fullmatch(name)]
-        levels = [float(name[1:]) / 100 for name in quantiles]
-        sql = (  # noqa: S608 - names are constants or checked (structure); every value is a parameter
-            "INSERT INTO forecast (tenant_id, run_id, run_date, source, series_id, " + COLUMNS + ", period_start, "
-            "lag, model, forecast, quantile_levels, quantiles) "
+        params: dict[str, Value] = {"run": run.id, "run_date": run.created_at.date(), "source": part.sha256}
+        if table == FORECAST_TABLE:
+            quantiles = [name for name in schema.names if _QUANTILE.fullmatch(name)]
+            params["levels"] = [float(name[1:]) / 100 for name in quantiles]
+            into = "period_start, lag, model, forecast, quantile_levels, quantiles"
+            values = "period_start, lag, model, forecast, {levels:Array(Float64)}, "
+            values += "[" + ", ".join(f"`{name}`" for name in quantiles) + "]::Array(Float64)"
+        else:
+            into = values = "errors"
+        sql = (
+            f"INSERT INTO {table} (tenant_id, run_id, run_date, source, series_id, {COLUMNS}, {into}) "  # noqa: S608 - names checked
             f"SELECT {TENANT}, {{run:UUID}}, {{run_date:Date}}, {{source:String}}, {SERIES_ID}, {KEY_VALUES}, "
-            "period_start, lag, model, forecast, {levels:Array(Float64)}, "
-            "[" + ", ".join(f"`{name}`" for name in quantiles) + "]::Array(Float64) "
+            f"{values} "
             f"FROM input('{structure(schema)}') FORMAT Parquet"
         )
-        params: dict[str, Value] = {
-            "run": run.id,
-            "run_date": run.created_at.date(),
-            "source": part.sha256,
-            "levels": levels,
-        }
         token = f"{tenant}:{run.id}:{part.sha256}"
         await clickhouse.insert(batch, sql, data, params, one_block(part, token))
         beat()
     # Counted as the tenant's reader, so under its row policy, against what the lake says should be there.
-    if await _forecast_counts(clickhouse, reader, run) != expected:
+    if await _counts(clickhouse, reader, run, table) != expected:
         raise ProjectionMismatch(f"run {run.id}: ClickHouse does not hold the lake's rows")
+    return sum(expected.values())
 
 
-async def _forecast_counts(clickhouse: ClickHouse, reader: Credentials, run: RunRecord) -> dict[str, int]:
+async def _counts(clickhouse: ClickHouse, reader: Credentials, run: RunRecord, table: str) -> dict[str, int]:
     rows = await clickhouse.query(
         reader,
-        "SELECT source, count() AS n FROM forecast WHERE run_id = {run:UUID} GROUP BY source",
+        f"SELECT source, count() AS n FROM {table} WHERE run_id = {{run:UUID}} GROUP BY source",  # noqa: S608 - a constant
         {"run": run.id},
     )
     return {str(row["source"]): int(str(row["n"])) for row in rows}

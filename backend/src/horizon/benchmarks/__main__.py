@@ -1,4 +1,4 @@
-"""Command line: `python -m horizon.benchmarks run|compare|list|prepare-m5`."""
+"""Command line: `python -m horizon.benchmarks run|compare|list|prepare-m5|grid`."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from horizon.benchmarks.compare import COVERAGE_BAND, compare, outside_band
+from horizon.benchmarks.compare import COVERAGE_BAND, compare, is_judged, outside_band
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
@@ -48,6 +48,12 @@ def _run(args: argparse.Namespace) -> int:
     if result.chosen_coverage:
         print("  coverage of the chosen forecast's 80 % interval, by scope (share, periods):")
         print("    " + "  ".join(f"{c.scope} {_number(c.share)} ({c.periods})" for c in result.chosen_coverage))
+        print("  coverage of the range of groups of series, by level (share, periods):")
+        shown = [
+            f"{c.scope} {_number(c.share)} ({c.periods}{'' if is_judged(result, c) else ', not judged'})"
+            for c in result.level_coverage
+        ]
+        print("    " + "  ".join(shown))
         _print_outside(result)
     print(f"written to {path}")
     if result.commit == "unknown":
@@ -88,6 +94,14 @@ def _prepare_m5(args: argparse.Namespace) -> int:
     )
     print(f'sha256 = "{prepared.sha256}"')
     return 0
+
+
+def _grid(args: argparse.Namespace) -> int:
+    from horizon.benchmarks import grid  # noqa: PLC0415 - the API and its settings load only for this one
+
+    text, within = grid.report(*grid.run(args.repeats, Path(__file__).resolve().parents[3]))
+    print(text)
+    return 0 if within else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -134,8 +148,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     m5_parser = commands.add_parser("prepare-m5", help="turn the public M5 files into one store's weekly dataset")
     m5_parser.add_argument("source", type=Path, help="directory with the M5 calendar, sales and price files")
     m5_parser.add_argument("out", type=Path, help="directory for the canonical files to upload")
-    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1)")
+    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1), or ALL for the ten stores")
     m5_parser.set_defaults(handler=_prepare_m5)
+
+    grid_parser = commands.add_parser("grid", help="time the planning grid on 200,000 series, on the local stack")
+    grid_parser.add_argument("--repeats", type=int, default=200, help="requests of each kind of query (default 200)")
+    grid_parser.set_defaults(handler=_grid)
 
     args = parser.parse_args(argv)
     try:

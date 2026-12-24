@@ -11,7 +11,7 @@ How the harness works, what each result records and how to compare two commits: 
 
 ## Public datasets
 
-`m5-ca1-weekly` is one store of the [M5 Forecasting Accuracy](https://doi.org/10.5281/zenodo.12636070) data (Walmart unit sales, CC BY 4.0): store `CA_1`, 3 049 items, daily sales summed to Monday weeks, the last 13 weeks as the test window. Credit the source when you publish a result. The harness downloads it from the configured bucket into `--data-dir` once, checks it against the pinned `sha256` and stops on a mismatch.
+`m5-ca1-weekly` is one store of the [M5 Forecasting Accuracy](https://doi.org/10.5281/zenodo.12636070) data (Walmart unit sales, CC BY 4.0): store `CA_1`, 3 049 items, daily sales summed to Monday weeks, the last 13 weeks as the test window. Credit the source when you publish a result. `m5-weekly` is all ten stores, 30 490 series, prepared with `--store ALL`: it has enough groups of series to judge the coverage of their ranges. The harness downloads it from the configured bucket into `--data-dir` once, checks it against the pinned `sha256` and stops on a mismatch.
 
 To place it in the local stack's bucket (`make up` first):
 

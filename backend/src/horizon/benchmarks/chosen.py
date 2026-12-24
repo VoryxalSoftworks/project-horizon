@@ -3,15 +3,18 @@ on the test window (04-forecasting-engine §7, §9; #28). The same functions as 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 import pyarrow as pa
 
 from horizon.benchmarks.manifest import Dataset
 from horizon.benchmarks.results import Coverage
+from horizon.core.ranges import DECIMALS, group_range
 from horizon.ml import backtest, calibration, selection
-from horizon.ml.backtest import AnyModel, BacktestSettings
+from horizon.ml.backtest import AnyModel, BacktestSettings, Indices
 from horizon.ml.baselines import Forecast
 from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
@@ -21,9 +24,10 @@ from horizon.ml.panel import MISSING, OBSERVED, Panel
 
 def forecast_chosen(
     history: Matrix, actual: Matrix, price: Matrix, dataset: Dataset, models: Mapping[str, AnyModel],
-    quantiles: tuple[float, ...],
-) -> tuple[Forecast, list[Coverage]]:  # fmt: skip
-    """The forecast of the test window, chosen and calibrated on four rolling origins of `history`."""
+    quantiles: tuple[float, ...], levels: Sequence[Level] = (),
+) -> tuple[Forecast, list[Coverage], list[Coverage]]:  # fmt: skip
+    """The forecast of the test window, chosen and calibrated on four rolling origins of `history`,
+    with its coverage by class and lag, and that of the ranges of the groups of `levels`."""
     if dataset.bucket != "week":
         raise ValueError(f"{dataset.name}: only weekly datasets have a choice scored")
     whole = np.concatenate([history, actual], axis=1)
@@ -73,10 +77,72 @@ def forecast_chosen(
     names = {"all": np.ones(len(classes), dtype=bool), **names, "unclassified": classes >= len(CLASSES)}
     found = [_coverage(name, inside[rows], final.scored[rows]) for name, rows in names.items()]
     found += [_coverage(f"lag {k + 1}", inside[:, k], final.scored[:, k]) for k in range(horizon)]
+    errors_now = selection.errors_by_series(rolling, without, count)[final.series]
+    errors_now *= np.where(np.isfinite(final.scale) & (final.scale > 0), final.scale, np.nan)[:, None]
+    mean = np.where(final.scored, selection.blend(final.point, used), 0.0)
+    happened = np.where(final.scored, final.recorded, 0.0)
+    groups = [_level(level, final.series, mean, happened, final.scored, errors_now, quantiles) for level in levels]
     # A series that has not sold yet has no forecast: nothing, as a run publishes nothing for it.
     point, bands = np.zeros((count, horizon)), np.zeros((count, horizon, len(quantiles)))
     point[final.series], bands[final.series] = selection.blend(final.point, used), spread
-    return Forecast(point=point, quantiles=bands), found
+    return Forecast(point=point, quantiles=bands), found, groups
+
+
+@dataclass(frozen=True, slots=True)
+class Level:
+    """A way to put the series of a dataset in groups."""
+
+    name: str
+    group: npt.NDArray[np.int64]  # (series,): the number of its group
+
+
+def levels_of(keys: Mapping[str, Sequence[str]], dataset: Dataset) -> list[Level]:
+    """The total, each item and location that has several series, and the levels that the dataset's item codes name
+    (`item_levels`), over all locations and in each."""
+    items, places = list(keys["item_code"]), list(keys["location_code"])
+    found = {"total": [""] * len(items), "item": items, "location": places}
+    for name, parts in (dataset.item_levels or {}).items():
+        codes = ["_".join(item.split("_")[:parts]) for item in items]
+        found[name] = codes
+        found[f"location x {name}"] = [f"{place} {code}" for place, code in zip(places, codes, strict=True)]
+    result = []
+    for name, codes in found.items():
+        distinct, group = np.unique(np.array(codes, dtype=str), return_inverse=True)
+        if name == "total" or 1 < len(distinct) < len(codes):
+            result.append(Level(name, group.reshape(-1).astype(np.int64)))
+    return result
+
+
+def _level(
+    level: Level,
+    series: Indices,
+    forecast: Matrix,
+    happened: Matrix,
+    scored: npt.NDArray[np.bool_],
+    errors: Matrix,
+    quantiles: tuple[float, ...],
+) -> Coverage:
+    """How often the demand of a group is in the range a run gives it (`horizon.core.ranges`), over the periods
+    with a scored series. `errors` is NaN where a series has none, and a group where none of its series has."""
+    group = level.group[series]
+
+    def summed(each: Matrix) -> Matrix:
+        total = np.zeros((int(level.group.max()) + 1, each.shape[1]))
+        np.add.at(total, group, each)
+        return total
+
+    points, demand, known = summed(forecast), summed(happened), summed(scored.astype(np.float64)) > 0
+    sums, measured = summed(np.nan_to_num(errors)), summed(np.isfinite(errors).astype(np.float64)) > 0
+    inside = periods = 0
+    for number in np.unique(group):
+        missed = [float(one) if there else None for one, there in zip(sums[number], measured[number], strict=True)]
+        ranges = group_range(points[number].tolist(), missed, quantiles)
+        if ranges is None:
+            continue
+        for period in np.flatnonzero(known[number]):
+            periods += 1
+            inside += ranges[period][0] <= round(float(demand[number, period]), DECIMALS) <= ranges[period][-1]
+    return Coverage(level.name, periods, inside / periods if periods else None)
 
 
 def _coverage(scope: str, inside: np.ndarray, scored: np.ndarray) -> Coverage:

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-24 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -170,6 +170,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
+| `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
+| `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
 | `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
 | `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
@@ -187,6 +190,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
+| `run_without_ranges` | 409 | Forecast run has no ranges for groups | `modules.forecasting.domain.ranges` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
 | `series_not_found` | 404 | Series not found in this run | `modules.forecasting.domain.review` |
@@ -211,6 +215,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
+| `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
@@ -303,8 +308,18 @@ The forecast review reads a run without a file ([forecasting §12.1](04-forecast
 2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `published_at` (when it first became its scope's published run), `accuracy` at the decision lag, and `projected`.
 3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
 4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
+5. `GET /v1/forecast-runs/{run_id}/ranges?by=total|item|location|customer|channel` returns, for each group of series that share a key, the sum of their forecasts and its range by period, paginated by code ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). A group is of one demand type. Ranges cannot be added: ask for the group. `422 unknown_grouping` for a key the series do not have; `409 run_without_ranges` for a run made before #401 or with the choice rule before #28.
 
 Series reads answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
+
+The planning grid reads a plan version by levels ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Any role reads it, at 5 rate-limit tokens per call. `POST /v1/plan-versions/{plan_version_id}/grid:query` takes:
+
+- `rows`: the levels of the rows, each inside the one before, from any of the four hierarchies: level 1 is the items, locations, customers or channels, and level 8 at most the top. The levels of one hierarchy go down.
+- `parents`: the codes of the open rows, for the first levels of `rows`. The answer has the rows of the next level inside them, by code, at most 200 a page. `null` stands for the series under no node, which have a row of their own.
+- `filters`: nodes of any level of any hierarchy. A series passes all of them.
+- `bucket` (`day`, `week`, `month`, `quarter`), `first` and `last`: the columns, at most 104. Without `bucket` they are the forecast's own periods.
+
+It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, `409 grid_load_failed` for 15 minutes after a load that failed for good, and `422 invalid_grid_query` for a level the version does not have, or for filters with too many codes (about 30,000 characters in all). Rows hold points only: a sum of quantiles is not a quantile, so there are none (ranges: #418).
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.catalog.domain.hierarchy_versions import HierarchyVersion, Leaf, Level, Node
 from horizon.modules.catalog.infrastructure.master_tables import (
+    ENTITY_TABLES,
     hierarchies,
     hierarchy_leaves,
     hierarchy_levels,
     hierarchy_nodes,
     hierarchy_versions,
 )
+
+# What the leaves of each hierarchy are.
+_MEMBERS = {"product": "items", "location": "locations", "customer": "customers", "channel": "channels"}
 
 
 def _versions() -> Select[Any]:
@@ -95,6 +100,52 @@ async def read_levels(connection: AsyncConnection, version_id: UUID) -> list[Lev
     levels = hierarchy_levels
     query = select(levels.c.level, levels.c.name).where(levels.c.version_id == version_id).order_by(levels.c.level)
     return [Level(row.level, row.name) for row in await connection.execute(query)]
+
+
+async def read_members(connection: AsyncConnection, version_id: UUID) -> list[tuple[str, tuple[str, ...]]]:
+    """Every leaf of the version, by code, with the codes of the nodes above it: level 2 first, the top last."""
+    nodes, leaves = hierarchy_nodes, hierarchy_leaves
+    query = select(nodes.c.id, nodes.c.node_code, nodes.c.parent_id).where(nodes.c.version_id == version_id)
+    node = {row.id: row for row in await connection.execute(query)}
+    paths: dict[UUID, tuple[str, ...]] = {}
+
+    def path(node_id: UUID) -> tuple[str, ...]:
+        if node_id not in paths:
+            found = node[node_id]
+            above = () if found.parent_id is None else path(found.parent_id)  # at most 7 levels up
+            paths[node_id] = (found.node_code, *above)
+        return paths[node_id]
+
+    found = select(leaves.c.member_code, leaves.c.node_id).where(leaves.c.version_id == version_id)
+    rows = await connection.execute(found.order_by(leaves.c.member_code))
+    return [(row.member_code, path(row.node_id)) for row in rows]
+
+
+async def read_level_counts(connection: AsyncConnection, version_ids: Collection[UUID]) -> dict[UUID, int]:
+    """How many levels each version has, the leaves' included."""
+    levels = hierarchy_levels
+    query = select(levels.c.version_id, func.max(levels.c.level).label("top")).where(
+        levels.c.version_id.in_(version_ids)
+    )
+    return {row.version_id: row.top for row in await connection.execute(query.group_by(levels.c.version_id))}
+
+
+async def read_node_names(connection: AsyncConnection, version_id: UUID, codes: Collection[str]) -> dict[str, str]:
+    """The names of the version's nodes with these codes; a code is one node's within a version."""
+    nodes = hierarchy_nodes
+    query = select(nodes.c.node_code, nodes.c.name).where(
+        nodes.c.version_id == version_id, nodes.c.node_code.in_(codes)
+    )
+    return {row.node_code: row.name for row in await connection.execute(query)}
+
+
+async def read_member_names(connection: AsyncConnection, hierarchy: str, codes: Collection[str]) -> dict[str, str]:
+    """The names today of the items, locations, customers or channels with these codes; one without a name is left
+    out."""
+    table, code = ENTITY_TABLES[_MEMBERS[hierarchy]]
+    name = table.c.description if hierarchy == "product" else table.c.name
+    rows = await connection.execute(select(table.c[code], name).where(table.c[code].in_(codes)))
+    return {row[0]: row[1] for row in rows if row[1]}
 
 
 async def read_node_page(

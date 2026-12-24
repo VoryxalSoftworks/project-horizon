@@ -643,6 +643,39 @@ acceptance = [
 ]
 prereqs = ["p0-clickhouse", "p0-audit", "p0-master-data"]
 
+# #414, split from #30
+[[issue]]
+key = "p1-grid-query"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: the grid's data and API"
+outcome = "The API answers a plan version's numbers at any level of its product, location, customer and channel hierarchies, fast enough for a grid. Part 1 of #30, whose screen comes after it."
+acceptance = [
+  "`POST /v1/plan-versions/{id}/grid:query` answers rows from up to 4 hierarchies × 8 levels, nested and filtered by nodes of any of them, by week, month or quarter",
+  "Every level adds up to the same total, series outside a hierarchy included, and a plan version keeps the hierarchy versions it was made with",
+  "The route's p95 is under 300 ms on a tenant of 200,000 series without load, measured by a benchmark command whose report names the machine",
+  "What the grid reads is loaded once per run and per hierarchy version; a query that finds it missing starts the load and says when to ask again",
+  "Another tenant's plan version is not found, and the new tables are in the cross-tenant suite",
+  "No range or quantile is summed",
+]
+prereqs = ["p1-plan-versions", "p0-clickhouse"]
+
+# #418, follow-up of #414 and #401
+[[issue]]
+key = "p1-grid-ranges"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: ranges of the grid's rows"
+outcome = "Planners see how sure the forecast of a hierarchy node is, such as a category in a region: its range comes from the joint errors of its series (#401), never from summed quantiles."
+acceptance = [
+  "A route of its own answers the ranges of up to 200 rows of the grid, with the grid's levels, open rows and filters, so the numbers never wait for them",
+  "Only weeks have ranges; for months and quarters the route says that there are none",
+  "Coverage of the 80 % range is measured on the holdout by hierarchy level, with its number of cells, and is between 75 % and 85 % at each level with at least 200; a level with fewer is reported as not judged",
+  "A plan on a run without joint errors is told so, and its numbers still show",
+  "Another tenant's plan version is not found",
+]
+prereqs = ["p1-grid-query", "p1-aggregate-ranges"]
+
 [[issue]]
 key = "p1-grid"
 milestone = "m1-planning"
@@ -653,7 +686,22 @@ acceptance = [
   "Up to 4 hierarchies × 8 levels",
   "Grid p95 < 300 ms on a 200 k-series tenant without load",
 ]
-prereqs = ["p1-plan-versions", "p0-design-system"]
+prereqs = ["p1-grid-query", "p0-design-system"]
+
+# #415, split from #30
+[[issue]]
+key = "p1-plan-lifecycle-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: create, submit and publish plans in the web app"
+outcome = "Planners and approvers take a plan version through its lifecycle in the web app, without calling the API by hand."
+acceptance = [
+  "A planner makes a version from the published forecast run and submits it for review",
+  "An approver sends a version back to draft, publishes it or freezes it, after a confirmation that says what cannot be undone and which published version it replaces",
+  "Each action shows only to those who may take it, and only in the states it starts from",
+  "A version that someone else moved meanwhile is read again and shown, not overwritten",
+]
+prereqs = ["p1-grid"]
 
 # #314
 [[issue]]

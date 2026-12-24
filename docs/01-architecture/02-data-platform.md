@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-23 |
+| **Last reviewed** | 2026-12-24 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -225,6 +225,8 @@ s3://horizon-lake-{env}-{region}/
     outputs/forecast_runs/run={run_id}/
         forecast/part-*.parquet    # one row per series and lag after the as-of date: chosen models, point, quantiles
         output_manifest.json       # every table of the run: parts, rows, SHA-256 (04 §12.1)
+        forecast_errors/part-*.parquet  # one row per series: its errors in the backtest, for the ranges of groups (04 §9)
+        rolling_errors/part-*.parquet   # the same in units of each series' scale, before the forecast
         backtest/origin=YYYY-MM-DD/model={name}/part-*.parquet   # one row per series and lag (04 §6)
         selection/part-*.parquet   # one row per series: models chosen, classes, rolling error
         selection_weights/part-*.parquet  # one row per series and model averaged: its weight (04 §7)
@@ -252,7 +254,7 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
 
 **Implemented** (#18), on one node:
 - **Schema.** Versioned migrations in `horizon/core/clickhouse_sql/` (`horizon.core.clickhouse_migrations`; `make migrate` applies them). `schema_migrations` records each file with its SHA-256, and a file changed after it was applied stops the runner.
-- **Tables.** `forecast` (per run), `demand_history` (per snapshot file) and `snapshot_files` (each projected snapshot's files). A month of history is a file shared by every later snapshot that kept it, so it is projected once, not once per snapshot. Keys are the grain's codes, and `series_id` is `cityHash64` of them, computed by ClickHouse, so forecast and history join on it. `qty_cleansed` belongs to a run (its corrections), not to a snapshot, so `demand_history` does not have it. `series_dim` and `plan_cell` come with planning.
+- **Tables.** `forecast` (per run), `forecast_errors` (per run, one row per series: `sumForEach(errors)` over a group gives its range, [04 §9](04-forecasting-engine.md#9-uncertainty-and-calibration); about 39 MB for 200,000 series), `demand_history` (per snapshot file) and `snapshot_files` (each projected snapshot's files). A month of history is a file shared by every later snapshot that kept it, so it is projected once, not once per snapshot. Keys are the grain's codes, and `series_id` is `cityHash64` of them, computed by ClickHouse, so forecast and history join on it. `qty_cleansed` belongs to a run (its corrections), not to a snapshot, so `demand_history` does not have it. `forecast_series` and `hierarchy_members` serve the planning grid (§4.3); `plan_cell` comes with the edits (#31).
 - **Tenant users and profiles** are those of [security §4.2](08-multi-tenancy-and-security.md#42-isolation-layers-per-store) and §4.5 below. The `interactive` profile (readers): `priority` 1, 10 s, 8 threads, 1 GB, 1 M result rows, 20 queries per user. The `batch` profile (loaders): `priority` 10, 600 s, 4 threads, 1 GB, 1 query per user, so one load per tenant. Limits are `CONST` or `MAX`, so a client cannot lift them.
 - **Loads.** A demand snapshot is loaded when it is committed (§2.3), and a completed run before it is published, both on the `horizon-projection-load` queue (4 loads per process). A run sends only the files of its snapshot that are not there.
   - The worker sends each Parquet part of the run's `forecast` table, and each file of its snapshot, as it is (checked against its SHA-256, never decoded), as the tenant's batch user. ClickHouse takes the tenant from the user.
@@ -278,27 +280,29 @@ ClickHouse holds **projections** for interactive queries; it never decides what 
 ### 4.2 Core tables (simplified)
 
 ```sql
--- Series dimension: one row per series, with hierarchy ancestry for fast scope filters.
-CREATE TABLE series_dim
+-- The members of a hierarchy version and their node at each level, for the grid (§4.3).
+CREATE TABLE hierarchy_members
 (
-    tenant_id        UUID,
-    series_id        UInt64,
-    item_id          UInt64,
-    location_id      UInt64,
-    customer_id      UInt64,
-    channel_id       UInt64,
-    hierarchy_version UInt32,
-    product_path     Array(UInt64),   -- ancestors from leaf to root
-    location_path    Array(UInt64),
-    customer_path    Array(UInt64),
-    channel_path     Array(UInt64),
-    abc_class        LowCardinality(String),
-    xyz_class        LowCardinality(String),
-    demand_class     LowCardinality(String),
-    updated_at       DateTime64(3)
+    tenant_id            UUID,
+    hierarchy_version_id UUID,
+    member_code          String,          -- an item, location, customer or channel
+    nodes                Array(String)    -- its node of level 2, of level 3, … up to the top
 )
-ENGINE = ReplacingMergeTree(updated_at)
-ORDER BY (tenant_id, hierarchy_version, series_id);
+ENGINE = MergeTree
+ORDER BY (tenant_id, hierarchy_version_id, member_code);
+
+-- The point forecast of a run that a plan is built on, one row per series, for the grid (§4.3).
+CREATE TABLE forecast_series
+(
+    tenant_id     UUID,
+    run_id        UUID,
+    series_id     UInt64,
+    item_code     String,                 -- and the location's, customer's and channel's
+    first_period  Date,
+    forecast      Array(Float64)          -- by period
+)
+ENGINE = MergeTree
+ORDER BY (tenant_id, run_id, series_id);
 
 -- Demand history at bucket grain (already aggregated to the tenant's buckets).
 CREATE TABLE demand_history
@@ -356,39 +360,46 @@ Notes:
 
 ### 4.3 Grid query pattern
 
-All grid queries are generated by the `planning` module's **query compiler** from a typed request (dimensions, levels, filters, measures, periods). No SQL is ever built from user strings. Example of what it emits for "category × month for Region SE, consensus vs. statistical":
+All grid queries are generated by the `planning` module's **query compiler** from a typed request (levels, open rows, filters, periods). No SQL is ever built from user strings: codes and ids travel as parameters.
+
+**One row per series, never one per cell.** On 200,000 series × 52 weeks, a sum over a table with a row per series and period takes about 1.3 s; over one row per series with its periods in an array, about 0.1 s. So the grid's tables hold arrays, and what planners edit (#31) has to keep that shape. `plan_cell`, as §4.2 draws it, does not: its plan starts from this.
+
+**Implemented** (`horizon.modules.planning`, #414). What it emits for "region × week, inside one category":
 
 ```sql
-SELECT
-    arrayElement(d.product_path, 3)       AS category_id,
-    toStartOfMonth(c.period_start)        AS month,
-    sum(c.value)                          AS consensus,
-    sum(f.p50)                            AS statistical
-FROM plan_cell AS c FINAL
-INNER JOIN series_dim AS d USING (tenant_id, series_id)
-LEFT JOIN forecast AS f
-    ON f.tenant_id = c.tenant_id AND f.run_id = {base_run_id:UInt64}
-   AND f.series_id = c.series_id AND f.period_start = c.period_start
-WHERE c.tenant_id = {tenant_id:UUID}
-  AND c.plan_version_id = {plan_version_id:UUID}
-  AND c.measure = 'consensus'
-  AND has(d.location_path, {region_se_node:UInt64})
-  AND c.period_start BETWEEN {from:Date} AND {to:Date}
-GROUP BY category_id, month
-ORDER BY category_id, month;
+SELECT node AS code, countIf(first_lag = 1) AS series,
+       sumForEach(arraySlice(forecast, {first:UInt32}, {length:UInt32})) AS total
+FROM forecast_series
+ANY LEFT JOIN (
+    SELECT member_code, nodes[{shown_level:UInt8}] AS node FROM hierarchy_members
+    WHERE hierarchy_version_id = {shown_version:UUID}
+) AS members ON members.member_code = location_code
+WHERE run_id = {run:UUID}
+  AND item_code IN (
+    SELECT member_code FROM hierarchy_members
+    WHERE hierarchy_version_id = {c0_version:UUID} AND nodes[{c0_level:UInt8}] IN {c0:Array(String)}
+  )
+GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
 ```
+
+- **Loads.** `PlanGridLoadWorkflow`, on the projection queue, loads the run and the hierarchy versions of a plan version, as the tenant's batch user: the lake's `forecast` parts as they are, turned into arrays by ClickHouse, and the members from PostgreSQL. Each run and each hierarchy version is loaded once, whatever the number of plans on it, counted, and recorded in `planning.grid_loads`.
+- **When.** It starts when a plan version is created. A query that finds something missing starts it again and answers `409 grid_not_ready`, which covers a start that failed and a version made before the grid. ClickHouse busy, or without an answer, is tried again for an hour. Any other failure is recorded (`planning.grid_load_failures`), queries answer `409 grid_load_failed`, and the first one after 15 minutes tries once more. Counts that differ (`projection_mismatch`) do not heal: no tenant user may delete, so an operator removes the rows.
+- **Retention.** Only the runs of plans are loaded, and those are pinned (§4.4), so nothing deletes these rows yet.
+- **Months and quarters** are summed from the periods after the query, by the API. A week counts in the month it starts in.
+- **A series whose member is in no node** of the hierarchy version gets a row without a code, so the rows of every level add up to the same total.
+- **Latency.** `python -m horizon.benchmarks grid` times the route on 200,000 series on the local stack and names the machine ([development workflow](../03-engineering/development-workflow.md#benchmarks)). CI does not judge the time: a test there fails when a query reads more than a row per series.
 
 ### 4.4 Forecast retention (per run)
 
 ClickHouse partitions group rows by month, and one partition holds many runs of many tenants. **Dropping a partition is therefore never a retention mechanism**: retention deletes run by run, for one tenant at a time.
 
-Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
+Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `forecast_errors`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, in the tenant's context (`horizon.modules.forecasting.application.retention`). `admin clickhouse-identities` creates and rotates it with the tenant users.
 
 The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
 1. Reads the tenant's runs from PostgreSQL. A run is **pinned** while it is its scope's published run, and for good once a plan version is built on it (`forecasting.run_pins`, written in the transaction that creates the version; nothing removes a pin yet). The pass and that transaction take the same lock, so no run is pruned while a plan is being made from it. Every other run that finished at least 7 days ago is pruned. A run being loaded or just published is never touched, and a failed load can be re-driven within those 7 days.
 2. Finds the snapshots to delete among those ClickHouse lists, read as the tenant's reader. A snapshot stays while it is the newest of its grain, or the newest that is loaded, which users browse; while a kept run uses it; and for 7 days after its commit. Every other one goes, whether or not a run ever used it, also when ingestion already removed it from PostgreSQL (§6).
-3. Deletes the pruned runs' `forecast` rows, then the deleted snapshots' `snapshot_files` rows, then the `demand_history` rows of every month file that no kept snapshot has, also those a failed load left. A reader takes a snapshot only while all its files are listed, so it never sees part of one. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
+3. Deletes the pruned runs' `forecast_errors` and `forecast` rows, then the deleted snapshots' `snapshot_files` rows, then the `demand_history` rows of every month file that no kept snapshot has, also those a failed load left. A reader takes a snapshot only while all its files are listed, so it never sees part of one. Lightweight `DELETE … WHERE tenant_id = {t} AND run_id IN (…)`, at most 500 runs, snapshots or files per statement, in the batch workload class (§4.5).
 4. Records each pruned run in PostgreSQL (`forecasting.pruned_projections`) and audits the pass (`projection.pruned`, with counts). A repeat deletes nothing; a pass stopped half way deletes what is left the next week. A pruned run is never loaded again and never counts as ready to publish.
 
 The run's lake outputs stay, so a run's rows can be loaded again from the lake. Runs past the 400 days of §6 go the same way, except those that a plan pins; until that is built, only published and pinned runs are kept.

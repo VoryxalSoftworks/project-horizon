@@ -942,6 +942,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs/{run_id}/ranges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Ranges
+         * @description The run's forecast and its range for groups of series: all of them, or those of each item, location, customer
+         *     or channel. The range of a group is not the sum of its series' ranges, and ranges of groups cannot be added.
+         */
+        get: operations["list_run_ranges_v1_forecast_runs__run_id__ranges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions": {
         parameters: {
             query?: never;
@@ -1058,6 +1079,28 @@ export interface paths {
          * @description Freeze a published version: no later publication supersedes it.
          */
         post: operations["freeze_plan_version_v1_plan_versions__plan_version_id__freeze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/grid:query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Plan Grid
+         * @description The plan version's numbers by the levels asked for, one level of rows at a time. The rows of a level, of all its
+         *     pages, add up to the row they are in. The first query of a plan version may answer `409 grid_not_ready`: ask again
+         *     after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile, so there are none.
+         */
+        post: operations["query_plan_grid_v1_plan_versions__plan_version_id__grid_query_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1594,6 +1637,12 @@ export interface components {
              */
             waiting_for?: string[];
         };
+        /**
+         * Bucket
+         * @description The length of a period, the shortest first.
+         * @enum {string}
+         */
+        Bucket: "day" | "week" | "month" | "quarter";
         /** ChannelIn */
         ChannelIn: {
             /**
@@ -1774,6 +1823,13 @@ export interface components {
         CursorPage_EventOut_: {
             /** Items */
             items: components["schemas"]["EventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[GroupRangeOut] */
+        CursorPage_GroupRangeOut_: {
+            /** Items */
+            items: components["schemas"]["GroupRangeOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -2287,6 +2343,20 @@ export interface components {
              */
             flags: components["schemas"]["FlagOut"][];
         };
+        /** FilterIn */
+        FilterIn: {
+            hierarchy: components["schemas"]["Hierarchy"];
+            /**
+             * Level
+             * @description 1: items, locations, customers or channels; then the nodes above
+             */
+            level: number;
+            /**
+             * Codes
+             * @description Any of them. The codes of all filters together have a limit of about 30,000 characters
+             */
+            codes: string[];
+        };
         /**
          * FindingOut
          * @description A data quality rule the batch breaks: a count and row numbers (from 0, after the header), never values.
@@ -2417,6 +2487,141 @@ export interface components {
              */
             active_items: number;
         };
+        /** GridOut */
+        GridOut: {
+            /**
+             * Measure
+             * @description The point forecast of the run the plan version is built on
+             * @constant
+             */
+            measure: "statistical";
+            /**
+             * Periods
+             * @description The first day of each column's period
+             */
+            periods: string[];
+            /**
+             * Rows
+             * @description By code, the row without a code last
+             */
+            rows: components["schemas"]["GridRowOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** GridQueryIn */
+        GridQueryIn: {
+            /**
+             * Rows
+             * @description The levels of the rows, each inside the one before
+             */
+            rows: components["schemas"]["LevelIn"][];
+            /**
+             * Parents
+             * @description The codes of the open rows, one for each of the first levels of `rows`: the answer has the rows of the next level inside them. null: the row of the series under no node
+             * @default []
+             */
+            parents: (string | null)[];
+            /**
+             * Filters
+             * @description A series passes all of them
+             * @default []
+             */
+            filters: components["schemas"]["FilterIn"][];
+            /** @description Sum the forecast's periods into longer ones; without it, its own. A week counts in the month and the quarter it starts in */
+            bucket?: components["schemas"]["Bucket"] | null;
+            /**
+             * First
+             * @description Only the forecast's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the forecast's periods that start on this day or before
+             */
+            last?: string | null;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
+            /**
+             * Cursor
+             * @description The `next_cursor` of the page before
+             */
+            cursor?: string | null;
+        };
+        /** GridRowOut */
+        GridRowOut: {
+            /**
+             * Code
+             * @description null: the series that are under no node of this level's hierarchy
+             */
+            code: string | null;
+            /**
+             * Name
+             * @description null where master data has none
+             */
+            name: string | null;
+            /**
+             * Series
+             * @description How many series the row adds up
+             */
+            series: number;
+            /**
+             * Values
+             * @description By period, in the order of `periods`
+             */
+            values: number[];
+        };
+        /**
+         * GroupKey
+         * @description What a group of a run's series has in common: nothing, or one of their keys.
+         * @enum {string}
+         */
+        GroupKey: "total" | "item" | "location" | "customer" | "channel";
+        /** GroupPeriodOut */
+        GroupPeriodOut: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Forecast
+             * @description The sum of the series' forecasts
+             */
+            forecast: number;
+            /**
+             * Quantiles
+             * @description Lowest level first. Empty when the run's backtest is too short to give a range
+             */
+            quantiles: components["schemas"]["QuantileOut"][];
+        };
+        /** GroupRangeOut */
+        GroupRangeOut: {
+            /**
+             * Code
+             * @description The code the series share; empty for the total
+             */
+            code: string;
+            /**
+             * Demand Type
+             * @description Empty when the run's series have none. Two types are never added
+             */
+            demand_type: string;
+            /**
+             * Series
+             * @description How many series are in the group
+             */
+            series: number;
+            /** Periods */
+            periods: components["schemas"]["GroupPeriodOut"][];
+        };
+        /**
+         * Hierarchy
+         * @enum {string}
+         */
+        Hierarchy: "product" | "location" | "customer" | "channel";
         /** HierarchyVersionDetailOut */
         HierarchyVersionDetailOut: {
             /** Hierarchy */
@@ -2654,6 +2859,15 @@ export interface components {
              * @description Its level-2 node
              */
             node_code: string;
+        };
+        /** LevelIn */
+        LevelIn: {
+            hierarchy: components["schemas"]["Hierarchy"];
+            /**
+             * Level
+             * @description 1: items, locations, customers or channels; then the nodes above
+             */
+            level: number;
         };
         /** LevelModel */
         LevelModel: {
@@ -11712,6 +11926,153 @@ export interface operations {
             };
         };
     };
+    list_run_ranges_v1_forecast_runs__run_id__ranges_get: {
+        parameters: {
+            query?: {
+                /** @description What the series of a group share */
+                by?: components["schemas"]["GroupKey"];
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_GroupRangeOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description Forecast run is not projected; Forecast run has no ranges for groups */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_projected" | "run_without_ranges";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Forecast run cannot be grouped by this key; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unknown_grouping" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
     list_plan_versions_v1_plan_versions_get: {
         parameters: {
             query?: {
@@ -12733,6 +13094,152 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    query_plan_grid_v1_plan_versions__plan_version_id__grid_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GridQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GridOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
                     };
                 };
             };

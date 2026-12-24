@@ -68,6 +68,7 @@ class Panel:
     periods: list[date]
     quantity: Matrix  # (series, periods)
     price: Matrix  # (series,): value of one unit, for value-weighted WAPE
+    keys: dict[str, list[str]]  # by grain key, the code of each series
 
 
 def sha256_file(path: Path) -> str:
@@ -218,6 +219,7 @@ def load_panel(dataset: Dataset, data_dir: Path, open_storage: OpenStorage = ope
         periods=periods["period_start"].to_list(),
         quantity=quantity,
         price=series["unit_price"].to_numpy().astype(np.float64),
+        keys={key: series[key].to_list() for key in SERIES_KEYS},
     )
 
 

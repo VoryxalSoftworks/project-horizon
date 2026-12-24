@@ -3,12 +3,14 @@ as parameters, and the tenant's reader sees its own rows only (horizon.core.clic
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
 from horizon.core.clickhouse import Row, Serving, Value
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
+from horizon.modules.forecasting.domain.ranges import GroupKey
 from horizon.modules.forecasting.domain.review import ForecastPoint, SeriesKeys
 
 _SEARCH = (
@@ -85,6 +87,81 @@ async def series_history(
         date.fromisoformat(str(row["period_start"])): None if row["quantity"] is None else float(str(row["quantity"]))
         for row in rows
     }
+
+
+@dataclass(frozen=True, slots=True)
+class GroupErrors:
+    code: str
+    demand_type: str
+    series: int
+    errors: list[float | None]  # None where none of the series was scored
+
+
+@dataclass(frozen=True, slots=True)
+class GroupForecast:
+    period_start: date
+    forecast: float
+    levels: list[float]
+    quantiles: list[float]  # of one of the group's series: the group's own when it has one series
+
+
+async def group_errors(
+    serving: Serving, context: TenantContext, run_id: UUID, by: GroupKey, after: tuple[str, str] | None, limit: int
+) -> list[GroupErrors]:
+    """Up to `limit` groups of the run's series after `after` (code, demand type), with the sums of their errors."""
+    params: dict[str, Value] = {"run": run_id, "limit": limit}
+    beyond = ""
+    if after is not None:
+        params |= {"code": after[0], "type": after[1]}
+        beyond = f" AND ({_code(by)}, toString(demand_type)) > ({{code:String}}, {{type:String}})"
+    rows = await query_serving(
+        serving,
+        context,
+        f"SELECT {_code(by)} AS code, toString(demand_type) AS type, count() AS series, "  # noqa: S608 - constants
+        "sumForEach(errors) AS sums FROM forecast_errors WHERE run_id = {run:UUID}"
+        f"{beyond} GROUP BY code, type ORDER BY code, type LIMIT {{limit:UInt32}}",
+        params,
+    )
+    return [
+        GroupErrors(str(row["code"]), str(row["type"]), int(str(row["series"])), _sums(row["sums"])) for row in rows
+    ]
+
+
+async def group_forecasts(
+    serving: Serving, context: TenantContext, run_id: UUID, by: GroupKey, first: tuple[str, str], last: tuple[str, str]
+) -> dict[tuple[str, str], list[GroupForecast]]:
+    """The forecast of each group from `first` to `last` (code, demand type), by period."""
+    rows = await query_serving(
+        serving,
+        context,
+        f"SELECT {_code(by)} AS code, toString(demand_type) AS type, period_start, "  # noqa: S608 - constants
+        "sum(forecast) AS total, any(quantile_levels) AS levels, any(quantiles) AS spread FROM forecast "
+        f"WHERE run_id = {{run:UUID}} AND ({_code(by)}, toString(demand_type)) >= ({{code:String}}, {{type:String}}) "
+        f"AND ({_code(by)}, toString(demand_type)) <= ({{last_code:String}}, {{last_type:String}}) "
+        "GROUP BY code, type, period_start ORDER BY code, type, period_start",
+        {"run": run_id, "code": first[0], "type": first[1], "last_code": last[0], "last_type": last[1]},
+    )
+    found: dict[tuple[str, str], list[GroupForecast]] = {}
+    for row in rows:
+        found.setdefault((str(row["code"]), str(row["type"])), []).append(
+            GroupForecast(
+                date.fromisoformat(str(row["period_start"])),
+                float(str(row["total"])),
+                _floats(row["levels"]),
+                _floats(row["spread"]),
+            )
+        )
+    return found
+
+
+def _sums(value: object) -> list[float | None]:
+    if not isinstance(value, list):
+        raise TypeError("expected an array")
+    return [None if item is None else float(str(item)) for item in value]
+
+
+def _code(by: GroupKey) -> str:
+    return by.column or "''"
 
 
 def _keys(row: Row) -> SeriesKeys:
