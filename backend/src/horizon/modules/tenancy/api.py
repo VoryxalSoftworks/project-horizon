@@ -27,7 +27,7 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationDirectory,
     OrganizationExists,
 )
-from horizon.modules.tenancy.application.revocation import MemberDirectory, deactivate_user, remove_member
+from horizon.modules.tenancy.application.revocation import Deactivation, MemberDirectory, deactivate_user, remove_member
 from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorDirectory,
     SecondFactorReset,
@@ -41,6 +41,7 @@ from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
     InvalidSlug,
     InvalidTenantName,
+    LastTenantAdmin,
     ManagedMember,
     MemberNotFound,
     OrganizationConflict,
@@ -61,6 +62,7 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
+    "Deactivation",
     "FederatedUser",
     "Flag",
     "FlagNotFound",
@@ -71,6 +73,7 @@ __all__: list[str] = [
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
+    "LastTenantAdmin",
     "ManagedMember",
     "MemberDirectory",
     "MemberNotFound",

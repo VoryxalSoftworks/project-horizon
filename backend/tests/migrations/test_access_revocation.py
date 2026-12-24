@@ -109,8 +109,8 @@ def events(tenant_id: UUID) -> list[audit.Event]:
     return asyncio.run(read())
 
 
-def deactivate(user_id: UUID) -> list[UUID]:
-    async def run() -> list[UUID]:
+def deactivate(user_id: UUID) -> tenancy.Deactivation:
+    async def run() -> tenancy.Deactivation:
         async with operator() as (work, directory):
             return await tenancy.deactivate_user(
                 work, user_id=user_id, actor=ACTOR, directory=directory, contexts=operator_context
@@ -137,7 +137,7 @@ def test_deactivating_a_user_ends_refresh_sessions_and_sign_in(migrated: str, ad
     login = support.browser_login(user)
     assert login.tokens is not None
 
-    assert deactivate(UUID(user.id)) == [tenant.id]
+    assert deactivate(UUID(user.id)) == tenancy.Deactivation([tenant.id], without_admin=[], unchecked=[])
 
     kept = admin.get(f"/users/{user.id}")
     assert kept["enabled"] is False
@@ -182,6 +182,21 @@ def test_removing_a_membership_ends_the_sessions_and_keeps_the_other_tenant(
     (event,) = [each for each in events(left.id) if each.target_id == user.id]
     assert (event.action, event.details) == ("member.removed", {"membership": "removed"})
     assert not [each for each in events(kept.id) if each.target_id == user.id]
+
+
+def test_the_last_tenant_admin_is_removed_only_once_disabled(migrated: str, admin: Any) -> None:  # noqa: ANN401
+    tenant, organization_id = new_tenant(admin)
+    last = admin.user(organization_id, tenant_id=tenant.id, roles=("tenant-admin",))
+    admin.user(organization_id, tenant_id=tenant.id)  # a viewer is no admin
+
+    with pytest.raises(tenancy.LastTenantAdmin):
+        remove(tenant.id, UUID(last.id))
+    assert last.id in {member["id"] for member in admin.get(f"/organizations/{organization_id}/members")}
+    assert [each for each in events(tenant.id) if each.target_id == last.id] == []
+
+    ended = deactivate(UUID(last.id))
+    assert ended == tenancy.Deactivation([tenant.id], without_admin=[tenant.id], unchecked=[])
+    assert remove(tenant.id, UUID(last.id)) is True
 
 
 def test_removing_a_non_member_still_ends_their_sessions(migrated: str, admin: Any) -> None:  # noqa: ANN401

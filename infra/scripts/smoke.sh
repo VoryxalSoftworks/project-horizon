@@ -20,12 +20,16 @@ forward() {  # forward <service> <local port>
 
 # api: up, ready (its dependencies answer), and the expected environment and commit.
 forward "$release-api" 18080
-curl -fsS http://127.0.0.1:18080/healthz | grep -q '"ok"'
-curl -fsS http://127.0.0.1:18080/readyz | grep -q '"ready"'
+# Every answer goes into a variable first: `curl | grep -q` fails under pipefail when grep finds its text and leaves
+# before curl has written everything.
+health="$(curl -fsS http://127.0.0.1:18080/healthz)"
+grep -q '"ok"' <<<"$health" || { echo "api: not healthy: $health"; exit 1; }
+ready="$(curl -fsS http://127.0.0.1:18080/readyz)"
+grep -q '"ready"' <<<"$ready" || { echo "api: not ready: $ready"; exit 1; }
 version="$(curl -fsS http://127.0.0.1:18080/version)"
 echo "api version: $version"
-echo "$version" | grep -q "\"environment\":\"$want_env\"" || { echo "api: wrong environment"; exit 1; }
-if [ -n "$want_commit" ]; then echo "$version" | grep -q "\"commit\":\"$want_commit\"" || { echo "api: wrong commit"; exit 1; }; fi
+grep -q "\"environment\":\"$want_env\"" <<<"$version" || { echo "api: wrong environment"; exit 1; }
+if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$version" || { echo "api: wrong commit"; exit 1; }; fi
 
 # worker: every task queue's container is ready and has not restarted.
 kubectl -n "$ns" wait pod -l "app.kubernetes.io/name=horizon-worker,app.kubernetes.io/instance=$release" \
@@ -36,11 +40,13 @@ restarts="$(kubectl -n "$ns" get pod -l "app.kubernetes.io/name=horizon-worker,a
 
 # web: serves the app, and the expected commit.
 forward "$release-web" 18081
-curl -fsS http://127.0.0.1:18081/ | grep -q '<div id="root">' || { echo "web: no app at /"; exit 1; }
-curl -fsS -o /dev/null -D - http://127.0.0.1:18081/ | grep -qi "^content-security-policy:.*script-src 'self';" \
+page="$(curl -fsS http://127.0.0.1:18081/)"
+grep -q '<div id="root">' <<<"$page" || { echo "web: no app at /"; exit 1; }
+headers="$(curl -fsS -o /dev/null -D - http://127.0.0.1:18081/)"
+grep -qi "^content-security-policy:.*script-src 'self';" <<<"$headers" \
   || { echo "web: no Content-Security-Policy at /"; exit 1; }
 web_version="$(curl -fsS http://127.0.0.1:18081/version.json)"
 echo "web version: $web_version"
-if [ -n "$want_commit" ]; then echo "$web_version" | grep -q "\"commit\":\"$want_commit\"" || { echo "web: wrong commit"; exit 1; }; fi
+if [ -n "$want_commit" ]; then grep -q "\"commit\":\"$want_commit\"" <<<"$web_version" || { echo "web: wrong commit"; exit 1; }; fi
 
 echo "smoke checks passed for $release in $ns ($want_env): api, worker, web"
