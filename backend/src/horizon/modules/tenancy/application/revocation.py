@@ -143,7 +143,11 @@ async def remove_member(
             async with asyncio.timeout(CHANGE_SECONDS):
                 removed = await directory.remove_member(organization.id, user_id)
                 await directory.end_sessions(user_id)
-        except TimeoutError as error:
+        except TimeoutError as error:  # a call given up may still take effect, after the locks are gone
+            logger.exception(
+                "a member may have been removed without its event: run remove-member again",
+                extra={"tenant_id": str(context.tenant_id), "user_id": str(user_id)},
+            )
             raise IdentityProviderUnavailable("the identity provider took too long") from error
         details = {"membership": "removed" if removed else "absent"}
         await delete_member(connection, str(user_id))

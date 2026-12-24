@@ -112,7 +112,12 @@ def work(monkeypatch: pytest.MonkeyPatch) -> Work:
 
     monkeypatch.setattr(member_roles, "record", record)
     monkeypatch.setattr(member_roles, "write_granted_roles", listed)
+
+    async def lock_admins(connection: object, tenant_id: UUID, *, idle_seconds: int) -> None:
+        assert tenant_id == TENANT_A and idle_seconds > 2 * member_roles.CHANGE_SECONDS
+
     monkeypatch.setattr(member_roles, "lock_user", lock)
+    monkeypatch.setattr(member_roles, "lock_admins", lock_admins)
     return Work()
 
 

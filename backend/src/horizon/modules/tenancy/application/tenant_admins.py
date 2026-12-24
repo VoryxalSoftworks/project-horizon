@@ -6,7 +6,8 @@ since `tenancy.members` can be behind (ADR-0023): the table only says whom to as
 before every member of the organization was looked at.
 
 A change that can cost the tenant an admin holds the lock on the tenant's admins from this check until its transaction
-ends, so two admins who demote each other are decided one after the other. The lock is the last one a change takes,
+ends, so two admins who demote each other are decided one after the other. A change that makes someone an admin holds
+it too: it can fail and be undone, and until then nobody may count on it. The lock is the last one a change takes,
 after the lock on the user and before it writes a row. Its holder reads the other admins without their locks, so it
 waits for nobody.
 """

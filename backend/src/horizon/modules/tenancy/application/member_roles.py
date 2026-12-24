@@ -34,7 +34,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.tenancy.application.tenant_admins import CHECK_SECONDS, AdminDirectory, keep_an_admin
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
-from horizon.modules.tenancy.infrastructure.member_lock import lock_user
+from horizon.modules.tenancy.infrastructure.member_lock import lock_admins, lock_user
 from horizon.modules.tenancy.infrastructure.members_table import write_granted_roles
 
 logger = logging.getLogger("horizon.tenancy")
@@ -99,6 +99,8 @@ async def set_member_roles(
                     directory=directory,
                     idle_seconds=IDLE_SECONDS,
                 )
+            elif TENANT_ADMIN in roles - before:  # until it commits this may be undone, so nobody counts on it yet
+                await lock_admins(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
             await write_granted_roles(connection, str(user_id), roles)
             details = {"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))}
             await record(

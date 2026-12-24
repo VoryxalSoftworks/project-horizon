@@ -257,6 +257,65 @@ def test_a_slow_identity_provider_changes_nothing(
     with_tenants(tenants, scenario)
 
 
+def test_a_new_admin_does_not_count_until_the_change_is_made(migrated: str, tenants: list[TenantContext]) -> None:
+    """Their role is there, but the change fails and takes it back: the last admin was not let go meanwhile."""
+
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        [last] = await people(acme, "last")
+        [new] = await people(acme, "new", role="approver")
+        reached, go_on = asyncio.Event(), asyncio.Event()
+        end_sessions = acme.directory.end_sessions
+
+        async def fails_late(user_id: UUID) -> None:
+            if user_id == new.id:
+                reached.set()
+                await go_on.wait()
+                raise tenancy.IdentityProviderUnavailable("down")
+            await end_sessions(user_id)
+
+        acme.directory.end_sessions = fails_late  # type: ignore[method-assign]
+        promoting = asyncio.create_task(
+            tenancy.set_member_roles(
+                acme.work,
+                acme.context,
+                user_id=new.id,
+                roles=frozenset({"tenant-admin"}),
+                actor=SYSTEM,
+                directory=acme.directory,
+            )
+        )
+        await reached.wait()
+        assert "tenant-admin" in new.roles
+        demoting = asyncio.create_task(operate(acme, "demote", last)())
+        await asyncio.sleep(0.5)
+        go_on.set()
+
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await promoting
+        assert await demoting == "last_tenant_admin"
+        assert admins(acme) == [last]
+
+    with_tenants(tenants, scenario)
+
+
+def test_a_wait_for_another_change_ends_as_a_refusal_that_a_retry_gets_past(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HORIZON_PG_STATEMENT_TIMEOUT_MS", "2000")
+
+    async def scenario(acme: Tenant, _: Tenant) -> None:
+        ana, bruno, _carla = await people(acme, "ana", "bruno", "carla")
+        reached, go_on = acme.directory.pause("remove_member")
+        removing = asyncio.create_task(operate(acme, "remove", ana)())
+        await reached.wait()
+        assert await operate(acme, "demote", bruno)() == "identity_provider_unavailable"
+        go_on.set()
+        assert await removing is None
+        assert await operate(acme, "demote", bruno)() is None
+
+    with_tenants(tenants, scenario)
+
+
 def test_another_tenants_changes_do_not_wait(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(acme: Tenant, globex: Tenant) -> None:
         ana, _ = await people(acme, "ana", "bruno")
