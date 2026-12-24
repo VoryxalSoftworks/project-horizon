@@ -316,6 +316,7 @@ def test_the_worker_configures_telemetry_as_the_worker_role(monkeypatch: pytest.
     assert (roles, handlers) == (["worker"], [handler])
 
 
+@pytest.mark.slow
 def test_the_forecast_queues_load_only_when_served() -> None:
     import subprocess
     import sys

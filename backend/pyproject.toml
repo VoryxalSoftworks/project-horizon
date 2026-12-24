@@ -100,8 +100,12 @@ ignore_missing_imports = true
 # Module tests live next to their module (repository-structure §2).
 testpaths = ["tests", "src/horizon/modules"]
 # Integration tests need the local stack (`make up`); run them with `pytest -m integration`.
-addopts = "-m 'not integration'"
-markers = ["integration: needs the local stack from infra/docker/compose.yaml (make up)"]
+# fugue, which statsforecast brings, registers two plugins that load pandas at every start; no test uses them.
+addopts = "-m 'not integration' -p no:fugue_test -p no:fugue_test_fixtures"
+markers = [
+    "integration: needs the local stack from infra/docker/compose.yaml (make up)",
+    "slow: takes about 5 seconds or more; `tools/check.py --changed` leaves it to `ci`, which runs every test",
+]
 
 # `pytest --cov`. The CI `coverage` job combines the data of several jobs, so paths are relative to backend/.
 [tool.coverage.run]

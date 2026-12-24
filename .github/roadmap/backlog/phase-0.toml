@@ -311,6 +311,24 @@ acceptance = [
 prereqs = []
 evidence = "acceptance"
 
+# #411
+[[issue]]
+key = "p0-quick-checks-2"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the local check takes about a minute, whatever a branch changes"
+outcome = "Checking a change on a contributor's PC takes about a minute, whatever it touches."
+acceptance = [
+  "A change of only the project's own version in `backend/pyproject.toml` and `backend/uv.lock` does not run every unit test. A changed dependency still does",
+  "`--changed` leaves tests marked `slow` to `ci`, unless the branch changes that test file. It prints how many it left. Every test that takes more than about 5 seconds has the mark",
+  "The static checks, the web checks and the tests run at the same time, within the memory of a 16 GB PC",
+  "It prints how long each step took, slowest first",
+  "`ci` runs every test, `slow` ones included, and a test fails if it does not",
+  "`docs/03-engineering` says what to run on the PC and what to leave to `ci`: the files touched here, a draft pull request early, the rest there",
+]
+prereqs = []
+evidence = "acceptance"
+
 # #374
 [[issue]]
 key = "p0-merge-notice"

@@ -6,7 +6,10 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
 
+
+@pytest.mark.slow
 def test_the_api_imports_nothing_from_the_ml_group() -> None:
     probe = (
         "import sys, horizon.entrypoints.api; heavy = ('polars', 'statsforecast', 'xlsxwriter', 'horizon.ml', "

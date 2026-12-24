@@ -16,6 +16,7 @@ def test_list_shows_the_datasets(capsys: pytest.CaptureFixture[str]) -> None:
     assert "synthetic-tiny" in out and "synthetic-default" in out
 
 
+@pytest.mark.slow
 def test_run_then_compare(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     args = ["run", "synthetic-tiny", "--manifest", MANIFEST, "--data-dir", str(tmp_path)]
     assert main(args) == 0

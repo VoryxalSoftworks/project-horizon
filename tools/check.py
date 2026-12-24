@@ -11,8 +11,10 @@ Exit code 0 when every check that could run passed. A check whose tool is not in
 
 `--changed` compares the files here, committed or not, with where the branch left `origin/main`. It runs the areas
 those files can affect, as `ci` does (tools/ci_scope.py), and of the backend's unit tests only the files that changed,
-import a changed module or name a changed file. A test reached only through other modules is left to `ci`, which
-runs them all on the pull request (issue #380).
+import a changed module or name a changed file. A test reached only through other modules is left to `ci`, and so is
+one marked `slow` unless the branch changes its file: `ci` runs them all on the pull request (issues #380 and #411).
+
+The checks run at the same time, `AT_ONCE` of them, and the last lines say which took longest.
 
 The list grows with each new area. A check may carry a guard: `web` runs only once the pnpm workspace
 has a package (apps/*, packages/*), and then runs each package's `lint`, `typecheck` and `test`
@@ -22,11 +24,13 @@ scripts. `agent` checks the Go Bridge Agent (apps/bridge-agent): vet, tests and 
 from __future__ import annotations
 
 import ast
+import re
 import shutil
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,8 +45,17 @@ TAIL = 30  # lines of output shown for a failing check
 PARALLEL = ["-n", "logical", "--maxprocesses", "4", "--dist", "loadfile"]
 
 
+AT_ONCE = 3  # checks at the same time: a 16 GB PC holds them and the local stack
 FEW = 10  # test files that one process runs; more get PARALLEL
 NO_TESTS = 5  # pytest's exit code when it ran none: the chosen files hold only integration tests
+UNIT = ["uv", "run", "pytest", "-q", "-x", "--no-header"]
+QUICK = ["-m", "not integration and not slow"]
+CHANGED, TOUCHED = "changed tests", "touched tests"
+# Where the project's own version is written: moving it changes no dependency, so no test for it.
+OWN_VERSION = {
+    "backend/pyproject.toml": re.compile(r'(\A\[project\]\nname = "horizon"\nversion = )"[^"]*"'),
+    "backend/uv.lock": re.compile(r'(\nname = "horizon"\nversion = )"[^"]*"(?=\nsource = \{ editable)'),
+}
 JOBS = {"backend": "backend", "web": "web", "infra": "infra", "agent": "bridge-agent"}  # area -> its `ci` job
 
 
@@ -98,11 +111,10 @@ def run(name: str, cmd: list[str], cwd: Path, guard: Guard) -> str:
         print(f"skip {name}: `{cmd[0]}` not installed (CI runs it)")
         return "skipped"
     proc = subprocess.run(cmd, check=False, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode == 0 or (name == "touched tests" and proc.returncode == NO_TESTS):
+    if proc.returncode == 0 or (name in (CHANGED, TOUCHED) and proc.returncode == NO_TESTS):
         return "ok"
     out = (proc.stdout + proc.stderr).strip().splitlines()
-    print(f"FAIL {name}: {' '.join(cmd)}  (in {cwd.relative_to(ROOT) or '.'})")
-    print("\n".join(out[-TAIL:]))
+    print("\n".join([f"FAIL {name}: {' '.join(cmd)}  (in {cwd.relative_to(ROOT) or '.'})", *out[-TAIL:]]))
     return "failed"
 
 
@@ -112,6 +124,19 @@ def changed_files(root: Path = ROOT) -> list[str]:
     listed = [ci_scope.git(root, "-c", "core.quotepath=off", *args) for args in (
         ("diff", "--name-only", "--no-renames", base), ("ls-files", "--others", "--exclude-standard"))]
     return sorted({name for names in listed for name in names.splitlines()})
+
+
+def without_own_version(changed: list[str], root: Path = ROOT) -> list[str]:
+    """The files but those in which only the project's own version differs from where the branch left origin/main."""
+    base = ci_scope.git(root, "merge-base", "origin/main", "HEAD").strip()
+
+    def moved_only(name: str) -> bool:
+        if name not in OWN_VERSION or not (root / name).is_file():
+            return False
+        before, now = ci_scope.git(root, "show", f"{base}:{name}"), (root / name).read_text(encoding="utf-8")
+        return OWN_VERSION[name].sub(r"\1", before).strip() == OWN_VERSION[name].sub(r"\1", now).strip()
+
+    return [name for name in changed if not moved_only(name)]
 
 
 def areas_of(changed: list[str]) -> list[str]:
@@ -134,6 +159,13 @@ def imports(source: str) -> set[str]:
     return names
 
 
+def unit_test_files(root: Path = ROOT) -> list[str]:
+    """The backend's test files, relative to backend/. Some hold only integration tests."""
+    backend = root / "backend"
+    found = sorted([*backend.glob("tests/**/test_*.py"), *backend.glob("src/horizon/modules/**/test_*.py")])
+    return [test.relative_to(backend).as_posix() for test in found]
+
+
 def touched_tests(changed: Iterable[str], root: Path = ROOT) -> list[str] | None:
     """The backend's test files that the changes touch, relative to backend/. None when all of them may be."""
     files = [PurePosixPath(name) for name in changed]
@@ -148,13 +180,25 @@ def touched_tests(changed: Iterable[str], root: Path = ROOT) -> list[str] | None
             words.add(name.stem)  # a helper: tests import it by several paths
         else:
             words.add(name.name)
-    backend, chosen = root / "backend", []
-    for test in sorted([*backend.glob("tests/**/test_*.py"), *backend.glob("src/horizon/modules/**/test_*.py")]):
-        source = test.read_text(encoding="utf-8")
-        own = PurePosixPath(test.relative_to(root).as_posix())
+    chosen = []
+    for test in unit_test_files(root):
+        source = (root / "backend" / test).read_text(encoding="utf-8")
+        own = PurePosixPath("backend", test)
         if own in files or any(word in source for word in words) or modules & imports(source):
-            chosen.append(test.relative_to(backend).as_posix())
+            chosen.append(test)
     return chosen
+
+
+def slow_tests(files: Iterable[str], root: Path = ROOT) -> int:
+    """How many tests of these files, relative to backend/, are marked `slow`: a parametrized one counts once."""
+    count = 0
+    for name in files:
+        tree = ast.parse((root / "backend" / name).read_text(encoding="utf-8"))
+        whole = any(isinstance(node, ast.Assign) and "pytestmark" in ast.unparse(node.targets[0])
+                    and "mark.slow" in ast.unparse(node.value) for node in tree.body)
+        tests = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+        count += sum(whole or any("mark.slow" in ast.unparse(mark) for mark in test.decorator_list) for test in tests)
+    return count
 
 
 def only_changed(areas: list[str]) -> tuple[list[str], dict[str, list[tuple[str, list[str], Path, Guard]]]]:
@@ -163,11 +207,19 @@ def only_changed(areas: list[str]) -> tuple[list[str], dict[str, list[tuple[str,
     chosen = [area for area in areas_of(changed) if area in areas] if changed else []
     print(f"changed: {len(changed)} file(s) against origin/main -> {', '.join(chosen) or 'nothing to check'}")
     checks = {area: CHECKS[area] for area in chosen}
-    if "backend" in checks and (tests := touched_tests(changed)) is not None:
-        print(f"unit tests: {len(tests)} file(s) touched; `ci` runs the rest")
-        command = ["uv", "run", "pytest", "-q", "-x", "--no-header", *(PARALLEL if len(tests) > FEW else []), *tests]
-        others = [check for check in CHECKS["backend"] if check[0] != "pytest"]
-        checks["backend"] = [*others, *([("touched tests", command, BACKEND, always)] if tests else [])]
+    if "backend" in checks:
+        tests, every = touched_tests(without_own_version(changed)), unit_test_files()
+        own = [test for test in every if f"backend/{test}" in changed]  # whole, slow tests included
+        others = [test for test in (every if tests is None else tests) if test not in own]
+        why = "every file, as dependencies or the test setup changed" if tests is None else (
+            f"{len(own) + len(others)} file(s) touched, {len(own)} of them changed here")
+        print(f"unit tests: {why}; `ci` runs the rest, and {slow_tests(others)} slow test(s) of these")
+        # Every file is given as none: pytest's own order decides which `conftest` a test imports by name.
+        chosen_tests = [(name, [*UNIT, *marks, *(PARALLEL if len(files) > FEW else []), *named])
+                        for name, marks, files, named in (
+                            (CHANGED, [], own, own), (TOUCHED, QUICK, others, [] if tests is None else others)) if files]
+        static = [check for check in CHECKS["backend"] if check[0] != "pytest"]
+        checks["backend"] = [*static, *((name, command, BACKEND, always) for name, command in chosen_tests)]
     return chosen, checks
 
 
@@ -179,18 +231,27 @@ def main(argv: list[str]) -> int:
     if unknown:
         print(f"unknown area {unknown}; choose from {list(CHECKS)}")
         return 2
-    start, results, checks = time.monotonic(), [], CHECKS
+    start, results, checks = time.monotonic(), {}, CHECKS
     if quick:
         try:
             areas, checks = only_changed(areas)
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"the changes are unknown, so everything runs: {exc}")
-    for area in areas:
-        for name, cmd, cwd, guard in checks[area]:
-            results.append(run(name, cmd, cwd, guard))
-    failed, skipped = results.count("failed"), results.count("skipped")
+
+    def timed(check: tuple[str, list[str], Path, Guard]) -> tuple[str, str, float]:
+        began = time.monotonic()
+        return check[0], run(*check), time.monotonic() - began
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        for done in as_completed([pool.submit(timed, check) for area in areas for check in checks[area]]):
+            name, result, took = done.result()
+            results[name] = (result, took)
+    outcomes = [result for result, _ in results.values()]
+    failed, skipped = outcomes.count("failed"), outcomes.count("skipped")
+    longest = sorted(((took, name) for name, (result, took) in results.items() if result != "skipped"), reverse=True)
+    print("took: " + ", ".join(f"{name} {took:.0f}s" for took, name in longest))
     verdict = "FAILED" if failed else "PASSED"
-    print(f"{verdict}: {results.count('ok')} ok, {failed} failed, {skipped} skipped ({time.monotonic() - start:.0f}s)")
+    print(f"{verdict}: {outcomes.count('ok')} ok, {failed} failed, {skipped} skipped ({time.monotonic() - start:.0f}s)")
     return 1 if failed else 0
 
 

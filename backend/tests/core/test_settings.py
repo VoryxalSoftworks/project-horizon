@@ -122,6 +122,7 @@ def test_otlp_endpoint_must_be_an_http_url(monkeypatch: pytest.MonkeyPatch) -> N
         load_settings()
 
 
+@pytest.mark.slow
 def test_invalid_setting_fails_startup_without_echoing_secrets() -> None:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("HORIZON_")}
     env |= {"HORIZON_PG_PASSWORD": "s3cr3t-value", "HORIZON_PG_PORT": "s3cr3t-port"}

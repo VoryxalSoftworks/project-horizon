@@ -10,10 +10,14 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from horizon.benchmarks.datasets import dataset_sha256
 from horizon.benchmarks.manifest import Manifest, load_manifest
 from horizon.synthetic import resolve, write_dataset
 
+# Each test generates or scores a dataset.
+pytestmark = pytest.mark.slow
 MANIFEST = Path(__file__).resolve().parents[3] / "benchmarks" / "datasets.toml"
 
 

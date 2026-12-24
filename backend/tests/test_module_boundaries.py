@@ -72,6 +72,7 @@ def test_the_gateway_may_not_import_a_module_beyond_ingestions_api(src: Path) ->
     assert_broken(lint_imports(src), "The gateway imports only core and ingestion's api.py (ADR-0014)")
 
 
+@pytest.mark.slow
 def test_generated_module_has_section_2_layout_and_passes_contracts(src: Path) -> None:
     module_dir = src / "horizon/modules/copilot"
     for part in ("api.py", "events.py", "domain", "application", "infrastructure", "http", "workflows", "tests"):

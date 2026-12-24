@@ -523,6 +523,7 @@ def test_the_choice_rule_has_its_own_name_in_a_run() -> None:
     assert rule_name(bt.choose_lowest_error) != rule_name(bt.choose_benchmark)
 
 
+@pytest.mark.slow
 def test_the_challengers_compete_and_the_holdout_does_not_choose() -> None:
     from horizon.ml.challengers import CHALLENGERS
 
