@@ -630,7 +630,7 @@
   "planning.about.replaces": "Reemplaza definitivamente el plan publicado hoy en este alcance: {name}, versión {version}.",
   "planning.about.replacesNone": "No se reemplaza ningún plan publicado en este alcance.",
   "planning.about.replacesNewer": "Atención: el plan reemplazado es más nuevo que este.",
-  "planning.about.own": "Usted mismo envió este plan a revisión.",
+  "planning.about.own": "Este plan lo envió a revisión usted.",
   "planning.about.freeze": "Congelar no se puede deshacer, y ninguna publicación futura reemplaza este plan. Por ahora, un plan congelado tampoco tiene un registro de la precisión del pronóstico.",
   "planning.moved.submit": "Plan enviado a revisión.",
   "planning.moved.reopen": "Plan devuelto a borrador.",
@@ -639,11 +639,14 @@
   "planning.moved.changed": "Este plan cambió mientras tanto. Su estado ahora es: {status}. Revíselo antes de continuar.",
   "planning.error.run_not_published": "Se publicó un pronóstico más nuevo mientras tanto. Revise el pronóstico que se muestra y cree el plan de nuevo.",
   "planning.error.run_not_found": "Se publicó un pronóstico más nuevo mientras tanto. Revise el pronóstico que se muestra y cree el plan de nuevo.",
-  "planning.error.replaced_plan_changed": "El plan publicado de este alcance cambió mientras tanto. Revise cuál se reemplazará y confirme de nuevo.",
+  "planning.error.replaced_plan_changed": "El plan publicado de este alcance cambió mientras tanto, y no se publicó nada ahora. Inicie la publicación de nuevo para ver cuál se reemplazará.",
   "planning.error.idempotency_key_in_use": "El plan todavía se está creando. Intente de nuevo en un momento.",
   "planning.history.created": "Creado el {day}{you, select, yes { por usted} other {}}",
   "planning.history.submitted": "Enviado el {day}{you, select, yes { por usted} other {}}",
   "planning.history.published": "Publicado el {day}{you, select, yes { por usted} other {}}",
   "planning.history.frozen": "Congelado el {day}{you, select, yes { por usted} other {}}",
-  "planning.history.superseded": "Reemplazado el {day}"
+  "planning.history.superseded": "Reemplazado el {day}",
+  "planning.new.scopeGone": "El alcance elegido ya no tiene un pronóstico publicado en la lista. Elija otro.",
+  "planning.new.openLoading": "Comprobando si ya hay planes en curso sobre este pronóstico…",
+  "planning.error.outcome_unknown": "No se pudo confirmar si el paso se realizó. Intente de nuevo: si ya se realizó, no se repetirá."
 }

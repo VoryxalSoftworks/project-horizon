@@ -20,12 +20,7 @@ import {
 import { errorMessage, statusName } from "./messages";
 
 /** Refusals that say the step was not taken. After any other failure, only the plan itself can tell. */
-const NOT_TAKEN = new Set([
-  "plan_version_not_found",
-  "forbidden",
-  "unauthenticated",
-  "rate_limited",
-]);
+const NOT_TAKEN = new Set(["plan_version_not_found", "unauthenticated", "rate_limited"]);
 
 const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "unexpected");
 
@@ -44,6 +39,8 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
   const [reading, setReading] = useState(false);
   const [asked, setAsked] = useState<{ move: Move; seen: Seen; code?: string }>();
   const [notice, setNotice] = useState<Notice>();
+  /** The API refused the person: their access changed since the app read it. */
+  const [refused, setRefused] = useState(false);
   const opener = useRef<HTMLElement>(null);
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -66,7 +63,15 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
         end({ kind: "changed" });
         return;
       }
-      if (move === "publish") seen.replaces = await publishedPlan(plan.scope);
+      if (move === "publish") {
+        seen.replaces = await publishedPlan(plan.scope);
+        if (seen.replaces?.id === plan.id) {
+          // Published between the two reads.
+          setPlan(seen.replaces);
+          end({ kind: "changed" });
+          return;
+        }
+      }
       setAsked({ move, seen });
     } catch (error) {
       end({ kind: "failed", code: codeOf(error) });
@@ -77,6 +82,11 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
 
   /** After a failure: the step was taken, or someone else took one, or it can be tried again. */
   const settle = async (move: Move, seen: Seen, code: string) => {
+    if (code === "forbidden") {
+      setRefused(true);
+      end({ kind: "failed", code });
+      return;
+    }
     if (NOT_TAKEN.has(code)) {
       setAsked({ move, seen, code });
       return;
@@ -85,12 +95,15 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
     try {
       now = await readPlan(plan.id);
     } catch {
-      setAsked({ move, seen, code });
+      setAsked({ move, seen, code: "outcome_unknown" });
       return;
     }
     setPlan(now.plan);
     if (now.version === seen.version) setAsked({ move, seen, code });
-    else end(wasMoved(now.plan, move, me.user_id) ? { kind: "done", move } : { kind: "changed" });
+    else
+      end(
+        wasMoved(now.plan, move, me.user_id, code) ? { kind: "done", move } : { kind: "changed" },
+      );
   };
 
   const confirm = async (move: Move, seen: Seen) => {
@@ -99,8 +112,13 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
       if (move === "publish") {
         // The plan's revision does not cover the version that it replaces.
         const replaces = await publishedPlan(plan.scope);
+        if (replaces?.id === plan.id) {
+          await settle(move, seen, "plan_version_wrong_state");
+          return;
+        }
         if (replaces?.id !== seen.replaces?.id) {
-          setAsked({ move, seen: { ...seen, replaces }, code: "replaced_plan_changed" });
+          // Closed, not redrawn: a second press of the same button must not confirm what nobody read.
+          end({ kind: "failed", code: "replaced_plan_changed" });
           return;
         }
       }
@@ -111,7 +129,7 @@ export function PlanHeader({ plan: loaded }: { plan: Plan }) {
     }
   };
 
-  const moves = movesFor(plan, can);
+  const moves = refused ? [] : movesFor(plan, can);
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">

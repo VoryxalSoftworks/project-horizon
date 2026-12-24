@@ -62,6 +62,7 @@ let provider: FakeProvider;
 let session: Session;
 let plans: Map<string, { plan: Plan; revision: number }>;
 let runs: Run[];
+let unread: boolean; // whether reading a plan fails now
 let made: { key: string | null; body: unknown }[];
 /** Runs once, as the next change arrives: what someone else does first, or an answer that is lost. */
 let before: ((change: () => Response) => Response) | undefined;
@@ -124,6 +125,7 @@ async function api(request: Request, me: Me): Promise<Response> {
   if (name !== undefined)
     return first(() => move(id, name, request.headers.get("If-Match"), me.user_id));
   const kept = plans.get(id);
+  if (kept !== undefined && unread) return new Response("bad gateway", { status: 502 });
   if (kept !== undefined)
     return Response.json(kept.plan, { headers: { ETag: `"${String(kept.revision)}"` } });
   if (pathname.endsWith("/grid:query"))
@@ -154,6 +156,7 @@ beforeEach(() => {
   plans = new Map();
   runs = [run];
   made = [];
+  unread = false;
   before = undefined;
   // jsdom has no layout: without a size, the grid has no cells.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
@@ -271,6 +274,78 @@ describe("making a plan", () => {
     expect(screen.getByLabelText(ptBR["planning.plans.name"])).toHaveValue("Fevereiro");
     await click(ptBR["planning.new.create"]);
     expect(await screen.findByRole("heading", { name: "Fevereiro" })).toBeInTheDocument();
+  });
+
+  it("keeps one key for each plan asked for, also after another name", async () => {
+    open("/plans", planner);
+    await click(ptBR["planning.new.title"]);
+    for (const name of ["A", "B", "A"]) {
+      await fill(name);
+      before = () => new Response("bad gateway", { status: 502 });
+      const count = made.length;
+      await click(ptBR["planning.new.create"]);
+      await waitFor(async () => {
+        expect(made).toHaveLength(count + 1);
+        expect(await button(ptBR["common.close"])).toBeEnabled();
+      });
+    }
+    const [first, second, third] = made.map(({ key }) => key);
+    expect(second).not.toBe(first);
+    expect(third).toBe(first);
+  });
+
+  it("shows a plan that was made though its answer was lost", async () => {
+    open("/plans", planner);
+    await click(ptBR["planning.new.title"]);
+    await fill("Fevereiro");
+    before = (change) => {
+      change();
+      return new Response("bad gateway", { status: 502 });
+    };
+    await click(ptBR["planning.new.create"]);
+    expect(await screen.findByText(/Já há um plano em andamento/)).toBeInTheDocument();
+  });
+
+  it("never makes the plan in another scope than the one chosen", async () => {
+    runs = [run, { ...run, id: "other", scope: "export" }];
+    open("/plans", planner);
+    await click(ptBR["planning.new.title"]);
+    fireEvent.change(await screen.findByLabelText(ptBR["planning.plans.scope"]), {
+      target: { value: "export" },
+    });
+    await fill("Fevereiro");
+    runs = [run];
+    before = () => refuse("run_not_published", 409);
+    await click(ptBR["planning.new.create"]);
+    expect(await screen.findByText(ptBR["planning.new.scopeGone"])).toBeInTheDocument();
+    await click(ptBR["planning.new.create"]);
+    expect(made).toHaveLength(1);
+  });
+
+  it("cannot be closed while it is sent, and stays away once the person left", async () => {
+    let answerNow = () => {};
+    const held = new Promise<void>((resolve) => (answerNow = resolve));
+    const router = open("/plans", planner);
+    const next = provider.api;
+    provider.api = async (request) => {
+      if (request.method === "POST" && request.url.endsWith("/plan-versions")) await held;
+      return next(request);
+    };
+    await click(ptBR["planning.new.title"]);
+    await fill("Fevereiro");
+    await click(ptBR["planning.new.create"]);
+    await waitFor(async () => {
+      expect(await button(ptBR["planning.new.title"])).toBeDisabled();
+    });
+    expect(await button(ptBR["common.close"])).toBeDisabled();
+    fireEvent.click(screen.getByRole("link", { name: ptBR["review.navLabel"] }));
+    await screen.findByRole("heading", { name: ptBR["review.runs.title"] });
+    answerNow();
+    await waitFor(() => {
+      expect(made).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(router.state.location.pathname).toBe("/forecast-runs");
   });
 
   it("says that no forecast is published, and closes", async () => {
@@ -427,20 +502,61 @@ describe("moving a plan", () => {
     expect(await screen.findByText(ptBR["planning.moved.publish"])).toBeInTheDocument();
   });
 
-  it("asks again when another version was published meanwhile", async () => {
+  it("publishes nothing when another version was published meanwhile, however often it is pressed", async () => {
     keep({ status: "in_review" });
     open(PAGE, approver);
     await asked("publish");
     keep({ id: "new", name: "Fevereiro", version: 4, status: "published" });
-    await click(ptBR["planning.confirm.publish"]);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      ptBR["planning.error.replaced_plan_changed"],
-    );
-    expect(screen.getByRole("form")).toHaveTextContent("Fevereiro, versão 4");
+    const confirm = await button(ptBR["planning.confirm.publish"]);
+    fireEvent.click(confirm);
+    const alert = await screen.findByText(ptBR["planning.error.replaced_plan_changed"]);
+    fireEvent.click(confirm);
+    expect(confirm).not.toBeInTheDocument();
+    expect(alert.parentElement).toHaveFocus();
     expect([statusOf(), statusOf("new")]).toEqual(["in_review", "published"]);
+    expect(await asked("publish")).toHaveTextContent("Fevereiro, versão 4");
     await click(ptBR["planning.confirm.publish"]);
     expect(await screen.findByText(ptBR["planning.moved.publish"])).toBeInTheDocument();
     expect(statusOf("new")).toBe("superseded");
+  });
+
+  it("never says that a plan replaces itself: someone published it first", async () => {
+    keep({ status: "in_review" });
+    open(PAGE, approver);
+    await asked("publish");
+    keep({ status: "published", published_by: "user-9" }, 2);
+    await click(ptBR["planning.confirm.publish"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("agora é: Publicado");
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  });
+
+  it("does not take someone else's step for the reader's", async () => {
+    keep({ status: "in_review" });
+    open(PAGE, approver);
+    await asked("reopen");
+    keep({ status: "draft" }, 2);
+    await click(ptBR["planning.confirm.reopen"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("agora é: Rascunho");
+    expect(screen.queryByText(ptBR["planning.moved.reopen"])).not.toBeInTheDocument();
+  });
+
+  it("says that it cannot tell when the plan cannot be read after a lost answer", async () => {
+    keep({ status: "in_review" });
+    open(PAGE, approver);
+    await asked("publish");
+    before = (change) => {
+      change();
+      unread = true;
+      return new Response("bad gateway", { status: 502 });
+    };
+    await click(ptBR["planning.confirm.publish"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ptBR["planning.error.outcome_unknown"],
+    );
+    unread = false;
+    await click(ptBR["planning.confirm.publish"]); // taken already: not again
+    expect(await screen.findByText(ptBR["planning.moved.publish"])).toBeInTheDocument();
+    expect(plans.get(PLAN_ID)?.revision).toBe(2);
   });
 
   it("reads the plan after a lost answer: taken or not", async () => {
@@ -467,5 +583,9 @@ describe("moving a plan", () => {
     before = () => refuse("forbidden", 403);
     await click(ptBR["planning.confirm.publish"]);
     expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["planning.error.forbidden"]);
+    for (const step of steps)
+      expect(
+        screen.queryByRole("button", { name: ptBR[`planning.move.${step}`] }),
+      ).not.toBeInTheDocument();
   });
 });

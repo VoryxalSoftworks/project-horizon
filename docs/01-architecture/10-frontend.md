@@ -63,7 +63,7 @@ A plan's life is on the same pages (#415), with the steps of [planning engine §
 
 - **New plan** (`consensus.edit`) takes a scope and a name. The run is the scope's published one, which the screen shows with the unfinished plans already on it. The request carries an `Idempotency-Key`, so trying again makes no second plan.
 - **Submit** (`consensus.edit`), and **send back, publish and freeze** (`plans.publish`), show only in the state each one starts from. Each asks for a confirmation that says what cannot be undone. Publishing names the version it replaces, warns when that one is newer, and says when the reader submitted the plan: the same person may do both.
-- **Two people at once.** The confirmation reads the plan again as it opens, and the step names that revision (`If-Match`). When someone else moved the plan, the screen shows its state now. The revision does not cover the version that a publication replaces: the screen reads it again just before it sends, and asks again when it changed. In the instant that is left, the later publication supersedes the other.
+- **Two people at once.** The confirmation reads the plan again as it opens, and the step names that revision (`If-Match`). When someone else moved the plan, the screen shows its state now. The revision does not cover the version that a publication replaces: the screen reads it again just before it sends, and when it changed it sends nothing and the publication starts again. In the instant that is left, the later publication supersedes the other.
 - **A lost answer:** the screen reads the plan to know whether the step was taken.
 - Each step shows its date, and "you" when the reader took it: the API has no names for the others.
 

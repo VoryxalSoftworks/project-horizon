@@ -8,6 +8,7 @@ const ERRORS = [
   "run_not_published",
   "run_not_found",
   "replaced_plan_changed",
+  "outcome_unknown",
   "idempotency_key_in_use",
   "invalid_grid_query",
   "grid_not_ready",

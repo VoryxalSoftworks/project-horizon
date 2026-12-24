@@ -31,10 +31,15 @@ export function movesFor(plan: Plan, can: (permission: Permission) => boolean): 
   return MOVES.filter((move) => plan.status === STEPS[move].from && can(STEPS[move].permission));
 }
 
-/** Whether the plan is where the step leads, and the person took it there: for a step whose answer was lost. */
-export function wasMoved(plan: Plan, move: Move, userId: string): boolean {
+/** The API's answers for a plan that someone moved first. */
+const MOVED_FIRST = new Set(["precondition_failed", "plan_version_wrong_state"]);
+
+/** After a step that failed with `code`: whether it was taken all the same, by this person. The plan is where the step
+ * leads, and names them; sending back names nobody, so there only a lost answer counts. */
+export function wasMoved(plan: Plan, move: Move, userId: string, code: string): boolean {
   const { to, by } = STEPS[move];
-  return plan.status === to && (by === undefined || plan[by] === userId);
+  if (plan.status !== to) return false;
+  return by === undefined ? !MOVED_FIRST.has(code) : plan[by] === userId;
 }
 
 /** A plan as a confirmation shows it. */

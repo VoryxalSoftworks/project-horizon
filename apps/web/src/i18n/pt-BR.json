@@ -637,13 +637,16 @@
   "planning.moved.publish": "Plano publicado.",
   "planning.moved.freeze": "Plano congelado.",
   "planning.moved.changed": "Este plano mudou enquanto isso. A situação dele agora é: {status}. Confira antes de continuar.",
-  "planning.error.run_not_published": "Uma previsão mais nova foi publicada enquanto isso. Confira a previsão abaixo e crie de novo.",
-  "planning.error.run_not_found": "Uma previsão mais nova foi publicada enquanto isso. Confira a previsão abaixo e crie de novo.",
-  "planning.error.replaced_plan_changed": "O plano publicado deste escopo mudou enquanto isso. Confira qual será substituído e confirme de novo.",
+  "planning.error.run_not_published": "Uma previsão mais nova foi publicada enquanto isso. Confira a previsão mostrada aqui e crie de novo.",
+  "planning.error.run_not_found": "Uma previsão mais nova foi publicada enquanto isso. Confira a previsão mostrada aqui e crie de novo.",
+  "planning.error.replaced_plan_changed": "O plano publicado deste escopo mudou enquanto isso, e nada foi publicado agora. Comece a publicação de novo para ver qual será substituído.",
   "planning.error.idempotency_key_in_use": "O plano ainda está sendo criado. Tente de novo em instantes.",
   "planning.history.created": "Criado em {day}{you, select, yes { por você} other {}}",
   "planning.history.submitted": "Enviado em {day}{you, select, yes { por você} other {}}",
   "planning.history.published": "Publicado em {day}{you, select, yes { por você} other {}}",
   "planning.history.frozen": "Congelado em {day}{you, select, yes { por você} other {}}",
-  "planning.history.superseded": "Substituído em {day}"
+  "planning.history.superseded": "Substituído em {day}",
+  "planning.new.scopeGone": "O escopo escolhido não tem mais uma previsão publicada na lista. Escolha outro.",
+  "planning.new.openLoading": "Vendo se já há planos em andamento nesta previsão…",
+  "planning.error.outcome_unknown": "Não foi possível confirmar se o passo foi feito. Tente de novo: se ele já tiver sido feito, não será repetido."
 }

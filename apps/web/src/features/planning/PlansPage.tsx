@@ -21,6 +21,7 @@ export function PlansPage({ canCreate, onMade }: PlansPageProps) {
   const intl = useIntl();
   const { date } = useFormat();
   const [creating, setCreating] = useState(false);
+  const [sending, setSending] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const plans = usePages(listPlans, String(attempt));
@@ -33,6 +34,7 @@ export function PlansPage({ canCreate, onMade }: PlansPageProps) {
           <Button
             ref={opener}
             aria-expanded={creating}
+            disabled={sending}
             onClick={() => {
               setCreating((before) => !before);
             }}
@@ -45,6 +47,7 @@ export function PlansPage({ canCreate, onMade }: PlansPageProps) {
         <Card title={intl.formatMessage({ id: "planning.new.title" })}>
           <NewPlan
             onMade={onMade}
+            onSending={setSending}
             onClose={() => {
               setCreating(false);
               opener.current?.focus();

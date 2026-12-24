@@ -639,11 +639,14 @@
   "planning.moved.changed": "This plan changed meanwhile. Its status now is: {status}. Check it before you go on.",
   "planning.error.run_not_published": "A newer forecast was published meanwhile. Check the forecast shown here and create the plan again.",
   "planning.error.run_not_found": "A newer forecast was published meanwhile. Check the forecast shown here and create the plan again.",
-  "planning.error.replaced_plan_changed": "The published plan of this scope changed meanwhile. Check which one will be replaced and confirm again.",
+  "planning.error.replaced_plan_changed": "The published plan of this scope changed meanwhile, and nothing was published now. Start the publication again to see which one will be replaced.",
   "planning.error.idempotency_key_in_use": "The plan is still being created. Try again in a moment.",
   "planning.history.created": "Created on {day}{you, select, yes { by you} other {}}",
   "planning.history.submitted": "Submitted on {day}{you, select, yes { by you} other {}}",
   "planning.history.published": "Published on {day}{you, select, yes { by you} other {}}",
   "planning.history.frozen": "Frozen on {day}{you, select, yes { by you} other {}}",
-  "planning.history.superseded": "Superseded on {day}"
+  "planning.history.superseded": "Superseded on {day}",
+  "planning.new.scopeGone": "The chosen scope has no published forecast in the list any more. Choose another.",
+  "planning.new.openLoading": "Checking for plans in progress on this forecast…",
+  "planning.error.outcome_unknown": "It could not be confirmed whether the step was taken. Try again: if it was taken already, it is not repeated."
 }
