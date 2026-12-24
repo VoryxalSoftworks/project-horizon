@@ -107,7 +107,7 @@ async def _is_admin(directory: AdminDirectory, organization_id: str, user_id: UU
 
 
 async def _any_holds_it(directory: AdminDirectory, users: Sequence[UUID]) -> bool:
-    for some in batched(users, _AT_ONCE, strict=False):
+    for some in batched(users, _AT_ONCE):
         held = await asyncio.gather(*(directory.roles_of(user_id) for user_id in some))
         if any(TENANT_ADMIN in roles for roles in held):
             return True
