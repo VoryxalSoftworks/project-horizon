@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from horizon.benchmarks.compare import COVERAGE_BAND, compare, outside_band
+from horizon.benchmarks.compare import COVERAGE_BAND, compare, is_judged, outside_band
 from horizon.benchmarks.m5 import prepare
 from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import INTERMITTENT_PREFIX, Result
@@ -48,6 +48,12 @@ def _run(args: argparse.Namespace) -> int:
     if result.chosen_coverage:
         print("  coverage of the chosen forecast's 80 % interval, by scope (share, periods):")
         print("    " + "  ".join(f"{c.scope} {_number(c.share)} ({c.periods})" for c in result.chosen_coverage))
+        print("  coverage of the range of groups of series, by level (share, periods):")
+        shown = [
+            f"{c.scope} {_number(c.share)} ({c.periods}{'' if is_judged(result, c) else ', not judged'})"
+            for c in result.level_coverage
+        ]
+        print("    " + "  ".join(shown))
         _print_outside(result)
     print(f"written to {path}")
     if result.commit == "unknown":
@@ -134,7 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     m5_parser = commands.add_parser("prepare-m5", help="turn the public M5 files into one store's weekly dataset")
     m5_parser.add_argument("source", type=Path, help="directory with the M5 calendar, sales and price files")
     m5_parser.add_argument("out", type=Path, help="directory for the canonical files to upload")
-    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1)")
+    m5_parser.add_argument("--store", default="CA_1", help="M5 store id (default CA_1), or ALL for the ten stores")
     m5_parser.set_defaults(handler=_prepare_m5)
 
     args = parser.parse_args(argv)

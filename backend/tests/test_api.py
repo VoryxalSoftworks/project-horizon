@@ -18,9 +18,9 @@ def test_version_reports_build_identity(monkeypatch: pytest.MonkeyPatch) -> None
         assert client.get("/version").json() == {"version": "0.7.0", "commit": "abc123", "environment": "ci"}
 
 
-def test_no_range_is_offered_above_the_series() -> None:
-    """The range of a group is not the sum of its series' ranges (04-forecasting-engine §9). Until ranges come from
-    sample paths (#401), only one series' route has quantiles."""
+def test_ranges_above_the_series_come_only_from_the_ranges_route() -> None:
+    """The range of a group is not the sum of its series' ranges (04-forecasting-engine §9). Those of a group come
+    from the errors of its series (#401), and no other route has quantiles but that of one series."""
     contract = create_app(load_settings(), readiness_checks={}).openapi()
 
     def names(node: object, seen: frozenset[str]) -> set[str]:
@@ -43,4 +43,4 @@ def test_no_range_is_offered_above_the_series() -> None:
         for route in methods.values()
         if "quantiles" in names(route.get("responses", {}), frozenset())
     }
-    assert offered == {"/v1/forecast-runs/{run_id}/series/{series_id}"}
+    assert offered == {"/v1/forecast-runs/{run_id}/series/{series_id}", "/v1/forecast-runs/{run_id}/ranges"}

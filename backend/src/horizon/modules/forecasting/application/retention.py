@@ -94,6 +94,7 @@ async def prune_projections(
     if not pruned_ids and not dropped_snapshots and not dropped_files:
         return Pruned(0, 0, 0)
     tenant = context.tenant_id
+    await _delete(clickhouse, retention, "forecast_errors", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids))
     await _delete(clickhouse, retention, "forecast", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids))
     await _delete(
         clickhouse, retention, "snapshot_files", "snapshot_id IN {ids:Array(UUID)}", tenant, dropped_snapshots

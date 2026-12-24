@@ -15,7 +15,7 @@ import numpy as np
 import polars as pl
 import pyarrow as pa
 
-from horizon.benchmarks.chosen import forecast_chosen
+from horizon.benchmarks.chosen import Level, forecast_chosen, levels_of
 from horizon.benchmarks.datasets import OpenStorage, load_panel, open_lake, sha256_file, split
 from horizon.benchmarks.manifest import Manifest
 from horizon.benchmarks.results import FORMAT_VERSION, INTERMITTENT_PREFIX, Coverage, ModelResult, Result, Split
@@ -131,10 +131,15 @@ def run(
     subset = _intermittent(history)
     models: dict[str, ModelResult] = {}
     covered: list[Coverage] = []
+    by_level: list[Coverage] = []
+    levels: list[Level] = levels_of(panel.keys, dataset) if chosen else []
 
     def published(history: Matrix, horizon: int, season_length: int, quantiles: Sequence[float]) -> Forecast:
-        made, found = forecast_chosen(history, actual, panel.price, dataset, CHALLENGERS, tuple(quantiles))
+        made, found, groups = forecast_chosen(
+            history, actual, panel.price, dataset, CHALLENGERS, tuple(quantiles), levels
+        )
         covered.extend(found)
+        by_level.extend(groups)
         return made
 
     scored = {**(ALL_MODELS if every_model else MODELS), **(extra or {}), **({CHOSEN: published} if chosen else {})}
@@ -194,6 +199,7 @@ def run(
         quantiles=QUANTILES,
         models=models,
         chosen_coverage=tuple(covered),
+        level_coverage=tuple(by_level),
     )
     path = data_dir / "results" / dataset.name / f"{commit[:12]}{'-dirty' if dirty else ''}.json"
     result.write(path)

@@ -57,6 +57,7 @@ from horizon.modules.forecasting.domain.exports import (
     ExportRecord,
     ExportTooLarge,
 )
+from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import (
     SCOPE_PATTERN,
@@ -598,6 +599,37 @@ class ChartOut(_Model):
         )
 
 
+class GroupPeriodOut(_Model):
+    period_start: date
+    forecast: float = Field(description="The sum of the series' forecasts")
+    quantiles: list[QuantileOut] = Field(
+        description="Lowest level first. Empty when the run's backtest is too short to give a range"
+    )
+
+
+class GroupRangeOut(_Model):
+    code: str = Field(description="The code the series share; empty for the total")
+    demand_type: str = Field(description="Empty when the run's series have none. Two types are never added")
+    series: int = Field(description="How many series are in the group")
+    periods: list[GroupPeriodOut]
+
+    @classmethod
+    def of(cls, group: GroupRange) -> GroupRangeOut:
+        return cls(
+            code=group.code,
+            demand_type=group.demand_type,
+            series=group.series,
+            periods=[
+                GroupPeriodOut(
+                    period_start=period.period_start,
+                    forecast=period.forecast,
+                    quantiles=[QuantileOut(level=level, value=value) for level, value in period.quantiles],
+                )
+                for period in group.periods
+            ],
+        )
+
+
 @router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def list_runs(
@@ -650,3 +682,19 @@ async def read_series_chart(
     if number >= 2**64:
         raise SeriesNotFound("the run has no such series")
     return ChartOut.of(await review.chart(database, serving, identity.tenant, run_id, number))
+
+
+@router.get("/forecast-runs/{run_id}/ranges", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises(RunNotFound, RunNotProjected, RunWithoutRanges, UnknownGrouping, ServingBusy)
+async def list_run_ranges(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    by: Annotated[GroupKey, Query(description="What the series of a group share")] = GroupKey.TOTAL,
+) -> CursorPage[GroupRangeOut]:
+    """The run's forecast and its range for groups of series: all of them, or those of each item, location, customer
+    or channel. The range of a group is not the sum of its series' ranges, and ranges of groups cannot be added."""
+    found, cursor = await review.list_ranges(database, serving, identity.tenant, run_id, by, page)
+    return CursorPage(items=[GroupRangeOut.of(group) for group in found], next_cursor=cursor)

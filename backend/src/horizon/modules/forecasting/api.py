@@ -33,6 +33,7 @@ from typing import Any, Protocol
 from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.ranges import group_range
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
@@ -52,7 +53,13 @@ from horizon.modules.forecasting.application.backtesting import (
     read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
-from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
+from horizon.modules.forecasting.application.forecast import (
+    FORECAST,
+    ForecastInputs,
+    forecast_schema,
+    read_forecast,
+    read_forecast_errors,
+)
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -190,10 +197,12 @@ __all__ = [
     "projection_activities",
     "projection_ready",
     "forecast_schema",
+    "group_range",
     "get_run",
     "published_run",
     "read_calendar_features",
     "read_forecast",
+    "read_forecast_errors",
     "start_forecast_run",
     "worker_activities",
     "CORRECTIONS_SCHEMA",

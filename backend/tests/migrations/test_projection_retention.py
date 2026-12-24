@@ -163,6 +163,8 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         assert again == Pruned(0, 0, 0)
         assert await forecast_rows(x, old) == 0
         assert await forecast_rows(x, new) == await lake_rows(x.storage, x.acme, new)
+        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": old}) == 0
+        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": new}) == 3
         assert (
             await x.rows("SELECT count() AS n FROM snapshot_files WHERE snapshot_id = {s:UUID}", {"s": x.snapshot.id})
             == 0

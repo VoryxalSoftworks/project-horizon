@@ -85,6 +85,21 @@ def test_daily_sales_become_monday_weeks_of_one_store(source: Path, tmp_path: Pa
     assert (summary.first_period, summary.last_period) == (date(2011, 1, 31), date(2011, 2, 7))
 
 
+def test_all_stores_make_a_series_of_each_item_in_each(source: Path, tmp_path: Path) -> None:
+    summary = prepare(source, tmp_path / "out", store="ALL")
+    demand = pl.read_csv(tmp_path / "out" / DEMAND_FILE, try_parse_dates=True)
+    assert demand.select("item_code", "location_code", "quantity").rows() == [
+        ("FOODS_1_001", "CA_1", 7),
+        ("FOODS_1_001", "CA_1", 7),
+        ("FOODS_1_001", "TX_1", 35),
+        ("FOODS_1_001", "TX_1", 35),
+        ("FOODS_1_002", "CA_1", 14),
+    ]
+    assert (summary.series, summary.never_sold) == (3, 1)
+    prices = pl.read_csv(tmp_path / "out" / ITEMS_FILE).select("item_code", "unit_price").rows()
+    assert prices == [("FOODS_1_001", 4.6667), ("FOODS_1_002", 1.25)]  # one row per item: the mean of the stores
+
+
 def test_unit_price_is_the_items_mean_price_in_the_store(source: Path, tmp_path: Path) -> None:
     prepare(source, tmp_path / "out", store="CA_1")
     items = pl.read_csv(tmp_path / "out" / ITEMS_FILE)
