@@ -133,7 +133,7 @@ series_id = xxhash64(tenant_id || forecast_level_id || item_code || location_cod
 ```
 
 - The hash is stable across runs, so accuracy history and adjustments follow a series over time.
-- The `series_dim` table (PostgreSQL, mirrored to ClickHouse) maps `series_id` to its keys and to its node in every hierarchy, for the current hierarchy version.
+- In ClickHouse every row of a series carries its keys. The members of each hierarchy version are a table of their own (`hierarchy_members`, [data platform §4.3](02-data-platform.md#43-grid-query-pattern)), since each hierarchy has versions of its own.
 - Changes to keys (for example an item code is replaced) are handled by **series succession**: a mapping `old_series_id → new_series_id` with a start date. Forecasting concatenates histories; planning shows the successor.
 
 ### 4.1 Grain and observation states

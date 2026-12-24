@@ -1,0 +1,144 @@
+"""The route of the planning grid (issue #414, 09-api-design §4). Keep handlers thin."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import Depends
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from horizon.core.auditing import not_audited
+from horizon.core.http.contract import raises
+from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import InvalidCursor, ServingBusy, WorkflowsUnavailable
+from horizon.core.http.idempotency import not_idempotent
+from horizon.core.http.identity import Identity
+from horizon.core.http.pagination import PageParams
+from horizon.core.http.permissions import require_permission
+from horizon.core.http.rate_limits import cost
+from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
+from horizon.core.permissions import Permission
+from horizon.core.tenancy import TenantContext
+from horizon.modules.planning.application.grid import query_grid
+from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, InvalidGridQuery, PlanVersionNotFound
+from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, GridPage, GridQuery, Hierarchy, Level
+from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+
+router = api_router(tags=["planning"])
+
+Code = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^\x00]*$")]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LevelIn(_Model):
+    hierarchy: Hierarchy
+    level: int = Field(ge=1, le=8, description="1: items, locations, customers or channels; then the nodes above")
+
+    def level_of(self) -> Level:
+        return Level(self.hierarchy, self.level)
+
+
+class FilterIn(LevelIn):
+    codes: list[Code] = Field(
+        min_length=1,
+        max_length=200,
+        description="Any of them. The codes of all filters together have a limit of about 30,000 characters",
+    )
+
+
+class GridQueryIn(_Model):
+    rows: list[LevelIn] = Field(
+        min_length=1, max_length=32, description="The levels of the rows, each inside the one before"
+    )
+    parents: list[Code | None] = Field(
+        default=[],
+        max_length=31,
+        description="The codes of the open rows, one for each of the first levels of `rows`: the answer has the rows "
+        "of the next level inside them. null: the row of the series under no node",
+    )
+    filters: list[FilterIn] = Field(default=[], max_length=32, description="A series passes all of them")
+    bucket: Bucket | None = Field(
+        default=None,
+        description="Sum the forecast's periods into longer ones; without it, its own. A week counts in the month and "
+        "the quarter it starts in",
+    )
+    first: date | None = Field(default=None, description="Only the forecast's periods that start on this day or later")
+    last: date | None = Field(default=None, description="Only the forecast's periods that start on this day or before")
+    limit: int = Field(default=100, ge=1, le=200)
+    cursor: str | None = Field(default=None, max_length=2048, description="The `next_cursor` of the page before")
+
+    def query(self) -> GridQuery:
+        return GridQuery(
+            rows=tuple(level.level_of() for level in self.rows),
+            parents=tuple(OUTSIDE if code is None else code for code in self.parents),
+            filters=tuple(Filter(one.level_of(), tuple(one.codes)) for one in self.filters),
+            bucket=self.bucket,
+            first=self.first,
+            last=self.last,
+        )
+
+
+class GridRowOut(_Model):
+    code: str | None = Field(description="null: the series that are under no node of this level's hierarchy")
+    name: str | None = Field(description="null where master data has none")
+    series: int = Field(description="How many series the row adds up")
+    values: list[float] = Field(description="By period, in the order of `periods`")
+
+
+class GridOut(_Model):
+    measure: Literal["statistical"] = Field(description="The point forecast of the run the plan version is built on")
+    periods: list[date] = Field(description="The first day of each column's period")
+    rows: list[GridRowOut] = Field(description="By code, the row without a code last")
+    next_cursor: str | None
+
+    @classmethod
+    def of(cls, page: GridPage) -> GridOut:
+        rows = [
+            GridRowOut(code=row.code or None, name=row.name, series=row.series, values=list(row.values))
+            for row in page.rows
+        ]
+        return cls(measure="statistical", periods=list(page.periods), rows=rows, next_cursor=page.next_cursor)
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/grid:query",
+    dependencies=[
+        Depends(require_permission(Permission.DATA_READ)),
+        Depends(not_idempotent("a read: it changes nothing")),
+    ],
+    openapi_extra=cost(5),
+)
+@not_audited("a read: it may start the load of the plan version for the grid, which changes no tenant data")
+@raises(
+    PlanVersionNotFound,
+    InvalidGridQuery,
+    InvalidCursor,
+    GridNotReady,
+    GridLoadFailed,
+    ServingBusy,
+    WorkflowsUnavailable,
+)
+async def query_plan_grid(
+    plan_version_id: UUID,
+    body: GridQueryIn,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    workflows: WorkflowsIfAny,
+) -> GridOut:
+    """The plan version's numbers by the levels asked for, one level of rows at a time. The rows of a level, of all its
+    pages, add up to the row they are in. The first query of a plan version may answer `409 grid_not_ready`: ask again
+    after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile, so there are none."""
+
+    async def start_load(context: TenantContext, version_id: UUID) -> None:
+        await start_grid_load(workflows, context, version_id)
+
+    page = PageParams(body.limit, body.cursor)
+    return GridOut.of(
+        await query_grid(database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=start_load)
+    )

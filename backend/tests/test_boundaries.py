@@ -11,6 +11,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 HORIZON = SRC / "horizon"
 DEV_TOOLS = ("horizon.synthetic", "horizon.benchmarks")
+# The one benchmark that measures the application (`grid:query`, issue #414), not a model: it starts the whole API.
+GRID_BENCHMARK = HORIZON / "benchmarks" / "grid.py"
 
 
 def _imports(path: Path) -> set[str]:
@@ -77,9 +79,22 @@ def test_the_harness_imports_only_the_engine_the_generator_and_object_storage() 
         "horizon.core.ranges",
     )
     for path in _package_files("horizon.benchmarks"):
+        if path == GRID_BENCHMARK:
+            continue
         for name in _imports(path):
             if _within(name, "horizon"):
                 assert name == "horizon" or any(_within(name, a) for a in allowed), (path.name, name)
+
+
+def test_the_model_benchmarks_start_without_the_application() -> None:
+    """Only the `grid` command imports the grid's benchmark, inside its function, never when the harness loads."""
+    assert GRID_BENCHMARK.is_file()
+    grid = "horizon.benchmarks.grid"
+    importers = [path for path in _package_files("horizon.benchmarks") if grid in _imports(path)]
+    assert [path.name for path in importers] == ["__main__.py"]
+    tree = ast.parse(importers[0].read_text(encoding="utf-8"))
+    on_load = ast.Module([node for node in tree.body if not isinstance(node, ast.FunctionDef)], [])
+    assert grid not in imported_names(ast.unparse(on_load), "horizon.benchmarks")
 
 
 def test_import_scan_sees_from_imports_and_relative_imports() -> None:
