@@ -23,6 +23,8 @@ import {
 
 export interface Account {
   me: Me;
+  /** Reads who is signed in again, with a new token: the roles may have changed. Undefined when it can't be read now. */
+  renew: () => Promise<Me | undefined>;
   /** Undefined for the development identity, which has no session to end. */
   signOut: (() => void) | undefined;
   /** Leaves the app to work in another organization, back at `returnTo`; undefined for a user of only one. */
@@ -136,6 +138,18 @@ export function AuthProvider({
     [session],
   );
 
+  const renew = useCallback(async () => {
+    await session.renew();
+    const answer = await readMe(session);
+    if (answer.kind !== "me") return undefined;
+    const { me: renewed } = answer;
+    // Only while signed in: the session can end, or the user leave for another organization, meanwhile.
+    setState((before) =>
+      before.kind === "signed-in" ? { kind: "signed-in", me: renewed } : before,
+    );
+    return renewed;
+  }, [session]);
+
   // Back from Keycloak can restore the page as it was left, with nothing under way any more. A layout effect, so
   // that no other page, such as "signed out", is ever on screen with this listener.
   const starting = state.kind === "starting";
@@ -157,10 +171,11 @@ export function AuthProvider({
         ? null
         : {
             me,
+            renew,
             signOut: session.signedIn ? signOut : undefined,
             switchOrganization: session.severalOrganizations ? switchOrganization : undefined,
           },
-    [me, session, signOut, switchOrganization],
+    [me, renew, session, signOut, switchOrganization],
   );
 
   if (account !== null) return <AccountContext value={account}>{children}</AccountContext>;

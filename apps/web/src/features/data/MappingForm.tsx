@@ -16,7 +16,7 @@ import {
   type Source,
 } from "./mapping";
 import { columnName, datasetName, errorMessage, valueName } from "./messages";
-import { SelectField } from "./SelectField";
+import { SelectField } from "../../lib/SelectField";
 
 interface MappingFormProps {
   uploadId: string;
@@ -30,7 +30,7 @@ export function MappingForm({ uploadId, header, onIngested }: MappingFormProps) 
   const datasets = useLoad(listDatasets, "datasets");
   const [name, setName] = useState("");
   if (datasets.kind === "loading")
-    return <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>;
+    return <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>;
   if (datasets.kind === "failed")
     return <p role="alert">{intl.formatMessage({ id: errorMessage(datasets.code) })}</p>;
   const dataset = datasets.value.find((one) => one.name === name);
@@ -73,7 +73,7 @@ function Prepared(props: PreparedProps) {
   const { uploadId, header, dataset } = props;
   const saved = useLoad(() => findMapping(uploadId, dataset.name), `${uploadId}/${dataset.name}`);
   if (saved.kind === "loading")
-    return <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>;
+    return <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>;
   if (saved.kind === "failed")
     return <p role="alert">{intl.formatMessage({ id: errorMessage(saved.code) })}</p>;
   return (

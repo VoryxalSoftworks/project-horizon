@@ -12,6 +12,7 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { MembersPage } from "../features/admin/MembersPage";
 import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
@@ -40,6 +41,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/", labelId: "home.navLabel" },
   { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
+  { to: "/admin/members", labelId: "admin.nav" },
 ];
 
 /**
@@ -168,6 +170,13 @@ const uploadRoute = createRoute({
   },
 });
 
+const membersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/members",
+  staticData: { openTo: "users.manage" },
+  component: MembersPage,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   dataRoute,
@@ -176,6 +185,7 @@ const routeTree = rootRoute.addChildren([
   uploadRoute,
   runsRoute,
   runReviewRoute,
+  membersRoute,
 ]);
 
 /** The app's router; tests pass a memory history. */

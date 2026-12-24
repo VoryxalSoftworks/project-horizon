@@ -839,6 +839,7 @@ acceptance = [
   "Support access is time-boxed, approved and audited",
   "Tenant plan and limits editable",
   "Feature flags per tenant",
+  "Tenants are created in the console by a platform admin, after an ADR on who that is and which process holds the credentials it takes",
 ]
 prereqs = ["p0-admin-ui", "p0-feature-flags", "p1-metering"]
 

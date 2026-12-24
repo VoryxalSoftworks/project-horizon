@@ -23,6 +23,20 @@ afterEach(() => {
 });
 
 describe("useFlag", () => {
+  it("reads them again when what the reader may do changes", async () => {
+    vi.stubGlobal("fetch", answer({ code: "forbidden" }, 403));
+    const page = (readAs: string) => (
+      <FlagsProvider readAs={readAs}>
+        <Feature flag="planning.scenarios" />
+      </FlagsProvider>
+    );
+    const { rerender } = render(page(""));
+    expect(await screen.findByText("off")).toBeInTheDocument();
+    vi.stubGlobal("fetch", answer({ flags: [{ key: "planning.scenarios", enabled: true }] }));
+    rerender(page("data.read"));
+    expect(await screen.findByText("on")).toBeInTheDocument();
+  });
+
   it("reads the tenant's flags once, at boot", async () => {
     const fetch = answer({ flags: [{ key: "planning.scenarios", enabled: true }] });
     vi.stubGlobal("fetch", fetch);

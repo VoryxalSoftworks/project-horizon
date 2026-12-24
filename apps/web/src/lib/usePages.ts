@@ -7,6 +7,8 @@ export interface Pages<T> {
   /** The problem code of the last request, when it failed; the pages already shown stay. */
   code?: string;
   items: T[];
+  /** While the first page of a new key loads: what the key before it showed. */
+  before?: T[];
   /** Loads the next page, or retries the one that failed; undefined when there is none or one is loading. */
   more?: () => void;
   /** The next page is on its way: `more` comes back, or not, when it is here. */
@@ -55,7 +57,7 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key: st
   }, [key]);
 
   if (loaded === undefined || loaded.key !== key)
-    return { state: "loading", items: [], loadingMore: false };
+    return { state: "loading", items: [], before: loaded?.items, loadingMore: false };
   if (loaded.code !== undefined && loaded.items.length === 0 && loaded.next === null)
     return { state: "failed", code: loaded.code, items: [], loadingMore: false };
   const { generation, next } = loaded;

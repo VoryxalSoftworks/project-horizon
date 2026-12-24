@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 
-import { cx, focusRing } from "../../design-system";
+import { cx, focusRing } from "../design-system";
 
 export interface SelectFieldProps {
   label: string;
