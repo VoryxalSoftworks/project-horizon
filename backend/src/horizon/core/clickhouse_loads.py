@@ -30,7 +30,7 @@ _TYPES = {
     pa.int32(): "Int32",
     pa.int64(): "Int64",
     pa.float64(): "Float64",
-    pa.list_(pa.field("element", pa.float32())): "Array(Float32)",  # as Parquet names the values of a list
+    pa.list_(pa.field("element", pa.float32())): "Array(Nullable(Float32))",  # as Parquet names the values of a list
 }
 
 

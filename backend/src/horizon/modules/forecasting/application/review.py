@@ -15,15 +15,14 @@ from horizon.core.http.errors import InvalidCursor
 from horizon.core.http.pagination import PageParams, decode_cursor, encode_cursor, paginate, query_digest
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.ml.ranges import DECIMALS, group_range
 from horizon.modules.forecasting.domain import review
 from horizon.modules.forecasting.domain.ranges import (
-    DECIMALS,
     GroupKey,
     GroupPeriod,
     GroupRange,
     RunWithoutRanges,
     UnknownGrouping,
-    group_range,
 )
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
@@ -144,7 +143,7 @@ async def list_ranges(
     unit_of_work: UnitOfWork, serving: Serving, context: TenantContext, run_id: UUID, by: GroupKey, page: PageParams
 ) -> tuple[list[GroupRange], str | None]:
     """One page of the groups of the run's series that share a key, by code: the sum of their forecasts and its range
-    (`domain.ranges`). A group of one series has that series' own range. Raises `UnknownGrouping` for a key the
+    (`horizon.ml.ranges`). A group of one series has that series' own range. Raises `UnknownGrouping` for a key the
     series do not have, and `RunWithoutRanges` for a run that stored no errors."""
     run = await _projected(unit_of_work, context, run_id)
     if by.column is not None:

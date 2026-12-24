@@ -7,7 +7,7 @@ expected demand, up to the end of an item's sales (§4.2; #353).
 
 The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format. A run that
 averages models also has `forecast_errors`, a row per series: what its backtest missed (`rolling_errors`), at the level
-the series has now. The range of any group of series comes from their sums (`domain.ranges`; #401).
+the series has now. The range of any group of series comes from their sums (`horizon.ml.ranges`; #401).
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ async def forecast_series(
         written = [ERRORS, FORECAST]  # in this order: a run with its forecast is done
         if await tables.finished(ERRORS) is None:
             missed = errors_of(await read_run_table(storage, context, run_id, ROLLING_ERRORS))[made.series]
-            unit = np.where(np.isfinite(made.scale) & (made.scale > 0), made.scale, 0.0)[:, None]
+            unit = np.where(np.isfinite(made.scale) & (made.scale > 0), made.scale, np.nan)[:, None]
             await tables.write(ERRORS, errors_table(panel.series.take(made.series), missed * unit))
     names = np.array(chosen.column("model").to_pylist(), dtype=object)
     await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, names, inputs))
