@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
@@ -21,19 +24,26 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
 from horizon.core.http.permissions import require_permission
 from horizon.core.http.preconditions import IfMatch, quoted
-from horizon.core.http.resources import Database
+from horizon.core.http.resources import Database, WorkflowsIfAny
 from horizon.core.permissions import Permission
+from horizon.core.tenancy import TenantContext
+from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import versions as service
 from horizon.modules.planning.domain.errors import PlanVersionNotFound, PlanVersionWrongState
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
+from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+
+logger = logging.getLogger(__name__)
 
 router = api_router(tags=["planning"])
+START_SECONDS = 2  # the most a new version waits for Temporal
 
 READ = Depends(require_permission(Permission.DATA_READ))
 EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
@@ -97,6 +107,15 @@ class PlanVersionOut(_Model):
         )
 
 
+async def _prepare_grid(workflows: TenantWorkflows | None, context: TenantContext, version_id: UUID) -> None:
+    """Have the grid ready for the version's first query. That query starts the load itself when this could not."""
+    try:
+        async with asyncio.timeout(START_SECONDS):
+            await start_grid_load(workflows, context, version_id)
+    except (WorkflowsUnavailable, TimeoutError):
+        logger.warning("the grid's load was not started", extra={"plan_version_id": str(version_id)})
+
+
 def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
     """The route that makes a version. `run_pinner` is the forecasting module's dependency (`service.PinRun`)."""
     creation = api_router(tags=["planning"])
@@ -110,6 +129,7 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
         actor: Caller,
         idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
         database: Database,
+        workflows: WorkflowsIfAny,
         pin_run: service.PinRun = Depends(run_pinner),  # noqa: B008 - an argument, so not in the annotation
     ) -> Response:
         """Make a draft on its scope's published forecast run, with the latest version of each hierarchy."""
@@ -122,7 +142,10 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
                 location = {"Location": f"/v1/plan-versions/{version.id}"}
                 return JSONResponse(PlanVersionOut.of(version).model_dump(mode="json"), 201, location)
 
-            return await idempotent.respond(connection, create)
+            response = await idempotent.respond(connection, create)
+        if response.status_code == 201:  # after the commit: the load finds the version. A replay asks for it again.
+            await _prepare_grid(workflows, identity.tenant, UUID(json.loads(bytes(response.body))["id"]))
+        return response
 
     return creation
 

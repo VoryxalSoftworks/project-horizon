@@ -120,6 +120,7 @@ BODIES: dict[str, dict[str, Any]] = {
         "leaves": [],
     },
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
+    "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
@@ -587,6 +588,8 @@ async def fill(world: World) -> None:
             response = await world.request(api, f"{move}:{step}", acme)
             assert response.status_code == 200, response.text
     world.ids |= ready
+    world.inputs["plan_version_id"] = world.ids["plan_version_id"]
+    await run("planning.grid.load")
 
 
 @pytest.fixture(scope="module")

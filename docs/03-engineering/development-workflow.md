@@ -219,6 +219,8 @@ uv run --project backend python -m horizon.benchmarks run m5-ca1-weekly --pretra
 uv run --project backend python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
 ```
 
+**The planning grid** has a benchmark of its own: `uv run --project backend python -m horizon.benchmarks grid` times `grid:query` on 200,000 series × 52 weeks, one request at a time, through the API and in throwaway databases on the local stack. It prints p50 and p95 per kind of query, the machine, and how busy it was, and exits with 1 when a p95 is over 300 ms. Close everything else first: a busy machine measures itself. It needs PostgreSQL, ClickHouse and Valkey from the stack.
+
 | Piece | Where |
 |---|---|
 | Datasets manifest | [`benchmarks/datasets.toml`](../../benchmarks/datasets.toml): source, frozen split (`test_start`, `horizon`, `season_length`) and a SHA-256 of every file the harness reads, per dataset. Data is never in git: synthetic datasets are regenerated from profile and seed; public datasets live in object storage, downloaded once and checked against the same SHA-256 ([benchmarks/README.md](../../benchmarks/README.md#public-datasets)) |

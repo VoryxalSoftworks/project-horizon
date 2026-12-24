@@ -1,6 +1,6 @@
 """Typed errors of the planning module. Raise them instead of returning error codes."""
 
-from horizon.core.errors import HorizonError
+from horizon.core.errors import HorizonError, RetryLater
 
 
 class PlanningError(HorizonError):
@@ -25,3 +25,19 @@ class PlanVersionWrongState(PlanningError):
     code = "plan_version_wrong_state"
     status = 409
     title = "Plan version is in another state"
+
+
+class InvalidGridQuery(PlanningError):
+    """The grid was asked for levels, rows, filters or periods that the plan version does not have."""
+
+    code = "invalid_grid_query"
+    status = 422
+    title = "Invalid grid query"
+
+
+class GridNotReady(RetryLater, PlanningError):
+    """What the grid reads is still being loaded for this plan version; the load has been asked for."""
+
+    code = "grid_not_ready"
+    status = 409
+    title = "The grid is being prepared"

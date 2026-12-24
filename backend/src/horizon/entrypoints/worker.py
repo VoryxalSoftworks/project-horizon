@@ -44,6 +44,7 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.worker")
@@ -196,13 +197,29 @@ def _forecast_export() -> Registration:
     )
 
 
+def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    """The load of a plan version for the grid: planning's, with forecasting's load of the run."""
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    if resources.clickhouse is None or resources.identities is None:
+        raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+    made = planning.GridActivities(
+        resources.unit_of_work,
+        resources.storage,
+        resources.clickhouse,
+        resources.identities,
+        forecasting.load_grid_series,
+    )
+    return (made.load,)
+
+
 def _projection() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
 
     # Loads into ClickHouse: a few at a time per process (02-data-platform §4.5).
     return Registration(
-        workflows=forecasting.PROJECTION_WORKFLOWS,
-        activity_factories=[forecasting.projection_activities, ingestion.projection_activities],
+        workflows=(*forecasting.PROJECTION_WORKFLOWS, *planning.GRID_WORKFLOWS),
+        activity_factories=[forecasting.projection_activities, ingestion.projection_activities, _grid_activities],
         max_concurrent_activities=forecasting.LOADS_AT_ONCE,
     )
 

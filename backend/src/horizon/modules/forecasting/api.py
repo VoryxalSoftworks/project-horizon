@@ -59,6 +59,7 @@ from horizon.modules.forecasting.application.forecast import (
     read_forecast,
     read_forecast_errors,
 )
+from horizon.modules.forecasting.application.grid_series import GridSeries, load_grid_series
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -171,6 +172,7 @@ __all__ = [
     "FORECAST",
     "FORECAST_COMPUTE_QUEUE",
     "FORECAST_TASK_QUEUE",
+    "GridSeries",
     "LOADS_AT_ONCE",
     "PROJECTION_TASK_QUEUE",
     "PROJECTION_WORKFLOWS",
@@ -199,6 +201,7 @@ __all__ = [
     "forecast_schema",
     "group_range",
     "get_run",
+    "load_grid_series",
     "published_run",
     "read_calendar_features",
     "read_forecast",

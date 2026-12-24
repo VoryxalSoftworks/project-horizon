@@ -52,6 +52,11 @@ def _tenant_workflows(request: Request) -> TenantWorkflows:
     return found
 
 
+def _workflows_if_any(request: Request) -> TenantWorkflows | None:
+    found = getattr(request.app.state, "tenant_workflows", None)
+    return found if isinstance(found, TenantWorkflows) else None
+
+
 def _tenant_cache(request: Request) -> TenantCache:
     found = getattr(request.app.state, "tenant_cache", None)
     return found if isinstance(found, TenantCache) else TenantCache(None)  # a pass-through when there is none
@@ -67,6 +72,8 @@ def _settings(request: Request) -> Settings:
 Database = Annotated[UnitOfWork, Depends(_unit_of_work)]
 Lake = Annotated[ObjectStorage, Depends(_object_storage)]
 Workflows = Annotated[TenantWorkflows, Depends(_tenant_workflows)]
+# For a route that starts work only sometimes: it says itself when it cannot go on without.
+WorkflowsIfAny = Annotated[TenantWorkflows | None, Depends(_workflows_if_any)]
 Cache = Annotated[TenantCache, Depends(_tenant_cache)]
 RuntimeSettings = Annotated[Settings, Depends(_settings)]
 ServingStore = Annotated[Serving, Depends(_serving)]

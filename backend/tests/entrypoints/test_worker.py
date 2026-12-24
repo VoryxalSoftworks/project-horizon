@@ -336,7 +336,8 @@ def test_the_forecast_queues_load_only_when_served() -> None:
         forecasting.PROJECTION_TASK_QUEUE,
     )
     projection = registration_of(PROJECTION_QUEUE)
-    assert projection.activity_factories == [forecasting.projection_activities, ingestion.projection_activities]
+    assert projection.activity_factories[:2] == [forecasting.projection_activities, ingestion.projection_activities]
+    assert len(projection.activity_factories) == 3  # and the grid of a plan version
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)
