@@ -286,7 +286,7 @@ def test_a_run_sends_no_file_that_the_commit_already_loaded(
         loaded = await forecasting.project_run(b.work, b.storage, s.clickhouse, s.identities, b.acme, run_id)
 
         assert first == again == ingestion.LoadedHistory(len(b.snapshot.files), b.snapshot.rows)
-        assert set(sent) == {"INSERT INTO forecast"}
+        assert set(sent) == {"INSERT INTO forecast", "INSERT INTO forecast_errors"}
         assert loaded.history_rows == b.snapshot.rows
         stored = await s.count(b.acme.tenant_id, "SELECT count() AS n FROM demand_history")
         assert stored == b.snapshot.rows
