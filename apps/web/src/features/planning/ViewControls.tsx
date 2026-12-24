@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, cx, focusRing, TextField } from "../../design-system";
@@ -24,7 +24,8 @@ export interface ViewControlsProps {
   planId: string;
   levels: Levels;
   view: View;
-  onView: (view: View) => void;
+  /** Shows the view; false when it does not fit the address. `replace`: not a step to go back to. */
+  onView: (view: View, replace?: boolean) => boolean;
 }
 
 /** What the grid shows: the levels of the rows, the filters and the periods. Closed at first, so that the grid has the
@@ -60,14 +61,26 @@ type PartProps = Omit<ViewControlsProps, "planId">;
 
 function Rows({ levels, view, onView }: PartProps) {
   const intl = useIntl();
+  const [chosen, setChosen] = useState("");
   // The rows open now are of the levels before: none stays open.
   const show = (rows: Level[]) => {
     onView({ ...view, rows, open: [] });
   };
+  const label = useRef<HTMLParagraphElement>(null);
   const inside = levelsInside(view.rows, levels);
   return (
-    <div className="flex flex-wrap items-end gap-3">
+    <form
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (chosen === "") return;
+        show([...view.rows, ...rowsOf(chosen)]);
+        setChosen("");
+        label.current?.focus(); // the button is off now, or gone with the last level
+      }}
+    >
       <Chips
+        labelRef={label}
         label={intl.formatMessage({ id: "planning.view.rows" })}
         chips={view.rows.map((row) => ({
           key: levelName(row),
@@ -81,28 +94,33 @@ function Rows({ levels, view, onView }: PartProps) {
         }))}
       />
       {inside.length > 0 && (
-        <SelectField
-          label={intl.formatMessage({ id: "planning.view.addLevel" })}
-          value=""
-          onChange={(name) => {
-            show([...view.rows, ...rowsOf(name)]);
-          }}
-        >
-          <option value="">{intl.formatMessage({ id: "planning.view.choose" })}</option>
-          {inside.map((level) => (
-            <option key={levelName(level)} value={levelName(level)}>
-              {levelLabel(intl, level, levels)}
-            </option>
-          ))}
-        </SelectField>
+        <>
+          <SelectField
+            label={intl.formatMessage({ id: "planning.view.addLevel" })}
+            value={chosen}
+            onChange={setChosen}
+          >
+            <option value="">{intl.formatMessage({ id: "planning.view.choose" })}</option>
+            {inside.map((level) => (
+              <option key={levelName(level)} value={levelName(level)}>
+                {levelLabel(intl, level, levels)}
+              </option>
+            ))}
+          </SelectField>
+          <Button type="submit" variant="secondary" disabled={chosen === ""}>
+            {intl.formatMessage({ id: "planning.view.add" })}
+          </Button>
+        </>
       )}
-    </div>
+    </form>
   );
 }
 
 function Filters({ planId, levels, view, onView }: ViewControlsProps) {
   const intl = useIntl();
   const list = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const label = useRef<HTMLParagraphElement>(null);
   const [level, setLevel] = useState("");
   const [typed, setTyped] = useState("");
   const choices = useLoad(
@@ -128,8 +146,8 @@ function Filters({ planId, levels, view, onView }: ViewControlsProps) {
         onSubmit={(event) => {
           event.preventDefault();
           if (level === "" || code === "") return;
-          onView(withFilter(view, level, code));
-          setTyped("");
+          if (onView(withFilter(view, level, code))) setTyped("");
+          field.current?.focus(); // the button is off now
         }}
       >
         <SelectField
@@ -154,6 +172,7 @@ function Filters({ planId, levels, view, onView }: ViewControlsProps) {
         </SelectField>
         <TextField
           label={intl.formatMessage({ id: "planning.view.filterCode" })}
+          ref={field}
           value={typed}
           maxLength={64}
           list={list}
@@ -176,28 +195,37 @@ function Filters({ planId, levels, view, onView }: ViewControlsProps) {
           {intl.formatMessage({ id: "planning.view.addFilter" })}
         </Button>
       </form>
-      {chips.length > 0 && (
-        <Chips label={intl.formatMessage({ id: "planning.view.filters" })} chips={chips} />
-      )}
+      <Chips
+        labelRef={label}
+        label={intl.formatMessage({ id: "planning.view.filters" })}
+        chips={chips}
+      />
     </div>
   );
 }
 
 function Periods({ view, onView }: Pick<ViewControlsProps, "view" | "onView">) {
   const intl = useIntl();
+  // Not at each change: the year is typed a digit at a time.
+  const commit = (name: "first" | "last", input: HTMLInputElement) => {
+    const day = input.value || undefined;
+    if (day === view[name] || !input.validity.valid) return;
+    if (!onView({ ...view, [name]: day })) input.value = view[name] ?? "";
+  };
   const day = (name: "first" | "last") => (
     <TextField
       key={`${name} ${view[name] ?? ""}`}
       type="date"
       label={intl.formatMessage({ id: `planning.view.${name}` })}
       defaultValue={view[name] ?? ""}
-      // Not while the year is being typed.
-      onBlur={(event) => {
-        const value = event.target.value || undefined;
-        if (value !== view[name] && event.target.validity.valid) onView({ ...view, [name]: value });
-      }}
       min="1900-01-01"
       max="2199-12-31"
+      onBlur={(event) => {
+        commit(name, event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit(name, event.currentTarget);
+      }}
     />
   );
   return (
@@ -206,7 +234,8 @@ function Periods({ view, onView }: Pick<ViewControlsProps, "view" | "onView">) {
         label={intl.formatMessage({ id: "planning.view.bucket" })}
         value={view.bucket ?? ""}
         onChange={(value) => {
-          onView({ ...view, bucket: value === "" ? undefined : (value as Bucket) });
+          // The arrows of a closed list choose at once: each would be a step to go back to.
+          onView({ ...view, bucket: value === "" ? undefined : (value as Bucket) }, true);
         }}
       >
         <option value="">{intl.formatMessage({ id: "planning.bucket.own" })}</option>
@@ -228,14 +257,24 @@ interface Chip {
   onRemove: (() => void) | undefined;
 }
 
-function Chips({ label, chips }: { label: string; chips: Chip[] }) {
+interface ChipsProps {
+  label: string;
+  labelRef: RefObject<HTMLParagraphElement | null>;
+  chips: Chip[];
+}
+
+/** What is chosen, each with a button to remove it. The label takes the focus of a button that leaves with its chip. */
+function Chips({ label, labelRef, chips }: ChipsProps) {
   const intl = useIntl();
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <p id={id} className="text-sm font-medium">
+      <p id={id} ref={labelRef} tabIndex={-1} className="text-sm font-medium">
         {label}
       </p>
+      {chips.length === 0 && (
+        <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.view.none" })}</p>
+      )}
       <ul aria-labelledby={id} className="flex flex-wrap items-center gap-2">
         {chips.map(({ key, text, onRemove }) => (
           <li
@@ -248,7 +287,10 @@ function Chips({ label, chips }: { label: string; chips: Chip[] }) {
                 size="sm"
                 variant="ghost"
                 aria-label={intl.formatMessage({ id: "planning.view.remove" }, { name: text })}
-                onClick={onRemove}
+                onClick={() => {
+                  onRemove();
+                  labelRef.current?.focus();
+                }}
               >
                 <span aria-hidden="true">×</span>
               </Button>

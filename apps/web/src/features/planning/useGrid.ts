@@ -7,7 +7,21 @@ import { pathKey, type Path, type View } from "./view";
 /** While a plan is prepared for its first opening: how often it is asked for again, and for how many times. */
 export const PREPARING_MS = 3000;
 export const PREPARING_LIMIT = 100; // five minutes
-/** Requests at once: a view opened from its address can have many open rows, and the tenant's readers share a limit. */
+/** Failures that pass, with how long to wait and how many times in all. A request that waits keeps its place, so a view
+ * with many open rows goes at the pace the API allows. */
+const PASSING: Record<string, { wait: number; tries: number } | undefined> = {
+  grid_not_ready: { wait: PREPARING_MS, tries: PREPARING_LIMIT },
+  rate_limited: { wait: 5000, tries: 24 },
+  serving_busy: { wait: 2000, tries: 5 },
+};
+/** Failures that pass too, once the plan is known to be on its way. */
+const PASSING_WHILE_PREPARING = new Set(["unreachable", "serving_busy", "workflows_unavailable"]);
+function passingOf(code: string, preparing: boolean) {
+  const known = preparing && PASSING_WHILE_PREPARING.has(code) ? "grid_not_ready" : code;
+  return PASSING[known];
+}
+
+/** Rows read at once: a view opened from its address can have many open rows, and the tenant's readers share a limit. */
 const AT_ONCE = 4;
 
 /** The rows inside one row, a page at a time. */
@@ -77,14 +91,19 @@ export function useGrid(planId: string, view: View): GridState {
       }));
     };
     const attempt = async (): Promise<Grid> => {
+      let preparing = false;
       for (let tries = 1; ; tries += 1) {
         try {
           return await readRows(planId, view, path, cursor);
         } catch (error) {
-          const preparing = error instanceof ApiError && error.code === "grid_not_ready";
-          if (!preparing || tries >= PREPARING_LIMIT || running.current !== mine) throw error;
-          change((before) => (before.preparing ? before : { ...before, preparing: true }));
-          await wait(PREPARING_MS);
+          const code = error instanceof ApiError ? error.code : "unexpected";
+          preparing ||= code === "grid_not_ready";
+          const passing = passingOf(code, preparing);
+          if (passing === undefined || tries >= passing.tries || running.current !== mine)
+            throw error;
+          if (preparing)
+            change((before) => (before.preparing ? before : { ...before, preparing: true }));
+          await wait(passing.wait);
           if (running.current !== mine) throw error;
         }
       }
@@ -116,16 +135,17 @@ export function useGrid(planId: string, view: View): GridState {
   const { lines, missing } = linesOf(read.inside, new Set(open.map(pathKey)), view.rows.length);
 
   useEffect(() => {
-    if (running.current.key !== key) running.current = { key, inside: new Set() };
+    running.current = { key, inside: new Set() };
+    return () => {
+      // Nothing is kept of a view that is left: a page on its way would never arrive when the view comes back.
+      running.current = { key: "", inside: new Set() };
+      setRead(nothing(""));
+    };
+  }, [key]);
+  useEffect(() => {
     const { inside } = running.current;
     for (const path of missing) if (inside.size < AT_ONCE && !inside.has(pathKey(path))) ask(path);
   });
-  useEffect(
-    () => () => {
-      running.current = { key: "", inside: new Set() };
-    },
-    [],
-  );
 
   const first = read.inside.get(pathKey([]));
   return {

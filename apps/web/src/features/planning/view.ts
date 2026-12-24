@@ -47,21 +47,26 @@ export function levelName({ hierarchy, level }: Level): string {
   return `${hierarchy}.${String(level)}`;
 }
 
+const LEVEL = /^(product|location|customer|channel)\.[1-8]$/;
+
 /** The levels in "product.3,location.1"; none when one of them is no level. */
 export function rowsOf(text: string): Level[] {
-  const levels = text.split(",").map((one) => {
-    const [hierarchy, level] = one.split(".");
+  const names = text.split(",");
+  if (!names.every((name) => LEVEL.test(name))) return [];
+  return names.map((name) => {
+    const [hierarchy, level] = name.split(".");
     return { hierarchy: hierarchy as Hierarchy, level: Number(level) };
   });
-  const valid = levels.every(
-    ({ hierarchy, level }) =>
-      HIERARCHIES.includes(hierarchy) && Number.isInteger(level) && level >= 1 && level <= 8,
-  );
-  return valid ? levels : [];
 }
 
 function isCode(value: unknown): value is string {
-  return typeof value === "string" && value !== "" && value.length <= 64 && !value.includes("\0");
+  // Half of a character pair cannot be put in an address.
+  return (
+    typeof value === "string" &&
+    value.length <= 64 &&
+    value !== "" &&
+    !/[\0\p{Surrogate}]/u.test(value)
+  );
 }
 
 function dayOf(value: unknown): string | undefined {
@@ -145,7 +150,9 @@ export function addressOf(view: View, levels: Levels): ViewSearch {
   };
 }
 
+/** Whether the address can be loaded again, and the API takes its filters. */
 export function fitsAddress(search: ViewSearch): boolean {
+  if (Object.values(search.filters ?? {}).some((codes) => codes.length > MAX_CODES)) return false;
   return encodeURIComponent(JSON.stringify(search)).length <= MAX_ADDRESS;
 }
 
@@ -174,7 +181,7 @@ export function toggled(view: View, path: Path): View {
 /** The view with one more code in a level's filter. */
 export function withFilter(view: View, level: string, code: string): View {
   const codes = view.filters[level] ?? [];
-  if (codes.includes(code) || codes.length >= MAX_CODES) return view;
+  if (codes.includes(code)) return view;
   return { ...view, filters: { ...view.filters, [level]: [...codes, code] } };
 }
 

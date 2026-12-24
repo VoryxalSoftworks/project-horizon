@@ -490,8 +490,8 @@
   "planning.view.filters": "Filtros",
   "planning.view.remove": "Quitar {name}",
   "planning.view.bucket": "Períodos",
-  "planning.view.first": "Desde",
-  "planning.view.last": "Hasta",
+  "planning.view.first": "Inicio desde",
+  "planning.view.last": "Inicio hasta",
   "planning.view.full": "Hay demasiadas filas abiertas o filtros. Cierre o quite algunos e intente de nuevo.",
   "planning.error.plan_version_not_found": "Este plan no existe.",
   "planning.error.invalid_grid_query": "No se pueden mostrar estos períodos: hay demasiadas columnas o son más cortos que los del pronóstico. Elija períodos más largos o un intervalo menor.",
@@ -502,5 +502,10 @@
   "planning.error.rate_limited": "Hubo demasiadas solicitudes en poco tiempo. Espere un minuto e intente de nuevo.",
   "planning.error.unauthenticated": "Inicie sesión para continuar.",
   "planning.error.unreachable": "No se pudo contactar el servidor.",
-  "planning.error.generic": "Algo salió mal. Intente de nuevo."
+  "planning.error.generic": "Algo salió mal. Intente de nuevo.",
+  "planning.view.add": "Agregar",
+  "planning.view.none": "Ninguno.",
+  "planning.unset": "Sin informar",
+  "planning.error.serving_unavailable": "Los números del plan no se pueden leer en este entorno.",
+  "planning.error.forbidden": "No tiene permiso para hacer esto."
 }

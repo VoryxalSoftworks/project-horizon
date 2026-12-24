@@ -48,8 +48,15 @@ describe("the view in the address", () => {
     expect(
       searchOf({
         rows: "product.9",
-        open: [["A"], [], "B", [3], ["\0"], ["x".repeat(65)]],
-        filters: { "product.3": [], "x.1": ["A"], "location.1": ["L", 2], "location.2": ["SP"] },
+        open: [["A"], [], "B", [3], ["\0"], ["\ud800"], ["x".repeat(65)]],
+        filters: {
+          "product.3": [],
+          "product.03": ["A"],
+          "product.3.x": ["A"],
+          "x.1": ["A"],
+          "location.1": ["L", 2],
+          "location.2": ["SP"],
+        },
         bucket: "year",
         first: "2027-02-31",
         last: 5,
@@ -71,6 +78,8 @@ describe("the view in the address", () => {
       Array.from({ length: count }, (_, place) => [`CODE-${String(place)}`]);
     expect(fitsAddress({ open: open(100) })).toBe(true);
     expect(fitsAddress({ open: open(1000) })).toBe(false);
+    const codes = Array.from({ length: 201 }, (_, place) => String(place)); // more than the API takes
+    expect(fitsAddress({ filters: { "product.1": codes } })).toBe(false);
   });
 });
 

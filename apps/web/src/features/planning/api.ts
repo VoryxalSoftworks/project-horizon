@@ -76,6 +76,7 @@ export async function readChoices(planId: string, level: string): Promise<GridRo
     rows: rowsOf(level),
     parents: [],
     filters: [],
+    bucket: "quarter", // few columns, whatever the forecast's periods
     limit: ROWS,
   });
   return rows;

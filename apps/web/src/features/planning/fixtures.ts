@@ -37,6 +37,21 @@ const LEVELS: Record<string, { level: number; name: string }[]> = {
   ],
 };
 
+const PERIODS: Record<string, string[] | undefined> = {
+  own: ["2027-01-04", "2027-01-11"],
+  week: ["2027-01-04", "2027-01-11"],
+  month: ["2027-01-01"],
+  quarter: ["2027-01-01"],
+};
+/** The statuses of the API's refusals. */
+export const STATUS: Record<string, number | undefined> = {
+  invalid_grid_query: 422,
+  rate_limited: 429,
+  serving_busy: 503,
+  serving_unavailable: 503,
+  unreachable: 502,
+};
+
 export type GridQuery = components["schemas"]["GridQueryIn"];
 
 const NAMES: Record<string, [string | null, string | null][]> = {
@@ -53,6 +68,11 @@ const NAMES: Record<string, [string | null, string | null][]> = {
     ["SKU-1", "Cola 2 L"],
     ["SKU-2", "Cola lata"],
   ],
+  "customer.1": [
+    ["C-1", "Cliente 1"],
+    [null, null],
+  ],
+  "channel.1": Array.from({ length: 200 }, (_, place) => [`W-${String(place + 1)}`, null]),
   "location.2": [["SP", "São Paulo"]],
   "location.1": [["LOJA-1", "Loja 1"]],
 };
@@ -65,12 +85,13 @@ export function answer(query: GridQuery, pageSize = 200) {
   const end = start + pageSize;
   return {
     measure: "statistical",
-    periods: query.bucket === "month" ? ["2027-01-01"] : ["2027-01-04", "2027-01-11"],
+    periods: PERIODS[query.bucket ?? "own"] ?? [],
     rows: all.slice(start, end).map(([code, name], place) => ({
       code,
       name,
       series: 12,
-      values: query.bucket === "month" ? [3001] : [1500.4 + place, 0.05],
+      values:
+        query.bucket === "month" || query.bucket === "quarter" ? [3001] : [1500.4 + place, 0.05],
     })),
     next_cursor: end < all.length ? String(end) : null,
   };

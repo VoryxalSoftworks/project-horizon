@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
 import { Badge } from "../../design-system";
@@ -43,7 +43,8 @@ export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
       {found.kind === "failed" && (
         <Failure
           message={errorMessage}
-          code={found.code}
+          // An id that is none cannot be a plan's.
+          code={found.code === "validation_failed" ? "plan_version_not_found" : found.code}
           onRetry={() => {
             setAttempt((before) => before + 1);
           }}
@@ -65,12 +66,23 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
   const intl = useIntl();
   const view = viewOf(search, levels);
   const grid = useGrid(plan.id, view);
-  const [full, setFull] = useState(false);
+  /** The address that a change was refused at, for being too long: the message goes with it. */
+  const [refusedAt, setRefusedAt] = useState<string>();
+  const here = JSON.stringify(addressOf(view, levels));
+  // Two changes can come before the address has the first one.
+  const latest = useRef(view);
+  useEffect(() => {
+    latest.current = view;
+  });
   const show = (next: View, replace = false) => {
     const address = addressOf(next, levels);
     const fits = fitsAddress(address);
-    setFull(!fits);
-    if (fits) onSearch(address, replace);
+    setRefusedAt(fits ? undefined : here);
+    if (fits) {
+      latest.current = next;
+      onSearch(address, replace);
+    }
+    return fits;
   };
   return (
     <>
@@ -85,15 +97,8 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
         </p>
       </div>
       <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.noEdits" })}</p>
-      <ViewControls
-        planId={plan.id}
-        levels={levels}
-        view={view}
-        onView={(next) => {
-          show(next);
-        }}
-      />
-      {full && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
+      <ViewControls planId={plan.id} levels={levels} view={view} onView={show} />
+      {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing") && (
         <p role="status">
           {intl.formatMessage({
@@ -123,8 +128,9 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
             lines={grid.lines}
             periods={grid.periods}
             bucket={view.bucket}
+            levels={view.rows}
             onToggle={(path) => {
-              show(toggled(view, path), true);
+              show(toggled(latest.current, path), true);
             }}
             onRead={grid.read}
           />

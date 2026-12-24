@@ -9,9 +9,11 @@ const ERRORS = [
   "grid_not_ready",
   "grid_load_failed",
   "serving_busy",
+  "serving_unavailable",
   "workflows_unavailable",
   "rate_limited",
   "unauthenticated",
+  "forbidden",
   "unreachable",
 ] as const;
 

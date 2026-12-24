@@ -502,5 +502,10 @@
   "planning.error.rate_limited": "Foram muitos pedidos em pouco tempo. Espere um minuto e tente de novo.",
   "planning.error.unauthenticated": "Entre para continuar.",
   "planning.error.unreachable": "Não foi possível falar com o servidor.",
-  "planning.error.generic": "Algo deu errado. Tente de novo."
+  "planning.error.generic": "Algo deu errado. Tente de novo.",
+  "planning.view.add": "Adicionar",
+  "planning.view.none": "Nenhum.",
+  "planning.unset": "Não informado",
+  "planning.error.serving_unavailable": "Os números do plano não podem ser lidos neste ambiente.",
+  "planning.error.forbidden": "Você não tem permissão para fazer isso."
 }

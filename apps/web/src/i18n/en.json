@@ -491,7 +491,7 @@
   "planning.view.remove": "Remove {name}",
   "planning.view.bucket": "Periods",
   "planning.view.first": "Starting from",
-  "planning.view.last": "Starting until",
+  "planning.view.last": "Starting no later than",
   "planning.view.full": "There are too many open rows or filters. Close or remove some and try again.",
   "planning.error.plan_version_not_found": "This plan does not exist.",
   "planning.error.invalid_grid_query": "These periods cannot be shown: there are too many columns, or they are shorter than the forecast's periods. Choose longer periods or a shorter range.",
@@ -502,5 +502,10 @@
   "planning.error.rate_limited": "There were too many requests in a short time. Wait a minute and try again.",
   "planning.error.unauthenticated": "Sign in to continue.",
   "planning.error.unreachable": "The server cannot be reached.",
-  "planning.error.generic": "Something went wrong. Try again."
+  "planning.error.generic": "Something went wrong. Try again.",
+  "planning.view.add": "Add",
+  "planning.view.none": "None.",
+  "planning.unset": "Not given",
+  "planning.error.serving_unavailable": "The numbers of the plan cannot be read in this environment.",
+  "planning.error.forbidden": "You are not allowed to do this."
 }

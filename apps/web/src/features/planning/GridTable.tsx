@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useIntl } from "react-intl";
 
 import { cx, focusRing } from "../../design-system";
@@ -7,7 +7,7 @@ import { useFormat } from "../../lib/format";
 import type { GridRow } from "./api";
 import { errorMessage } from "./messages";
 import type { Line } from "./useGrid";
-import type { Bucket, Path } from "./view";
+import type { Bucket, Level, Path } from "./view";
 
 const ROW_HEIGHT = 36;
 const NAME_WIDTH = 260;
@@ -17,12 +17,17 @@ const NAME = 0;
 const SERIES = 1;
 const BEFORE_PERIODS = 2;
 const PAGE_ROWS = 10;
+const INDENT = 16;
+/** Deeper rows are no further in, or their names would not fit; `aria-level` has the depth. */
+const MAX_INDENTS = 7;
 
 export interface GridTableProps {
   label: string;
   lines: Line[];
   periods: string[];
   bucket: Bucket | undefined;
+  /** The levels of the rows, from the outside in. */
+  levels: Level[];
   onToggle: (path: Path) => void;
   /** The next page inside a row, or again what failed. */
   onRead: (path: Path) => void;
@@ -31,15 +36,24 @@ export interface GridTableProps {
 /** The rows of a view as a tree with the periods beside them. Only what is on screen is in the page, so thousands of
  * rows stay fast. The table takes the focus as a whole, and the arrows move the cell that is read: a cell that
  * scrolls away never loses the keyboard's place. */
-export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: GridTableProps) {
+export function GridTable({
+  label,
+  lines,
+  periods,
+  bucket,
+  levels,
+  onToggle,
+  onRead,
+}: GridTableProps) {
   const intl = useIntl();
-  const { number } = useFormat();
+  const { number, day, month } = useFormat();
   const id = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState({ key: lines[0]?.key, row: 0, column: NAME });
   // By its key while the line is there; a line that left, such as "load more", gives its place to the next one.
   const found = lines.findIndex((line) => line.key === active.key);
   const activeRow = found >= 0 ? found : Math.min(active.row, lines.length - 1);
+  if (found >= 0 && found !== active.row) setActive({ ...active, row: found }); // rows opened or closed above it
   const columns = BEFORE_PERIODS + periods.length;
   const activeColumn = Math.min(active.column, columns - 1);
 
@@ -136,21 +150,25 @@ export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: G
     move();
   };
 
+  // The forecast's own periods are months when each one starts on the first day of a month.
+  const monthly =
+    bucket === "month" ||
+    (bucket === undefined && periods.length > 1 && periods.every((start) => start.endsWith("-01")));
+  const onClick = (event: MouseEvent) => {
+    const cell = (event.target as Element).closest("[aria-colindex]");
+    const row = cell?.closest("[aria-rowindex]")?.getAttribute("aria-rowindex");
+    // Not the header, whose index is 1.
+    if (cell && Number(row) > 1)
+      goTo(Number(row) - 2, Number(cell.getAttribute("aria-colindex")) - 1);
+  };
+
   const period = (start: string) => {
-    const day = `${start}T00:00:00Z`;
-    if (bucket === "month")
-      return intl.formatDate(day, { month: "short", year: "numeric", timeZone: "UTC" });
     if (bucket === "quarter")
       return intl.formatMessage(
         { id: "planning.quarter" },
         { quarter: Math.ceil(Number(start.slice(5, 7)) / 3), year: start.slice(0, 4) },
       );
-    return intl.formatDate(day, {
-      day: "2-digit",
-      month: "2-digit",
-      year: "2-digit",
-      timeZone: "UTC",
-    });
+    return monthly ? month(start) : day(start);
   };
   // Whole numbers when they are large, and never a zero for a small quantity.
   const quantity = (value: number) =>
@@ -165,7 +183,10 @@ export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: G
   };
   const nameOf = (line: Line & { kind: "row" }) =>
     line.row.code === null
-      ? intl.formatMessage({ id: "planning.outside" })
+      ? // A member always has a code: a series without one just names none, such as no customer.
+        intl.formatMessage({
+          id: levels[line.path.length - 1]?.level === 1 ? "planning.unset" : "planning.outside",
+        })
       : (line.row.name ?? line.row.code);
 
   const cellId = (row: number, column: number) => `${id}-${String(row)}-${String(column)}`;
@@ -197,6 +218,7 @@ export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: G
         focusRing,
       )}
       onKeyDown={onKeyDown}
+      onClick={onClick}
     >
       <div
         role="rowgroup"
@@ -235,7 +257,7 @@ export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: G
           const line = lines[index];
           if (line === undefined) return null;
           const depth = line.kind === "row" ? line.path.length : line.path.length + 1;
-          const indent = { paddingLeft: 12 + (depth - 1) * 16 };
+          const indent = { paddingLeft: 12 + Math.min(depth - 1, MAX_INDENTS) * INDENT };
           const row = {
             role: "row",
             "aria-rowindex": index + 2,
@@ -244,7 +266,6 @@ export function GridTable({ label, lines, periods, bucket, onToggle, onRead }: G
             style: { top: start, height: ROW_HEIGHT, width: "100%" },
           };
           const press = () => {
-            goTo(index, NAME);
             scroller.current?.focus({ preventScroll: true });
             act(line);
           };
