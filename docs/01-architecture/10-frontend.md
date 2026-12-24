@@ -51,6 +51,10 @@ The first feature screen is the forecast review (`features/forecasting`, #102): 
 
 The data browser (`features/data`, #21) at `/data` shows, for each grain of the demand history, its [readiness score](02-data-platform.md#26-data-readiness-score) and the rows of its latest snapshot, from ClickHouse, a page at a time and with a search by code. It shows demand history only: other datasets are not in ClickHouse.
 
+The members screen (`features/admin`, #413) at `/admin/members` lists a tenant's members and the people invited, and invites, changes roles and removes. It needs `users.manage`. The identity worker makes each change in the background ([ADR-0023](../02-adr/0023-identity-worker.md)): the screen reads its outcome every second, for a minute at most, and then reads the list again. A role change names the version of the member it was decided from (`If-Match`).
+
+An invitation's mail leads to the home page, where a user without a role can accept it. The roles come with a token issued after the change is done, so the app renews its token and reads `GET /v1/me` at growing intervals, for a minute at most, until it shows them. Accepting takes a click: it is recorded as the invitee's act.
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
@@ -66,7 +70,7 @@ The app signs users in at the environment's Keycloak ([security §2](08-multi-te
 |---|---|
 | Tokens | In the tab's memory only: never in localStorage, sessionStorage, a cookie or a URL. sessionStorage holds the sign-in in progress (state, nonce, PKCE verifier, page to return to) until its callback, and the alias of the organization last used. |
 | Reload, new tab | The app goes through Keycloak, whose session cookie answers without a password: 30 minutes idle, 10 hours at most. |
-| Refresh | When a call needs it: 30 s before the token ends, and once after a 401. All callers share one refresh, since a refresh token works once. No timer, so an idle user's session goes idle. |
+| Refresh | When a call needs it: 30 s before the token ends, and once after a 401. Also while an invitee waits for the roles of an invitation they accepted (§2). All callers share one refresh, since a refresh token works once. No timer, so an idle user's session goes idle. |
 | End of the session | When Keycloak refuses the refresh, or the API a fresh token, the app offers to sign in again and returns to the same page. While Keycloak is only unreachable, the session is kept. |
 | Sign-out | Forgets the tokens in every tab of the app, then ends the Keycloak session. |
 | Several organizations | Each page load asks for the scope `organization:*`. A user of one organization gets the session's token at once. A token that names several is dropped, never sent to the API, and the app asks again, within the Keycloak session, for the organization this tab used last (`organization:<alias>`) or, without one the user still belongs to, for their choice on Keycloak's selection page (`organization`). When that token names none, the app asks once more. A 401 after that is final: the account has no organization here. |
@@ -121,5 +125,5 @@ WCAG 2.2 AA for all non-grid screens; the grid supports full keyboard operation 
 
 - Today the `web` role of the `horizon` chart serves the built assets on every substrate: unprivileged nginx in the cluster (`infra/docker/web.Dockerfile`), hashed files cached for a year, `index.html` and `config.json` (§2.1) never, behind the environment's gateway, which routes `/api` to the API on the same origin. That is the only option on `oci-compact`, which has no CDN.
 - Production target, once `aws-managed` has its edge (CloudFront and WAF, M1.6): built assets uploaded to S3 and served by CloudFront with immutable hashed file names; `index.html` with short cache. The chart's `web` role then stays for the environments without a CDN.
-- Feature flags fetched at boot (`GET /v1/feature-flags`, `useFlag` in `app/flags.tsx`); UI hides features the tenant is not entitled to or that are off (the API still enforces). A flag is off until they load and when they can't be read.
+- Feature flags fetched at boot, and again when the user's permissions change (`GET /v1/feature-flags`, `useFlag` in `app/flags.tsx`); UI hides features the tenant is not entitled to or that are off (the API still enforces). A flag is off until they load and when they can't be read.
 - Front-end errors and Web Vitals sent to Sentry and our telemetry pipeline (no plan values in error payloads).

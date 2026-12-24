@@ -1,14 +1,20 @@
 import { useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
 
-import { Button } from "../../design-system";
-import { useFormat } from "../../lib/format";
-import type { Pages } from "../../lib/usePages";
-import { errorMessage } from "./messages";
+import { Button } from "../design-system";
+import { useFormat } from "./format";
+import type { Pages } from "./usePages";
+import type { MessageId } from "../i18n/locales";
+
+export interface MoreButtonProps {
+  pages: Pages<unknown>;
+  /** The words for a problem code. */
+  message: (code: string) => MessageId;
+}
 
 /** Under a list that grows a page at a time: its next page, how much is shown, and why a page did not come. The
  * button stays while a page loads, so a keyboard keeps its place; after the last page the count takes the focus. */
-export function MoreButton({ pages }: { pages: Pages<unknown> }) {
+export function MoreButton({ pages, message }: MoreButtonProps) {
   const intl = useIntl();
   const { number } = useFormat();
   const count = useRef<HTMLParagraphElement>(null);
@@ -32,13 +38,13 @@ export function MoreButton({ pages }: { pages: Pages<unknown> }) {
             more?.();
           }}
         >
-          {intl.formatMessage({ id: loadingMore ? "data.loading" : "data.more" })}
+          {intl.formatMessage({ id: loadingMore ? "common.loading" : "common.more" })}
         </Button>
       )}
       <p ref={count} role="status" tabIndex={-1} className="text-sm text-fg-muted">
-        {intl.formatMessage({ id: "data.shown" }, { count: number(items.length) })}
+        {intl.formatMessage({ id: "common.shown" }, { count: number(items.length) })}
       </p>
-      {code !== undefined && <p role="alert">{intl.formatMessage({ id: errorMessage(code) })}</p>}
+      {code !== undefined && <p role="alert">{intl.formatMessage({ id: message(code) })}</p>}
     </div>
   );
 }

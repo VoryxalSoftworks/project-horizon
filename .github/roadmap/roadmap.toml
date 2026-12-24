@@ -111,7 +111,7 @@ owner_team = "software-engineering"
 goal = "The Phase 0 path works through the signed-in web app, in PT-BR and EN, covered by an end-to-end test."
 exit = [
   "Login, upload, column mapping, validation report and data views work in the UI (p0-data-ui).",
-  "Tenant and user administration screens (p0-admin-ui).",
+  "Tenant administration screens: members and audit log (p0-admin-ui).",
   "Playwright end-to-end test from upload to exported forecast runs in CI (p0-e2e).",
 ]
 

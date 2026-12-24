@@ -75,8 +75,8 @@ Every command here makes the context of a tenant it acts for with `horizon.core.
 file's SHA-256 first and writes only what is missing. It needs lake credentials that may write `models/`, which no
 runtime has: locally the administrator's, deployed the operator's.
 
-Until authentication exists this is the admin interface; `POST /v1/admin/tenants` comes with it, behind a
-platform-admin role.
+This is the only way to create a tenant: what it takes is held by no process that serves requests (ADR-0021). Creating
+one from the admin console needs an ADR of its own first (#114).
 """
 
 from __future__ import annotations
