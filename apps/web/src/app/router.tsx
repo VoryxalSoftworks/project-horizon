@@ -19,6 +19,9 @@ import { UploadPage } from "../features/data/UploadPage";
 import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
+import { PlanGridPage } from "../features/planning/PlanGridPage";
+import { PlansPage } from "../features/planning/PlansPage";
+import { searchOf } from "../features/planning/view";
 import { useLocale } from "../i18n/I18nProvider";
 import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
@@ -41,6 +44,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/", labelId: "home.navLabel" },
   { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
+  { to: "/plans", labelId: "planning.title" },
   { to: "/admin/members", labelId: "admin.nav" },
 ];
 
@@ -170,6 +174,35 @@ const uploadRoute = createRoute({
   },
 });
 
+const plansRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plans",
+  staticData: { openTo: "data.read" },
+  component: PlansPage,
+});
+
+const planGridRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plans/$planId",
+  staticData: { openTo: "data.read" },
+  validateSearch: searchOf, // the view is in the address, to reload and to share
+  component: function PlanGridRoute() {
+    const planId = planGridRoute.useParams({
+      select: (params: { planId: string }) => params.planId,
+    });
+    const navigate = planGridRoute.useNavigate();
+    return (
+      <PlanGridPage
+        planId={planId}
+        search={searchOf(planGridRoute.useSearch())} // the router keeps what the validation left out
+        onSearch={(search, replace) => {
+          void navigate({ search, replace, resetScroll: false });
+        }}
+      />
+    );
+  },
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/members",
@@ -185,6 +218,8 @@ const routeTree = rootRoute.addChildren([
   uploadRoute,
   runsRoute,
   runReviewRoute,
+  plansRoute,
+  planGridRoute,
   membersRoute,
 ]);
 
