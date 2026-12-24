@@ -162,6 +162,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `master_data_rejected` | 409 | Master data rejected | `modules.catalog.domain.errors` |
 | `method_not_allowed` | 405 | Method not allowed | `core.http.errors` |
 | `not_found` | 404 | Not found | `core.http.errors` |
+| `last_tenant_admin` | 409 | Last tenant admin | `modules.tenancy.domain.errors` |
 | `managed_member` | 409 | Managed member | `modules.tenancy.domain.errors` |
 | `member_change_not_found` | 404 | Member change not found | `modules.tenancy.domain.errors` |
 | `member_changed` | 409 | Member changed meanwhile | `modules.tenancy.domain.errors` |
@@ -284,7 +285,7 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 1. `POST /v1/invitations` with an e-mail, the roles and the mail's language (`pt-BR` or `en`). The same address again sends a new link. A member's address is `409 member_exists`.
 2. The invitee opens the link, sets a password, signs in and calls `POST /v1/invitations:accept`. It needs no permission and takes no id: the invitation is the token's own. The roles come with the next access token.
 3. `GET /v1/members` lists members and people invited; `GET /v1/members/{id}` reads one, with its `ETag`.
-4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`.
+4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 

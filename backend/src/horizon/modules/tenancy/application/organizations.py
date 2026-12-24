@@ -29,6 +29,15 @@ class Organization:
     enabled: bool = True  # a disabled organization's members cannot sign in
 
 
+@dataclass(frozen=True, slots=True)
+class Account:
+    """A user of the identity provider."""
+
+    id: UUID
+    email: str | None
+    enabled: bool
+
+
 class OrganizationExists(Exception):
     """Another organization has the alias or name (a concurrent creation, or an earlier one)."""
 
