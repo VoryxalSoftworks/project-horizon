@@ -19,8 +19,7 @@ from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
-from horizon.modules.forecasting.api import group_range
-from horizon.modules.forecasting.domain.ranges import DECIMALS
+from horizon.modules.forecasting.api import DECIMALS, group_range
 
 
 def forecast_chosen(
@@ -79,10 +78,10 @@ def forecast_chosen(
     found = [_coverage(name, inside[rows], final.scored[rows]) for name, rows in names.items()]
     found += [_coverage(f"lag {k + 1}", inside[:, k], final.scored[:, k]) for k in range(horizon)]
     errors_now = selection.errors_by_series(rolling, without, count)[final.series]
-    errors_now *= np.where(np.isfinite(final.scale) & (final.scale > 0), final.scale, 0.0)[:, None]
+    errors_now *= np.where(np.isfinite(final.scale) & (final.scale > 0), final.scale, np.nan)[:, None]
     mean = np.where(final.scored, selection.blend(final.point, used), 0.0)
     happened = np.where(final.scored, final.recorded, 0.0)
-    groups = [_level(level, final.series, mean, happened, errors_now, quantiles) for level in levels]
+    groups = [_level(level, final.series, mean, happened, final.scored, errors_now, quantiles) for level in levels]
     # A series that has not sold yet has no forecast: nothing, as a run publishes nothing for it.
     point, bands = np.zeros((count, horizon)), np.zeros((count, horizon, len(quantiles)))
     point[final.series], bands[final.series] = selection.blend(final.point, used), spread
@@ -115,22 +114,34 @@ def levels_of(keys: Mapping[str, Sequence[str]], dataset: Dataset) -> list[Level
 
 
 def _level(
-    level: Level, series: Indices, forecast: Matrix, happened: Matrix, errors: Matrix, quantiles: tuple[float, ...]
+    level: Level,
+    series: Indices,
+    forecast: Matrix,
+    happened: Matrix,
+    scored: npt.NDArray[np.bool_],
+    errors: Matrix,
+    quantiles: tuple[float, ...],
 ) -> Coverage:
-    """How often the demand of a group is in the range a run gives it (`forecasting.api.group_range`)."""
+    """How often the demand of a group is in the range a run gives it (`forecasting.api.group_range`), over the periods
+    with a scored series. `errors` is NaN where a series has none, and a group where none of its series has."""
     group = level.group[series]
-    sums = []
-    for each in (forecast, happened, errors):
+
+    def summed(each: Matrix) -> Matrix:
         total = np.zeros((int(level.group.max()) + 1, each.shape[1]))
         np.add.at(total, group, each)
-        sums.append(total)
+        return total
+
+    points, demand, known = summed(forecast), summed(happened), summed(scored.astype(np.float64)) > 0
+    sums, measured = summed(np.nan_to_num(errors)), summed(np.isfinite(errors).astype(np.float64)) > 0
     inside = periods = 0
     for number in np.unique(group):
-        ranges = group_range(sums[0][number].tolist(), sums[2][number].tolist(), quantiles)
-        if ranges is not None:
-            periods += len(ranges)
-            demand = np.round(sums[1][number], DECIMALS).tolist()
-            inside += sum(low[0] <= value <= low[-1] for low, value in zip(ranges, demand, strict=True))
+        missed = [float(one) if there else None for one, there in zip(sums[number], measured[number], strict=True)]
+        ranges = group_range(points[number].tolist(), missed, quantiles)
+        if ranges is None:
+            continue
+        for period in np.flatnonzero(known[number]):
+            periods += 1
+            inside += ranges[period][0] <= round(float(demand[number, period]), DECIMALS) <= ranges[period][-1]
     return Coverage(level.name, periods, inside / periods if periods else None)
 
 

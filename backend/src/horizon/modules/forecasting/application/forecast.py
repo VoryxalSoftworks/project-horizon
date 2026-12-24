@@ -174,7 +174,7 @@ async def forecast_series(
         written = [ERRORS, FORECAST]  # in this order: a run with its forecast is done
         if await tables.finished(ERRORS) is None:
             missed = errors_of(await read_run_table(storage, context, run_id, ROLLING_ERRORS))[made.series]
-            unit = np.where(np.isfinite(made.scale) & (made.scale > 0), made.scale, 0.0)[:, None]
+            unit = np.where(np.isfinite(made.scale) & (made.scale > 0), made.scale, np.nan)[:, None]
             await tables.write(ERRORS, errors_table(panel.series.take(made.series), missed * unit))
     names = np.array(chosen.column("model").to_pylist(), dtype=object)
     await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, names, inputs))

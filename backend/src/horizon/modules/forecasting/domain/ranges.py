@@ -67,15 +67,16 @@ class UnknownGrouping(ForecastingError):
 
 
 def group_range(
-    forecast: Sequence[float], errors: Sequence[float], levels: Sequence[float]
+    forecast: Sequence[float], errors: Sequence[float | None], levels: Sequence[float]
 ) -> list[tuple[float, ...]] | None:
     """The quantiles at `levels` of each period of `forecast` (the sums of the series' forecasts), from the summed
-    `errors` of the same series. None when there are too few errors for one of the levels.
+    `errors` of the same series; None among them where none of the series was scored, as before they were sold. None
+    when there are too few errors for one of the levels: a group of new series has no range, not one without width.
 
     A level below one half takes the k-th lowest error with k = floor((n + 1) × level), the conformal rule for a
     finite sample, and one above it the k-th highest. Every period takes the same errors: with a few origins, those of
     one lag alone would be too few."""
-    ordered = sorted(errors)
+    ordered = sorted(error for error in errors if error is not None)
     shifts = []
     for level in levels:
         shift = _quantile(ordered, level)

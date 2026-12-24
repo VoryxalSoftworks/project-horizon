@@ -94,7 +94,7 @@ class GroupErrors:
     code: str
     demand_type: str
     series: int
-    errors: list[float]
+    errors: list[float | None]  # None where none of the series was scored
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +123,7 @@ async def group_errors(
         params,
     )
     return [
-        GroupErrors(str(row["code"]), str(row["type"]), int(str(row["series"])), _floats(row["sums"])) for row in rows
+        GroupErrors(str(row["code"]), str(row["type"]), int(str(row["series"])), _sums(row["sums"])) for row in rows
     ]
 
 
@@ -152,6 +152,12 @@ async def group_forecasts(
             )
         )
     return found
+
+
+def _sums(value: object) -> list[float | None]:
+    if not isinstance(value, list):
+        raise TypeError("expected an array")
+    return [None if item is None else float(str(item)) for item in value]
 
 
 def _code(by: GroupKey) -> str:

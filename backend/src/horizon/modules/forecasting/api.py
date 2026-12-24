@@ -77,7 +77,7 @@ from horizon.modules.forecasting.application.runs import (
     published_run,
 )
 from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
-from horizon.modules.forecasting.domain.ranges import group_range
+from horizon.modules.forecasting.domain.ranges import DECIMALS, group_range
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -161,6 +161,7 @@ def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
+    "DECIMALS",
     "CALENDAR",
     "EXPORT_TASK_QUEUE",
     "EXPORT_WORKFLOWS",

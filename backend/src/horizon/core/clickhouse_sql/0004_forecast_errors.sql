@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS ${database}.forecast_errors${on_cluster}
     customer_code   String,
     channel_code    String,
     demand_type     LowCardinality(String),
-    errors          Array(Float32),
+    errors          Array(Nullable(Float32)),  -- null where nothing was scored: the sum of a group skips it
     CONSTRAINT own_tenant CHECK tenant_id = toUUID(getSetting('SQL_tenant_id'))
 )
 ENGINE = ${Replicated}MergeTree

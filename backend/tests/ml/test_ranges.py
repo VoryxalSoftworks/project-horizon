@@ -29,6 +29,12 @@ def test_too_few_errors_give_no_range() -> None:
     assert group_range([10.0], [0.0] * 8, (0.2, 0.5)) is not None
 
 
+def test_a_group_that_was_never_scored_has_no_range() -> None:
+    assert group_range([100.0], [None] * 52, LEVELS) is None  # not one without width: nothing is known
+    assert group_range([100.0], [None] * 44 + [1.0] * 8, LEVELS) is None
+    assert group_range([100.0], [None] * 43 + [1.0] * 9, LEVELS) == [(101.0, 101.0, 101.0)]
+
+
 def test_the_order_that_errors_were_added_in_does_not_change_a_range() -> None:
     one, other = 0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1
     assert one != other
@@ -58,7 +64,7 @@ def test_errors_use_weights_learned_without_their_origin() -> None:
     without = sel.weights_without(known, rolling, scopes, SETTINGS, sel.choose_top_k)
     errors = sel.errors_by_series(rolling, without, 60)
     lags = SETTINGS.horizon
-    assert errors.shape == (60, SETTINGS.origins * lags) and np.isfinite(errors).all()
+    assert errors.shape == (60, SETTINGS.origins * lags)
 
     checked = 0
     for number, origin in enumerate(rolling):
@@ -66,7 +72,7 @@ def test_errors_use_weights_learned_without_their_origin() -> None:
             for lag in range(lags):
                 found = errors[series, number * lags + lag]
                 if not origin.scored[row, lag] or not origin.scale[row] > 0:
-                    assert found == 0
+                    assert np.isnan(found)  # not zero: nothing was measured
                     continue
                 point = sum(without[number][series, k] * origin.point[k, row, lag] for k in range(len(ZOO)))
                 assert found == pytest.approx((origin.recorded[row, lag] - point) / origin.scale[row])
@@ -85,7 +91,7 @@ def test_a_groups_errors_are_the_sum_of_its_series_errors_at_the_same_origin_and
     unit = np.zeros(60)
     unit[origin.series] = np.where(origin.scale > 0, origin.scale, 0)  # back in units of demand
     group = np.arange(60) % 3 == 0
-    summed = (errors * unit[:, None])[group].sum(axis=0)[SETTINGS.horizon : 2 * SETTINGS.horizon]
+    summed = np.nansum((errors * unit[:, None])[group], axis=0)[SETTINGS.horizon : 2 * SETTINGS.horizon]
     rows = group[origin.series] & (origin.scale > 0)
     average = sel.blend(origin.point, without[1][origin.series])
     missed = np.where(origin.scored, np.nan_to_num(origin.recorded) - average, 0.0)

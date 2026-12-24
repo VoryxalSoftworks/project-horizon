@@ -93,7 +93,7 @@ SELECTION_SCHEMA = pa.schema(
 WEIGHTS_SCHEMA = pa.schema(  # a row per series and model averaged, in the order of the series and of the run's models
     KEYS + [pa.field("model", pa.string(), nullable=False), pa.field("weight", pa.float64(), nullable=False)]
 )
-ERRORS_SCHEMA = pa.schema(  # a row per series: its errors by rolling origin, then lag (`selection.errors_by_series`)
+ERRORS_SCHEMA = pa.schema(  # a row per series: its errors by rolling origin, then lag; null where nothing was scored
     KEYS + [pa.field("errors", pa.list_(pa.float32()), nullable=False)]
 )
 _SCORE_FIELDS: list[pa.Field[pa.DataType]] = [
@@ -204,9 +204,10 @@ async def backtest_series(
     published = tuple(zoo) if weigh is None else (*zoo, CHOSEN)  # what is calibrated and scored on the holdout
     if weigh is not None:
         written.append(WEIGHTS)
-    written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
+    written.append(SELECTION)
     if weigh is not None:
         written.append(ROLLING_ERRORS)
+    written += [CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
     if await tables.finished(SCORES) is not None:
         if weigh is not None and await tables.finished(ROLLING_ERRORS) is None:
             written.remove(ROLLING_ERRORS)  # backtested before #401: the run goes on without
@@ -568,16 +569,16 @@ def _average_error(
 
 def errors_table(series: pa.Table, errors: Matrix) -> pa.Table:
     """`errors` (series, origins × lags), a row per series. In 32 bits: a forecast's error needs no more, and a run
-    keeps this for every series."""
+    keeps this for every series. NaN is stored as null, which a sum over a group skips."""
     offsets = np.arange(len(errors) + 1, dtype=np.int32) * errors.shape[1]
-    values = pa.array(errors.astype(np.float32).reshape(-1))
+    values = pa.array(errors.astype(np.float32).reshape(-1), from_pandas=True)
     return keyed_table(series, {"errors": pa.ListArray.from_arrays(pa.array(offsets), values)}, ERRORS_SCHEMA)
 
 
 def errors_of(table: pa.Table) -> Matrix:
-    """The errors (series, origins × lags) that `errors_table` stored."""
+    """The errors (series, origins × lags) that `errors_table` stored, NaN where null."""
     values = pc.list_flatten(table.column("errors"))
-    found: Matrix = np.asarray(values, dtype=np.float64).reshape(table.num_rows, -1)
+    found: Matrix = np.asarray(values.to_numpy(zero_copy_only=False), dtype=np.float64).reshape(table.num_rows, -1)
     return found
 
 
