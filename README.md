@@ -24,7 +24,7 @@
 |---|---|
 | Backend skeleton (FastAPI, `/healthz`) with settings, logging, errors and a module template (`make module`); database migrations (`make migrate`); the platform-contract adapters; Temporal workflows and a worker (`make worker`); OpenTelemetry to a local Grafana; the local stack in Docker Compose (`make up`); the synthetic demand generator (`make seed`); the forecasting benchmark harness (`make bench`); the web app scaffold (`make web`); the shared check command and the root `make` task runner; the API image; CI with integration tests against real services; the contribution tooling (workbot, roadmap sync, roadmap progress and leaderboard) | The rest of **M0.2 Data foundation**: the data platform that ingestion, forecasting and planning build on. The [roadmap progress report](docs/status/roadmap-progress.md) lists what is done and what is left, milestone by milestone |
 
-You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later (uv installs it if it's missing). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
+You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12, which uv installs if it's missing (`backend/.python-version`: the version of `ci` and the images). The same five commands work in bash, zsh and PowerShell on Linux, macOS and Windows; CI runs them on all three (macOS after each merge to `main`), and in PowerShell on Windows.
 
 ```bash
 git clone https://github.com/VoryxalSoftworks/project-horizon.git
