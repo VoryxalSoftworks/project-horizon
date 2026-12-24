@@ -5,7 +5,9 @@
 Given an inventory snapshot, the series are trained as in the backtest: the stockouts it finds are filled with their
 expected demand, up to the end of an item's sales (§4.2; #353).
 
-The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format.
+The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format. A run that
+averages models also has `forecast_errors`, a row per series: what its backtest missed (`rolling_errors`), at the level
+the series has now. The range of any group of series comes from their sums (`domain.ranges`; #401).
 """
 
 from __future__ import annotations
@@ -33,8 +35,11 @@ from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.panel import PanelBuilder
 from horizon.modules.forecasting.application.backtesting import (
+    ROLLING_ERRORS,
     SELECTION,
     calibration_of,
+    errors_of,
+    errors_table,
     read_calibration,
     read_weights,
 )
@@ -51,6 +56,7 @@ from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.ingestion import api as ingestion
 
 FORECAST = "forecast"
+ERRORS = "forecast_errors"
 logger = logging.getLogger("horizon.forecasting")
 
 
@@ -106,12 +112,13 @@ async def forecast_series(
     models: Mapping[str, AnyModel] | None = None,
     runner: Runner = map,
 ) -> list[str]:
-    """Write the run's `forecast` and return its name. `models` are the backtest's, without seasonal naive.
-    Repeating it changes nothing; raises `RunInputsChanged` for other inputs."""
+    """Write the run's `forecast`, and `forecast_errors` when its backtest has them, and return their names. `models`
+    are the backtest's, without seasonal naive. Repeating it changes nothing; raises `RunInputsChanged` for other
+    inputs."""
     zoo = backtest.with_benchmark(models or {})
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json(tuple(zoo)))
     if await tables.finished(FORECAST) is not None:
-        return [FORECAST]
+        return [FORECAST] if await tables.finished(ERRORS) is None else [ERRORS, FORECAST]
     chosen = await read_run_table(storage, context, run_id, SELECTION)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
@@ -162,13 +169,24 @@ async def forecast_series(
         made,
         quantiles=shifts.apply(shift_of[made.series], classes[made.series], np.asarray(made.quantiles), made.scale),
     )
+    written = [FORECAST]
+    if await tables.lake.has_table(tables.lake.layout.forecast_run_table(run_id, ROLLING_ERRORS)):
+        written = [ERRORS, FORECAST]  # in this order: a run with its forecast is done
+        if await tables.finished(ERRORS) is None:
+            missed = errors_of(await read_run_table(storage, context, run_id, ROLLING_ERRORS))[made.series]
+            unit = np.where(np.isfinite(made.scale) & (made.scale > 0), made.scale, 0.0)[:, None]
+            await tables.write(ERRORS, errors_table(panel.series.take(made.series), missed * unit))
     names = np.array(chosen.column("model").to_pylist(), dtype=object)
     await tables.write(FORECAST, await asyncio.to_thread(_table, made, panel.series, names, inputs))
     logger.info(
         "series forecast",
         extra={"run_id": str(run_id), "series": len(made.series), "horizon": inputs.horizon, "models": len(zoo)},
     )
-    return [FORECAST]
+    return written
+
+
+async def read_forecast_errors(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
+    return await read_run_table(storage, context, run_id, ERRORS)
 
 
 async def read_forecast(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:

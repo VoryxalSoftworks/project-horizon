@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-23 |
+| **Last reviewed** | 2026-12-24 |
 | **Owners** | ML team |
 | **Related** | [ADR-0007](../02-adr/0007-ray-for-distributed-ml.md) · [ADR-0008](../02-adr/0008-forecasting-model-strategy.md) · [Planning engine](05-planning-engine.md) · [Testing strategy §5](../03-engineering/testing-strategy.md#5-ml-evaluation-gates) |
 
@@ -336,7 +336,14 @@ Forecasts produced at different levels (SKU-location, category-region, total) do
 
   The lumpy class of `synthetic-tiny` is 36 series, 468 periods, and is outside the band. The same profile with four other seeds gives it 82.4, 82.8, 82.8 and 82.7 %, so this is the sample and not the method: periods of one series are not independent, and a few hundred of them say too little. Four of its 13 lags, with 200 periods each, are above 85 % too.
 - For lumpy series, quantiles come from a bootstrap of demand occurrence × size, because parametric intervals are meaningless there.
-- **Aggregate ranges:** the p90 of a category is not the sum of its items' p90s. Ranges shown above the forecast level come from sample paths aggregated per level (or from reconciled quantiles in Phase 2). Coverage is validated at **every level the UI shows**, not only per series. Today the UI and the API show ranges for one level, the series; those above it are [#401](https://github.com/VoryxalSoftworks/project-horizon/issues/401).
+- **Ranges above the series:** the p90 of a category is not the sum of its items' p90s. **Implemented** (`horizon.modules.forecasting.domain.ranges`; #401): the run stores what its average missed at each rolling origin and lag, per series (`forecast_errors`, 52 numbers with 4 origins of 13 weeks), with weights learned without that origin and scaled to the level the series has now. Errors of the same origin and lag line up across series, so **the errors of a group are the sum of its series' errors**. The k-th lowest and highest of those sums, k = ⌊(n + 1) × 0.1⌋ (the 5th of 52), are added to the group's summed forecast, for every period alike. Nothing is drawn at random.
+  - **Any group:** the run stores nothing about hierarchies, so a version made after it can group its series too. The API offers the total and each item, location, customer or channel; hierarchy nodes come with the grid ([#30](https://github.com/VoryxalSoftworks/project-horizon/issues/30)). A group of one series has the series' own calibrated range.
+  - **Weeks only:** a month or a quarter has no range. On M5, 4-week sums were covered 72.7 to 76.1 % at the item level, under the band. The stored errors keep the order of the weeks, so a month can come later.
+  - **Limits:** four origins are fewer independent facts than 52 errors look. A shock that none of them had is outside every range, most of all at the top levels. A series without a scale (a new item) adds to the forecast and not to the range. Under 9 errors there is no range.
+  - **Runs without ranges:** those made before #401 or with the rule before #28, which a schedule may still repeat (§7).
+  - **Measured coverage of the 80 % range** on the ten M5 stores (30,490 series, `python -m horizon.benchmarks run m5-weekly --chosen`). A level is judged from 200 periods on, and must be between 75 and 85 %. The ranges of the other levels are served by the same rule and are **not judged**:
+
+M5TABLE
 
 ## 10. Accuracy measurement in production
 

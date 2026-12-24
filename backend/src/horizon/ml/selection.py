@@ -56,6 +56,21 @@ def choose_top_k(errors: RollingErrors) -> Matrix:
     return weights
 
 
+def errors_by_series(origins: Sequence[Origin], without: Sequence[Matrix], series: int) -> Matrix:
+    """What the average missed at each rolling origin and lag (series, origins × lags), the recorded demand minus the
+    average of the weights learned without that origin, in units of the series' scale at the origin. Zero where nothing
+    was scored, or the series has no scale: the errors of a group are sums, and one series must not leave a hole."""
+    missed = []
+    for origin, weights in zip(origins, without, strict=True):
+        found = np.zeros((series, origin.recorded.shape[1]))
+        usable = np.isfinite(origin.scale) & (origin.scale > 0)
+        unit = np.where(usable, origin.scale, 1.0)[:, None]
+        error = np.where(origin.scored, origin.recorded, 0.0) - blend(origin.point, weights[origin.series])
+        found[origin.series] = np.where(origin.scored & usable[:, None], error / unit, 0.0)
+        missed.append(found)
+    return np.concatenate(missed, axis=1)
+
+
 def one_model(choice: Indices, models: int) -> Matrix:
     """The weights of a rule that takes a single model per series: all on the one at position `choice`."""
     weights = np.zeros((len(choice), models))

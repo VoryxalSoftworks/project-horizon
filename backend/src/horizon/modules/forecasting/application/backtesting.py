@@ -6,6 +6,7 @@ The results are tables under the run's prefix in the lake, written in this order
 2. `selection_weights`: the models averaged for each series and their weights, from the rolling origins alone
    (`horizon.ml.selection`). Not in a run of a rule that takes one model per series.
 3. `selection`: the model chosen for each series, or the names of those averaged.
+   `rolling_errors`, for a run that has weights: what the average missed at each rolling origin and lag, per series.
 4. `calibration`: each model's shift of its quantiles, from the rolling origins (`horizon.ml.calibration`).
 5. The same of the holdout, its quantiles shifted. The choice and the shifts are stored by then, so the holdout
    cannot change them. `model=chosen` is the average, for a run that has weights.
@@ -74,6 +75,7 @@ from horizon.modules.ingestion import api as ingestion
 
 SELECTION, CALIBRATION, SCORES = "selection", "calibration", "backtest_scores"
 WEIGHTS = "selection_weights"
+ROLLING_ERRORS = "rolling_errors"
 logger = logging.getLogger("horizon.forecasting")
 
 SELECTION_SCHEMA = pa.schema(
@@ -90,6 +92,9 @@ SELECTION_SCHEMA = pa.schema(
 )
 WEIGHTS_SCHEMA = pa.schema(  # a row per series and model averaged, in the order of the series and of the run's models
     KEYS + [pa.field("model", pa.string(), nullable=False), pa.field("weight", pa.float64(), nullable=False)]
+)
+ERRORS_SCHEMA = pa.schema(  # a row per series: its errors by rolling origin, then lag (`selection.errors_by_series`)
+    KEYS + [pa.field("errors", pa.list_(pa.float32()), nullable=False)]
 )
 _SCORE_FIELDS: list[pa.Field[pa.DataType]] = [
     pa.field("window", pa.string(), nullable=False),  # rolling or holdout
@@ -200,7 +205,11 @@ async def backtest_series(
     if weigh is not None:
         written.append(WEIGHTS)
     written += [SELECTION, CALIBRATION, *(_origin_name(periods[holdout], model) for model in published), SCORES]
+    if weigh is not None:
+        written.append(ROLLING_ERRORS)
     if await tables.finished(SCORES) is not None:
+        if weigh is not None and await tables.finished(ROLLING_ERRORS) is None:
+            written.remove(ROLLING_ERRORS)  # backtested before #401: the run goes on without
         return written
 
     builder = PanelBuilder(grain, as_of=inputs.as_of, window=inputs.window)
@@ -304,6 +313,9 @@ async def backtest_series(
                 raise RunInputsChanged("the run's weights are not those its backtest gives")
             table = await asyncio.to_thread(_selection, panel, errors, names, missed, basis)
             await tables.write(SELECTION, table)
+        if await tables.finished(ROLLING_ERRORS) is None:
+            missed_by = await asyncio.to_thread(selection.errors_by_series, rolling, without, panel.series.num_rows)
+            await tables.write(ROLLING_ERRORS, errors_table(panel.series, missed_by))
     elif (chosen := await tables.finished(SELECTION)) is not None:
         choice = _choice(chosen, errors)
     else:
@@ -552,6 +564,21 @@ def _average_error(
         recorded = np.where(scored, origin.recorded[:, first - 1 : last], 0.0)
         total[origin.series] += np.where(scored, np.abs(point - recorded), 0.0).sum(axis=1)
     return total
+
+
+def errors_table(series: pa.Table, errors: Matrix) -> pa.Table:
+    """`errors` (series, origins × lags), a row per series. In 32 bits: a forecast's error needs no more, and a run
+    keeps this for every series."""
+    offsets = np.arange(len(errors) + 1, dtype=np.int32) * errors.shape[1]
+    values = pa.array(errors.astype(np.float32).reshape(-1))
+    return keyed_table(series, {"errors": pa.ListArray.from_arrays(pa.array(offsets), values)}, ERRORS_SCHEMA)
+
+
+def errors_of(table: pa.Table) -> Matrix:
+    """The errors (series, origins × lags) that `errors_table` stored."""
+    values = pc.list_flatten(table.column("errors"))
+    found: Matrix = np.asarray(values, dtype=np.float64).reshape(table.num_rows, -1)
+    return found
 
 
 def _weights_table(panel: Panel, weights: Matrix, models: Sequence[str]) -> pa.Table:

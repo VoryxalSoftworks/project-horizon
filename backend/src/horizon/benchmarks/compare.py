@@ -4,8 +4,8 @@ Flags follow the release gate of testing-strategy §5: WAPE or pinball loss wors
 relative, or 80 % interval coverage outside 75–85 %. The scores of the intermittent and lumpy series
 (`intermittent_*`) are gated like those of all series. Enforcing the gate is not done here; this reports.
 
-The coverage of what a run would publish (`run --chosen`) is judged by demand class and lag too (`outside_band`),
-except on the CI sample, whose classes have too few series: there only the whole is.
+The coverage of what a run would publish (`run --chosen`) is judged by demand class, lag and level of groups of series
+too (`outside_band`), except on the CI sample, whose classes have too few series: there only the whole is.
 """
 
 from __future__ import annotations
@@ -32,6 +32,11 @@ class Change:
     reason: str
 
 
+def is_judged(result: Result, level: Coverage) -> bool:
+    """Whether the coverage of a level of groups says something: with few periods it does not."""
+    return result.dataset not in ONLY_THE_WHOLE and level.periods >= MIN_PERIODS
+
+
 def outside_band(result: Result) -> list[Coverage]:
     """The scopes of the chosen forecast that are judged and whose coverage is outside the band."""
     judged = [
@@ -39,6 +44,7 @@ def outside_band(result: Result) -> list[Coverage]:
         for scope in result.chosen_coverage
         if scope.scope == "all" or (result.dataset not in ONLY_THE_WHOLE and scope.periods >= MIN_PERIODS)
     ]
+    judged += [level for level in result.level_coverage if is_judged(result, level)]
     return [scope for scope in judged if scope.share is None or not COVERAGE_BAND[0] <= scope.share <= COVERAGE_BAND[1]]
 
 

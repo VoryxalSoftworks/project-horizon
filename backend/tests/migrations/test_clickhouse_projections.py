@@ -195,7 +195,12 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
             if not row["is_restrictive"] and (str(row["select_filter"]) != "1" or set(row["apply_to_list"]) != roles)  # type: ignore[call-overload]
         ]
 
-        assert {str(row["name"]) for row in tables} == {"forecast", "demand_history", "snapshot_files"}
+        assert {str(row["name"]) for row in tables} == {
+            "forecast",
+            "forecast_errors",
+            "demand_history",
+            "snapshot_files",
+        }
         for row in tables:
             name = str(row["name"])
             assert name in restrictive, name
@@ -339,6 +344,8 @@ def test_loading_a_run_twice_gives_its_rows_once(
         )
 
         assert first == again
+        errors = await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": run_id})
+        assert errors == 3  # one row per series
         assert forecast == first.forecast_rows == await lake_rows(x.storage, x.acme, run_id)
         assert history_ == first.history_rows == x.snapshot.rows
         assert first.history_files == len(x.snapshot.files)

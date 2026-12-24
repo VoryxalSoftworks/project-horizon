@@ -52,7 +52,13 @@ from horizon.modules.forecasting.application.backtesting import (
     read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
-from horizon.modules.forecasting.application.forecast import FORECAST, ForecastInputs, forecast_schema, read_forecast
+from horizon.modules.forecasting.application.forecast import (
+    FORECAST,
+    ForecastInputs,
+    forecast_schema,
+    read_forecast,
+    read_forecast_errors,
+)
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
     PROFILES_SCHEMA,
@@ -71,6 +77,7 @@ from horizon.modules.forecasting.application.runs import (
     published_run,
 )
 from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
+from horizon.modules.forecasting.domain.ranges import group_range
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -190,10 +197,12 @@ __all__ = [
     "projection_activities",
     "projection_ready",
     "forecast_schema",
+    "group_range",
     "get_run",
     "published_run",
     "read_calendar_features",
     "read_forecast",
+    "read_forecast_errors",
     "start_forecast_run",
     "worker_activities",
     "CORRECTIONS_SCHEMA",

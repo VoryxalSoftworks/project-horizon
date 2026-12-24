@@ -9431,6 +9431,194 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/forecast-runs/{run_id}/ranges:
+    get:
+      tags:
+      - forecasting
+      summary: List Run Ranges
+      description: 'The run''s forecast and its range for groups of series: all of them, or those of each item, location, customer
+
+        or channel. The range of a group is not the sum of its series'' ranges, and ranges of groups cannot be added.'
+      operationId: list_run_ranges_v1_forecast_runs__run_id__ranges_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: by
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/GroupKey'
+          description: What the series of a group share
+          default: total
+        description: What the series of a group share
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_GroupRangeOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Forecast run is not projected; Forecast run has no ranges for groups
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_projected
+                      - run_without_ranges
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Forecast run cannot be grouped by this key; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unknown_grouping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions:
     post:
       tags:
@@ -13066,6 +13254,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[EventOut]
+    CursorPage_GroupRangeOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/GroupRangeOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[GroupRangeOut]
     CursorPage_HierarchyVersionOut_:
       properties:
         items:
@@ -14157,6 +14362,66 @@ components:
       - items_with_history
       - active_items
       title: GrainReadinessOut
+    GroupKey:
+      type: string
+      enum:
+      - total
+      - item
+      - location
+      - customer
+      - channel
+      title: GroupKey
+      description: 'What a group of a run''s series has in common: nothing, or one of their keys.'
+    GroupPeriodOut:
+      properties:
+        period_start:
+          type: string
+          format: date
+          title: Period Start
+        forecast:
+          type: number
+          title: Forecast
+          description: The sum of the series' forecasts
+        quantiles:
+          items:
+            $ref: '#/components/schemas/QuantileOut'
+          type: array
+          title: Quantiles
+          description: Lowest level first. Empty when the run's backtest is too short to give a range
+      additionalProperties: false
+      type: object
+      required:
+      - period_start
+      - forecast
+      - quantiles
+      title: GroupPeriodOut
+    GroupRangeOut:
+      properties:
+        code:
+          type: string
+          title: Code
+          description: The code the series share; empty for the total
+        demand_type:
+          type: string
+          title: Demand Type
+          description: Empty when the run's series have none. Two types are never added
+        series:
+          type: integer
+          title: Series
+          description: How many series are in the group
+        periods:
+          items:
+            $ref: '#/components/schemas/GroupPeriodOut'
+          type: array
+          title: Periods
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - demand_type
+      - series
+      - periods
+      title: GroupRangeOut
     HierarchyVersionDetailOut:
       properties:
         hierarchy:

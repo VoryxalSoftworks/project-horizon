@@ -41,3 +41,9 @@ def test_the_coverage_of_every_class_and_lag_is_reported(stored: Result) -> None
 def test_the_chosen_forecast_beats_seasonal_naive(stored: Result) -> None:
     chosen, naive = (stored.models[name].metrics["wape"] for name in ("chosen", "seasonal_naive"))
     assert chosen is not None and naive is not None and chosen < naive
+
+
+def test_the_coverage_of_groups_is_reported_by_level(stored: Result) -> None:
+    found = {level.scope: level for level in stored.level_coverage}
+    assert found["total"].periods == 13
+    assert "item" in found and all(level.share is not None for level in found.values())
