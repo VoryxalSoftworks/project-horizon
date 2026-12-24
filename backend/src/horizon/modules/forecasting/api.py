@@ -33,12 +33,12 @@ from typing import Any, Protocol
 from horizon.core.clickhouse import ClickHouse, TenantIdentities
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
+from horizon.core.ranges import group_range
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
-from horizon.ml.ranges import group_range
 from horizon.ml.selection import choose_top_k
 from horizon.modules.forecasting.application.backtesting import (
     SCORES_SCHEMA,

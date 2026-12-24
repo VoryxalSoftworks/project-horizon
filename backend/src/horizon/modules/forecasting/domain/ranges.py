@@ -1,5 +1,5 @@
 """The groups of a run's series that have a range of their own (04-forecasting-engine §9; #401). How the range is made
-is in `horizon.ml.ranges`."""
+is in `horizon.core.ranges`."""
 
 from __future__ import annotations
 
