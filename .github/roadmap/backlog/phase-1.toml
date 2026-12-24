@@ -660,6 +660,22 @@ acceptance = [
 ]
 prereqs = ["p1-plan-versions", "p0-clickhouse"]
 
+# #418, follow-up of #414 and #401
+[[issue]]
+key = "p1-grid-ranges"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: ranges of the grid's rows"
+outcome = "Planners see how sure the forecast of a hierarchy node is, such as a category in a region: its range comes from the joint errors of its series (#401), never from summed quantiles."
+acceptance = [
+  "A route of its own answers the ranges of up to 200 rows of the grid, with the grid's levels, open rows and filters, so the numbers never wait for them",
+  "Only weeks have ranges; for months and quarters the route says that there are none",
+  "Coverage of the 80 % range is measured on the holdout by hierarchy level, with its number of cells, and is between 75 % and 85 % at each level with at least 200; a level with fewer is reported as not judged",
+  "A plan on a run without joint errors is told so, and its numbers still show",
+  "Another tenant's plan version is not found",
+]
+prereqs = ["p1-grid-query", "p1-aggregate-ranges"]
+
 [[issue]]
 key = "p1-grid"
 milestone = "m1-planning"
