@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend/src"))
 
 from horizon.core.canonical.contracts import CONTRACTS  # noqa: E402
+from horizon.core.auditing import ACTION  # noqa: E402
 from horizon.core.permissions import ROLES  # noqa: E402
 from horizon.modules.ingestion.domain.uploads import BatchStatus, Rejection, UploadStatus  # noqa: E402
 from horizon.modules.tenancy.domain.members import MemberState  # noqa: E402
@@ -91,3 +92,35 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
 
     needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS) | {*lost, *not_made}}
     assert unlabelled(needed) == set()
+
+
+def recorded_actions() -> set[str]:
+    """Every action the backend's code names: in the mark of a route or an activity, or in what records an event."""
+    found = set()
+    for file in BACKEND.rglob("*.py"):
+        if "tests" in file.parts:
+            continue
+        for call in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if not isinstance(call, ast.Call):
+                continue
+            name = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", "")
+            if name in ("audited", "record"):
+                texts = (
+                    one.value for argument in call.args for one in ast.walk(argument) if isinstance(one, ast.Constant)
+                )
+                found |= {text for text in texts if isinstance(text, str) and ACTION.fullmatch(text)}
+    return found
+
+
+def test_the_audit_log_screen_has_words_for_every_action_and_kind_of_actor() -> None:
+    """And for no other: its filter offers the actions it has words for (issue #86)."""
+    actions = recorded_actions()
+    assert {"upload.requested", "tenant.created", "plan_version.frozen"} <= actions, "marks and records are both found"
+    catalogue = json.loads(CATALOGUE.read_text(encoding="utf-8"))
+    assert {key.removeprefix("admin.action.") for key in catalogue if key.startswith("admin.action.")} == actions
+
+    kinds = re.search(
+        r"^class ActorType\(StrEnum\):\n((?:    .*\n)+)", source("modules/audit/domain/event.py"), re.MULTILINE
+    )
+    assert kinds
+    assert unlabelled({f"admin.actor.{kind}" for kind in re.findall(r'= "(\w+)"', kinds[1])}) == set()

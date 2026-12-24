@@ -56,3 +56,22 @@ export function stateTone(state: string): BadgeTone {
   if (state === "invited") return "accent";
   return state === "expired" ? "warning" : "neutral";
 }
+
+const ACTION = "admin.action.";
+
+/** Every action this version has words for; a test keeps them the ones the backend records (tools/tests). */
+export const ACTIONS: readonly string[] = Object.keys(catalogues[DEFAULT_LOCALE])
+  .filter((id) => id.startsWith(ACTION))
+  .map((id) => id.slice(ACTION.length));
+
+/** An action of the audit log in words; one that this version does not know keeps its name. */
+export function actionName(intl: IntlShape, action: string): string {
+  const id = known("admin.action", action);
+  return id === undefined ? action : intl.formatMessage({ id });
+}
+
+/** Who acted, when it was no user. */
+export function actorName(intl: IntlShape, type: string): string {
+  const id = known("admin.actor", type);
+  return id === undefined ? type : intl.formatMessage({ id });
+}

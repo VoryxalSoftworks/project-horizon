@@ -12,6 +12,8 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { AuditPage } from "../features/admin/AuditPage";
+import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
 import { DataBrowserPage } from "../features/data/DataBrowserPage";
 import { NewUploadPage } from "../features/data/NewUploadPage";
@@ -46,6 +48,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
 
 /**
@@ -210,6 +213,25 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/audit",
+  staticData: { openTo: "audit.read" },
+  validateSearch: filterOf, // the filters are in the address, to reload and to share
+  component: function AuditRoute() {
+    const navigate = auditRoute.useNavigate();
+    return (
+      <AuditPage
+        filter={filterOf(auditRoute.useSearch())} // the router keeps what the validation left out
+        canReadMembers={useCan()("users.manage")}
+        onFilter={(search) => {
+          void navigate({ search });
+        }}
+      />
+    );
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   dataRoute,
@@ -221,6 +243,7 @@ const routeTree = rootRoute.addChildren([
   plansRoute,
   planGridRoute,
   membersRoute,
+  auditRoute,
 ]);
 
 /** The app's router; tests pass a memory history. */
