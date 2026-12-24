@@ -2353,7 +2353,7 @@ export interface components {
             level: number;
             /**
              * Codes
-             * @description Any of them
+             * @description Any of them. The codes of all filters together have a limit of about 30,000 characters
              */
             codes: string[];
         };
@@ -13171,7 +13171,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The grid is being prepared */
+            /** @description The grid could not be prepared; The grid is being prepared */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13179,7 +13179,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "grid_not_ready";
+                        code?: "grid_load_failed" | "grid_not_ready";
                     };
                 };
             };

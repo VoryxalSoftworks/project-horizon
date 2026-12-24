@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import Callable
@@ -24,7 +23,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
-from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -43,7 +41,6 @@ from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
 logger = logging.getLogger(__name__)
 
 router = api_router(tags=["planning"])
-START_SECONDS = 2  # the most a new version waits for Temporal
 
 READ = Depends(require_permission(Permission.DATA_READ))
 EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
@@ -110,10 +107,10 @@ class PlanVersionOut(_Model):
 async def _prepare_grid(workflows: TenantWorkflows | None, context: TenantContext, version_id: UUID) -> None:
     """Have the grid ready for the version's first query. That query starts the load itself when this could not."""
     try:
-        async with asyncio.timeout(START_SECONDS):
-            await start_grid_load(workflows, context, version_id)
-    except (WorkflowsUnavailable, TimeoutError):
-        logger.warning("the grid's load was not started", extra={"plan_version_id": str(version_id)})
+        await start_grid_load(workflows, context, version_id)
+    except Exception as error:  # noqa: BLE001 - the version is made: nothing here may turn its 201 into an error
+        extra = {"plan_version_id": str(version_id), "error": type(error).__name__}
+        logger.warning("the grid's load was not started", extra=extra)
 
 
 def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:

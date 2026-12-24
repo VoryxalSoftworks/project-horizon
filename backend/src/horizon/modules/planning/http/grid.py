@@ -22,7 +22,7 @@ from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.application.grid import query_grid
-from horizon.modules.planning.domain.errors import GridNotReady, InvalidGridQuery, PlanVersionNotFound
+from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, InvalidGridQuery, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, GridPage, GridQuery, Hierarchy, Level
 from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
 
@@ -44,7 +44,11 @@ class LevelIn(_Model):
 
 
 class FilterIn(LevelIn):
-    codes: list[Code] = Field(min_length=1, max_length=200, description="Any of them")
+    codes: list[Code] = Field(
+        min_length=1,
+        max_length=200,
+        description="Any of them. The codes of all filters together have a limit of about 30,000 characters",
+    )
 
 
 class GridQueryIn(_Model):
@@ -110,7 +114,15 @@ class GridOut(_Model):
     openapi_extra=cost(5),
 )
 @not_audited("a read: it may start the load of the plan version for the grid, which changes no tenant data")
-@raises(PlanVersionNotFound, InvalidGridQuery, InvalidCursor, GridNotReady, ServingBusy, WorkflowsUnavailable)
+@raises(
+    PlanVersionNotFound,
+    InvalidGridQuery,
+    InvalidCursor,
+    GridNotReady,
+    GridLoadFailed,
+    ServingBusy,
+    WorkflowsUnavailable,
+)
 async def query_plan_grid(
     plan_version_id: UUID,
     body: GridQueryIn,

@@ -169,6 +169,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
@@ -317,7 +318,7 @@ The planning grid reads a plan version by levels ([data platform §4.3](02-data-
 - `filters`: nodes of any level of any hierarchy. A series passes all of them.
 - `bucket` (`day`, `week`, `month`, `quarter`), `first` and `last`: the columns, at most 104. Without `bucket` they are the forecast's own periods.
 
-It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, and `422 invalid_grid_query` for a level the version does not have. Rows hold points only: a sum of quantiles is not a quantile, so there are none (ranges: #418).
+It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, `409 grid_load_failed` for 15 minutes after a load that failed for good, and `422 invalid_grid_query` for a level the version does not have, or for filters with too many codes (about 30,000 characters in all). Rows hold points only: a sum of quantiles is not a quantile, so there are none (ranges: #418).
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

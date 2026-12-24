@@ -10894,7 +10894,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: The grid is being prepared
+          description: The grid could not be prepared; The grid is being prepared
           content:
             application/problem+json:
               schema:
@@ -10905,6 +10905,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - grid_load_failed
                       - grid_not_ready
         '413':
           description: Request body too large
@@ -14354,7 +14355,7 @@ components:
           maxItems: 200
           minItems: 1
           title: Codes
-          description: Any of them
+          description: Any of them. The codes of all filters together have a limit of about 30,000 characters
       additionalProperties: false
       type: object
       required:

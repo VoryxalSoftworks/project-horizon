@@ -1,14 +1,28 @@
-"""`planning.grid_loads` (migration 8d3f6b2e9a71): the runs and hierarchy versions the grid has in ClickHouse. Every
-function runs inside a tenant transaction."""
+"""`planning.grid_loads` (migration 8d3f6b2e9a71): the runs and hierarchy versions the grid has in ClickHouse; and
+`planning.grid_load_failures`: the loads that failed for good. Every function runs inside a tenant transaction."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Column, Date, DateTime, Integer, MetaData, Table, Text, Uuid, func, select
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    Date,
+    DateTime,
+    Integer,
+    Interval,
+    MetaData,
+    Table,
+    Text,
+    Uuid,
+    func,
+    select,
+    type_coerce,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -25,6 +39,14 @@ grid_loads = Table(
     Column("periods", Integer),
     Column("bucket", Text),
     Column("loaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+grid_load_failures = Table(
+    "grid_load_failures",
+    MetaData(schema="planning"),
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("plan_version_id", Uuid, primary_key=True),
+    Column("code", Text, nullable=False),
+    Column("failed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 RUN, HIERARCHY = "run", "hierarchy"
 
@@ -50,6 +72,23 @@ async def loaded_hierarchies(connection: AsyncConnection, version_ids: Collectio
         grid_loads.c.kind == HIERARCHY, grid_loads.c.target_id.in_(version_ids)
     )
     return set((await connection.execute(query)).scalars())
+
+
+async def since_failure(connection: AsyncConnection, plan_version_id: UUID) -> timedelta | None:
+    """How long ago a load of the plan version last failed for good, by the database's clock, which stamped it. It may
+    have been loaded since."""
+    query = select(type_coerce(func.now() - grid_load_failures.c.failed_at, Interval)).where(
+        grid_load_failures.c.plan_version_id == plan_version_id
+    )
+    age: timedelta | None = (await connection.execute(query)).scalar()
+    return age
+
+
+async def record_failure(connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, code: str) -> None:
+    statement = insert(grid_load_failures).values(tenant_id=tenant_id, plan_version_id=plan_version_id, code=code)
+    again = {"code": code, "failed_at": func.now()}
+    keys = ["tenant_id", "plan_version_id"]
+    await connection.execute(statement.on_conflict_do_update(index_elements=keys, set_=again))
 
 
 async def record_run(

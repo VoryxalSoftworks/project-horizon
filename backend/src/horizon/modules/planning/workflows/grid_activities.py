@@ -15,6 +15,8 @@ from horizon.core.tenancy import current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.planning.application.grid_load import LoadRun, load_grid
+from horizon.modules.planning.domain.errors import PlanVersionNotFound
+from horizon.modules.planning.infrastructure.grid_loads_table import record_failure
 from horizon.modules.planning.workflows.grid_load import GRID_LOAD, GridLoadInput
 
 
@@ -53,7 +55,12 @@ class GridActivities:
                     load_run=self._load_run,
                     beat=activity.heartbeat,
                 )
-        except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: tried again
-            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
-        except HorizonError as error:  # asking again cannot change it
-            raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
+        except (ClickHouseError, HorizonError) as error:
+            if isinstance(error, ClickHouseError) and error.code in RETRYABLE:
+                # Busy, or the tenant's earlier load still runs.
+                raise ApplicationError(str(error), type="clickhouse") from None
+            code = "clickhouse" if isinstance(error, ClickHouseError) else str(error.code)
+            if not isinstance(error, PlanVersionNotFound):  # there is no version to say it of
+                async with self._unit_of_work.transaction(context) as connection:
+                    await record_failure(connection, context.tenant_id, UUID(arg.plan_version_id), code)
+            raise ApplicationError(str(error), type=code, non_retryable=True) from None

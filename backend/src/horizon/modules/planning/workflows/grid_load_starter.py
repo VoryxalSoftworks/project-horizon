@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -18,7 +19,8 @@ from horizon.modules.planning.workflows.grid_load import (
     PlanGridLoadWorkflow,
 )
 
-_UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED)
+START_SECONDS = 2  # the most a request waits for Temporal
+_UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED, RPCStatusCode.RESOURCE_EXHAUSTED)
 
 
 async def start_grid_load(workflows: TenantWorkflows | None, context: TenantContext, plan_version_id: UUID) -> None:
@@ -26,21 +28,24 @@ async def start_grid_load(workflows: TenantWorkflows | None, context: TenantCont
     if workflows is None:
         raise WorkflowsUnavailable("background work cannot be started here")
     try:
-        await start_tenant_workflow(
-            workflows.client,
-            workflows.grants,
-            workflows.runs,
-            context,
-            PlanGridLoadWorkflow.run,
-            lambda grant: GridLoadInput(grant=grant, plan_version_id=str(plan_version_id)),
-            kind=GRID_LOAD_KIND,
-            key=str(plan_version_id),
-            task_queue=PROJECTION_TASK_QUEUE,
-            ttl=GRID_LOAD_BUDGET,
-            reuse_id=True,  # one that failed is asked for again
-        )
+        async with asyncio.timeout(START_SECONDS):
+            await start_tenant_workflow(
+                workflows.client,
+                workflows.grants,
+                workflows.runs,
+                context,
+                PlanGridLoadWorkflow.run,
+                lambda grant: GridLoadInput(grant=grant, plan_version_id=str(plan_version_id)),
+                kind=GRID_LOAD_KIND,
+                key=str(plan_version_id),
+                task_queue=PROJECTION_TASK_QUEUE,
+                ttl=GRID_LOAD_BUDGET,
+                reuse_id=True,  # one that failed is asked for again
+            )
     except WorkflowAlreadyStartedError:
         pass
+    except TimeoutError:
+        raise WorkflowsUnavailable("background work cannot be started now; try again") from None
     except RPCError as error:
         if error.status in _UNREACHABLE:
             raise WorkflowsUnavailable("background work cannot be started now; try again") from None

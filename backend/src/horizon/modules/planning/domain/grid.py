@@ -12,11 +12,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
+from urllib.parse import quote
 
 from horizon.modules.planning.domain.errors import InvalidGridQuery
 
 OUTSIDE = ""  # no code is empty
 MAX_COLUMNS = 104
+# Codes travel to ClickHouse in the address of the request, which has room for 65,536 characters once encoded. Quoting
+# can double what is counted here.
+MAX_ENCODED = 30_000
 
 
 class Hierarchy(StrEnum):
@@ -62,6 +66,8 @@ class GridQuery:
         for place, one in enumerate(self.rows):
             if any(other.hierarchy is one.hierarchy and other.level <= one.level for other in self.rows[:place]):
                 raise InvalidGridQuery("the levels of one hierarchy go down, each one once")
+        if sum(len(quote(code, safe="")) + 9 for one in self.conditions for code in one.codes) > MAX_ENCODED:
+            raise InvalidGridQuery("the filters name too many codes: ask for nodes higher up")
 
     @property
     def shown(self) -> Level:
@@ -87,7 +93,13 @@ class Columns:
     """The answer's periods, and which of the forecast's own periods each one adds up."""
 
     starts: tuple[date, ...]
-    parts: tuple[tuple[int, ...], ...]  # positions in the array of the forecast's own periods
+    skipped: int  # the forecast's periods before the first one shown
+    parts: tuple[tuple[int, ...], ...]  # positions in what follows them
+
+    @property
+    def length(self) -> int:
+        """How many of the forecast's own periods are shown."""
+        return sum(len(places) for places in self.parts)
 
     def of(self, values: Sequence[float]) -> list[float]:
         return [sum(values[place] for place in places) for places in self.parts]
@@ -101,13 +113,16 @@ def columns(query: GridQuery, first: date, periods: int, own: Bucket) -> Columns
     if order.index(bucket) < order.index(own):
         raise InvalidGridQuery(f"the forecast is by {own.value}: it has no {bucket.value}s")
     found: dict[date, list[int]] = {}
+    skipped = 0
     for place in range(periods):
         start = _step(first, place, own)
         if (query.first is None or start >= query.first) and (query.last is None or start <= query.last):
-            found.setdefault(start if bucket is own else _start_of(start, bucket), []).append(place)
+            found.setdefault(start if bucket is own else _start_of(start, bucket), []).append(place - skipped)
+        elif not found:
+            skipped += 1
     if len(found) > MAX_COLUMNS:
         raise InvalidGridQuery(f"an answer has at most {MAX_COLUMNS} periods: ask for a longer one or for fewer")
-    return Columns(tuple(found), tuple(tuple(places) for places in found.values()))
+    return Columns(tuple(found), skipped, tuple(tuple(places) for places in found.values()))
 
 
 def _step(first: date, places: int, own: Bucket) -> date:

@@ -12,7 +12,7 @@ from uuid import UUID
 from horizon.core.clickhouse import Serving, Value
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
-from horizon.modules.planning.domain.grid import OUTSIDE, Filter, GridQuery, Hierarchy
+from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy
 
 _MEMBER = {
     Hierarchy.PRODUCT: "item_code",
@@ -26,15 +26,15 @@ _MEMBER = {
 class Summed:
     code: str
     series: int
-    values: list[float]  # by the forecast's own periods
+    values: list[float]  # by the forecast's own periods, those shown
 
 
 def compiled(
-    query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int
+    query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
 ) -> tuple[str, dict[str, Value]]:
     """The query and its parameters. Rows come by code, those under no node last; `after` is the last code of the page
     before."""
-    params: dict[str, Value] = {"run": run_id, "limit": limit}
+    params: dict[str, Value] = {"run": run_id, "limit": limit, "first": shown.skipped + 1, "length": shown.length}
     member = _MEMBER[query.shown.hierarchy]
     code, joined = member, ""
     if query.shown.level > 1:
@@ -52,7 +52,8 @@ def compiled(
         where.append(f"({code} = '', {code}) > ({{after_last:UInt8}}, {{after:String}})")
         params |= {"after_last": int(after == OUTSIDE), "after": after}
     sql = (
-        f"SELECT {code} AS code, countIf(first_lag = 1) AS series, sumForEach(forecast) AS total "  # noqa: S608 - fixed pieces
+        f"SELECT {code} AS code, countIf(first_lag = 1) AS series, "  # noqa: S608 - fixed pieces
+        "sumForEach(arraySlice(forecast, {first:UInt32}, {length:UInt32})) AS total "
         f"FROM forecast_series{joined} WHERE {' AND '.join(where)} "
         "GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}"
     )
@@ -80,8 +81,9 @@ async def read_rows(
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
+    shown: Columns,
 ) -> list[Summed]:
-    sql, params = compiled(query, run_id, versions, after, limit)
+    sql, params = compiled(query, run_id, versions, after, limit, shown)
     return [
         Summed(str(row["code"]), int(str(row["series"])), _floats(row["total"]))
         for row in await query_serving(serving, context, sql, params)

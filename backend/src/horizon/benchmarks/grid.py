@@ -17,6 +17,7 @@ import os
 import platform
 import random
 import statistics
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -106,18 +107,18 @@ def queries(choose: random.Random) -> Mapping[str, Callable[[], Body]]:
     }
 
 
-def busy() -> float | None:
-    """How much of the machine is in use over a second, in percent; None when it cannot be told."""
+def busy(seconds: float = 1.0) -> float | None:
+    """How much of the machine is in use while the benchmark asks nothing, in percent; None when it cannot be told."""
     try:
         psutil = importlib.import_module("psutil")
     except ImportError:
         return None
-    return float(psutil.cpu_percent(interval=1.0))
+    return float(psutil.cpu_percent(interval=seconds))
 
 
-def run(repeats: int, backend: Path) -> tuple[list[Timed], list[float | None]]:
+def run(repeats: int, backend: Path) -> tuple[list[Timed], list[float | None], str]:
     """`repeats` requests of each kind, taken in turns, after one of each that is not counted. Also how busy the machine
-    was before and after them."""
+    was before, between and after them, and what it is."""
     logging.getLogger("opentelemetry").setLevel(logging.CRITICAL)  # the collector need not run
     name = f"horizon_grid_{uuid.uuid4().hex[:8]}"
     tenant, version = uuid.uuid4(), uuid.uuid4()
@@ -139,9 +140,9 @@ def run(repeats: int, backend: Path) -> tuple[list[Timed], list[float | None]]:
         config.attributes["configure_logging"] = False
         command.upgrade(config, "head")
         asyncio.run(_prepare(name, tenant, version))
-        idle = [busy()]
-        timed = asyncio.run(_time(version, repeats))
-        return timed, [*idle, busy()]
+        load = [busy()]
+        timed = asyncio.run(_time(version, repeats, load))
+        return timed, [*load, busy()], asyncio.run(_machine())
     finally:
         asyncio.run(_drop(name, tenant))
         for key, value in before.items():
@@ -246,7 +247,7 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
     await _with_clickhouse(fill)
 
 
-async def _time(version: uuid.UUID, repeats: int) -> list[Timed]:
+async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> list[Timed]:
     app = create_app(load_settings().model_copy(update={"otlp_endpoint": None}))
     asked = queries(random.Random(42))  # noqa: S311 - which nodes to ask for
     timed = {name: Timed(name, []) for name in asked}
@@ -255,6 +256,8 @@ async def _time(version: uuid.UUID, repeats: int) -> list[Timed]:
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://benchmark") as http,
     ):
         for turn in range(repeats + 1):
+            if turn % 20 == 0:  # by everything else, all along
+                load.append(busy(0.5))
             for name, body in asked.items():
                 started = time.perf_counter()
                 answer = await http.post(f"/v1/plan-versions/{version}/grid:query", json=body())
@@ -288,11 +291,39 @@ async def _drop(name: str, tenant: uuid.UUID) -> None:
         await _as_admin("horizon", f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
-def report(timed: list[Timed], load: list[float | None]) -> tuple[str, bool]:
+async def _machine() -> str:
+    """The processor, the memory, and ClickHouse with the memory it may use."""
+    processor = platform.processor() or platform.machine()
+    if sys.platform == "win32":
+        import winreg  # noqa: PLC0415 - Windows only
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            processor = str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+    elif Path("/proc/cpuinfo").exists():
+        names = [line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")]
+        processor = names[0].partition(":")[2].strip() if names else processor
+    try:
+        memory = f"{importlib.import_module('psutil').virtual_memory().total / 2**30:.0f} GiB"
+    except ImportError:
+        memory = "memory unknown"
+    found: list[str] = []
+
+    async def ask(clickhouse: ClickHouse) -> None:
+        admin = admin_credentials(load_settings(local_database_role=ADMIN))
+        if admin is not None:
+            sql = "SELECT version() AS v, value AS m FROM system.server_settings WHERE name = 'max_server_memory_usage'"
+            (row,) = await clickhouse.query(admin, sql)
+            found.append(f"ClickHouse {row['v']} with {int(str(row['m'])) / 2**30:.1f} GiB")
+
+    await _with_clickhouse(ask)
+    return ", ".join([processor, f"{os.cpu_count()} threads", memory, platform.platform(), *found])
+
+
+def report(timed: list[Timed], load: list[float | None], machine: str) -> tuple[str, bool]:
     """The report, and whether every kind of query was within the target."""
     lines = [
         f"grid:query on {SERIES:,} series x {PERIODS} weeks, one request at a time",
-        f"{platform.processor() or platform.machine()}, {os.cpu_count()} threads, {platform.platform()}",
+        machine,
     ]
     for one in timed:
         p50, p95 = statistics.median(one.milliseconds), one.quantile(0.95)
@@ -304,7 +335,8 @@ def report(timed: list[Timed], load: list[float | None]) -> tuple[str, bool]:
     whole = Timed("every query", [value for one in timed for value in one.milliseconds])
     lines.append(f"  {whole.name:<32} p50 {whole.quantile(0.5):6.0f}  p95 {whole.quantile(0.95):6.0f} ms")
     known = [value for value in load if value is not None]
-    lines.append("machine in use before and after: " + (", ".join(f"{value:.0f} %" for value in known) or "unknown"))
+    use = f"{statistics.median(known):.0f} % (median), {max(known):.0f} % at most" if known else "unknown"
+    lines.append(f"machine in use by everything else: {use}")
     if not known or max(known) > BUSY_PERCENT:
         lines.append("warning: the machine was busy, or it cannot be told: these are not the times without load")
     return "\n".join(lines), all(one.quantile(0.95) < TARGET_MS for one in timed)

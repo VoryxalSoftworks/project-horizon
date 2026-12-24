@@ -35,6 +35,15 @@ class InvalidGridQuery(PlanningError):
     title = "Invalid grid query"
 
 
+class GridLoadFailed(RetryLater, PlanningError):
+    """What the grid reads could not be loaded for this plan version, for a reason that asking again does not change.
+    It is tried again after a while."""
+
+    code = "grid_load_failed"
+    status = 409
+    title = "The grid could not be prepared"
+
+
 class GridNotReady(RetryLater, PlanningError):
     """What the grid reads is still being loaded for this plan version; the load has been asked for."""
 

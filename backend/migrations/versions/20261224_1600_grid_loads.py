@@ -2,6 +2,8 @@
 
 `planning.grid_loads`: the forecast runs and hierarchy versions whose rows are loaded and checked. The worker that
 loads them writes it, and reads which run and hierarchy versions a plan version has; the API reads it before a query.
+`planning.grid_load_failures`: the last load of a plan version that failed for good, so that queries do not start it
+again and again.
 
 Revision ID: 8d3f6b2e9a71
 Revises: 5a1c8e3d7b46
@@ -38,15 +40,31 @@ def upgrade() -> None:
         )
         """
     )
-    for statement in tenant_isolation_statements("grid_loads", schema="planning"):
-        op.execute(statement)
+    op.execute(
+        """
+        CREATE TABLE planning.grid_load_failures (
+            tenant_id uuid NOT NULL,
+            plan_version_id uuid NOT NULL,
+            code text NOT NULL,
+            failed_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (tenant_id, plan_version_id),
+            FOREIGN KEY (tenant_id, plan_version_id) REFERENCES planning.plan_versions (tenant_id, id)
+        )
+        """
+    )
+    for table in ("grid_loads", "grid_load_failures"):
+        for statement in tenant_isolation_statements(table, schema="planning"):
+            op.execute(statement)
     op.execute("GRANT USAGE ON SCHEMA planning TO worker_rt")
     op.execute("GRANT SELECT ON planning.plan_versions, planning.plan_version_hierarchies TO worker_rt")
     op.execute("GRANT SELECT, INSERT ON planning.grid_loads TO worker_rt")
-    op.execute("GRANT SELECT ON planning.grid_loads TO api_rt")
+    op.execute("GRANT SELECT, INSERT ON planning.grid_load_failures TO worker_rt")
+    op.execute("GRANT UPDATE (code, failed_at) ON planning.grid_load_failures TO worker_rt")
+    op.execute("GRANT SELECT ON planning.grid_loads, planning.grid_load_failures TO api_rt")
 
 
 def downgrade() -> None:
+    op.execute("DROP TABLE planning.grid_load_failures")
     op.execute("DROP TABLE planning.grid_loads")
     op.execute("REVOKE SELECT ON planning.plan_versions, planning.plan_version_hierarchies FROM worker_rt")
     op.execute("REVOKE USAGE ON SCHEMA planning FROM worker_rt")

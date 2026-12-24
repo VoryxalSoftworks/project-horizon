@@ -14,9 +14,11 @@ from datetime import date, timedelta
 from itertools import product as every
 from typing import Any
 
+import asyncpg
 import httpx
 import pyarrow as pa
 import pytest
+from conftest import connect_as
 from temporalio.worker import Worker
 from test_backtest_runs import history
 from test_clickhouse_projections import Serving, serving
@@ -26,8 +28,9 @@ from test_ingestion import grants, new_tenant, runtime
 from test_upload_routes import Api, HeaderIdentity
 
 from horizon.core import lake
-from horizon.core.clickhouse import provision_tenant
-from horizon.core.db_roles import WORKER
+from horizon.core.clickhouse import ClickHouse, provision_tenant
+from horizon.core.clickhouse_loads import ProjectionMismatch
+from horizon.core.db_roles import ADMIN, WORKER
 from horizon.core.permissions import PLANNING_ADMIN, VIEWER
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
@@ -111,7 +114,8 @@ class Grid:
     serving: Serving
     snapshot_id: uuid.UUID
     other: TenantContext
-    worker: Callable[[], Worker]  # one that loads grids, not started
+    worker: Callable[..., Worker]  # one that loads grids, not started
+    admin: asyncpg.Connection
     version: str = ""
     rows: list[dict[str, Any]] = field(default_factory=list)
 
@@ -193,9 +197,11 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
     await opened.enter_async_context(http)
     other = await new_tenant(stack.tenants, "other")
     client, interceptor = await connect(load_settings()), TenantGrantInterceptor(grants(), GrantRuns.in_postgres(work))
-    activities = planning.GridActivities(work, storage, s.clickhouse, s.identities, forecasting.load_grid_series)
+    admin = await connect_as(ADMIN, stack.database)
+    opened.push_async_callback(admin.close)
 
-    def worker() -> Worker:
+    def worker(load_run: Any = forecasting.load_grid_series) -> Worker:  # noqa: ANN401
+        activities = planning.GridActivities(work, storage, s.clickhouse, s.identities, load_run)
         return Worker(
             client,
             task_queue=PROJECTION_TASK_QUEUE,
@@ -204,7 +210,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
             interceptors=[interceptor],
         )
 
-    grid = Grid(Api(http, app), acme, work, storage, s, snapshot.id, other, worker)
+    grid = Grid(Api(http, app), acme, work, storage, s, snapshot.id, other, worker, admin)
     more = {
         "items": {"uom": "UN", "description": "Item"},
         "locations": {"name": "Place", "location_type": "store"},
@@ -362,7 +368,7 @@ def test_a_query_reads_one_row_per_series(grid: Run) -> None:
         (last,) = await s.clickhouse.query(
             s.admin,
             "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' AND current_database = {db:String} "
-            "AND query LIKE '%sumForEach(forecast)%' AND query NOT LIKE '%query_log%' "
+            "AND query LIKE '%sumForEach(arraySlice(forecast%' AND query NOT LIKE '%query_log%' "
             "ORDER BY event_time_microseconds DESC LIMIT 1",
             {"db": s.clickhouse.database},
         )
@@ -393,7 +399,7 @@ def test_a_plan_keeps_the_tree_it_was_made_with(grid: Run) -> None:
     grid(scenario)
 
 
-def test_a_repeated_load_adds_nothing(grid: Run) -> None:
+def test_a_repeated_load_adds_nothing(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario(g: Grid) -> None:
         async def held() -> list[int]:
             tables = ("forecast_series", "hierarchy_members")
@@ -401,20 +407,48 @@ def test_a_repeated_load_adds_nothing(grid: Run) -> None:
 
         before = await held()
         # As after a worker that stopped between the load and its record.
-        async with g.work.transaction(g.acme) as connection:
-            loaded = (await connection.exec_driver_sql("SELECT count(*) FROM planning.grid_loads")).scalar()
+        await g.admin.execute("DELETE FROM planning.grid_loads")
         await g.load(g.version)
-        s, run_id = g.serving, (await g.ask("GET", f"/plan-versions/{g.version}")).json()["run_id"]
-        again = await forecasting.load_grid_series(
-            g.work, g.storage, s.clickhouse, s.identities, g.acme, uuid.UUID(run_id)
-        )
-        assert (again.series, again.first_period, again.periods, again.bucket) == (
-            len(series()),
-            FIRST,
-            HORIZON,
-            "week",
-        )
-        assert await held() == before and loaded and loaded >= 5
+        assert await held() == before
+
+        # As two loads at once: neither sees what the other sends, and ClickHouse keeps one of each insert.
+        await g.admin.execute("DELETE FROM planning.grid_loads")
+        real, forgotten = ClickHouse.query, set[str]()
+
+        async def forgetful(self: ClickHouse, who: Any, sql: str, params: Any = None) -> Any:  # noqa: ANN401
+            counts = "sum(cells)" in sql or "count() AS n FROM hierarchy_members" in sql
+            if counts and f"{sql}{params}" not in forgotten:
+                forgotten.add(f"{sql}{params}")
+                return [] if "sum(cells)" in sql else [{"n": "0"}]
+            return await real(self, who, sql, params)
+
+        monkeypatch.setattr(ClickHouse, "query", forgetful)
+        await g.load(g.version)
+        monkeypatch.setattr(ClickHouse, "query", real)
+        assert len(forgotten) == 5 and await held() == before
+        assert shown(await g.query([("product", 8)])) == g.expected("product", 8)
+
+    grid(scenario)
+
+
+def test_a_load_that_fails_for_good_is_not_started_by_every_query(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        async def broken(*_: object) -> None:
+            raise ProjectionMismatch("the rows differ")
+
+        version = await g.plan(await g.run())
+        async with g.worker(broken), asyncio.timeout(60):
+            while (answer := await g.query([("product", 8)], version)).json()["code"] == "grid_not_ready":
+                await asyncio.sleep(1)
+        assert (answer.status_code, answer.json()["code"]) == (409, "grid_load_failed")
+        assert 600 < int(answer.headers["retry-after"]) <= 900
+
+        await g.admin.execute("UPDATE planning.grid_load_failures SET failed_at = now() - interval '16 minutes'")
+        async with g.worker(), asyncio.timeout(60):
+            while (answer := await g.query([("product", 8)], version)).status_code == 409:
+                assert answer.json()["code"] == "grid_not_ready"
+                await asyncio.sleep(1)
+        assert shown(answer) == g.expected("product", 8)
 
     grid(scenario)
 
