@@ -1379,7 +1379,7 @@ key = "p0-e2e"
 milestone = "m0-app"
 area = "frontend"
 title = "frontend: end-to-end test of the Phase 0 path"
-outcome = "A Playwright test signs in, creates a tenant, uploads the synthetic ERP export, runs a forecast, reviews it and exports it, on every PR and against any environment URL."
+outcome = "A Playwright test signs in to a tenant that its setup makes with the operator command, uploads the synthetic ERP export, runs a forecast, reviews it and exports it, on every PR and against any environment URL."
 acceptance = [
   "Runs in CI against the Compose stack",
   "Parameterised by base URL, so the same test runs against sandbox",
