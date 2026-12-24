@@ -2575,7 +2575,7 @@ export interface components {
         };
         /** GridRangesOut */
         GridRangesOut: {
-            /** @description Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, `run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand */
+            /** @description Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, and for a run that is not weekly; `run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand */
             unavailable: components["schemas"]["NoRanges"] | null;
             /**
              * Levels
@@ -3502,7 +3502,7 @@ export interface components {
             series: number;
             /**
              * Measured Series
-             * @description Those with an error in the run's backtest. The others, such as new items, add to the forecast and not to the range: with many of them the range is too narrow
+             * @description Those with an error in the run's backtest. The others, such as new items, add to the forecast and not to the range: with many of them the range is too narrow. A row of one series has the series' own range, measured or not
              */
             measured_series: number;
             /**

@@ -324,9 +324,9 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 
 `POST /v1/plan-versions/{plan_version_id}/grid:ranges` (#418) takes the same request, its cursor included, and answers the 80 % range of the same rows in the same order, so a client shows the numbers first and asks for the ranges after them. Same permission, cost and errors. The range of a row comes from the joint errors of its series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)):
 
-- `rows`: `low` and `high` by period, at the quantiles in `levels`; `null` for a row with too few errors, such as one of new items. `measured_series` beside `series` says how many of the row's series the backtest measured: the others add to the forecast and not to the range.
+- `rows`: `low` and `high` by period, at the quantiles in `levels`; `null` for a row of several series with too few errors, such as new items. A row of one series has the series' own calibrated range, also when `measured_series` is 0. `measured_series` beside `series` says how many of the row's series the backtest measured: the others add to the forecast and not to the range.
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
-- `unavailable`: `weeks_only` for months, quarters and days; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
+- `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

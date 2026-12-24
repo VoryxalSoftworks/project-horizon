@@ -122,7 +122,8 @@ class RangeRowOut(_Model):
     series: int = Field(description="How many series the row adds up")
     measured_series: int = Field(
         description="Those with an error in the run's backtest. The others, such as new items, add to the forecast "
-        "and not to the range: with many of them the range is too narrow"
+        "and not to the range: with many of them the range is too narrow. A row of one series has the series' own "
+        "range, measured or not"
     )
     low: list[float] | None = Field(description="By period, never below 0; null with too few errors for a range")
     high: list[float] | None = Field(description="By period; null with too few errors for a range")
@@ -131,6 +132,7 @@ class RangeRowOut(_Model):
 class GridRangesOut(_Model):
     unavailable: NoRanges | None = Field(
         description="Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, "
+        "and for a run that is not weekly; "
         "`run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand"
     )
     levels: tuple[float, float] = Field(description="The quantiles that `low` and `high` are")
