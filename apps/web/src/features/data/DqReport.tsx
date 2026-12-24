@@ -15,9 +15,9 @@ import {
   type SeriesCounts,
 } from "./api";
 import { CodesTable } from "./CodesTable";
-import { Failure } from "./Failure";
-import { columnName, lineList, ruleMessage } from "./messages";
-import { MoreButton } from "./MoreButton";
+import { Failure } from "../../lib/Failure";
+import { columnName, lineList, ruleMessage, errorMessage } from "./messages";
+import { MoreButton } from "../../lib/MoreButton";
 
 const TONES: Record<Finding["severity"], BadgeTone> = {
   blocking: "danger",
@@ -46,11 +46,12 @@ export function DqReport({ batch }: { batch: Batch }) {
   const report = useLoad(() => getDqReport(batch.id), `${batch.id}/${String(attempt)}`);
   const failed = batch.status === "failed";
   if (report.kind === "loading")
-    return failed ? null : <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>;
+    return failed ? null : <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>;
   if (report.kind === "failed") {
     if (failed && report.code === "dq_report_not_found") return null; // it failed before the check
     return (
       <Failure
+        message={errorMessage}
         code={report.code}
         onRetry={() => {
           setAttempt((before) => before + 1);
@@ -175,7 +176,7 @@ function Series({ batchId, listed, total }: { batchId: string; listed: number; t
         )}
       </p>
       {series.state === "loading" && (
-        <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
+        <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {series.items.length > 0 && (
         <CodesTable
@@ -195,13 +196,14 @@ function Series({ batchId, listed, total }: { batchId: string; listed: number; t
       )}
       {series.state === "failed" && (
         <Failure
+          message={errorMessage}
           code={series.code ?? "unexpected"}
           onRetry={() => {
             setAttempt((before) => before + 1);
           }}
         />
       )}
-      <MoreButton pages={series} />
+      <MoreButton message={errorMessage} pages={series} />
     </Card>
   );
 }

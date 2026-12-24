@@ -1337,17 +1337,29 @@ acceptance = [
 prereqs = ["p0-web-auth", "p0-i18n", "p0-dq", "p0-clickhouse", "p0-demand-browse-api", "p0-upload-ui"]
 
 [[issue]]
+key = "p0-members-ui"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: members screen and accepting an invitation"
+outcome = "A tenant admin invites people, changes their roles and removes them in the UI, and an invited person accepts and gets in from the web app."
+acceptance = [
+  "A tenant admin sees the members and the people invited, invites by e-mail with roles and the mail's language, sends an expired invitation again, changes roles, and removes a member or cancels an invitation; the outcome of each change, also a refusal, is shown in words",
+  "An invited person who signed in accepts with a click on the home page and enters with their roles, without signing in again; no invitation, an expired one and a slow or failed change are explained",
+  "The members screen needs `users.manage`; nobody can change or remove themselves in it; every text is in the three catalogues",
+]
+prereqs = ["p0-web-auth", "p0-i18n", "p0-users-invites"]
+
+[[issue]]
 key = "p0-admin-ui"
 milestone = "m0-app"
 area = "frontend"
 title = "frontend: tenant and user administration screens"
-outcome = "Platform admins create tenants, and tenant admins invite users, assign roles and read the audit log, from the UI."
+outcome = "Tenant admins manage their members and read the audit log, from the UI."
 acceptance = [
-  "Tenant creation (platform admin only)",
   "User invitations and role changes",
   "Audit log viewer with filters",
 ]
-prereqs = ["p0-web-auth", "p0-i18n", "p0-users-invites"]
+prereqs = ["p0-web-auth", "p0-i18n", "p0-users-invites", "p0-members-ui"]
 
 [[issue]]
 key = "p0-user-locale"

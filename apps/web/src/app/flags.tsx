@@ -1,5 +1,5 @@
 /**
- * Feature flags of the signed-in tenant, read once at boot from `GET /v1/feature-flags` (10-frontend §6).
+ * Feature flags of the signed-in tenant, read at boot, and again when the user's permissions change, from `GET /v1/feature-flags` (10-frontend §6).
  *
  * `useFlag(key)` says whether a feature is on. A flag is off until the flags load, when they can't be read and
  * when the API does not know it: a dark feature stays hidden whatever goes wrong. The web app only hides what is
@@ -14,8 +14,14 @@ type Flags = ReadonlyMap<string, boolean>;
 const NONE: Flags = new Map();
 const FlagsContext = createContext<Flags>(NONE);
 
-/** Reads the flags once and gives them to every screen below it. */
-export function FlagsProvider({ children }: { children: ReactNode }) {
+export interface FlagsProviderProps {
+  children: ReactNode;
+  /** What the reader may do: a change of it reads the flags again, which a user without a role can't read. */
+  readAs?: string;
+}
+
+/** Reads the flags and gives them to every screen below it. */
+export function FlagsProvider({ children, readAs }: FlagsProviderProps) {
   const [flags, setFlags] = useState<Flags>(NONE);
 
   useEffect(() => {
@@ -26,7 +32,7 @@ export function FlagsProvider({ children }: { children: ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [readAs]);
 
   return <FlagsContext.Provider value={flags}>{children}</FlagsContext.Provider>;
 }

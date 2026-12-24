@@ -45,11 +45,11 @@ describe("DataBrowserPage", () => {
     expect(first).toHaveTextContent("A-1SP14/12/20261.234,5–Registrado");
     expect(await axeViolations()).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: ptBR["data.more"] }));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.more"] }));
     const second = (await screen.findByRole("cell", { name: "B-2" })).closest("tr");
     expect(second).toHaveTextContent("––Sem registro"); // a missing period is never a zero
     expect(screen.getByRole("cell", { name: "A-1" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: ptBR["data.more"] })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: ptBR["common.more"] })).not.toBeInTheDocument();
     expect(screen.getByText("Mostrando 2")).toHaveFocus(); // the button it was on is gone
   });
 
@@ -103,7 +103,7 @@ describe("DataBrowserPage", () => {
           ? Response.json({ code: "snapshot_not_projected" }, { status: 409 })
           : page([row("A-1")], "next"),
     );
-    fireEvent.click(await screen.findByRole("button", { name: ptBR["data.more"] }));
+    fireEvent.click(await screen.findByRole("button", { name: ptBR["common.more"] }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "A-1" })).toBeInTheDocument(); // what was read stays
     grains[0] = grain({ snapshot_id: OTHER });
@@ -128,7 +128,7 @@ describe("DataBrowserPage", () => {
     render(withIntl(withRouter(<DataBrowserPage />)));
     expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["data.error.unreachable"]);
     up = true;
-    fireEvent.click(screen.getByRole("button", { name: ptBR["data.browser.retry"] }));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
     expect(await screen.findByText(ptBR["data.browser.empty"])).toBeInTheDocument();
   });
 
@@ -143,7 +143,7 @@ describe("DataBrowserPage", () => {
       ptBR["data.error.snapshot_not_projected"],
     );
     loaded = true;
-    fireEvent.click(screen.getByRole("button", { name: ptBR["data.browser.retry"] }));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
     expect(await screen.findByRole("cell", { name: "A-1" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

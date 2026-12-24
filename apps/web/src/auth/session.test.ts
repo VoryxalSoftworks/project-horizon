@@ -404,6 +404,25 @@ describe("refresh", () => {
     expect(provider.apiRequests).toEqual([]);
   });
 
+  it("renews on request, sharing the refresh that is under way", async () => {
+    const session = await signedIn();
+    await Promise.all([session.renew(), session.renew()]);
+    await call(session);
+    expect(provider.tokenRequests).toHaveLength(2); // the sign-in, and one refresh
+    expect(bearer(-1)).toBe(`Bearer ${accessTokens().at(-1) ?? ""}`);
+  });
+
+  it("renewing ends a session that Keycloak has ended, and does nothing with nobody signed in", async () => {
+    const session = await signedIn();
+    const ends: SessionEnd[] = [];
+    session.onEnd((end) => ends.push(end));
+    provider.tokenAnswers.push(refused);
+    await expect(session.renew()).rejects.toMatchObject({ reason: "expired" });
+    expect(ends).toEqual(["expired"]);
+    await session.renew();
+    expect(session.signedIn).toBe(false);
+  });
+
   it("keeps the session while Keycloak is only unreachable", async () => {
     const session = await signedIn();
     const ended = vi.fn<(end: SessionEnd) => void>();
