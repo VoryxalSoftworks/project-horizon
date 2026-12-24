@@ -341,9 +341,17 @@ Forecasts produced at different levels (SKU-location, category-region, total) do
   - **Weeks only:** a month or a quarter has no range. On M5, 4-week sums were covered 72.7 to 76.1 % at the item level, under the band. The stored errors keep the order of the weeks, so a month can come later.
   - **Limits:** four origins are fewer independent facts than 52 errors look. A shock that none of them had is outside every range, most of all at the top levels. A series without a scale (a new item) adds to the forecast and not to the range. Under 9 errors there is no range.
   - **Runs without ranges:** those made before #401 or with the rule before #28, which a schedule may still repeat (§7).
-  - **Measured coverage of the 80 % range** on the ten M5 stores (30,490 series, `python -m horizon.benchmarks run m5-weekly --chosen`). A level is judged from 200 periods on, and must be between 75 and 85 %. The ranges of the other levels are served by the same rule and are **not judged**:
+  - **Measured coverage of the 80 % range** on the ten M5 stores (30,490 series), each store run by itself, on the holdout and on the 13 weeks before it. `python -m horizon.benchmarks run m5-weekly --chosen` measures the holdout with the ten stores in one run. A level is judged from 200 periods on, and must be between 75 and 85 %. The ranges of the other levels are served by the same rule and are **not judged**:
 
-M5TABLE
+    | Level | Periods of each | Earlier 13 weeks | Holdout |
+    |---|---|---|---|
+    | Item, over the stores | 39,637 | 78.5 % | 77.3 % |
+    | Store × department | 910 | 78.9 % | 81.4 % |
+    | Store × category | 390 | 75.4 % | 81.0 % |
+    | Store, not judged | 130 | 78.5 % | 85.4 % |
+    | Department, not judged | 91 | 74.7 % | 86.8 % |
+    | Category, not judged | 39 | 66.7 % | 89.7 % |
+    | Total, not judged | 13 | 84.6 % | 100 % |
 
 ## 10. Accuracy measurement in production
 
