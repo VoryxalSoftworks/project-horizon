@@ -38,6 +38,7 @@ from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.ml.backtest import BacktestSettings, Choose, Model, RollingErrors, Runner, choose_lowest_error
 from horizon.ml.challengers import CHALLENGERS
 from horizon.ml.cleansing import CleansingSettings
+from horizon.ml.ranges import group_range
 from horizon.ml.selection import choose_top_k
 from horizon.modules.forecasting.application.backtesting import (
     SCORES_SCHEMA,
@@ -77,7 +78,6 @@ from horizon.modules.forecasting.application.runs import (
     published_run,
 )
 from horizon.modules.forecasting.domain.errors import ForecastingError, ModelWeightsUnavailable, RunInputsChanged
-from horizon.modules.forecasting.domain.ranges import DECIMALS, group_range
 from horizon.modules.forecasting.domain.runs import (
     DEFAULT_SCOPE,
     OutputsInvalid,
@@ -161,7 +161,6 @@ def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 EXPORT_WORKFLOWS: Sequence[type] = (ForecastExportWorkflow,)
 
 __all__ = [
-    "DECIMALS",
     "CALENDAR",
     "EXPORT_TASK_QUEUE",
     "EXPORT_WORKFLOWS",

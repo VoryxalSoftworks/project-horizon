@@ -19,7 +19,7 @@ from horizon.ml.classification import CLASSES
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import MISSING, OBSERVED, Panel
-from horizon.modules.forecasting.api import DECIMALS, group_range
+from horizon.ml.ranges import DECIMALS, group_range
 
 
 def forecast_chosen(
@@ -122,7 +122,7 @@ def _level(
     errors: Matrix,
     quantiles: tuple[float, ...],
 ) -> Coverage:
-    """How often the demand of a group is in the range a run gives it (`forecasting.api.group_range`), over the periods
+    """How often the demand of a group is in the range a run gives it (`horizon.ml.ranges`), over the periods
     with a scored series. `errors` is NaN where a series has none, and a group where none of its series has."""
     group = level.group[series]
 

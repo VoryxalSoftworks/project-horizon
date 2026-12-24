@@ -7,7 +7,7 @@ expected demand, up to the end of an item's sales (§4.2; #353).
 
 The table `forecast` has a row per series and lag. Its order, by series and lag, is part of the format. A run that
 averages models also has `forecast_errors`, a row per series: what its backtest missed (`rolling_errors`), at the level
-the series has now. The range of any group of series comes from their sums (`domain.ranges`; #401).
+the series has now. The range of any group of series comes from their sums (`horizon.ml.ranges`; #401).
 """
 
 from __future__ import annotations
