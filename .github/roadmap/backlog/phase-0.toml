@@ -311,6 +311,21 @@ acceptance = [
 prereqs = []
 evidence = "acceptance"
 
+# #419
+[[issue]]
+key = "p0-same-python"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the same Python on every PC, and a smoke check that does not fail by chance"
+outcome = "A check fails only for a fault of the change."
+acceptance = [
+  "uv makes the backend's environment with Python 3.12, as `ci` and the images do, without being told, and a test fails when the versions written in the repository differ",
+  "`infra/scripts/smoke.sh` reads each answer whole before it looks into it, so it can not fail because the search ended first",
+  "The setup documentation says so",
+]
+prereqs = []
+evidence = "merged-pr"
+
 # #411
 [[issue]]
 key = "p0-quick-checks-2"
