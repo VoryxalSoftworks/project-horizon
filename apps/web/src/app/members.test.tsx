@@ -268,7 +268,7 @@ describe("the members screen", () => {
     click(on(ptBR["admin.members.remove"]));
     expect(screen.getByText(/^Remover bia@example.test\?/)).toBeInTheDocument();
     expect(screen.getByRole("form", { name: on(ptBR["admin.members.remove"]) })).toHaveFocus();
-    click(ptBR["admin.members.close"]);
+    click(ptBR["common.close"]);
     expect(screen.getByRole("button", { name: on(ptBR["admin.members.remove"]) })).toHaveFocus();
     expect(sent).toEqual([]);
     click(on(ptBR["admin.members.remove"]));
@@ -316,14 +316,14 @@ describe("the members screen", () => {
       expect(sent).toHaveLength(1);
     });
     for (const name of [
-      ptBR["admin.members.close"],
+      ptBR["common.close"],
       ptBR["admin.members.invite"],
       on(ptBR["admin.members.changeRoles"]),
     ])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     answer();
     expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["admin.error.own_membership"]);
-    expect(screen.getByRole("button", { name: ptBR["admin.members.close"] })).toBeEnabled();
+    expect(screen.getByRole("button", { name: ptBR["common.close"] })).toBeEnabled();
   });
 
   it("reads the list again as far as it was shown, and keeps it on screen meanwhile", async () => {

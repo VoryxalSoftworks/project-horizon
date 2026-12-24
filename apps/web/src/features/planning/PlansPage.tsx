@@ -1,25 +1,57 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Badge, Card } from "../../design-system";
+import { Badge, Button, Card } from "../../design-system";
 import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
 import { MoreButton } from "../../lib/MoreButton";
 import { usePages } from "../../lib/usePages";
-import { listPlans } from "./api";
+import { listPlans, type Plan } from "./api";
 import { errorMessage, statusName } from "./messages";
+import { NewPlan } from "./NewPlan";
+
+export interface PlansPageProps {
+  canCreate: boolean;
+  onMade: (plan: Plan) => void;
+}
 
 /** The tenant's plan versions, newest first; each opens its grid. */
-export function PlansPage() {
+export function PlansPage({ canCreate, onMade }: PlansPageProps) {
   const intl = useIntl();
   const { date } = useFormat();
+  const [creating, setCreating] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const plans = usePages(listPlans, String(attempt));
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "planning.title" })}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "planning.title" })}</h1>
+        {canCreate && (
+          <Button
+            ref={opener}
+            aria-expanded={creating}
+            onClick={() => {
+              setCreating((before) => !before);
+            }}
+          >
+            {intl.formatMessage({ id: "planning.new.title" })}
+          </Button>
+        )}
+      </div>
+      {creating && (
+        <Card title={intl.formatMessage({ id: "planning.new.title" })}>
+          <NewPlan
+            onMade={onMade}
+            onClose={() => {
+              setCreating(false);
+              opener.current?.focus();
+            }}
+          />
+        </Card>
+      )}
       {plans.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
