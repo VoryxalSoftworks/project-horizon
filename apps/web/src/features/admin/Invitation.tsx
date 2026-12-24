@@ -31,10 +31,10 @@ export function Invitation() {
     };
   }, []);
 
-  /** Whether the user has roles by now. A look that fails says nothing: the next one may not. */
-  async function admitted(): Promise<boolean> {
+  /** Whether the user has roles by now; undefined when that could not be read. */
+  async function admitted(): Promise<boolean | undefined> {
     const now = await renew().catch(() => undefined);
-    return now !== undefined && now.permissions.length > 0;
+    return now && now.permissions.length > 0;
   }
 
   async function accept() {
@@ -47,9 +47,14 @@ export function Invitation() {
       await acceptInvitation();
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "unexpected";
-      if (code !== "invitation_not_found") show({ kind: "failed", code });
+      if (code !== "invitation_not_found") {
+        show({ kind: "failed", code });
+        return;
+      }
       // One accepted before, in another tab or before a slow answer, is not found either.
-      else if (!(await admitted())) show({ kind: "none" });
+      const already = await admitted();
+      if (already === undefined) show({ kind: "failed", code: "unreachable" });
+      else if (!already) show({ kind: "none" });
       return;
     }
     for (const wait of LOOKS_MS) {

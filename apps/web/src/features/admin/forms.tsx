@@ -1,9 +1,10 @@
 /** The three things asked of the members screen. Each stays open, with the reason, when the API refuses what it asks;
  * `onAsk` answers that reason, or undefined once the change is accepted. */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
 import { Button, TextField } from "../../design-system";
+import { ApiError } from "../../lib/apiError";
 import { Failure } from "../../lib/Failure";
 import { SelectField } from "../../lib/SelectField";
 import { useLoad } from "../../lib/useLoad";
@@ -20,9 +21,15 @@ import {
 import { errorMessage, isRole } from "./messages";
 import { RoleChoice } from "./RoleChoice";
 
-export type Ask = (request: () => Promise<MemberChange>) => Promise<string | undefined>;
+export type Ask = (
+  request: () => Promise<MemberChange>,
+  /** The address an invitation goes to. */
+  invited?: string,
+) => Promise<string | undefined>;
 
 interface FormProps {
+  /** Names the form. */
+  label: string;
   action: string;
   danger?: boolean;
   code?: string;
@@ -32,13 +39,21 @@ interface FormProps {
   onClose: () => void;
 }
 
-function Form({ action, danger = false, code, children, onSubmit, onClose }: FormProps) {
+/** Takes the focus as it opens, which also brings it into view. */
+function Form({ label, action, danger = false, code, children, onSubmit, onClose }: FormProps) {
   const intl = useIntl();
   const [sending, setSending] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    form.current?.focus();
+  }, []);
   return (
     <form
+      ref={form}
+      tabIndex={-1}
+      aria-label={label}
       noValidate
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 focus:outline-none"
       onSubmit={(event) => {
         event.preventDefault();
         if (sending) return;
@@ -58,7 +73,7 @@ function Form({ action, danger = false, code, children, onSubmit, onClose }: For
         <Button type="submit" variant={danger ? "danger" : "primary"} aria-disabled={sending}>
           {action}
         </Button>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" disabled={sending} onClick={onClose}>
           {intl.formatMessage({ id: "admin.members.close" })}
         </Button>
       </div>
@@ -92,11 +107,12 @@ export function InviteForm({ member, onAsk, onClose }: InviteFormProps) {
     const invitation = { email: address, roles, locale };
     const content = JSON.stringify(invitation);
     if (sent.current.content !== content) sent.current = { content, key: crypto.randomUUID() };
-    setCode(await onAsk(() => invite(invitation, sent.current.key)));
+    setCode(await onAsk(() => invite(invitation, sent.current.key), address));
   }
 
   return (
     <Form
+      label={intl.formatMessage({ id: "admin.members.invite" })}
       action={intl.formatMessage({ id: "admin.members.send" })}
       code={code}
       onSubmit={submit}
@@ -178,6 +194,13 @@ function RolesFields({ member, version, onAsk, onClose }: MemberFormProps & { ve
   const [code, setCode] = useState<string>();
   return (
     <Form
+      label={intl.formatMessage(
+        { id: "admin.members.actionOn" },
+        {
+          action: intl.formatMessage({ id: "admin.members.changeRoles" }),
+          member: member.email ?? member.user_id,
+        },
+      )}
       action={intl.formatMessage({ id: "admin.members.saveRoles" })}
       code={code}
       onSubmit={async () => {
@@ -200,17 +223,34 @@ function RolesFields({ member, version, onAsk, onClose }: MemberFormProps & { ve
 export function RemoveForm({ member, onAsk, onClose }: MemberFormProps) {
   const intl = useIntl();
   const [code, setCode] = useState<string>();
-  const invited = member.state === "invited";
+  const [current, setCurrent] = useState(member);
+  const invited = current.state === "invited";
+  const action = intl.formatMessage({
+    id: invited ? "admin.members.cancelInvitation" : "admin.members.remove",
+  });
+
+  /** An invitation accepted since the list was read is a member now: removing them takes another confirmation. */
+  async function remove(): Promise<MemberChange> {
+    const { member: now } = await getMember(member.id);
+    if ((now.state === "invited") !== invited) {
+      setCurrent(now);
+      throw new ApiError("member_state_changed");
+    }
+    return removeMember(member.id);
+  }
+
   return (
     <Form
       danger
-      action={intl.formatMessage({
-        id: invited ? "admin.members.cancelInvitation" : "admin.members.remove",
-      })}
+      label={intl.formatMessage(
+        { id: "admin.members.actionOn" },
+        { action, member: member.email ?? member.user_id },
+      )}
+      action={action}
       code={code}
       onSubmit={async () => {
         setCode(undefined);
-        setCode(await onAsk(() => removeMember(member.id)));
+        setCode(await onAsk(remove));
       }}
       onClose={onClose}
     >

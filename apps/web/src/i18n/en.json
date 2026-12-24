@@ -436,5 +436,10 @@
   "admin.error.forbidden": "You are not allowed to do this.",
   "admin.error.unauthenticated": "Sign in to continue.",
   "admin.error.unreachable": "The server could not be reached.",
-  "admin.error.generic": "Something went wrong. Try again."
+  "admin.error.generic": "Something went wrong. Try again.",
+  "admin.change.invited": "Invitation sent to {email}. New ones are at the end of the list.",
+  "admin.error.change_not_made": "The change could not be made. If it happens again, contact Horizon support.",
+  "admin.error.user_not_found": "This person's account no longer exists. Remove them from the list.",
+  "admin.error.idempotency_key_in_use": "The invitation is still being sent. Refresh the page in a moment.",
+  "admin.error.member_state_changed": "This person's status changed meanwhile. Check it and confirm again."
 }

@@ -37,12 +37,23 @@ let ended: Partial<MemberChange>;
 let refusal: { code: string; status: number } | undefined;
 let sent: { method: string; path: string; headers: Headers; body: unknown }[];
 let reads: number;
+let limits: number[];
+let held: Promise<void> | undefined; // what the answer to a change waits for
 
 function open(me = admin) {
   provider.api = async (request) => {
     const { pathname } = new URL(request.url);
     const path = pathname.replace("/api/v1", "");
-    if (path === "/members") return Response.json({ items: members, next_cursor: null });
+    if (path === "/members") {
+      const { searchParams } = new URL(request.url);
+      const from = Number(searchParams.get("cursor") ?? 0);
+      const to = from + Number(searchParams.get("limit"));
+      limits.push(to - from);
+      return Response.json({
+        items: members.slice(from, to),
+        next_cursor: to < members.length ? String(to) : null,
+      });
+    }
     if (request.method === "GET" && path.startsWith("/members/"))
       return Response.json(
         members.find(({ id }) => path === `/members/${id}`),
@@ -61,6 +72,7 @@ function open(me = admin) {
       headers: request.headers,
       body: text === "" ? undefined : (JSON.parse(text) as unknown),
     });
+    await held;
     if (refusal !== undefined)
       return Response.json({ code: refusal.code }, { status: refusal.status });
     return Response.json({ ...change, status: "running" }, { status: 202 });
@@ -91,6 +103,8 @@ beforeEach(() => {
   refusal = undefined;
   sent = [];
   reads = 0;
+  limits = [];
+  held = undefined;
 });
 
 afterEach(() => {
@@ -158,7 +172,9 @@ describe("the members screen", () => {
     members = [...members, member({ id: "3", email: "caio@example.test", state: "invited" })];
     await wait(READ_MS * 2 + 50);
 
-    expect(await screen.findByText(ptBR["admin.change.done"])).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Convite enviado para Caio@example.test\./),
+    ).toBeInTheDocument();
     expect(await rowOf("caio@")).toBeInTheDocument(); // the list was read again
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
@@ -199,7 +215,7 @@ describe("the members screen", () => {
     expect(third).not.toBe(first);
   });
 
-  it.each(["invitation_not_possible", "last_tenant_admin", "change_lost"] as const)(
+  it.each(["change_not_made", "last_tenant_admin", "change_lost"] as const)(
     "says in words that a change ended with %s",
     async (code) => {
       ended = { status: "failed", error_code: code };
@@ -251,7 +267,9 @@ describe("the members screen", () => {
     await rowOf("bia@");
     click(on(ptBR["admin.members.remove"]));
     expect(screen.getByText(/^Remover bia@example.test\?/)).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: on(ptBR["admin.members.remove"]) })).toHaveFocus();
     click(ptBR["admin.members.close"]);
+    expect(screen.getByRole("button", { name: on(ptBR["admin.members.remove"]) })).toHaveFocus();
     expect(sent).toEqual([]);
     click(on(ptBR["admin.members.remove"]));
     click(ptBR["admin.members.remove"]);
@@ -261,6 +279,75 @@ describe("the members screen", () => {
     });
     expect(screen.getByRole("button", { name: ptBR["admin.members.invite"] })).toBeDisabled();
     expect(sent).toMatchObject([{ method: "DELETE", path: "/members/m-bia" }]);
+  });
+
+  it("asks again before it removes someone who accepted since the list was read", async () => {
+    const invited = member({
+      state: "invited",
+      expires_at: new Date(Date.now() + day).toISOString(),
+    });
+    members = [own, invited];
+    open();
+    await rowOf("bia@");
+    click(on(ptBR["admin.members.cancelInvitation"]));
+    members = [own, member({})]; // accepted meanwhile
+    click(ptBR["admin.members.cancelInvitation"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ptBR["admin.error.member_state_changed"],
+    );
+    expect(screen.getByText(/^Remover bia@example.test\?/)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    click(ptBR["admin.members.remove"]);
+    await screen.findByText(ptBR["admin.change.working"]);
+    expect(sent).toMatchObject([{ method: "DELETE" }]);
+  });
+
+  it("lets nothing else be asked while a request is on its way", async () => {
+    let answer: () => void = () => undefined;
+    held = new Promise((resolve) => {
+      answer = resolve;
+    });
+    refusal = { code: "own_membership", status: 409 };
+    open();
+    await rowOf("bia@");
+    click(on(ptBR["admin.members.remove"]));
+    click(ptBR["admin.members.remove"]);
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    for (const name of [
+      ptBR["admin.members.close"],
+      ptBR["admin.members.invite"],
+      on(ptBR["admin.members.changeRoles"]),
+    ])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    answer();
+    expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["admin.error.own_membership"]);
+    expect(screen.getByRole("button", { name: ptBR["admin.members.close"] })).toBeEnabled();
+  });
+
+  it("reads the list again as far as it was shown, and keeps it on screen meanwhile", async () => {
+    members = [
+      own,
+      ...Array.from({ length: 119 }, (_, index) =>
+        member({ id: `m${String(index)}`, email: `p${String(index)}@example.test` }),
+      ),
+    ];
+    open();
+    await rowOf("p0@");
+    click(ptBR["common.more"]);
+    await rowOf("p90@");
+    click(`${ptBR["admin.members.remove"]}: p90@example.test`);
+    click(ptBR["admin.members.remove"]);
+    await screen.findByText(ptBR["admin.change.working"]);
+    members = members.filter(({ id }) => id !== "m90");
+    await wait(READ_MS * 2 + 50);
+    await screen.findByText(ptBR["admin.change.done"]);
+    await waitFor(() => {
+      expect(screen.queryByRole("rowheader", { name: /p90@/ })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("rowheader", { name: /p95@/ })).toBeInTheDocument();
+    expect(limits).toEqual([50, 50, 100]);
   });
 
   it("keeps the confirmation open when the API refuses it", async () => {

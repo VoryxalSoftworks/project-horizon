@@ -16,14 +16,22 @@ import { outcomeOf } from "./outcome";
 type Open = { form: "invite"; member?: Member } | { form: "roles" | "remove"; member: Member };
 
 /** How the last change asked for is going. The identity worker makes it, in the background. */
-type Notice = { kind: "working" | "done" | "slow" } | { kind: "failed"; code: string };
+type Notice =
+  | { kind: "working" | "done" | "slow" }
+  | { kind: "invited"; email: string }
+  | { kind: "failed"; code: string };
+
+const PAGE = 50;
+const MOST = 1000; // that one request of the API reads
 
 /** The members of the organization and the people invited, and the changes to them, one at a time. */
 export function MembersPage() {
   const intl = useIntl();
   const [open, setOpen] = useState<Open>();
   const [notice, setNotice] = useState<Notice>();
-  const [round, setRound] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [{ round, size }, setList] = useState({ round: 0, size: PAGE });
+  const opener = useRef<HTMLElement>(null);
   const said = useRef<HTMLDivElement>(null);
   const left = useRef(new AbortController());
   useEffect(() => {
@@ -33,32 +41,48 @@ export function MembersPage() {
       controller.abort();
     };
   }, []);
-  const members = usePages((cursor) => listMembers(cursor), String(round));
+  const members = usePages(
+    (cursor) => listMembers(cursor === undefined ? size : PAGE, cursor),
+    String(round),
+  );
+  const count = useRef(0);
+  useEffect(() => {
+    count.current = members.items.length;
+  }, [members.items.length]);
+  const listed = members.state === "loading" ? (members.before ?? []) : members.items;
   const working = notice?.kind === "working";
+  const busy = working || sending;
   useEffect(() => {
     if (working) said.current?.focus(); // the form that had the focus is gone
   }, [working]);
+  /** Reads the list again, as far as it was shown. */
   const reload = () => {
-    setRound((before) => before + 1);
+    const shown = Math.min(MOST, Math.max(PAGE, count.current));
+    setList((before) => ({ round: before.round + 1, size: shown }));
   };
   const close = () => {
     setOpen(undefined);
+    opener.current?.focus();
   };
-  const show = (next: Open) => {
+  const show = (next: Open, from: HTMLElement) => {
+    opener.current = from;
     setNotice(undefined);
     setOpen(next);
   };
 
-  const ask: Ask = async (request) => {
+  const ask: Ask = async (request, invited) => {
     const { signal } = left.current;
     let changeId: string;
+    setSending(true);
     try {
       changeId = (await request()).id;
     } catch (error) {
       return error instanceof ApiError ? error.code : "unexpected";
+    } finally {
+      setSending(false);
     }
     if (signal.aborted) return undefined;
-    close();
+    setOpen(undefined);
     setNotice({ kind: "working" });
     void outcomeOf(changeId, signal)
       .then(
@@ -66,7 +90,9 @@ export function MembersPage() {
           change === undefined
             ? { kind: "slow" }
             : change.status === "done"
-              ? { kind: "done" }
+              ? invited === undefined
+                ? { kind: "done" }
+                : { kind: "invited", email: invited }
               : { kind: "failed", code: change.error_code ?? "unexpected" },
         (error: unknown): Notice => ({
           kind: "failed",
@@ -87,16 +113,15 @@ export function MembersPage() {
         <h1 className="text-2xl font-semibold">
           {intl.formatMessage({ id: "admin.members.title" })}
         </h1>
-        {open?.form !== "invite" && (
-          <Button
-            disabled={working}
-            onClick={() => {
-              show({ form: "invite" });
-            }}
-          >
-            {intl.formatMessage({ id: "admin.members.invite" })}
-          </Button>
-        )}
+        <Button
+          disabled={busy}
+          aria-expanded={open?.form === "invite"}
+          onClick={(event) => {
+            show({ form: "invite" }, event.currentTarget);
+          }}
+        >
+          {intl.formatMessage({ id: "admin.members.invite" })}
+        </Button>
       </div>
       <div ref={said} tabIndex={-1} className="focus:outline-none">
         {notice?.kind === "failed" ? (
@@ -105,7 +130,11 @@ export function MembersPage() {
           </p>
         ) : (
           <p role="status">
-            {notice !== undefined && intl.formatMessage({ id: `admin.change.${notice.kind}` })}
+            {notice !== undefined &&
+              intl.formatMessage(
+                { id: `admin.change.${notice.kind}` },
+                notice.kind === "invited" ? { email: notice.email } : {},
+              )}
           </p>
         )}
       </div>
@@ -119,18 +148,18 @@ export function MembersPage() {
           />
         </Card>
       )}
-      {members.state === "loading" && (
+      {members.state === "loading" && listed.length === 0 && (
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {members.state === "failed" && (
         <Failure code={members.code ?? "unexpected"} message={errorMessage} onRetry={reload} />
       )}
-      {members.items.length > 0 && (
+      {listed.length > 0 && (
         <Card>
           <Table
-            members={members.items}
+            members={listed}
             open={open}
-            busy={working}
+            busy={busy}
             onOpen={show}
             onAsk={ask}
             onClose={close}
@@ -146,7 +175,7 @@ interface TableProps {
   members: Member[];
   open: Open | undefined;
   busy: boolean;
-  onOpen: (open: Open) => void;
+  onOpen: (open: Open, from: HTMLElement) => void;
   onAsk: Ask;
   onClose: () => void;
 }
@@ -186,8 +215,8 @@ function Table({ members, open, busy, onOpen, onAsk, onClose }: TableProps) {
                   { id: "admin.members.actionOn" },
                   { action: intl.formatMessage({ id: `admin.members.${id}` }), member: name },
                 )}
-                onClick={() => {
-                  onOpen(next);
+                onClick={(event) => {
+                  onOpen(next, event.currentTarget);
                 }}
               >
                 {intl.formatMessage({ id: `admin.members.${id}` })}

@@ -436,5 +436,10 @@
   "admin.error.forbidden": "No tienes permiso para hacer esto.",
   "admin.error.unauthenticated": "Inicia sesión para continuar.",
   "admin.error.unreachable": "No se pudo contactar al servidor.",
-  "admin.error.generic": "Algo salió mal. Intenta de nuevo."
+  "admin.error.generic": "Algo salió mal. Intenta de nuevo.",
+  "admin.change.invited": "Invitación enviada a {email}. Las nuevas quedan al final de la lista.",
+  "admin.error.change_not_made": "No se pudo hacer el cambio. Si vuelve a pasar, contacta al soporte de Horizon.",
+  "admin.error.user_not_found": "La cuenta de esta persona ya no existe. Quítala de la lista.",
+  "admin.error.idempotency_key_in_use": "La invitación aún se está enviando. Actualiza la página en un momento.",
+  "admin.error.member_state_changed": "El estado de esta persona cambió mientras tanto. Revísalo y confirma de nuevo."
 }

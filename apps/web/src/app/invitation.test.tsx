@@ -70,7 +70,7 @@ describe("an invited person", () => {
     admitted = true;
     await wait(2000);
 
-    expect(await screen.findByText(ptBR["admin.invitation.joined"])).toBeInTheDocument();
+    expect(await screen.findByText(ptBR["admin.invitation.joined"])).toHaveFocus();
     expect(screen.getByRole("link", { name: ptBR["data.nav"] })).toBeInTheDocument();
     expect(screen.queryByText(ptBR["home.noRole"])).not.toBeInTheDocument();
     expect(asked(ACCEPT)).toBe(1);
@@ -94,6 +94,16 @@ describe("an invited person", () => {
     open();
     await accept();
     expect(await screen.findByText(ptBR["admin.invitation.joined"])).toBeInTheDocument();
+  });
+
+  it("is not told that there is no invitation when that could not be checked", async () => {
+    answer = () => {
+      provider.api = () => Promise.reject(new TypeError("offline"));
+      return Response.json({ code: "invitation_not_found" }, { status: 404 });
+    };
+    open();
+    await accept();
+    expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["admin.error.unreachable"]);
   });
 
   it("can try again after a slow change or a failure", async () => {

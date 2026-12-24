@@ -10,8 +10,8 @@ export type Invitation = components["schemas"]["InvitationIn"];
 export type Role = Invitation["roles"][number];
 export type MailLocale = NonNullable<Invitation["locale"]>;
 
-export function listMembers(cursor?: string): Promise<Page<Member>> {
-  return body(api.GET("/v1/members", { params: { query: { limit: 50, cursor } } }));
+export function listMembers(limit: number, cursor?: string): Promise<Page<Member>> {
+  return body(api.GET("/v1/members", { params: { query: { limit, cursor } } }));
 }
 
 /** A member and its version, which a change of the roles names. */

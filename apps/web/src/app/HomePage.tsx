@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FormattedMessage } from "react-intl";
 
 import { useAccount } from "../auth/AuthProvider";
@@ -26,11 +26,20 @@ export function HomePage() {
           </p>
         </>
       )}
-      {cameWithout && !noRole && (
-        <p role="status">
-          <FormattedMessage id="admin.invitation.joined" />
-        </p>
-      )}
+      {cameWithout && !noRole && <Joined />}
     </div>
+  );
+}
+
+/** Takes the focus: the button that accepted, which had it, is gone. */
+function Joined() {
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    said.current?.focus();
+  }, []);
+  return (
+    <p ref={said} tabIndex={-1} className="focus:outline-none">
+      <FormattedMessage id="admin.invitation.joined" />
+    </p>
   );
 }

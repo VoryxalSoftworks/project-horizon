@@ -12,6 +12,9 @@ function known(prefix: string, name: string): MessageId | undefined {
 /** The message for a problem code of the API, or for the code a change ended with. */
 export function errorMessage(code: string): MessageId {
   if (code === "precondition_failed") return "admin.error.member_changed";
+  if (code === "tenant_not_found" || code === "organization_conflict")
+    return "admin.error.change_not_made"; // nothing an admin can put right
+  if (code === "identity_unavailable") return "admin.error.identity_provider_unavailable";
   return known("admin.error", code) ?? "admin.error.generic";
 }
 
