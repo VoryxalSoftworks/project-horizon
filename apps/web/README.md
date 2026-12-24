@@ -18,6 +18,22 @@ You need Node 24 or later and pnpm. Corepack ships with Node and installs the pn
 
 The dev server proxies `/api/*` to the local API (`make api`) and drops the prefix, so `/api/healthz` reaches `/healthz`. The target is `http://127.0.0.1:8000`; set `HORIZON_API_URL` to use another one. In a deployed environment the gateway routes `/api` to the API on the same origin.
 
+## End-to-end test
+
+`e2e/phase0.e2e.ts` takes the Phase 0 path in a real browser, from signing in to the downloaded forecast. CI runs it in the `preview` job ([testing strategy §4](../../docs/03-engineering/testing-strategy.md#4-critical-user-journeys-e2e)). `pnpm --filter @horizon/web e2e` runs it against any environment, which these variables name:
+
+| Variable | Value |
+|---|---|
+| `HORIZON_E2E_URL` | The app's address; `http://127.0.0.1:5173` if not set |
+| `HORIZON_E2E_USER`, `HORIZON_E2E_PASSWORD`, `HORIZON_E2E_OTP_SECRET` | A user with the role `planning-admin` in a tenant kept for tests, and the base32 secret of their one-time code |
+| `HORIZON_E2E_EXTRACT` | The sales extract to load, as an absolute path: `erp/SD2.csv` of `make seed PROFILE=tiny` |
+| `HORIZON_E2E_CHANNEL` | Optional: an installed browser, such as `msedge` or `chrome`. Without it, first run `pnpm --filter @horizon/web exec playwright install --only-shell chromium` |
+| `HORIZON_E2E_HOST_RULES` | Optional: Chromium host rules, for an object store whose links name a host this computer cannot resolve |
+
+On the local stack, with the API, the web app and a worker of each queue that `infra/environments/preview/worker.values.yaml` lists running, this makes the user and writes the three sign-in variables to a file (from `backend/tests/core/http`): `uv run --project ../../.. python keycloak_token.py --tenant <id> --roles planning-admin --account-out <file>`. Each run loads the file again and makes a new forecast run.
+
+After a failure, `pnpm --filter @horizon/web exec playwright show-trace <trace.zip>` opens the trace in `test-results/`.
+
 ## API client
 
 Calls to the API go through `src/api/client.ts`, which uses [`@horizon/api-client-ts`](../../packages/api-client-ts/README.md): the types come from `api/openapi.yaml`, so don't write `fetch` calls by hand. The client sends the signed-in user's token and refreshes it when needed.

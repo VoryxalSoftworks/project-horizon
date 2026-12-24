@@ -1,5 +1,6 @@
 dist
 coverage
 storybook-static
+test-results
 # Markdown follows the repository's documentation style (CONTRIBUTING), not Prettier.
 *.md

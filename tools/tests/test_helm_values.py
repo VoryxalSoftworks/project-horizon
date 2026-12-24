@@ -107,7 +107,7 @@ def test_every_environment_renders_every_role(env: str) -> None:
 def test_the_web_app_learns_its_identity_provider_from_the_values(env: str) -> None:
     issuer = "https://id.example.com/realms/horizon"
     manifests = rendered(env, f"--set=web.signIn.issuer={issuer}")
-    unset = rendered(env)
+    unset = rendered(env, "--set=web.signIn.issuer=")
 
     assert _web_config(manifests) == {"issuer": issuer}
     assert _web_config(unset) == {"issuer": ""}  # the app says that sign-in isn't configured
@@ -142,7 +142,8 @@ def test_the_web_apps_security_policy_learns_its_origins_from_the_values(env: st
     manifests = rendered(env, *values)
 
     assert _policy_origins(manifests) == {"csp_identity_provider": provider, "csp_object_store": store}
-    assert _policy_origins(rendered(env)) == {"csp_identity_provider": "", "csp_object_store": ""}
+    unset = rendered(env, "--set=web.signIn.issuer=", "--set=web.objectStore.origin=")
+    assert _policy_origins(unset) == {"csp_identity_provider": "", "csp_object_store": ""}
 
 
 @pytest.mark.parametrize("name", ("signIn.issuer", "objectStore.origin"))
