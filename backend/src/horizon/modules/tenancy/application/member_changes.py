@@ -37,7 +37,7 @@ from horizon.modules.tenancy.application.member_roles import (
     RoleDirectory,
     set_member_roles,
 )
-from horizon.modules.tenancy.application.organizations import Organization
+from horizon.modules.tenancy.application.organizations import Account, Organization
 from horizon.modules.tenancy.application.revocation import MemberDirectory, remove_member
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
@@ -66,24 +66,11 @@ from horizon.modules.tenancy.infrastructure.member_lock import lock_email, lock_
 _DECISIONS = 5  # times a change is decided again because the member changed under it
 
 
-@dataclass(frozen=True, slots=True)
-class Account:
-    """A user of the identity provider."""
-
-    id: UUID
-    email: str | None
-    enabled: bool
-
-
 class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
     """The identity provider's users and memberships, as inviting them needs."""
 
     async def find_account(self, email: str) -> Account | None:
         """The user with exactly this address."""
-        ...
-
-    async def get_account(self, user_id: UUID) -> Account:
-        """Raises `UserNotFound`."""
         ...
 
     async def create_account(self, email: str, locale: str) -> UUID:
@@ -106,10 +93,6 @@ class MembersDirectory(MemberDirectory, RoleDirectory, Protocol):
     async def mail_access_link(self, user_id: UUID) -> None:
         """Mail the user a link, for `INVITATION_TTL`, to confirm the address and to set a password if they have
         none."""
-        ...
-
-    async def members_of(self, organization_id: str) -> list[Account]:
-        """Every member of the organization."""
         ...
 
 

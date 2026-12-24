@@ -19,7 +19,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application import member_roles
-from horizon.modules.tenancy.application.organizations import IdentityProviderRefused, Organization
+from horizon.modules.tenancy.application.organizations import Account, IdentityProviderRefused, Organization
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import ROLES_CLIENT_ID, KeycloakOrganizations
 
@@ -56,6 +56,12 @@ class Directory:
 
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
         return frozenset(self.roles)
+
+    async def get_account(self, user_id: UUID) -> Account:
+        return Account(user_id, None, enabled=True)
+
+    async def members_of(self, organization_id: str) -> list[Account]:
+        return [Account(USER, None, enabled=True)]
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
         self._call("grant")
@@ -106,7 +112,12 @@ def work(monkeypatch: pytest.MonkeyPatch) -> Work:
 
     monkeypatch.setattr(member_roles, "record", record)
     monkeypatch.setattr(member_roles, "write_granted_roles", listed)
+
+    async def lock_admins(connection: object, tenant_id: UUID, *, idle_seconds: int) -> None:
+        assert tenant_id == TENANT_A and idle_seconds > 2 * member_roles.CHANGE_SECONDS
+
     monkeypatch.setattr(member_roles, "lock_user", lock)
+    monkeypatch.setattr(member_roles, "lock_admins", lock_admins)
     return Work()
 
 

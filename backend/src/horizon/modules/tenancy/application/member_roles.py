@@ -14,6 +14,8 @@ the roles.
 Every session of the user ends with the change: a user who becomes a tenant admin signs in again, with the second
 factor the realm asks of one, and no refresh token carries the old roles on. Access tokens already issued keep them
 for at most 5 minutes (08 §2).
+
+A change never takes `tenant-admin` from the tenant's last admin (`tenant_admins`).
 """
 
 from __future__ import annotations
@@ -26,31 +28,23 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.permissions import ROLES
+from horizon.core.permissions import ROLES, TENANT_ADMIN
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.tenancy.application.organizations import Organization
+from horizon.modules.tenancy.application.tenant_admins import CHECK_SECONDS, AdminDirectory, keep_an_admin
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
-from horizon.modules.tenancy.infrastructure.member_lock import lock_user
+from horizon.modules.tenancy.infrastructure.member_lock import lock_admins, lock_user
 from horizon.modules.tenancy.infrastructure.members_table import write_granted_roles
 
 logger = logging.getLogger("horizon.tenancy")
 
 CHANGE_SECONDS = 20  # the most the identity provider may take to change the roles, and again to put them back
-IDLE_SECONDS = 3 * CHANGE_SECONDS  # so the server never ends the transaction, and its lock, in between
+IDLE_SECONDS = CHECK_SECONDS + 3 * CHANGE_SECONDS  # so the server never ends the transaction, and its lock, in between
 
 
-class RoleDirectory(Protocol):
+class RoleDirectory(AdminDirectory, Protocol):
     """The identity provider's users and their roles of the API."""
-
-    async def organizations_of(self, user_id: UUID) -> list[Organization]:
-        """The organizations the user is a member of. Raises `UserNotFound`."""
-        ...
-
-    async def roles_of(self, user_id: UUID) -> frozenset[str]:
-        """The user's roles of the API."""
-        ...
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None: ...
 
@@ -75,8 +69,8 @@ async def set_member_roles(
 ) -> bool:
     """Give the tenant's member exactly `roles`, end their sessions and record `member.roles_changed` with the roles
     before and after. `False` when they already held exactly these (the rest happens all the same). Raises
-    `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations, `UserNotFound`
-    or `IdentityProviderUnavailable`.
+    `MemberNotFound` for a user outside the tenant, `RolesShared` for a user of several organizations,
+    `LastTenantAdmin`, `UserNotFound` or `IdentityProviderUnavailable`.
 
     `end_sessions` is false only for an invited member who accepts: they held no role, so no token carries an old one,
     and they have just signed in with their second factor. `change_id` names the change a tenant admin asked for, and
@@ -96,6 +90,17 @@ async def set_member_roles(
             if check is not None:
                 await check(connection)
             before = await directory.roles_of(user_id)
+            if TENANT_ADMIN in before - roles:
+                await keep_an_admin(
+                    connection,
+                    context,
+                    organizations[0].id,
+                    user_id,
+                    directory=directory,
+                    idle_seconds=IDLE_SECONDS,
+                )
+            elif TENANT_ADMIN in roles - before:  # until it commits this may be undone, so nobody counts on it yet
+                await lock_admins(connection, context.tenant_id, idle_seconds=IDLE_SECONDS)
             await write_granted_roles(connection, str(user_id), roles)
             details = {"roles_before": ",".join(sorted(before)), "roles_after": ",".join(sorted(roles))}
             await record(

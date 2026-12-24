@@ -250,6 +250,7 @@ def test_roles_never_follow_a_user_to_another_tenant(migrated: str, tenants: lis
     async def scenario(acme: Tenant, globex: Tenant) -> None:
         await acme.joined("viewer")
         roles, removal = await acme.ask_roles("tenant-admin"), await acme.ask_removal()
+        acme.directory.user("boss@example.test", acme.context.tenant_id, roles={"tenant-admin"})  # who is left
         order = [roles, removal] if first == "roles" else [removal, roles]
         reached, go_on = acme.directory.pause("grant_roles" if first == "roles" else "remove_member")
         leading = asyncio.create_task(acme.make(order[0]))
@@ -271,6 +272,7 @@ def test_a_demotion_while_the_invitation_is_accepted_is_not_lost(migrated: str, 
     async def scenario(acme: Tenant, _: Tenant) -> None:
         await acme.make(await acme.ask_invite("tenant-admin"))
         user = acme.directory.of(EMAIL)
+        acme.directory.user("boss@example.test", acme.context.tenant_id, roles={"tenant-admin"})  # who is left
         accept, demotion = await acme.ask_accept(user.id), await acme.ask_roles("viewer")
         reached, go_on = acme.directory.pause("grant_roles")
         accepting = asyncio.create_task(acme.make(accept))

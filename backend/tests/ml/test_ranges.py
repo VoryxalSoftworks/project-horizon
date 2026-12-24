@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 from test_backtest import CLEANSING, SETTINGS, random_panel
 
+from horizon.core.ranges import group_range
 from horizon.ml import backtest as bt
 from horizon.ml import selection as sel
 from horizon.ml.challengers import croston, mean, naive
-from horizon.ml.ranges import group_range
 
 LEVELS = (0.1, 0.5, 0.9)
 ZOO = bt.with_benchmark({"mean": mean, "naive": naive, "croston": croston})
@@ -27,7 +27,7 @@ def test_the_bounds_worked_by_hand() -> None:
 
 
 def test_ranges_need_no_library_that_the_api_image_lacks() -> None:
-    code = "import sys, horizon.ml.ranges; print(sorted({'numpy', 'pyarrow', 'polars', 'pandas'} & set(sys.modules)))"
+    code = "import sys, horizon.core.ranges; print(sorted({'numpy', 'pyarrow', 'polars', 'pandas'} & set(sys.modules)))"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # noqa: S603
     assert done.stdout.strip() == "[]"
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from horizon.modules.tenancy import api as tenancy
-from horizon.modules.tenancy.application.member_changes import Account
+from horizon.modules.tenancy.application.organizations import Account
 from horizon.modules.tenancy.domain.errors import InvitationNotPossible
 
 

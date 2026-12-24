@@ -13,18 +13,22 @@ from horizon.modules.tenancy import api as tenancy
 
 USER = UUID("01937a2b-0000-7000-8000-0000000000aa")
 TENANT = UUID("01937a2b-0000-7000-8000-000000000001")
+OTHER = UUID("01937a2b-0000-7000-8000-000000000002")
 
 
 def test_deactivating_prints_how_many_tenants_were_audited(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def deactivate(settings: Settings, user_id: UUID) -> list[UUID]:
+    async def deactivate(settings: Settings, user_id: UUID) -> tenancy.Deactivation:
         assert user_id == USER
-        return [TENANT]
+        return tenancy.Deactivation([TENANT, OTHER], without_admin=[TENANT], unchecked=[OTHER])
 
     monkeypatch.setattr(admin, "_deactivate_user", deactivate)
     assert admin.main(["deactivate-user", "--user", str(USER)]) == 0
-    assert "audited in 1 tenant(s)" in capsys.readouterr().out
+    said = capsys.readouterr()
+    assert "audited in 2 tenant(s)" in said.out
+    assert f"tenant {TENANT} has no tenant admin now" in said.err
+    assert f"tenant {OTHER} may have no tenant admin now" in said.err
 
 
 @pytest.mark.parametrize(("removed", "said"), [(True, "member removed"), (False, "not a member")])
@@ -45,10 +49,11 @@ def test_removing_says_whether_there_was_a_membership(
     [
         tenancy.UserNotFound("no user"),
         tenancy.ManagedMember("managed"),
+        tenancy.LastTenantAdmin("the last"),
         tenancy.IdentityProviderUnavailable("down"),
         tenancy.IdentityProviderRefused("refused"),
     ],
-    ids=["unknown user", "managed member", "keycloak down", "keycloak refused"],
+    ids=["unknown user", "managed member", "last admin", "keycloak down", "keycloak refused"],
 )
 def test_a_failed_revocation_exits_1_with_its_reason(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception

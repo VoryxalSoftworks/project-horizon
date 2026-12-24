@@ -21,8 +21,8 @@ import httpx
 
 from horizon.core.permissions import ROLES
 from horizon.core.settings import Settings, SettingsError
-from horizon.modules.tenancy.application.member_changes import Account
 from horizon.modules.tenancy.application.organizations import (
+    Account,
     IdentityProviderRefused,
     Organization,
     OrganizationExists,
