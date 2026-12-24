@@ -223,3 +223,11 @@ def test_preview_joins_the_services_after_the_cluster_exists() -> None:
     steps = ["install_only: true", "start cluster bash", "start services bash", "kind load docker-image",
              "preview-workflow.sh join", "helm upgrade --install"]
     assert sorted(steps, key=job.index) == steps
+
+
+def test_ci_leaves_no_unit_test_out() -> None:
+    """Tests marked `slow` are left out on a contributor's PC only (issue #411)."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    [command] = re.findall(r"- run: (uv run pytest .*)", text)
+    assert " -m" not in command and "slow" not in command
+    assert "slow" not in re.search(r"^addopts = .*$", (ROOT / "backend/pyproject.toml").read_text(encoding="utf-8"), re.M)[0]

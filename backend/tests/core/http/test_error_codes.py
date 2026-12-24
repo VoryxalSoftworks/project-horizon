@@ -8,6 +8,8 @@ import pkgutil
 import re
 from pathlib import Path
 
+import pytest
+
 import horizon
 import horizon_gateway
 from horizon.core.errors import HorizonError
@@ -36,6 +38,7 @@ def documented() -> dict[str, int]:
     return {code: int(status) for code, status in re.findall(r"^\| `([a-z_]+)` \| (\d{3}) \|", section, re.M)}
 
 
+@pytest.mark.slow
 def test_codes_are_unique_and_snake_case() -> None:
     codes = [error.code for error in every_error() if "code" in vars(error)]
     assert len(codes) == len(set(codes)), sorted(code for code in codes if codes.count(code) > 1)

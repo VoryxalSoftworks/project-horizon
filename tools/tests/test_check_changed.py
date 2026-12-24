@@ -1,9 +1,11 @@
-"""`tools/check.py --changed`: only the checks that a branch's changes touch (issue #380)."""
+"""`tools/check.py --changed`: only the checks that a branch's changes touch (issues #380 and #411)."""
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,47 @@ def test_committed_uncommitted_and_new_files_count_and_mains_own_do_not(tmp_path
     assert check.changed_files(tmp_path) == ["a", "b", "new é"]
 
 
+PYPROJECT = '[project]\nname = "horizon"\nversion = "{0}"\ndependencies = ["{1}"]\n'
+LOCK = 'version = 1\n\n[[package]]\nname = "{1}"\nversion = "{0}"\n\n[[package]]\nname = "horizon"\nversion = "{0}"\nsource = {{ editable = "." }}\n'
+
+
+def versioned(root: Path, version: str, dependency: str) -> None:
+    (root / "backend").mkdir(exist_ok=True)
+    (root / "backend/pyproject.toml").write_text(PYPROJECT.format(version, dependency), encoding="utf-8")
+    lock = LOCK.format(version, dependency).replace(f'name = "{dependency}"\nversion = "{version}"',
+                                                    f'name = "{dependency}"\nversion = "1"')
+    (root / "backend/uv.lock").write_text(lock, encoding="utf-8")
+
+
+@pytest.mark.parametrize(("dependency", "left"), [("alembic", []), ("asyncpg", ["backend/pyproject.toml", "backend/uv.lock"])])
+def test_a_version_bump_alone_chooses_no_test(tmp_path: Path, dependency: str, left: list[str]) -> None:
+    """With another dependency, the same bump still counts, and then every test runs."""
+    git(tmp_path, "init", "-q", "-b", "main")
+    versioned(tmp_path, "0.6.0", "alembic")
+    git(tmp_path, "add", "."), git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "main")
+    versioned(tmp_path, "0.7.0", dependency)
+
+    changed = check.changed_files(tmp_path)
+    assert changed == ["backend/pyproject.toml", "backend/uv.lock"]
+    assert check.without_own_version(changed, tmp_path) == left
+    assert check.touched_tests(left, tmp_path) == (None if left else [])
+
+
+def test_the_versions_are_where_the_check_looks() -> None:
+    for name, pattern in check.OWN_VERSION.items():
+        assert len(pattern.findall((ROOT / name).read_text(encoding="utf-8"))) == 1, name
+
+
+def test_slow_tests_are_counted_by_mark_and_by_file(tmp_path: Path) -> None:
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend/a.py").write_text(
+        "@pytest.mark.slow\ndef test_a(): ...\n\ndef test_b(): ...\n", encoding="utf-8")
+    (tmp_path / "backend/b.py").write_text(
+        "pytestmark = pytest.mark.slow\ndef test_a(): ...\ndef helper(): ...\ndef test_b(): ...\n", encoding="utf-8")
+    assert check.slow_tests(["a.py", "b.py"], tmp_path) == 3
+
+
 @pytest.fixture
 def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
     calls: list[tuple[str, list[str]]] = []
@@ -93,16 +136,44 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
 
 def test_the_option_narrows_the_unit_tests_and_nothing_else(ran: list, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     monkeypatch.setattr(check, "changed_files", lambda: [f"{SRC}/schedules.py"])
-    monkeypatch.setattr(check, "touched_tests", lambda changed: ["tests/test_x.py"])
+    monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
+    monkeypatch.setattr(check, "touched_tests", lambda changed: ["tests/test_api.py"])
     assert check.main(["--changed"]) == 0
-    assert [name for name, _ in ran] == ["ruff", "format", "mypy", "import-linter", "touched tests", "tools"]
-    assert dict(ran)["touched tests"][-1] == "tests/test_x.py"
-    assert "1 file(s) touched; `ci` runs the rest" in capsys.readouterr().out
+    assert {name for name, _ in ran} == {"ruff", "format", "mypy", "import-linter", "touched tests", "tools"}
+    assert dict(ran)["touched tests"][-3:] == ["-m", "not integration and not slow", "tests/test_api.py"]
+    assert "1 file(s) touched, 0 of them changed here; `ci` runs the rest" in capsys.readouterr().out
+
+
+def test_a_changed_slow_test_file_runs_whole(ran: list, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    pins, harness = "tests/benchmarks/test_bench_pins.py", "tests/benchmarks/test_bench_harness.py"
+    monkeypatch.setattr(check, "changed_files", lambda: [f"backend/{pins}"])
+    monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
+    monkeypatch.setattr(check, "touched_tests", lambda changed: [harness, pins])
+    assert check.main(["--changed", "backend"]) == 0
+    assert dict(ran)["changed tests"] == [*check.UNIT, pins]
+    assert dict(ran)["touched tests"] == [*check.UNIT, *check.QUICK, harness]
+    left = re.search(r"and (\d+) slow test", capsys.readouterr().out)
+    assert left and int(left[1]) > 10
+
+
+def test_every_test_file_is_left_to_pytest_to_find(ran: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(check, "changed_files", lambda: ["backend/uv.lock"])
+    monkeypatch.setattr(check, "without_own_version", lambda changed: changed)
+    assert check.main(["--changed", "backend"]) == 0
+    assert dict(ran)["touched tests"] == [*check.UNIT, *check.QUICK, *check.PARALLEL]
+
+
+def test_the_checks_run_together_and_say_how_long_they_took(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    together = threading.Barrier(2, timeout=10)
+    monkeypatch.setattr(check, "CHECKS", {"one": [("a", [], ROOT, check.always), ("b", [], ROOT, check.always)]})
+    monkeypatch.setattr(check, "run", lambda *_: "ok" if together.wait() >= 0 else "failed")
+    assert check.main([]) == 0
+    assert re.search(r"took: (a|b) \d+s, (a|b) \d+s\nPASSED: 2 ok", capsys.readouterr().out)
 
 
 def test_without_the_option_every_check_runs(ran: list) -> None:
     assert check.main([]) == 0
-    assert [name for name, _ in ran] == [name for checks in check.CHECKS.values() for name, *_ in checks]
+    assert sorted(name for name, _ in ran) == sorted(name for checks in check.CHECKS.values() for name, *_ in checks)
 
 
 def test_every_check_runs_when_the_changes_are_unknown(ran: list, monkeypatch: pytest.MonkeyPatch) -> None:

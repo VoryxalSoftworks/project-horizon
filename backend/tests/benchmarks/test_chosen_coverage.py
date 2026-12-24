@@ -13,6 +13,8 @@ from horizon.benchmarks.manifest import load_manifest
 from horizon.benchmarks.results import Result
 from horizon.benchmarks.runner import run
 
+# Each test generates or scores a dataset.
+pytestmark = pytest.mark.slow
 MANIFEST = Path(__file__).resolve().parents[3] / "benchmarks" / "datasets.toml"
 
 

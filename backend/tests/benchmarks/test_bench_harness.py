@@ -17,6 +17,8 @@ from horizon.benchmarks.results import Result
 from horizon.benchmarks.runner import run
 from horizon.core.platform.object_storage import ObjectAccessDenied, ObjectNotFound
 
+# Each test generates or scores a dataset.
+pytestmark = pytest.mark.slow
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "benchmarks" / "datasets.toml"
 

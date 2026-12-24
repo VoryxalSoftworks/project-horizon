@@ -95,6 +95,7 @@ def test_training_rows_are_capped() -> None:
     assert made.train.sum() <= 1000
 
 
+@pytest.mark.slow
 def test_no_feature_reads_a_period_after_the_origin() -> None:
     values, promotion = demand(series=40, periods=120)
     series = pa.table({"item_code": [f"S{n:03d}" for n in range(40)]})
@@ -194,6 +195,7 @@ for count in (1, 2, 3, 4):
 """
 
 
+@pytest.mark.slow
 def test_the_number_of_threads_changes_no_forecast() -> None:
     environment = {name: value for name, value in os.environ.items() if not name.startswith("OMP_")}
     environment["OMP_WAIT_POLICY"] = "passive"  # more threads than processors here: they must not spin
