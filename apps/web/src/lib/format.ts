@@ -22,6 +22,9 @@ export function formatters(intl: IntlShape) {
         year: "numeric",
         timeZone: "UTC",
       }),
+    /** The month a day of the API is in, "jan. de 2026". */
+    month: (value: string) =>
+      intl.formatDate(`${value}T00:00:00Z`, { month: "short", year: "numeric", timeZone: "UTC" }),
     currency: (value: number, currency: string = DEFAULT_CURRENCY) =>
       intl.formatNumber(value, { style: "currency", currency }),
   };

@@ -129,7 +129,7 @@ ML jobs never touch the databases: they read inputs from and write outputs to S3
 
 | Container | Technology | Responsibility | Scales on |
 |---|---|---|---|
-| `web` | React 19, TypeScript, Vite, TanStack Query, AG Grid Enterprise, ECharts | Every user interface | CDN |
+| `web` | React 19, TypeScript, Vite, TanStack Query, TanStack Virtual, ECharts | Every user interface | CDN |
 | `api` | Python 3.13, FastAPI, SQLAlchemy 2, Pydantic v2 | Synchronous requests, authorization, grid queries, WebSocket fan-out | CPU, request rate |
 | `worker` | Same codebase, Temporal Python SDK | Ingestion, validation, adjustment propagation, inventory policy computation, exports | Temporal task-queue backlog |
 | `ml` (Ray) | Same codebase, Ray 2.x, statsforecast, mlforecast, LightGBM, PyTorch | Feature building, training, backtesting, forecasting, reconciliation | Number of series in queued runs |

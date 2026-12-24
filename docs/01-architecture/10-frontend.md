@@ -17,7 +17,7 @@
 | Routing | TanStack Router | Type-safe routes and search params (grid state lives in the URL) |
 | Server state | **TanStack Query** | Caching, background refetch, optimistic updates |
 | Client state | Zustand (small, local stores) | Only for UI state that is not server state |
-| Planning grid | **AG Grid Enterprise** (server-side row model) | Tree data, row grouping, pivoting, range selection, clipboard, virtualisation at hundreds of thousands of rows. Commercial licence budgeted. |
+| Planning grid | A table of our own on **TanStack Virtual**, to read plans (#30). **AG Grid Enterprise** is decided with the edits (#31) | Reading needs a tree, sticky headers and only the visible cells in the page, and a page of rows has at most 200. The paid licence is for range selection, clipboard and fill, which come with the edits. |
 | Charts | Apache ECharts | Fan charts, large time series, good performance |
 | Components | Radix UI primitives + our design system (Tailwind CSS tokens) | Accessible primitives, our own look |
 | Forms | React Hook Form + Zod | Schema shared with generated API types |
@@ -57,6 +57,8 @@ The audit log screen (`features/admin`, #86) at `/admin/audit` shows the tenant'
 
 An invitation's mail leads to the home page, where a user without a role can accept it. The roles come with a token issued after the change is done, so the app renews its token and reads `GET /v1/me` at growing intervals, for a minute at most, until it shows them. Accepting takes a click: it is recorded as the invitee's act.
 
+The plans (`features/planning`, #30) are at `/plans`, and one plan's grid at `/plans/$planId`, for whoever has `data.read`. §3 says how the grid works.
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
@@ -85,11 +87,20 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 ## 3. The planning grid
 
-The grid is the most important screen. Requirements and design:
+The grid is the most important screen.
+
+**Implemented** (`features/planning`, #30): reading a plan version. It has one measure, the statistical forecast, and says that the plan has no edits yet.
+
+- **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
+- **The view is in the URL:** levels, open rows, filters, period length and dates. What the plan's hierarchies do not have is left out. A view whose address would be too long to load again (6,000 characters) is refused with a message.
+- **First opening.** While the API answers `409 grid_not_ready`, the screen says that the plan is being prepared and asks again every 3 s, for 5 minutes at most.
+- **Only the visible cells are in the page.** The table is one stop of the Tab key (`role="treegrid"`), and `aria-activedescendant` names the current cell, which stays in the page when it scrolls away. Arrows, Home, End, Page Up and Page Down move it, with Ctrl to the first and last rows. Right opens a row, Left closes it or goes to the row it is in, and Enter does what the row's button does.
+
+Requirements and design of the whole grid, edits included:
 
 | Requirement | Design |
 |---|---|
-| Hundreds of thousands of rows | AG Grid **server-side row model**: the browser holds only visible blocks; expanding a hierarchy node fetches its children through `grid:query` |
+| Hundreds of thousands of rows | Only the visible cells are in the page; expanding a hierarchy node fetches its children through `grid:query` |
 | Any hierarchy level as rows; week / month / quarter as columns | Grid state (row dimensions, levels, filters, measures, periods) is a typed object serialised in the URL; the backend compiles it to a ClickHouse query |
 | Edit an aggregate and see it spread | Edits produce `set_total` adjustments; the grid applies an **optimistic** value to the edited cell, marks dependent cells as pending, and reconciles when the `plan_version.updated` event with the expected `seq` arrives |
 | Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |

@@ -52,7 +52,7 @@ stateDiagram-v2
 - **One published version per scope.** Publishing another makes it superseded, in the same transaction. A frozen version stays frozen.
 - **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw; `If-Match: *` asks for any revision. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and triggers check the move and that nothing recorded before it changes.
 - **Audit.** Each move is a `plan_version.*` event: `created`, `submitted`, `reopened`, `published`, `superseded`, `frozen`.
-- **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Until versions have edits, there is one measure, `statistical`: the point forecast of the run.
+- **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Until versions have edits, there is one measure, `statistical`: the point forecast of the run. The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **Not yet:** the automatic freeze with its snapshots (#32), copying a version and carrying edits forward (#31), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments
