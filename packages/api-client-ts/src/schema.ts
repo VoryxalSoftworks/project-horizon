@@ -942,6 +942,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs/{run_id}/ranges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Ranges
+         * @description The run's forecast and its range for groups of series: all of them, or those of each item, location, customer
+         *     or channel. The range of a group is not the sum of its series' ranges, and ranges of groups cannot be added.
+         */
+        get: operations["list_run_ranges_v1_forecast_runs__run_id__ranges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions": {
         parameters: {
             query?: never;
@@ -1777,6 +1798,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[GroupRangeOut] */
+        CursorPage_GroupRangeOut_: {
+            /** Items */
+            items: components["schemas"]["GroupRangeOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[HierarchyVersionOut] */
         CursorPage_HierarchyVersionOut_: {
             /** Items */
@@ -2416,6 +2444,50 @@ export interface components {
              * @description Active items in master data when the snapshot was made
              */
             active_items: number;
+        };
+        /**
+         * GroupKey
+         * @description What a group of a run's series has in common: nothing, or one of their keys.
+         * @enum {string}
+         */
+        GroupKey: "total" | "item" | "location" | "customer" | "channel";
+        /** GroupPeriodOut */
+        GroupPeriodOut: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Forecast
+             * @description The sum of the series' forecasts
+             */
+            forecast: number;
+            /**
+             * Quantiles
+             * @description Lowest level first. Empty when the run's backtest is too short to give a range
+             */
+            quantiles: components["schemas"]["QuantileOut"][];
+        };
+        /** GroupRangeOut */
+        GroupRangeOut: {
+            /**
+             * Code
+             * @description The code the series share; empty for the total
+             */
+            code: string;
+            /**
+             * Demand Type
+             * @description Empty when the run's series have none. Two types are never added
+             */
+            demand_type: string;
+            /**
+             * Series
+             * @description How many series are in the group
+             */
+            series: number;
+            /** Periods */
+            periods: components["schemas"]["GroupPeriodOut"][];
         };
         /** HierarchyVersionDetailOut */
         HierarchyVersionDetailOut: {
@@ -11671,6 +11743,153 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_run_ranges_v1_forecast_runs__run_id__ranges_get: {
+        parameters: {
+            query?: {
+                /** @description What the series of a group share */
+                by?: components["schemas"]["GroupKey"];
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_GroupRangeOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description Forecast run is not projected; Forecast run has no ranges for groups */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_projected" | "run_without_ranges";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Forecast run cannot be grouped by this key; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unknown_grouping" | "validation_failed";
                     };
                 };
             };

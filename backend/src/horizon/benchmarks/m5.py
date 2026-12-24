@@ -1,4 +1,4 @@
-"""The public M5 dataset as a benchmark dataset: one store's daily unit sales, summed to weeks.
+"""The public M5 dataset as a benchmark dataset: the daily unit sales of one store or of all ten, summed to weeks.
 
 Input: the files of the M5 Accuracy competition (`calendar.csv`, `sales_train_evaluation.csv`,
 `sell_prices.csv`), CC BY 4.0 on Zenodo (doi:10.5281/zenodo.12636070). Output: the canonical pair the
@@ -6,10 +6,10 @@ harness reads (`canonical/demand_history.csv`, `canonical/items.csv`), ready to 
 entry's prefix. The output is a function of the input files alone, so its sha256 can be pinned.
 
 - Weeks start on Monday, as in the rest of Horizon; the partial weeks at either end are dropped.
-- A series is one item in the store. It starts at the item's first sale: M5 records zeros before an item
+- A series is one item in one store. It starts at the item's first sale: M5 records zeros before an item
   is on the shelf, which are not demand.
-- The unit price, for value-weighted WAPE, is the item's mean `sell_price` in the store, averaged in whole
-  cents and written with four decimals by polars (the version in `backend/uv.lock`).
+- The unit price, for value-weighted WAPE, is the item's mean `sell_price` in the store (in all of them for the ten),
+  averaged in whole cents and written with four decimals by polars (the version in `backend/uv.lock`).
 """
 
 from __future__ import annotations
@@ -22,8 +22,10 @@ import polars as pl
 
 from horizon.benchmarks.datasets import DEMAND_FILE, ITEMS_FILE, dataset_sha256
 
+ALL_STORES = "ALL"
 CUSTOMER = "ALL"  # M5 has no customers
 CHANNEL = "STORE"
+SERIES = ["item_id", "store_id"]
 DEMAND_TYPE = "pos"  # point-of-sale unit sales
 
 
@@ -44,18 +46,22 @@ def _days(source: Path) -> pl.LazyFrame:
     return weeks.join(full, on="period_start").select("d", "period_start")
 
 
+def _in(store: str) -> pl.Expr:
+    return pl.lit(True) if store == ALL_STORES else pl.col("store_id") == store  # noqa: FBT003 - a literal column
+
+
 def _weekly(source: Path, store: str) -> pl.DataFrame:
-    """Unit sales per item and week in one store, lazily: the wide file (one column per day, ~2 000) is
+    """Unit sales per item, store and week, lazily: the wide file (one column per day, ~2 000) is
     read and turned into rows without holding the whole of it, so a larger store or all of M5 fits."""
     path = source / "sales_train_evaluation.csv"
     days = [name for name in pl.scan_csv(path).collect_schema().names() if name.startswith("d_")]
     weekly = (
         pl.scan_csv(path, schema_overrides=dict.fromkeys(days, pl.Int32))  # daily unit sales fit in 32 bits
-        .filter(pl.col("store_id") == store)
-        .select("item_id", *days)
-        .unpivot(index="item_id", on=days, variable_name="d", value_name="quantity")
+        .filter(_in(store))
+        .select("item_id", "store_id", *days)
+        .unpivot(index=["item_id", "store_id"], on=days, variable_name="d", value_name="quantity")
         .join(_days(source), on="d")
-        .group_by("item_id", "period_start")
+        .group_by("item_id", "store_id", "period_start")
         .agg(pl.col("quantity").sum().cast(pl.Int64))  # unit sales are whole
         .collect(engine="streaming")
     )
@@ -67,7 +73,7 @@ def _weekly(source: Path, store: str) -> pl.DataFrame:
 def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
     prices = (
         pl.scan_csv(source / "sell_prices.csv")
-        .filter(pl.col("store_id") == store)
+        .filter(_in(store))
         .group_by("item_id")
         # In whole cents (M5 prices have two decimals): an integer sum is the same in any order, a float
         # sum over parallel chunks is not, and the pinned sha256 needs the same bytes every run.
@@ -83,22 +89,22 @@ def _prices(source: Path, store: str, items: pl.Series) -> pl.DataFrame:
 
 
 def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
-    """Write the canonical pair for one M5 store into `out_dir` and return what the manifest pins."""
+    """Write the canonical pair for one M5 store, or `ALL_STORES`, into `out_dir` and return what the manifest pins."""
     weekly = _weekly(source, store)
-    first_sale = weekly.filter(pl.col("quantity") > 0).group_by("item_id").agg(first=pl.col("period_start").min())
-    listed = weekly["item_id"].n_unique()
+    first_sale = weekly.filter(pl.col("quantity") > 0).group_by(SERIES).agg(first=pl.col("period_start").min())
+    listed = weekly.select(SERIES).n_unique()
     # Joins do not keep row order: sort, so the same input always gives the same bytes.
     weekly = (
-        weekly.join(first_sale, on="item_id")
+        weekly.join(first_sale, on=SERIES)
         .filter(pl.col("period_start") >= pl.col("first"))
-        .sort("item_id", "period_start")
+        .sort(*SERIES, "period_start")
     )
-    items = weekly["item_id"].unique().sort()
+    items, series = weekly["item_id"].unique().sort(), weekly.select(SERIES).n_unique()
 
     demand = weekly.select(
         "period_start",
         item_code="item_id",
-        location_code=pl.lit(store),
+        location_code="store_id",
         customer_code=pl.lit(CUSTOMER),
         channel_code=pl.lit(CHANNEL),
         demand_type=pl.lit(DEMAND_TYPE),
@@ -127,6 +133,4 @@ def prepare(source: Path, out_dir: Path, *, store: str) -> Prepared:
     assert sha256 is not None
     first, last = demand["period_start"].min(), demand["period_start"].max()
     assert isinstance(first, date) and isinstance(last, date)
-    return Prepared(
-        sha256=sha256, series=items.len(), never_sold=listed - items.len(), first_period=first, last_period=last
-    )
+    return Prepared(sha256=sha256, series=series, never_sold=listed - series, first_period=first, last_period=last)

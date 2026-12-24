@@ -16,6 +16,15 @@ from horizon.core.http.pagination import PageParams, decode_cursor, encode_curso
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.forecasting.domain import review
+from horizon.modules.forecasting.domain.ranges import (
+    DECIMALS,
+    GroupKey,
+    GroupPeriod,
+    GroupRange,
+    RunWithoutRanges,
+    UnknownGrouping,
+    group_range,
+)
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import accuracy_table, projections_table, runs_table, serving_reads
@@ -129,6 +138,52 @@ async def chart(
     days = [point.period_start for point in points]
     benchmark = review.seasonal_naive([value for _, value in shown], len(days), review.SEASON_LENGTH[bucket])
     return SeriesChart(keys, tuple(shown), tuple(points), tuple(zip(days, benchmark, strict=True)))
+
+
+async def list_ranges(
+    unit_of_work: UnitOfWork, serving: Serving, context: TenantContext, run_id: UUID, by: GroupKey, page: PageParams
+) -> tuple[list[GroupRange], str | None]:
+    """One page of the groups of the run's series that share a key, by code: the sum of their forecasts and its range
+    (`domain.ranges`). A group of one series has that series' own range. Raises `UnknownGrouping` for a key the
+    series do not have, and `RunWithoutRanges` for a run that stored no errors."""
+    run = await _projected(unit_of_work, context, run_id)
+    if by.column is not None:
+        snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
+        if by.column not in snapshot.grain.keys:
+            raise UnknownGrouping(f"the run's series have no {by.value}")
+    key = query_digest("forecast-run-ranges", str(run_id), by.value)
+    after = None
+    if page.cursor is not None:
+        code, demand_type = decode_cursor(page.cursor, key, [str, str])
+        after = str(code), str(demand_type)
+    found = await serving_reads.group_errors(serving, context, run_id, by, after, page.limit + 1)
+    if not found:
+        if after is None:
+            raise RunWithoutRanges("the run was made without the errors that ranges of groups need")
+        return [], None
+    more, found = len(found) > page.limit, found[: page.limit]
+    ends = [(group.code, group.demand_type) for group in (found[0], found[-1])]
+    forecasts = await serving_reads.group_forecasts(serving, context, run_id, by, ends[0], ends[1])
+    groups = [_group(group, forecasts.get((group.code, group.demand_type), [])) for group in found]
+    return groups, encode_cursor(key, list(ends[1])) if more else None
+
+
+def _group(group: serving_reads.GroupErrors, periods: list[serving_reads.GroupForecast]) -> GroupRange:
+    points = [round(period.forecast, DECIMALS) for period in periods]
+    levels = periods[0].levels if periods else []
+    if group.series == 1:
+        spread = [tuple(period.quantiles) for period in periods]
+    else:
+        spread = group_range(points, group.errors, levels) or [() for _ in periods]
+    return GroupRange(
+        group.code,
+        group.demand_type,
+        group.series,
+        tuple(
+            GroupPeriod(period.period_start, point, tuple(sorted(zip(levels, values, strict=False))))
+            for period, point, values in zip(periods, points, spread, strict=True)
+        ),
+    )
 
 
 async def _projected(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:

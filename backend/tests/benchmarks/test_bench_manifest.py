@@ -50,6 +50,21 @@ def test_checked_in_manifest_lists_the_public_subset() -> None:
     assert m5.license is not None and "CC BY 4.0" in m5.license
 
 
+def test_the_ten_store_subset_names_the_levels_of_its_items() -> None:
+    manifest = load_manifest(MANIFEST)
+    ten, one = manifest.get("m5-weekly"), manifest.get("m5-ca1-weekly")
+    assert ten.item_levels == {"department": 2, "category": 1}
+    assert (ten.test_start, ten.horizon, ten.license) == (one.test_start, one.horizon, one.license)
+    # An entry without levels keeps the hash that stored results were made with.
+    assert one.item_levels is None and one.entry_sha256().startswith("4d076e7066117f0a")
+
+
+@pytest.mark.parametrize("wrong", ["{ department = 0 }", '{ department = "2" }', "2"])
+def test_item_levels_are_numbers_of_code_parts(tmp_path: Path, wrong: str) -> None:
+    with pytest.raises(ManifestError, match="item_levels"):
+        load_manifest(write(tmp_path, VALID.format(sha=SHA) + f"item_levels = {wrong}\n"))
+
+
 def test_valid_entry_loads(tmp_path: Path) -> None:
     manifest = load_manifest(write(tmp_path, VALID.format(sha=SHA)))
     assert manifest.get("tiny").sha256 == SHA

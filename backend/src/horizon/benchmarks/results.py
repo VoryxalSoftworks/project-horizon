@@ -36,7 +36,7 @@ class ModelResult:
 class Coverage:
     """How often the test window's demand is between the lowest and the highest quantile of the chosen forecast."""
 
-    scope: str  # "all", a demand class, "unclassified", or a lag such as "lag 3"
+    scope: str  # "all", a demand class, "unclassified", a lag such as "lag 3", or a level such as "item"
     periods: int
     share: float | None
 
@@ -57,6 +57,7 @@ class Result:
     quantiles: tuple[float, ...]
     models: dict[str, ModelResult]
     chosen_coverage: tuple[Coverage, ...] = ()  # when the choice of a run was scored too (`--chosen`)
+    level_coverage: tuple[Coverage, ...] = ()  # then also of groups of series, by level; a period of a group is one
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -71,6 +72,7 @@ class Result:
                 "split": Split(**raw["split"]),
                 "quantiles": tuple(raw["quantiles"]),
                 "chosen_coverage": tuple(Coverage(**scope) for scope in raw.get("chosen_coverage", ())),
+                "level_coverage": tuple(Coverage(**scope) for scope in raw.get("level_coverage", ())),
                 "models": {name: ModelResult(**model) for name, model in raw["models"].items()},
             }
         )

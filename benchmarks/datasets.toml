@@ -38,3 +38,15 @@ season_length = 52
 test_start = 2016-02-22
 horizon = 13
 sha256 = "82086d0aa6c202567a0553a9b19fcffd78b00e25603b4e30139bbdf6ab9dfccf"
+
+[datasets.m5-weekly]
+description = "M5, ten stores: 30 490 series of 3 049 items, weekly unit sales, 2011-01-31 to 2016-05-16"
+source = "object-storage"
+uri = "s3://horizon-lake-local/benchmarks/public/m5-weekly/"
+license = "CC BY 4.0, M5 Forecasting Accuracy data (Walmart, via the M Open Forecasting Center), Zenodo doi:10.5281/zenodo.12636070; credit the source when publishing results"
+bucket = "week"
+season_length = 52
+test_start = 2016-02-22
+horizon = 13
+sha256 = "77d466afbfa325b941e013c8d3671c763e90dfe811567434d95256af96da5ff9"
+item_levels = { department = 2, category = 1 } # FOODS_1_001 is of department FOODS_1 and category FOODS

@@ -213,7 +213,8 @@ def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, 
         run_id = uuid.uuid4()
         await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR)
         tables = await runs.compute_run(work, storage, acme, run_id)
-        assert "selection_weights" not in tables and not any("model=chosen" in name for name in tables)
+        assert not {"selection_weights", "rolling_errors", "forecast_errors"} & set(tables)
+        assert not any("model=chosen" in name for name in tables)
         selection = (await forecasting.read_selection(storage, acme, run_id)).to_pylist()
         assert all("+" not in row["model"] for row in selection)
         models = {row["model"] for row in (await forecasting.read_calibration(storage, acme, run_id)).to_pylist()}
@@ -224,7 +225,10 @@ def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, 
     scenario_with(tenants, scenario)
 
 
-@pytest.mark.parametrize("table", ["selection", "calibration", "model=chosen", "backtest_scores"])
+STEPS = ("selection", "rolling_errors", "calibration", "model=chosen", "backtest_scores", "forecast_errors", "forecast")
+
+
+@pytest.mark.parametrize("table", STEPS)
 def test_a_run_stopped_between_two_tables_gives_the_same(
     migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str
 ) -> None:

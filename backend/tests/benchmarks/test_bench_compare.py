@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from horizon.benchmarks.compare import compare, outside_band
+from horizon.benchmarks.compare import compare, is_judged, outside_band
 from horizon.benchmarks.results import Coverage, ModelResult, Result, Split
 
 METRICS: dict[str, float | None] = {
@@ -82,6 +82,20 @@ def test_the_chosen_forecast_is_judged_by_class_and_lag_except_on_the_ci_sample(
         "lag 3",
     ]
     assert outside_band(result("head")) == []  # a result without `--chosen`
+
+
+def test_a_level_outside_the_band_is_marked() -> None:
+    levels = (Coverage("item", 5000, 0.7), Coverage("location", 260, 0.8))
+    large = replace(result("head"), dataset="m5-weekly", level_coverage=levels)
+    assert [scope.scope for scope in outside_band(large)] == ["item"]
+
+
+def test_a_level_with_fewer_than_200_cells_is_reported_as_not_judged() -> None:
+    few, enough = Coverage("total", 199, 0.1), Coverage("category", 200, 0.8)
+    large = replace(result("head"), dataset="m5-weekly", level_coverage=(few, enough))
+    assert outside_band(large) == []
+    assert (is_judged(large, few), is_judged(large, enough)) == (False, True)
+    assert not is_judged(result("head"), enough)  # the CI sample
 
 
 def test_every_metric_is_reported_with_its_relative_change() -> None:
