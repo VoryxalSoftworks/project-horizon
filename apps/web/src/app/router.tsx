@@ -189,7 +189,7 @@ const auditRoute = createRoute({
     const navigate = auditRoute.useNavigate();
     return (
       <AuditPage
-        filter={auditRoute.useSearch()}
+        filter={filterOf(auditRoute.useSearch())} // the router keeps what the validation left out
         canReadMembers={useCan()("users.manage")}
         onFilter={(search) => {
           void navigate({ search });

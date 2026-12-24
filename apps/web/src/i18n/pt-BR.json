@@ -459,7 +459,7 @@
   "admin.audit.what": "O que fez",
   "admin.audit.on": "Em quê",
   "admin.audit.details": "Detalhes",
-  "admin.audit.detailsOf": "Detalhes: {what}, {when}",
+  "admin.audit.detailsOf": "{action}: {what}, {when}",
   "admin.audit.show": "Ver",
   "admin.audit.hide": "Fechar",
   "admin.audit.actionCode": "Código da ação",
@@ -468,7 +468,7 @@
   "admin.audit.ip": "Endereço IP",
   "admin.audit.browser": "Navegador",
   "admin.audit.request": "Código do pedido",
-  "admin.audit.sameTarget": "Ver tudo sobre este item",
+  "admin.audit.sameTarget": "Ver tudo com este código",
   "admin.audit.sameActor": "Ver tudo de quem fez isto",
   "admin.actor.user": "Pessoa",
   "admin.actor.system": "Sistema",
@@ -537,5 +537,9 @@
   "admin.action.upload.rejected": "Envio de arquivo: recusado",
   "admin.action.usage.limit_warning": "Uso: aviso de limite",
   "admin.action.user.deactivated": "Conta: desativada",
-  "admin.action.user.second_factor_reset": "Conta: segundo fator redefinido"
+  "admin.action.user.second_factor_reset": "Conta: segundo fator redefinido",
+  "admin.audit.results": "Registros",
+  "admin.audit.refused": "Os filtros não foram aceitos. Limpe-os e tente de novo.",
+  "admin.audit.asked": "Ver o que foi pedido sobre esta pessoa",
+  "admin.audit.made": "Ver o que foi feito com esta pessoa"
 }

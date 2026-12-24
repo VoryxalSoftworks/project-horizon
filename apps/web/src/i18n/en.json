@@ -459,7 +459,7 @@
   "admin.audit.what": "What they did",
   "admin.audit.on": "On what",
   "admin.audit.details": "Details",
-  "admin.audit.detailsOf": "Details: {what}, {when}",
+  "admin.audit.detailsOf": "{action}: {what}, {when}",
   "admin.audit.show": "Show",
   "admin.audit.hide": "Hide",
   "admin.audit.actionCode": "Action code",
@@ -468,7 +468,7 @@
   "admin.audit.ip": "IP address",
   "admin.audit.browser": "Browser",
   "admin.audit.request": "Request id",
-  "admin.audit.sameTarget": "See everything about this item",
+  "admin.audit.sameTarget": "See everything with this id",
   "admin.audit.sameActor": "See everything by who did this",
   "admin.actor.user": "Person",
   "admin.actor.system": "System",
@@ -537,5 +537,9 @@
   "admin.action.upload.rejected": "File upload: refused",
   "admin.action.usage.limit_warning": "Usage: limit warning",
   "admin.action.user.deactivated": "Account: deactivated",
-  "admin.action.user.second_factor_reset": "Account: second factor reset"
+  "admin.action.user.second_factor_reset": "Account: second factor reset",
+  "admin.audit.results": "Events",
+  "admin.audit.refused": "The filters were not accepted. Clear them and try again.",
+  "admin.audit.asked": "See what was asked about this person",
+  "admin.audit.made": "See what was done to this person"
 }

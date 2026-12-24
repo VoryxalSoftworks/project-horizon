@@ -164,6 +164,40 @@ describe("the audit log screen", () => {
     expect(screen.getByLabelText(ptBR["admin.audit.action"])).toHaveValue("thing.invented");
   });
 
+  it("leaves out of an address what is no filter, and still filters from there", async () => {
+    open(`${PATH}?action=Drop%20table&target=true&actor=%7B%22a%22%3A1%7D&other=1`);
+    await rowWith(ptBR["admin.action.upload.requested"]);
+    expect(Object.fromEntries(asked[0] ?? [])).toEqual({ limit: "50" });
+    set("target", "u-1");
+    click(ptBR["admin.audit.apply"]);
+    await waitFor(() => {
+      expect(asked.at(-1)?.get("target_id")).toBe("u-1");
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: ptBR["admin.audit.results"] })).toHaveFocus();
+    });
+  });
+
+  it("words a refusal as one of the filters", async () => {
+    answer = () => Response.json({ code: "validation_failed" }, { status: 422 });
+    open();
+    expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["admin.audit.refused"]);
+  });
+
+  it("leads from a member's event to what was asked and to what was done, which hold other ids", async () => {
+    answer = () => page([event({ action: "member.roles_requested", target_id: "m-bia" })]);
+    open();
+    await screen.findByRole("option", { name: "bia@example.test" });
+    const row = await rowWith(ptBR["admin.action.member.roles_requested"]);
+    fireEvent.click(within(row).getByRole("button", { name: /^Ver: Membro/ }));
+    const targetIn = (name: string) =>
+      new URL(screen.getByRole<HTMLAnchorElement>("link", { name }).href).searchParams.get(
+        "target",
+      );
+    expect(targetIn(ptBR["admin.audit.asked"])).toBe("m-bia");
+    expect(targetIn(ptBR["admin.audit.made"])).toBe("user-2");
+  });
+
   it("opens an event, and leads to everything about the same item", async () => {
     answer = () => page([event({ details: { size: 10, file_format: "csv", note: null } })]);
     open();

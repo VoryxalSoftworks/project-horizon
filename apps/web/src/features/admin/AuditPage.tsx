@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 
 import { Badge, Button, Card, TextField } from "../../design-system";
+import type { MessageId } from "../../i18n/locales";
 import { Failure } from "../../lib/Failure";
 import { MoreButton } from "../../lib/MoreButton";
 import { SelectField } from "../../lib/SelectField";
@@ -22,6 +23,14 @@ export interface AuditPageProps {
 /** What was changed in the organization, by whom and from where. */
 export function AuditPage({ filter, onFilter, canReadMembers }: AuditPageProps) {
   const intl = useIntl();
+  const results = useRef<HTMLHeadingElement>(null);
+  const filters = JSON.stringify(filter);
+  const shown = useRef(filters);
+  useEffect(() => {
+    if (shown.current === filters) return;
+    shown.current = filters;
+    results.current?.focus(); // what changed the filters, a button or a link, is drawn again
+  }, [filters]);
   const [attempt, setAttempt] = useState(0);
   const events = usePages(
     (cursor) => listEvents(filter, cursor),
@@ -38,20 +47,18 @@ export function AuditPage({ filter, onFilter, canReadMembers }: AuditPageProps) 
     <div className="flex max-w-6xl flex-col gap-4">
       <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "admin.audit.title" })}</h1>
       <Card title={intl.formatMessage({ id: "admin.audit.filters" })}>
-        <Filters
-          key={JSON.stringify(filter)}
-          filter={filter}
-          members={members}
-          onFilter={onFilter}
-        />
+        <Filters key={filters} filter={filter} members={members} onFilter={onFilter} />
       </Card>
+      <h2 ref={results} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+        {intl.formatMessage({ id: "admin.audit.results" })}
+      </h2>
       {events.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {events.state === "failed" && (
         <Failure
           code={events.code ?? "unexpected"}
-          message={errorMessage}
+          message={refusal}
           onRetry={() => {
             setAttempt((before) => before + 1);
           }}
@@ -63,11 +70,16 @@ export function AuditPage({ filter, onFilter, canReadMembers }: AuditPageProps) 
       {events.items.length > 0 && (
         <Card>
           <Table events={events.items} members={members} />
-          <MoreButton pages={events} message={errorMessage} />
+          <MoreButton pages={events} message={refusal} />
         </Card>
       )}
     </div>
   );
+}
+
+/** What is refused here is a filter: the address can say anything. */
+function refusal(code: string): MessageId {
+  return code === "validation_failed" ? "admin.audit.refused" : errorMessage(code);
 }
 
 interface FiltersProps {
@@ -190,7 +202,9 @@ function Table({ events, members }: { events: AuditEvent[]; members: Member[] })
                   <td className="py-2 pr-3 whitespace-nowrap">{when}</td>
                   <td className="py-2 pr-3 wrap-anywhere">{whoOf(intl, event, members)}</td>
                   <td className="py-2 pr-3">{what}</td>
-                  <td className="py-2 pr-3 wrap-anywhere">{targetOf(event, members)}</td>
+                  <td className="py-2 pr-3 wrap-anywhere">
+                    {memberOf(event, members)?.email ?? event.target_id}
+                  </td>
                   <td className="py-2">
                     <Button
                       size="sm"
@@ -198,7 +212,13 @@ function Table({ events, members }: { events: AuditEvent[]; members: Member[] })
                       aria-expanded={expanded}
                       aria-label={intl.formatMessage(
                         { id: "admin.audit.detailsOf" },
-                        { what, when },
+                        {
+                          action: intl.formatMessage({
+                            id: expanded ? "admin.audit.hide" : "admin.audit.show",
+                          }),
+                          what,
+                          when,
+                        },
                       )}
                       onClick={() => {
                         setOpen(expanded ? undefined : event.id);
@@ -213,7 +233,7 @@ function Table({ events, members }: { events: AuditEvent[]; members: Member[] })
                 {expanded && (
                   <tr>
                     <td colSpan={COLUMNS.length + 1} className="py-3">
-                      <Details event={event} />
+                      <Details event={event} member={memberOf(event, members)} />
                     </td>
                   </tr>
                 )}
@@ -236,14 +256,14 @@ function whoOf(intl: IntlShape, event: AuditEvent, members: Member[]) {
   return members.find(({ user_id: id }) => id === event.actor_id)?.email ?? event.actor_id;
 }
 
-/** A member's events name them by their id here, or by the one at the identity provider. */
-function targetOf({ target_id: target }: AuditEvent, members: Member[]): string {
-  const member = members.find(({ id, user_id: user }) => id === target || user === target);
-  return member?.email ?? target;
+/** The member an event is about. What was asked names them by their id here, and what was done by the one at the
+ * identity provider. */
+function memberOf({ target_id: target }: AuditEvent, members: Member[]): Member | undefined {
+  return members.find(({ id, user_id: user }) => id === target || user === target);
 }
 
 /** Everything else the event holds, as it was recorded: names and ids, for whoever looks into it. */
-function Details({ event }: { event: AuditEvent }) {
+function Details({ event, member }: { event: AuditEvent; member: Member | undefined }) {
   const intl = useIntl();
   const recorded: [string, string | number | null][] = [
     [intl.formatMessage({ id: "admin.audit.actionCode" }), event.action],
@@ -265,21 +285,25 @@ function Details({ event }: { event: AuditEvent }) {
         ))}
       </dl>
       <p className="flex flex-wrap gap-4">
-        <Link
-          to="/admin/audit"
-          search={{ target: event.target_id }}
-          className="text-accent underline"
-        >
-          {intl.formatMessage({ id: "admin.audit.sameTarget" })}
-        </Link>
-        <Link
-          to="/admin/audit"
-          search={{ actor: event.actor_id }}
-          className="text-accent underline"
-        >
-          {intl.formatMessage({ id: "admin.audit.sameActor" })}
-        </Link>
+        {member === undefined ? (
+          <See filter={{ target: event.target_id }} id="admin.audit.sameTarget" />
+        ) : (
+          <>
+            <See filter={{ target: member.id }} id="admin.audit.asked" />
+            <See filter={{ target: member.user_id }} id="admin.audit.made" />
+          </>
+        )}
+        <See filter={{ actor: event.actor_id }} id="admin.audit.sameActor" />
       </p>
     </div>
+  );
+}
+
+function See({ filter, id }: { filter: AuditFilter; id: MessageId }) {
+  const intl = useIntl();
+  return (
+    <Link to="/admin/audit" search={filter} className="text-accent underline">
+      {intl.formatMessage({ id })}
+    </Link>
   );
 }

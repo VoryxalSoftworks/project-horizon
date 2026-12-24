@@ -29,6 +29,20 @@ describe("the days of the filter", () => {
     });
   });
 
+  it.each([
+    ["America/New_York", "2000-01-01", "2000-01-01T05:00:00.000Z", "2100-01-01T00:00:00.000Z"],
+    ["Asia/Tokyo", "2000-01-01", "2000-01-01T00:00:00.000Z", "2099-12-31T15:00:00.000Z"],
+  ])("stay in the range of the API in %s", async (place, from, first, last) => {
+    process.env.TZ = place;
+    const fetch = vi.fn((request: Request) =>
+      Promise.resolve(Response.json({ items: [], next_cursor: null, url: request.url })),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await listEvents({ from, to: "2099-12-31" });
+    const asked = new URL(fetch.mock.calls[0]?.[0].url ?? "").searchParams;
+    expect([asked.get("from"), asked.get("to")]).toEqual([first, last]);
+  });
+
   it.each(["2026-02-31", "2026-13-01", "1999-12-31", "2026-1-1", "today", ""])(
     "takes no %j",
     (day) => {
@@ -50,5 +64,6 @@ describe("the filter in the address", () => {
       }),
     ).toEqual({ from: "2026-12-01", action: "member.removed", actor: "42" });
     expect(filterOf({ action: "Drop table", target: "x".repeat(256) })).toEqual({});
+    expect(filterOf({ action: `a.${"b".repeat(99)}`, target: "\0", actor: { a: 1 } })).toEqual({});
   });
 });
