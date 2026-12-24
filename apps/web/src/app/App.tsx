@@ -1,7 +1,7 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { Suspense, lazy, useState } from "react";
 
-import { AuthProvider } from "../auth/AuthProvider";
+import { AuthProvider, useAccount } from "../auth/AuthProvider";
 import type { Session } from "../auth/session";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { FlagsProvider } from "./flags";
@@ -28,11 +28,18 @@ export function App({ session }: { session?: Session }) {
   return (
     <I18nProvider>
       <AuthProvider {...(session === undefined ? {} : { session })}>
-        <FlagsProvider>
-          <Screens />
-        </FlagsProvider>
+        <SignedIn />
       </AuthProvider>
     </I18nProvider>
+  );
+}
+
+function SignedIn() {
+  const { me } = useAccount();
+  return (
+    <FlagsProvider readAs={me.permissions.join()}>
+      <Screens />
+    </FlagsProvider>
   );
 }
 

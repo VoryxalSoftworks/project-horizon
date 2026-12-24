@@ -54,7 +54,7 @@ describe("DqReport", () => {
     open();
     const row = (await screen.findByRole("cell", { name: "A-1" })).closest("tr");
     expect(row).toHaveTextContent("A-1SP05/01/202614/12/2026507432");
-    fireEvent.click(screen.getByRole("button", { name: ptBR["data.more"] }));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.more"] }));
     expect(await screen.findByRole("cell", { name: "B-2" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "A-1" })).toBeInTheDocument();
   });

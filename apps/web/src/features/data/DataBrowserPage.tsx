@@ -9,10 +9,10 @@ import { useLoad } from "../../lib/useLoad";
 import { usePages } from "../../lib/usePages";
 import { listGrains, listRows, type DemandRow, type GrainReadiness } from "./api";
 import { CodesTable } from "./CodesTable";
-import { Failure } from "./Failure";
-import { columnName, partName, valueName } from "./messages";
-import { MoreButton } from "./MoreButton";
-import { SelectField } from "./SelectField";
+import { Failure } from "../../lib/Failure";
+import { columnName, partName, valueName, errorMessage } from "./messages";
+import { MoreButton } from "../../lib/MoreButton";
+import { SelectField } from "../../lib/SelectField";
 
 /** How long the search waits after the last key before it asks the API. */
 export const SEARCH_DELAY_MS = 300;
@@ -37,9 +37,11 @@ export function DataBrowserPage({ snapshot }: { snapshot?: string }) {
         </Button>
       </div>
       {grains.kind === "loading" && (
-        <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
+        <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
-      {grains.kind === "failed" && <Failure code={grains.code} onRetry={reload} />}
+      {grains.kind === "failed" && (
+        <Failure message={errorMessage} code={grains.code} onRetry={reload} />
+      )}
       {grains.kind === "ready" &&
         (grains.value.length === 0 ? (
           <Notice id="data.browser.empty" onRefresh={reload} />
@@ -181,7 +183,7 @@ function Rows({ snapshotId, onGone }: { snapshotId: string; onGone: () => void }
     <Card title={title}>
       <SearchField onSearch={setSearch} />
       {rows.state === "loading" && (
-        <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
+        <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {rows.state === "ready" && rows.items.length === 0 && (
         <p role="status">{intl.formatMessage({ id: "data.browser.none" })}</p>
@@ -202,7 +204,7 @@ function Rows({ snapshotId, onGone }: { snapshotId: string; onGone: () => void }
           ]}
         />
       )}
-      <MoreButton pages={rows} />
+      <MoreButton message={errorMessage} pages={rows} />
       {rows.state === "ready" && gone && (
         <Button size="sm" variant="secondary" className="mt-3" onClick={onGone}>
           {intl.formatMessage({ id: "data.upload.refresh" })}
@@ -210,6 +212,7 @@ function Rows({ snapshotId, onGone }: { snapshotId: string; onGone: () => void }
       )}
       {rows.state === "failed" && (
         <Failure
+          message={errorMessage}
           code={rows.code ?? "unexpected"}
           onRetry={() => {
             if (gone) onGone();

@@ -59,7 +59,7 @@ export function UploadPage({ uploadId, canIngest }: { uploadId: string; canInges
         {intl.formatMessage({ id: "data.upload.back" })}
       </Link>
       {value === undefined && code === undefined && (
-        <p role="status">{intl.formatMessage({ id: "data.loading" })}</p>
+        <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {value !== undefined && status !== undefined && (
         <>

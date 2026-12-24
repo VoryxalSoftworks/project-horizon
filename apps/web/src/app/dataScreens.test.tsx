@@ -94,7 +94,7 @@ describe("the list of uploads", () => {
     expect(await screen.findByText(ptBR["data.status.quarantined"])).toBeInTheDocument();
     expect(screen.getByText(ptBR["data.dataset.demand_history"])).toBeInTheDocument();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: ptBR["data.more"] }));
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.more"] }));
     expect(await screen.findByRole("link", { name: "antigo.csv" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "vendas.csv" }));
     expect(await screen.findByRole("heading", { name: "vendas.csv" })).toBeInTheDocument();
