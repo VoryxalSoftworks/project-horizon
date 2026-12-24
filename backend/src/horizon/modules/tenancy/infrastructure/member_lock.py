@@ -1,4 +1,6 @@
-"""A lock on one user, or on one address before it has a user, held until the transaction ends."""
+"""Locks held until the transaction ends: on one user, on one address before it has a user, and on a tenant's admins.
+
+A transaction takes them in this order, and only then writes rows: the address, the user, the tenant's admins."""
 
 from __future__ import annotations
 
@@ -18,6 +20,12 @@ async def lock_user(connection: AsyncConnection, user_id: UUID, *, idle_seconds:
 async def lock_email(connection: AsyncConnection, email: str, *, idle_seconds: int) -> None:
     """As `lock_user`, for an address: two tenants inviting it at once do so one after the other."""
     await _lock(connection, f"tenancy.invited:{email}", idle_seconds)
+
+
+async def lock_admins(connection: AsyncConnection, tenant_id: UUID, *, idle_seconds: int) -> None:
+    """As `lock_user`, for who the tenant's admins are: changes that can cost it one run one at a time. The last lock a
+    transaction takes: its holder waits for no other."""
+    await _lock(connection, f"tenancy.admins:{tenant_id}", idle_seconds)
 
 
 async def _lock(connection: AsyncConnection, key: str, idle_seconds: int) -> None:

@@ -75,6 +75,23 @@ def test_a_role_change_reaches_the_next_token_and_the_audit_log(
     assert len(role_events(tenant.id, user.id)) == 2
 
 
+def test_the_last_tenant_admin_keeps_the_role(migrated: str, admin: Any) -> None:  # noqa: ANN401, F811
+    tenant, organization_id = new_tenant(admin)
+    last = admin.user(organization_id, roles=("tenant-admin", "viewer"))
+    other = admin.user(organization_id, roles=("viewer",))
+    _, tokens = signed_in_roles(last)
+
+    with pytest.raises(tenancy.LastTenantAdmin):
+        change(tenant.id, last.id, "viewer")
+    assert refresh(tokens).status_code == 200  # the sessions go on
+    assert signed_in_roles(last)[0] == {"tenant-admin", "viewer"}
+    assert role_events(tenant.id, last.id) == []
+
+    change(tenant.id, last.id, "tenant-admin", "approver")  # they stay an admin
+    change(tenant.id, other.id, "tenant-admin")
+    assert change(tenant.id, last.id, "viewer") is True
+
+
 def test_a_member_without_roles_can_be_given_some(migrated: str, admin: Any) -> None:  # noqa: ANN401, F811
     tenant, organization_id = new_tenant(admin)
     user = admin.user(organization_id, roles=())

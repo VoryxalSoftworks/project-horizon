@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql import ColumnElement
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.core.permissions import TENANT_ADMIN
 from horizon.modules.tenancy.domain.members import (
     CHANGE_BUDGET,
     CHANGE_LOST,
@@ -161,6 +162,14 @@ async def disable_member(connection: AsyncConnection, user_id: str) -> None:
 async def delete_member(connection: AsyncConnection, user_id: str) -> None:
     """Forget the member: the audit log keeps that they were one."""
     await connection.execute(delete(members).where(members.c.user_id == user_id))
+
+
+async def active_admins(connection: AsyncConnection) -> list[str]:
+    """The users the table lists as the tenant's active admins, those listed first ahead."""
+    found = select(members.c.user_id).where(
+        members.c.state == MemberState.ACTIVE.value, members.c.roles.contains([TENANT_ADMIN])
+    )
+    return list((await connection.execute(found.order_by(members.c.id))).scalars())
 
 
 async def member_users(connection: AsyncConnection) -> frozenset[str]:

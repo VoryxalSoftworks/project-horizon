@@ -16,7 +16,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application import revocation
-from horizon.modules.tenancy.application.organizations import Organization
+from horizon.modules.tenancy.application.organizations import Account, Organization
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
     ManagedMember,
@@ -55,6 +55,15 @@ class Directory:
     async def organizations_of(self, user_id: UUID) -> list[Organization]:
         self._call("organizations_of")
         return self.organizations
+
+    async def roles_of(self, user_id: UUID) -> frozenset[str]:
+        return frozenset({"viewer"})
+
+    async def get_account(self, user_id: UUID) -> Account:
+        return Account(user_id, None, enabled=True)
+
+    async def members_of(self, organization_id: str) -> list[Account]:
+        raise AssertionError("asked only about a tenant admin")
 
     async def remove_member(self, organization_id: str, user_id: UUID) -> bool:
         self._call("remove_member")
@@ -113,10 +122,11 @@ def test_deactivation_revokes_first_then_audits_each_tenant_once(recorded: list[
         Organization("kc-b", "b", TENANT_B), Organization("kc-a", "a", TENANT_A), Organization("kc-x", "x", None)
     )
     fake, unit_of_work = work()
-    tenants = asyncio.run(
+    done = asyncio.run(
         revocation.deactivate_user(unit_of_work, user_id=USER, actor=ACTOR, directory=directory, contexts=TenantContext)
     )
-    assert tenants == [TENANT_A, TENANT_B] == fake.tenants  # an organization with no tenant id has no audit log
+    assert done == revocation.Deactivation([TENANT_A, TENANT_B], without_admin=[], unchecked=[])
+    assert fake.tenants == done.tenants  # an organization with no tenant id has no audit log
     assert directory.calls == ["organizations_of", "disable_user", "end_sessions"]
     assert recorded == [(TENANT_A, "user.deactivated", None), (TENANT_B, "user.deactivated", None)]
 
@@ -142,7 +152,7 @@ def test_removal_ends_the_sessions_and_audits_the_tenant(recorded: list[Any], me
         revocation.remove_member(unit_of_work, TenantContext(TENANT_A), user_id=USER, actor=ACTOR, directory=directory)
     )
     assert removed is member
-    assert directory.calls == ["organization_of_tenant", "remove_member", "end_sessions"]
+    assert directory.calls == ["organization_of_tenant", "organizations_of", "remove_member", "end_sessions"]
     assert fake.tenants == [TENANT_A]
     assert recorded == [(TENANT_A, "member.removed", {"membership": membership})]
 

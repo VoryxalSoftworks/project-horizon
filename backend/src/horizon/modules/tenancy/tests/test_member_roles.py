@@ -19,7 +19,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
 from horizon.modules.tenancy.application import member_roles
-from horizon.modules.tenancy.application.organizations import IdentityProviderRefused, Organization
+from horizon.modules.tenancy.application.organizations import Account, IdentityProviderRefused, Organization
 from horizon.modules.tenancy.domain.errors import IdentityProviderUnavailable, MemberNotFound, RolesShared
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import ROLES_CLIENT_ID, KeycloakOrganizations
 
@@ -56,6 +56,12 @@ class Directory:
 
     async def roles_of(self, user_id: UUID) -> frozenset[str]:
         return frozenset(self.roles)
+
+    async def get_account(self, user_id: UUID) -> Account:
+        return Account(user_id, None, enabled=True)
+
+    async def members_of(self, organization_id: str) -> list[Account]:
+        return [Account(USER, None, enabled=True)]
 
     async def grant_roles(self, user_id: UUID, roles: frozenset[str]) -> None:
         self._call("grant")

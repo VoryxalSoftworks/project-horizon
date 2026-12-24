@@ -58,7 +58,9 @@ due; a consumer that took an event before makes no second effect. It is audited 
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
 is Keycloak's user id, the `sub` of their tokens. `set-member-roles` gives a member of a tenant exactly the roles
-named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`).
+named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`). `remove-member` and
+`set-member-roles` refuse to take a tenant's last tenant admin (`last_tenant_admin`): make someone else one first.
+`deactivate-user` is never refused, and names the tenants it leaves without one.
 `members-sync` makes a tenant's list of members (`tenancy.members`, what `GET /v1/members` answers) the identity
 provider's, for members who came before user invitations or without them (`tenancy.sync_members`, #77).
 `deactivate-user`, `remove-member`, `set-member-roles` and `members-sync` keep that list, which only the database role
@@ -123,6 +125,7 @@ from horizon.modules.tenancy import api as tenancy
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
+_NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
 
@@ -250,7 +253,7 @@ async def _count_parked(settings: Settings, tenant_ids: Sequence[UUID]) -> list[
         await engine.dispose()
 
 
-async def _deactivate_user(settings: Settings, user_id: UUID) -> list[UUID]:
+async def _deactivate_user(settings: Settings, user_id: UUID) -> tenancy.Deactivation:
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
@@ -614,8 +617,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         if arguments.command == "deactivate-user":
-            tenants = asyncio.run(_deactivate_user(settings, arguments.user))
-            print(f"user deactivated, sessions ended; audited in {len(tenants)} tenant(s)")
+            ended = asyncio.run(_deactivate_user(settings, arguments.user))
+            print(f"user deactivated, sessions ended; audited in {len(ended.tenants)} tenant(s)")
+            for tenant_id in ended.without_admin:
+                print(f"warning: tenant {tenant_id} has no tenant admin now: {_NEW_ADMIN}", file=sys.stderr)
+            for tenant_id in ended.unchecked:
+                print(f"warning: tenant {tenant_id} may have no tenant admin now: {_NEW_ADMIN}", file=sys.stderr)
             return 0
         if arguments.command == "remove-member":
             removed = asyncio.run(_remove_member(settings, arguments.tenant, arguments.user))

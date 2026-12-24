@@ -136,6 +136,14 @@ class OwnMembership(TenancyError):
     title = "Own membership"
 
 
+class LastTenantAdmin(TenancyError):
+    """The change would leave the tenant without a tenant admin, and so without anyone who manages its users (#260)."""
+
+    code = "last_tenant_admin"
+    status = 409
+    title = "Last tenant admin"
+
+
 class InvitationNotFound(TenancyError):
     """The caller has no invitation to this tenant that can still be accepted."""
 
