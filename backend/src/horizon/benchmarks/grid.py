@@ -1,5 +1,6 @@
 """How fast the planning grid answers (issue #414, 02-data-platform §4.3): p95 of `grid:query` on a tenant of 200,000
-series, one request at a time.
+series, one request at a time. And how long the ranges of the same rows take (`grid:ranges`, #418), which are asked for
+after the numbers and have no target.
 
 It runs on the local stack (`make up`), in databases of its own that it drops at the end. The rows are made by the
 databases from numbers, in the tables' own shape, so it measures reading and not loading. The requests go through the
@@ -46,6 +47,7 @@ from horizon.entrypoints.api import create_app
 ITEMS, LOCATIONS, CHANNELS, CUSTOMERS = 4_000, 25, 2, 500
 SERIES = ITEMS * LOCATIONS * CHANNELS
 PERIODS = 52
+ERRORS = 52  # per series: four test origins of 13 weeks
 # Members under one node of each level above them, level 2 first.
 FANOUT = {
     "product": (6, 18, 36, 108, 216, 432, 864),
@@ -116,9 +118,9 @@ def busy(seconds: float = 1.0) -> float | None:
     return float(psutil.cpu_percent(interval=seconds))
 
 
-def run(repeats: int, backend: Path) -> tuple[list[Timed], list[float | None], str]:
-    """`repeats` requests of each kind, taken in turns, after one of each that is not counted. Also how busy the machine
-    was before, between and after them, and what it is."""
+def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[float | None], str]:
+    """`repeats` requests of each kind, taken in turns, after one of each that is not counted, for the numbers and for
+    the ranges. Also how busy the machine was before, between and after them, and what it is."""
     logging.getLogger("opentelemetry").setLevel(logging.CRITICAL)  # the collector need not run
     name = f"horizon_grid_{uuid.uuid4().hex[:8]}"
     tenant, version = uuid.uuid4(), uuid.uuid4()
@@ -141,8 +143,8 @@ def run(repeats: int, backend: Path) -> tuple[list[Timed], list[float | None], s
         command.upgrade(config, "head")
         asyncio.run(_prepare(name, tenant, version))
         load = [busy()]
-        timed = asyncio.run(_time(version, repeats, load))
-        return timed, [*load, busy()], asyncio.run(_machine())
+        timed, ranges = asyncio.run(_time(version, repeats, load))
+        return timed, ranges, [*load, busy()], asyncio.run(_machine())
     finally:
         asyncio.run(_drop(name, tenant))
         for key, value in before.items():
@@ -222,16 +224,19 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
         def code(hierarchy: str, place: str) -> str:
             return f"concat('{PREFIX[hierarchy]}1-', leftPad(toString({place}), 5, '0'))"
 
-        await clickhouse.execute(
-            batch,
-            "INSERT INTO forecast_series SELECT toUUID(getSetting('SQL_tenant_id')), {run:UUID}, "  # noqa: S608
-            f"toDate('2026-01-01'), 'benchmark', cityHash64(number), {code('product', f'number % {ITEMS}')}, "
-            f"{code('location', f'intDiv(number, {ITEMS}) % {LOCATIONS}')}, "
+        keys = (
+            "toUUID(getSetting('SQL_tenant_id')), {run:UUID}, toDate('2026-01-01'), 'benchmark', cityHash64(number), "
+            f"{code('product', f'number % {ITEMS}')}, {code('location', f'intDiv(number, {ITEMS}) % {LOCATIONS}')}, "
             f"{code('customer', f'cityHash64(number, 7) % {CUSTOMERS}')}, "
-            f"{code('channel', f'intDiv(number, {ITEMS * LOCATIONS})')}, '', 1, toDate('2026-01-05'), {PERIODS}, "
-            f"arrayMap(lag -> 50 + (cityHash64(number, lag) % 10000) / 100, range({PERIODS})) FROM numbers({SERIES})",
-            {"run": run_id},
+            f"{code('channel', f'intDiv(number, {ITEMS * LOCATIONS})')}, ''"
         )
+        for rows in (
+            f"forecast_series SELECT {keys}, 1, toDate('2026-01-05'), {PERIODS}, "
+            f"arrayMap(lag -> 50 + (cityHash64(number, lag) % 10000) / 100, range({PERIODS}))",
+            f"forecast_errors SELECT {keys}, "
+            f"arrayMap(one -> toFloat32((cityHash64(number, one, 3) % 10000) / 100 - 50), range({ERRORS}))",
+        ):
+            await clickhouse.execute(batch, f"INSERT INTO {rows} FROM numbers({SERIES})", {"run": run_id})
         for hierarchy, tree in trees.items():
             nodes = ", ".join(
                 f"concat('{PREFIX[hierarchy]}{level}-', leftPad(toString(intDiv(number, {under})), 5, '0'))"
@@ -247,10 +252,10 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
     await _with_clickhouse(fill)
 
 
-async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> list[Timed]:
+async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> tuple[list[Timed], list[Timed]]:
     app = create_app(load_settings().model_copy(update={"otlp_endpoint": None}))
     asked = queries(random.Random(42))  # noqa: S311 - which nodes to ask for
-    timed = {name: Timed(name, []) for name in asked}
+    timed = {route: {name: Timed(name, []) for name in asked} for route in ("query", "ranges")}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://benchmark") as http,
@@ -259,14 +264,16 @@ async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> l
             if turn % 20 == 0:  # by everything else, all along
                 load.append(busy(0.5))
             for name, body in asked.items():
-                started = time.perf_counter()
-                answer = await http.post(f"/v1/plan-versions/{version}/grid:query", json=body())
-                milliseconds = (time.perf_counter() - started) * 1000
-                if answer.status_code != 200 or not answer.json()["rows"]:
-                    raise ValueError(f"{name}: the API answered {answer.status_code}: {answer.text[:300]}")
-                if turn:
-                    timed[name].milliseconds.append(milliseconds)
-    return list(timed.values())
+                request = body()
+                for route, times in timed.items():
+                    started = time.perf_counter()
+                    answer = await http.post(f"/v1/plan-versions/{version}/grid:{route}", json=request)
+                    milliseconds = (time.perf_counter() - started) * 1000
+                    if answer.status_code != 200 or not answer.json()["rows"]:
+                        raise ValueError(f"{route}, {name}: the API answered {answer.status_code}: {answer.text[:300]}")
+                    if turn:
+                        times[name].milliseconds.append(milliseconds)
+    return list(timed["query"].values()), list(timed["ranges"].values())
 
 
 async def _drop(name: str, tenant: uuid.UUID) -> None:
@@ -319,7 +326,7 @@ async def _machine() -> str:
     return ", ".join([processor, f"{os.cpu_count()} threads", memory, platform.platform(), *found])
 
 
-def report(timed: list[Timed], load: list[float | None], machine: str) -> tuple[str, bool]:
+def report(timed: list[Timed], ranges: list[Timed], load: list[float | None], machine: str) -> tuple[str, bool]:
     """The report, and whether every kind of query was within the target."""
     lines = [
         f"grid:query on {SERIES:,} series x {PERIODS} weeks, one request at a time",
@@ -334,6 +341,10 @@ def report(timed: list[Timed], load: list[float | None], machine: str) -> tuple[
         )
     whole = Timed("every query", [value for one in timed for value in one.milliseconds])
     lines.append(f"  {whole.name:<32} p50 {whole.quantile(0.5):6.0f}  p95 {whole.quantile(0.95):6.0f} ms")
+    lines.append("grid:ranges, the ranges of the same rows, asked for after them (no target)")
+    for one in ranges:
+        p50, p95 = statistics.median(one.milliseconds), one.quantile(0.95)
+        lines.append(f"  {one.name:<32} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms")
     known = [value for value in load if value is not None]
     use = f"{statistics.median(known):.0f} % (median), {max(known):.0f} % at most" if known else "unknown"
     lines.append(f"machine in use by everything else: {use}")

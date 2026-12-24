@@ -10818,7 +10818,9 @@ paths:
 
         pages, add up to the row they are in. The first query of a plan version may answer `409 grid_not_ready`: ask again
 
-        after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile, so there are none.'
+        after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile. `grid:ranges` has the ranges of
+
+        the same rows.'
       operationId: query_plan_grid_v1_plan_versions__plan_version_id__grid_query_post
       parameters:
       - name: plan_version_id
@@ -10841,6 +10843,177 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GridOut'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid could not be prepared; The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_load_failed
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid grid query; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_grid_query
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/grid:ranges:
+    post:
+      tags:
+      - planning
+      summary: Query Plan Grid Ranges
+      description: 'The 80 % range of the rows that `grid:query` answers to the same request, its cursor included, so the
+
+        numbers need not wait for it. The range of a row comes from what the run''s backtest missed for all its series
+
+        together, never from their quantiles: ranges of rows cannot be added. Weeks only.'
+      operationId: query_plan_grid_ranges_v1_plan_versions__plan_version_id__grid_ranges_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GridQueryIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GridRangesOut'
         '400':
           description: Invalid cursor
           content:
@@ -14671,6 +14844,54 @@ components:
       required:
       - rows
       title: GridQueryIn
+    GridRangesOut:
+      properties:
+        unavailable:
+          anyOf:
+          - $ref: '#/components/schemas/NoRanges'
+          - type: 'null'
+          description: 'Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, `run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand'
+        levels:
+          prefixItems:
+          - type: number
+          - type: number
+          type: array
+          maxItems: 2
+          minItems: 2
+          title: Levels
+          description: The quantiles that `low` and `high` are
+        periods:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Periods
+          description: As in the grid
+        measured_periods:
+          type: integer
+          title: Measured Periods
+          description: How many of `periods`, from the first, are as near as those the run's backtest tested. The range of a later one has the same width and is probably too narrow
+        rows:
+          items:
+            $ref: '#/components/schemas/RangeRowOut'
+          type: array
+          title: Rows
+          description: The rows that `grid:query` answers to the same request, in its order
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      additionalProperties: false
+      type: object
+      required:
+      - unavailable
+      - levels
+      - periods
+      - measured_periods
+      - rows
+      - next_cursor
+      title: GridRangesOut
     GridRowOut:
       properties:
         code:
@@ -15780,6 +16001,13 @@ components:
       - revoked_at
       - key
       title: NewApiKeyOut
+    NoRanges:
+      type: string
+      enum:
+      - weeks_only
+      - run_without_errors
+      title: NoRanges
+      description: 'Why an answer has no ranges at all. Neither is an error: the numbers of the same request are right.'
     NodeModel:
       properties:
         node_code:
@@ -16099,6 +16327,47 @@ components:
       - level
       - value
       title: QuantileOut
+    RangeRowOut:
+      properties:
+        code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code
+          description: 'As in the grid: null for the series that are under no node'
+        series:
+          type: integer
+          title: Series
+          description: How many series the row adds up
+        measured_series:
+          type: integer
+          title: Measured Series
+          description: 'Those with an error in the run''s backtest. The others, such as new items, add to the forecast and not to the range: with many of them the range is too narrow'
+        low:
+          anyOf:
+          - items:
+              type: number
+            type: array
+          - type: 'null'
+          title: Low
+          description: By period, never below 0; null with too few errors for a range
+        high:
+          anyOf:
+          - items:
+              type: number
+            type: array
+          - type: 'null'
+          title: High
+          description: By period; null with too few errors for a range
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - series
+      - measured_series
+      - low
+      - high
+      title: RangeRowOut
     ReadinessPartOut:
       properties:
         name:

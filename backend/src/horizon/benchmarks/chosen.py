@@ -97,20 +97,26 @@ class Level:
 
 
 def levels_of(keys: Mapping[str, Sequence[str]], dataset: Dataset) -> list[Level]:
-    """The total, each item and location that has several series, and the levels that the dataset's item codes name
-    (`item_levels`), over all locations and in each."""
-    items, places = list(keys["item_code"]), list(keys["location_code"])
-    found = {"total": [""] * len(items), "item": items, "location": places}
-    for name, parts in (dataset.item_levels or {}).items():
-        codes = ["_".join(item.split("_")[:parts]) for item in items]
-        found[name] = codes
-        found[f"location x {name}"] = [f"{place} {code}" for place, code in zip(places, codes, strict=True)]
-    result = []
-    for name, codes in found.items():
-        distinct, group = np.unique(np.array(codes, dtype=str), return_inverse=True)
-        if name == "total" or 1 < len(distinct) < len(codes):
-            result.append(Level(name, group.reshape(-1).astype(np.int64)))
+    """Every pair of a level of the items (each one, those that `item_levels` names, all together) and one of the
+    locations (`location_levels`), as the rows of the planning grid nest. Not the pairs whose groups are single
+    series, or all of them again."""
+    places = _levels("location", keys["location_code"], dataset.location_levels)
+    result: list[Level] = []
+    for item, items in _levels("item", keys["item_code"], dataset.item_levels).items():
+        for place, located in places.items():
+            codes = [f"{a} {b}" for a, b in zip(located, items, strict=True)]
+            distinct, group = np.unique(np.array(codes, dtype=str), return_inverse=True)
+            name = " x ".join(part for part in (place, item) if part) or "total"
+            if name == "total" or 1 < len(distinct) < len(codes):
+                result.append(Level(name, group.reshape(-1).astype(np.int64)))
     return result
+
+
+def _levels(member: str, codes: Sequence[str], above: Mapping[str, int] | None) -> dict[str, list[str]]:
+    """The code of each series at each level of one hierarchy, the top first, whose name is empty."""
+    found = {"": [""] * len(codes)}
+    found |= {name: ["_".join(code.split("_")[:parts]) for code in codes] for name, parts in (above or {}).items()}
+    return found | {member: list(codes)}
 
 
 def _level(

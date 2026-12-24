@@ -50,3 +50,4 @@ test_start = 2016-02-22
 horizon = 13
 sha256 = "77d466afbfa325b941e013c8d3671c763e90dfe811567434d95256af96da5ff9"
 item_levels = { department = 2, category = 1 } # FOODS_1_001 is of department FOODS_1 and category FOODS
+location_levels = { state = 1 }                # CA_1 is in CA

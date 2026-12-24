@@ -1098,9 +1098,32 @@ export interface paths {
          * Query Plan Grid
          * @description The plan version's numbers by the levels asked for, one level of rows at a time. The rows of a level, of all its
          *     pages, add up to the row they are in. The first query of a plan version may answer `409 grid_not_ready`: ask again
-         *     after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile, so there are none.
+         *     after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile. `grid:ranges` has the ranges of
+         *     the same rows.
          */
         post: operations["query_plan_grid_v1_plan_versions__plan_version_id__grid_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/grid:ranges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query Plan Grid Ranges
+         * @description The 80 % range of the rows that `grid:query` answers to the same request, its cursor included, so the
+         *     numbers need not wait for it. The range of a row comes from what the run's backtest missed for all its series
+         *     together, never from their quantiles: ranges of rows cannot be added. Weeks only.
+         */
+        post: operations["query_plan_grid_ranges_v1_plan_versions__plan_version_id__grid_ranges_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2550,6 +2573,36 @@ export interface components {
              */
             cursor?: string | null;
         };
+        /** GridRangesOut */
+        GridRangesOut: {
+            /** @description Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, `run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand */
+            unavailable: components["schemas"]["NoRanges"] | null;
+            /**
+             * Levels
+             * @description The quantiles that `low` and `high` are
+             */
+            levels: [
+                number,
+                number
+            ];
+            /**
+             * Periods
+             * @description As in the grid
+             */
+            periods: string[];
+            /**
+             * Measured Periods
+             * @description How many of `periods`, from the first, are as near as those the run's backtest tested. The range of a later one has the same width and is probably too narrow
+             */
+            measured_periods: number;
+            /**
+             * Rows
+             * @description The rows that `grid:query` answers to the same request, in its order
+             */
+            rows: components["schemas"]["RangeRowOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** GridRowOut */
         GridRowOut: {
             /**
@@ -3257,6 +3310,12 @@ export interface components {
              */
             key: string;
         };
+        /**
+         * NoRanges
+         * @description Why an answer has no ranges at all. Neither is an error: the numbers of the same request are right.
+         * @enum {string}
+         */
+        NoRanges: "weeks_only" | "run_without_errors";
         /** NodeModel */
         NodeModel: {
             /**
@@ -3428,6 +3487,34 @@ export interface components {
             level: number;
             /** Value */
             value: number;
+        };
+        /** RangeRowOut */
+        RangeRowOut: {
+            /**
+             * Code
+             * @description As in the grid: null for the series that are under no node
+             */
+            code: string | null;
+            /**
+             * Series
+             * @description How many series the row adds up
+             */
+            series: number;
+            /**
+             * Measured Series
+             * @description Those with an error in the run's backtest. The others, such as new items, add to the forecast and not to the range: with many of them the range is too narrow
+             */
+            measured_series: number;
+            /**
+             * Low
+             * @description By period, never below 0; null with too few errors for a range
+             */
+            low: number[] | null;
+            /**
+             * High
+             * @description By period; null with too few errors for a range
+             */
+            high: number[] | null;
         };
         /** ReadinessPartOut */
         ReadinessPartOut: {
@@ -13121,6 +13208,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GridOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid grid query; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_grid_query" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    query_plan_grid_ranges_v1_plan_versions__plan_version_id__grid_ranges_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GridQueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GridRangesOut"];
                 };
             };
             /** @description Invalid cursor */

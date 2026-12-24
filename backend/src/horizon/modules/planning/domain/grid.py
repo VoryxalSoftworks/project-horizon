@@ -139,6 +139,11 @@ def _start_of(day: date, bucket: Bucket) -> date:
     return date(day.year, month, 1)
 
 
+def has_ranges(query: GridQuery, own: Bucket) -> bool:
+    """Whether the columns of a forecast by `own` are weeks: nothing else has a measured range (04 §9)."""
+    return own is Bucket.WEEK and query.bucket in (None, Bucket.WEEK)
+
+
 @dataclass(frozen=True, slots=True)
 class GridRow:
     code: str  # OUTSIDE for the series under no node
@@ -152,3 +157,28 @@ class GridPage:
     periods: tuple[date, ...]
     rows: tuple[GridRow, ...]
     next_cursor: str | None
+
+
+class NoRanges(StrEnum):
+    """Why an answer has no ranges at all. Neither is an error: the numbers of the same request are right."""
+
+    WEEKS_ONLY = "weeks_only"
+    RUN_WITHOUT_ERRORS = "run_without_errors"  # made before #401, or with the choice rule before #28
+
+
+@dataclass(frozen=True, slots=True)
+class RangeRow:
+    code: str
+    series: int
+    measured_series: int  # those with an error in the backtest; the others only add to the forecast
+    low: tuple[float, ...] | None  # by column; None: too few errors
+    high: tuple[float, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class RangePage:
+    unavailable: NoRanges | None
+    periods: tuple[date, ...] = ()
+    measured_periods: int = 0  # the first ones of `periods`, as far ahead as the backtest went
+    rows: tuple[RangeRow, ...] = ()
+    next_cursor: str | None = None
