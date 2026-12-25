@@ -13,8 +13,9 @@ The results are tables under the run's prefix in the lake, written in this order
 6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
 
 Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
-finds them with the demand and the balances before it. After the end of an item's sales there are none (#361):
-`items_not_sold`, which profiling lists among its tables, says which items those are.
+finds them with the demand and the balances before it. Before an item's launch (#388) and after the end
+of its sales (#361) there are none: `item_launches` and `items_not_sold`, which profiling lists among its tables, say
+which items those are.
 
 A table is finished or absent. A retry reads the finished ones and makes the others. One table per model keeps
 memory at one model's rows, however many models compete.
@@ -225,7 +226,7 @@ async def backtest_series(
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, 0))
 
     if inputs.inventory_snapshot_id is not None:
-        panel, ended = await with_balances(
+        panel, ended, launches = await with_balances(
             unit_of_work,
             storage,
             context,
@@ -235,12 +236,12 @@ async def backtest_series(
             as_of=inputs.as_of,
         )
 
-    async def with_end_of_sales(history: Panel) -> Panel:
-        """`history` with the periods after the end of sales. An end that master data does not date is deduced from
-        the balances of `history`, so the holdout's cannot change what chooses and calibrates."""
+    async def with_sales_dates(history: Panel) -> Panel:
+        """`history` with the periods before a launch or after the end of sales. An end that master data does not
+        date is deduced from the balances of `history`, so the holdout's cannot change what chooses and calibrates."""
         if history.stock is None:
             return history
-        return history.with_not_sold(await asyncio.to_thread(not_sold, history, ended))
+        return history.with_not_sold(await asyncio.to_thread(not_sold, history, ended, launches))
 
     async def marked(history: Panel) -> Panel:
         """`history` with the stockouts found over all of its periods, which says what is scored."""
@@ -290,8 +291,8 @@ async def backtest_series(
         )
         return Origin(cut, forecasts, series, point, spread, recorded, scored, scale)
 
-    known = await with_end_of_sales(backtest.before_holdout(panel, settings))
-    panel = await with_end_of_sales(panel)
+    known = await with_sales_dates(backtest.before_holdout(panel, settings))
+    panel = await with_sales_dates(panel)
     value, basis, unit_value = await asyncio.to_thread(totals.by_series, panel.series)
     judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
     scopes = await asyncio.to_thread(backtest.scopes_of, judged, value, unit_value)
