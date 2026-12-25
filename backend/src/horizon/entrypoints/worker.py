@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -187,12 +188,22 @@ def _forecast_compute() -> Registration:
     return Registration(workflows=(), activity_factories=[forecasting.compute_activities], max_concurrent_activities=1)
 
 
+def _export_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    """Forecasting's exports, with planning's rows of a plan version where ClickHouse is configured."""
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+
+    if resources.clickhouse is None or resources.identities is None:
+        return forecasting.export_activities(resources)
+    rows = partial(planning.read_plan_rows, resources.unit_of_work, resources.clickhouse, resources.identities)
+    return forecasting.export_activities(resources, rows)
+
+
 def _forecast_export() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
 
     return Registration(
         workflows=forecasting.EXPORT_WORKFLOWS,
-        activity_factories=[forecasting.export_activities],
+        activity_factories=[_export_activities],
         max_concurrent_activities=EXPORTS_AT_ONCE,
     )
 

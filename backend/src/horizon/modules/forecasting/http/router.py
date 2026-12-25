@@ -1,5 +1,6 @@
 """HTTP routes of the forecasting module: starting a forecast run (#152), the forecast review (#102), exports of a
-completed run (#151), forecast run schedules (#270, ADR-0020) and the tenant's events for the calendar features (#98).
+completed run (#151) and of a plan version (#314), forecast run schedules (#270, ADR-0020) and
+the tenant's events for the calendar features (#98).
 
 - The tenant comes only from the verified access token (in the local environment, from the development identity
   of a request without one); another tenant's run or export is not found (404).
@@ -21,11 +22,12 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Self
 from uuid import UUID
 
-from fastapi import Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -49,13 +51,14 @@ from horizon.modules.forecasting.application import review, run_requests, schedu
 from horizon.modules.forecasting.domain.errors import EventNotFound, InvalidEvent, TooManyEvents, UnknownLocations
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
 from horizon.modules.forecasting.domain.exports import (
+    ExportedPlan,
     ExportExpired,
     ExportFormat,
-    ExportKind,
     ExportNotFound,
     ExportNotReady,
     ExportRecord,
     ExportTooLarge,
+    RunExportKind,
 )
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
@@ -109,7 +112,7 @@ class _Model(BaseModel):
 
 
 class ExportRequest(_Model):
-    kind: ExportKind = Field(
+    kind: RunExportKind = Field(
         description="`forecast`: history used, point forecast and range per series and period; "
         "`holdout`: error and bias by segment and lag range against seasonal naive"
     )
@@ -118,10 +121,18 @@ class ExportRequest(_Model):
     )
 
 
+class PlanExportRequest(_Model):
+    format: ExportFormat = Field(
+        description="`csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns"
+    )
+
+
 class ExportOut(_Model):
     id: UUID
-    run_id: UUID
-    kind: str
+    run_id: UUID = Field(description="The run, or the one that the exported plan is built on")
+    plan_version_id: UUID | None = Field(description="Of a `plan` export")
+    edits_seq: int | None = Field(description="Of a `plan` export: the last of the plan's edits that the file has")
+    kind: str = Field(description="forecast, holdout or plan")
     format: str
     status: str = Field(description="queued, ready or failed")
     rows: int | None
@@ -137,6 +148,8 @@ class ExportOut(_Model):
         return cls(
             id=export.id,
             run_id=export.run_id,
+            plan_version_id=None if export.plan is None else export.plan.version_id,
+            edits_seq=None if export.plan is None else export.plan.edits_seq,
             kind=export.kind.value,
             format=export.format.value,
             status=export.status.value,
@@ -263,8 +276,52 @@ async def request_export(
     export = await service.request_export(
         database, starter, identity.tenant, run_id, body.kind, body.format, actor=actor
     )
+    return _accepted(export)
+
+
+def _accepted(export: ExportRecord) -> JSONResponse:
     out = ExportOut.of(export).model_dump(mode="json")
     return JSONResponse(out, status_code=202, headers={"Location": f"/v1/exports/{export.id}"})
+
+
+# The run that a plan version is built on, and the `seq` of its last edit.
+FindPlan = Callable[[TenantContext, UUID], Awaitable[tuple[UUID, int]]]
+
+
+def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
+    """The route that exports a plan version. `exported_plan` is the planning module's dependency, which finds it."""
+    plans = api_router(tags=["planning"])
+
+    @plans.post(
+        "/plan-versions/{plan_version_id}/exports",
+        status_code=202,
+        response_model=ExportOut,
+        dependencies=[
+            Depends(require_permission(Permission.DATA_READ)),
+            Depends(not_idempotent("safe to repeat: asking again returns the export of the same edits and format")),
+        ],
+    )
+    @audited("export.requested")
+    @raises(ExportTooLarge)
+    async def request_plan_export(
+        plan_version_id: UUID,
+        body: PlanExportRequest,
+        identity: Identity,
+        actor: Caller,
+        database: Database,
+        starter: Starter,
+        find_plan: FindPlan = Depends(exported_plan),  # noqa: B008 - an argument, so not in the annotation
+    ) -> JSONResponse:
+        """Make a file of a plan version in the background: every series and period, with the run's forecast and the
+        plan's number, which has the edits applied by now. Poll the export, then download it."""
+        run_id, edits_seq = await find_plan(identity.tenant, plan_version_id)
+        plan = ExportedPlan(plan_version_id, edits_seq)
+        export = await service.request_plan_export(
+            database, starter, identity.tenant, run_id, plan, body.format, actor=actor
+        )
+        return _accepted(export)
+
+    return plans
 
 
 @router.get("/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])

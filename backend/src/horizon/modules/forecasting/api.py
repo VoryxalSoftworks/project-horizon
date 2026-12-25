@@ -15,8 +15,9 @@ manifest, profiles, backtests with the challengers, forecasts each series with i
 outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
 `cancel_forecast_run` are the API's side; `published_run` is what planners see.
 
-Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_TASK_QUEUE`
-(`export_activities`); the API reaches them through `horizon.modules.forecasting.http.router`, which needs no `ml`.
+Exports of a completed run (issue #151) and of a plan version (issue #314) are
+`ForecastExportWorkflow` on `EXPORT_TASK_QUEUE` (`export_activities`); the API reaches them through
+`horizon.modules.forecasting.http.router`, which needs no `ml`.
 
 Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
 `PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
@@ -53,6 +54,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
+from horizon.modules.forecasting.application.export_files import PlanRows
 from horizon.modules.forecasting.application.forecast import (
     FORECAST,
     ForecastInputs,
@@ -153,9 +155,9 @@ def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any
     return (made.compute,)
 
 
-def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The activities of `EXPORT_TASK_QUEUE`."""
-    made = ExportActivities(resources.unit_of_work, resources.storage)
+def export_activities(resources: WorkerResources, plan_rows: PlanRows | None = None) -> Sequence[Callable[..., Any]]:
+    """The activities of `EXPORT_TASK_QUEUE`. Without `plan_rows` the export of a plan fails."""
+    made = ExportActivities(resources.unit_of_work, resources.storage, plan_rows)
     return (made.make, made.finish)
 
 

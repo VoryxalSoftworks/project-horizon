@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import NoReturn
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -182,14 +183,22 @@ async def ready(
         tested = 0 if tested_periods is None else await tested_periods(connection, version.run_id)
     query.check_levels({name: counts[id_] for name, id_ in versions.items()})
     if run is None or loaded != set(versions.values()):
-        if since_failure is not None and since_failure < FAILED_FOR:
-            seconds = int((FAILED_FOR - since_failure).total_seconds())
-            raise GridLoadFailed("the plan version could not be loaded for the grid", retry_after=seconds)
-        await start_load(context, version_id)
-        raise GridNotReady("the plan version is being loaded for the grid", retry_after=ASK_AGAIN_SECONDS)
+        await ask_for_load(context, version_id, since_failure, start_load)
     demand_type = demand_type_of(run.demand_types, query.demand_type)
     query = replace(query, demand_type=demand_type if len(run.demand_types) > 1 else None)
     return Ready(version.run_id, version.status, progress, versions, run, tested, demand_type, query)
+
+
+async def ask_for_load(
+    context: TenantContext, version_id: UUID, since_failure: timedelta | None, start_load: StartLoad
+) -> NoReturn:
+    """Start the load of a plan version that is not loaded, unless it just failed. Raises GridNotReady or
+    GridLoadFailed."""
+    if since_failure is not None and since_failure < FAILED_FOR:
+        seconds = int((FAILED_FOR - since_failure).total_seconds())
+        raise GridLoadFailed("the plan version could not be loaded for the grid", retry_after=seconds)
+    await start_load(context, version_id)
+    raise GridNotReady("the plan version is being loaded for the grid", retry_after=ASK_AGAIN_SECONDS)
 
 
 def _place(version_id: UUID, query: GridQuery, page: PageParams) -> tuple[str, str | None]:

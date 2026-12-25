@@ -1177,6 +1177,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Plan Export
+         * @description Make a file of a plan version in the background: every series and period, with the run's forecast and the
+         *     plan's number, which has the edits applied by now. Poll the export, then download it.
+         */
+        post: operations["request_plan_export_v1_plan_versions__plan_version_id__exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/feature-flags": {
         parameters: {
             query?: never;
@@ -2525,11 +2546,6 @@ export interface components {
          * @enum {string}
          */
         ExportFormat: "csv" | "xlsx" | "parquet";
-        /**
-         * ExportKind
-         * @enum {string}
-         */
-        ExportKind: "forecast" | "holdout";
         /** ExportOut */
         ExportOut: {
             /**
@@ -2540,9 +2556,23 @@ export interface components {
             /**
              * Run Id
              * Format: uuid
+             * @description The run, or the one that the exported plan is built on
              */
             run_id: string;
-            /** Kind */
+            /**
+             * Plan Version Id
+             * @description Of a `plan` export
+             */
+            plan_version_id: string | null;
+            /**
+             * Edits Seq
+             * @description Of a `plan` export: the last of the plan's edits that the file has
+             */
+            edits_seq: number | null;
+            /**
+             * Kind
+             * @description forecast, holdout or plan
+             */
             kind: string;
             /** Format */
             format: string;
@@ -2578,7 +2608,7 @@ export interface components {
         /** ExportRequest */
         ExportRequest: {
             /** @description `forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive */
-            kind: components["schemas"]["ExportKind"];
+            kind: components["schemas"]["RunExportKind"];
             /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
             format: components["schemas"]["ExportFormat"];
         };
@@ -3615,6 +3645,11 @@ export interface components {
          * @enum {string}
          */
         Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        /** PlanExportRequest */
+        PlanExportRequest: {
+            /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
+            format: components["schemas"]["ExportFormat"];
+        };
         /**
          * PlanStatus
          * @enum {string}
@@ -3860,6 +3895,8 @@ export interface components {
              */
             roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
         };
+        /** @enum {string} */
+        RunExportKind: "forecast" | "holdout";
         /** RunOut */
         RunOut: {
             /**
@@ -14229,6 +14266,140 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    request_plan_export_v1_plan_versions__plan_version_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Edits are still being applied; The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustments_pending" | "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Export too large for XLSX; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "export_too_large" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };

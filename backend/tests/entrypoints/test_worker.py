@@ -378,8 +378,8 @@ def test_the_export_queue_runs_two_exports_per_process_with_tenant_scoped_audite
     registration = registration_of(FORECAST_EXPORT_QUEUE)
     assert FORECAST_EXPORT_QUEUE == forecasting.EXPORT_TASK_QUEUE
     assert registration.max_concurrent_activities == 2
-    assert registration.activity_factories == [forecasting.export_activities]
-    for activity in forecasting.export_activities(_ExportResources()):  # type: ignore[arg-type]  # never called
+    (factory,) = registration.activity_factories
+    for activity in factory(_ExportResources()):  # type: ignore[arg-type]  # never called
         hints = typing.get_type_hints(activity)
         first = next(iter(inspect.signature(activity).parameters))
         assert issubclass(hints[first], TenantScoped), activity
@@ -389,4 +389,6 @@ def test_the_export_queue_runs_two_exports_per_process_with_tenant_scoped_audite
 class _ExportResources:
     unit_of_work = None
     storage = None
+    clickhouse = None
+    identities = None
     code_version = "test"
