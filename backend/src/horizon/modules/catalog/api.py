@@ -5,7 +5,6 @@ Every public function takes a `TenantContext`.
 """
 
 from horizon.modules.catalog.application.master_data import (
-    ENTITY_DATASETS,
     HIERARCHY_DATASETS,
     MasterDataLoad,
     add_placeholders_in,
@@ -41,7 +40,6 @@ from horizon.modules.catalog.infrastructure.hierarchy_reads import read_members 
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_node_names as read_node_names_in
 
 __all__: list[str] = [
-    "ENTITY_DATASETS",
     "HIERARCHY_DATASETS",
     "CatalogError",
     "InvalidAttributes",

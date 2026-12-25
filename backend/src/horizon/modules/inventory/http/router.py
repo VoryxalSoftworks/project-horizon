@@ -104,12 +104,12 @@ Code = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class PolicyDefaultsBody(BaseModel):
-    """For the item-locations that have no value of their own. The default service levels are by segment."""
+    """For item-locations without a value of their own or in master data. The default service levels are by segment."""
 
     model_config = ConfigDict(extra="forbid")
 
     lead_time_days: Days | None = Field(
-        default=None, description="Without one here or of its own, an item-location gets no levels"
+        default=None, description="Without one here, of its own or in master data, an item-location gets no levels"
     )
     lead_time_deviation_days: Days | None = Field(
         default=None, description="Standard deviation; without one, the lead time is taken as constant"
@@ -128,7 +128,7 @@ class PolicyDefaultsBody(BaseModel):
 
 
 class ItemLocationPolicyBody(PolicyDefaultsBody):
-    """What an item-location has of its own. A value left out is the default's; with none, it has nothing any more."""
+    """An item-location's own values. Master data, then the defaults, give the ones left out; with none, it has none."""
 
     item_code: Code
     location_code: Code | None = Field(default=None, description="Left out when the demand has no locations")
@@ -166,7 +166,7 @@ class PoliciesSaved(BaseModel):
 @router.get("/inventory/policy-defaults", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def read_policy_defaults(identity: Identity, database: Database) -> PolicyDefaultsBody:
-    """The lead time and review period of item-locations without their own; empty until the tenant saves some."""
+    """The lead time and review period where policies and master data have none; empty until the tenant saves some."""
     return PolicyDefaultsBody.of(await policy_service.get_defaults(database, identity.tenant))
 
 

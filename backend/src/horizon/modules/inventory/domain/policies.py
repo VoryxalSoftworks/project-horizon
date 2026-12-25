@@ -14,8 +14,9 @@ REVIEW_DAYS = 7.0  # weekly ordering, the usual one (§3), until the tenant sets
 
 @dataclass(frozen=True, slots=True)
 class PolicyValues:
-    """Each may be None: an item-location then takes the tenant's default, and its segment's service level. Raises
-    `InvalidInventoryPolicy` for a time below zero or above ten years, and a service level not inside 0 to 1."""
+    """Each may be None: an item-location then takes its master data's, else the tenant's default, and its segment's
+    service level. Raises `InvalidInventoryPolicy` for a time below zero or above ten years, and a service level not
+    inside 0 to 1."""
 
     lead_time_days: float | None = None
     lead_time_deviation_days: float | None = None  # its standard deviation

@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pyarrow as pa
 
-from horizon.core.canonical.contracts import ITEM_LOCATIONS, FactShape, Grain
+from horizon.core.canonical.contracts import MASTER_DATASETS, FactShape, Grain
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.lake import PART_ROWS, LakePrefix, TenantLake
@@ -19,7 +19,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS
+from horizon.modules.catalog.api import HIERARCHY_DATASETS
 from horizon.modules.ingestion.application.master_data import (
     add_missing,
     codes_missing,
@@ -52,7 +52,6 @@ from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
 # Merges before giving the attempt back to Temporal, which waits and retries. A merge is done again only when
 # another batch changed the months at the edges of this one's window meanwhile.
 MERGE_ATTEMPTS = 5
-MASTER_DATASETS = frozenset({*ENTITY_DATASETS, *HIERARCHY_DATASETS, ITEM_LOCATIONS.name})
 WRITES_AT_ONCE = 8  # months written side by side: a first load has years of them, each a small file
 logger = logging.getLogger("horizon.ingestion")
 
@@ -81,7 +80,7 @@ async def commit_batch(
     async with unit_of_work.transaction(context) as conn:
         batch = await read_existing_batch(conn, batch_id)
         store = snapshot_tables.STORES.get(batch.dataset)
-        master = batch.dataset in MASTER_DATASETS
+        master = batch.dataset in {contract.name for contract in MASTER_DATASETS}
         if batch.status is not BatchStatus.VALIDATED or (store is None and not master):
             return batch
     if batch.dataset in HIERARCHY_DATASETS:

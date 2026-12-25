@@ -38,7 +38,6 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     upsert_entities,
 )
 
-ENTITY_DATASETS = tuple(ENTITY_TABLES)
 HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
 

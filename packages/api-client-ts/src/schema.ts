@@ -1016,7 +1016,7 @@ export interface paths {
         };
         /**
          * Read Policy Defaults
-         * @description The lead time and review period of item-locations without their own; empty until the tenant saves some.
+         * @description The lead time and review period where policies and master data have none; empty until the tenant saves some.
          */
         get: operations["read_policy_defaults_v1_inventory_policy_defaults_get"];
         /**
@@ -3493,12 +3493,12 @@ export interface components {
         };
         /**
          * ItemLocationPolicyBody
-         * @description What an item-location has of its own. A value left out is the default's; with none, it has nothing any more.
+         * @description An item-location's own values. Master data, then the defaults, give the ones left out; with none, it has none.
          */
         ItemLocationPolicyBody: {
             /**
              * Lead Time Days
-             * @description Without one here or of its own, an item-location gets no levels
+             * @description Without one here, of its own or in master data, an item-location gets no levels
              */
             lead_time_days?: number | null;
             /**
@@ -4347,12 +4347,12 @@ export interface components {
         };
         /**
          * PolicyDefaultsBody
-         * @description For the item-locations that have no value of their own. The default service levels are by segment.
+         * @description For item-locations without a value of their own or in master data. The default service levels are by segment.
          */
         PolicyDefaultsBody: {
             /**
              * Lead Time Days
-             * @description Without one here or of its own, an item-location gets no levels
+             * @description Without one here, of its own or in master data, an item-location gets no levels
              */
             lead_time_days?: number | null;
             /**
