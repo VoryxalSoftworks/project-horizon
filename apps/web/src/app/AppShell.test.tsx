@@ -36,6 +36,7 @@ async function renderShell(
         onLocaleChange={onLocaleChange}
         userName="Ana Souza"
         organization="Acme Foods"
+        unread={3}
         onSignOut={signOut}
         onSwitchOrganization={switchOrganization}
       >
