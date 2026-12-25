@@ -249,16 +249,19 @@ async def _forecast(
     window = builder()
     files = history_files(storage, context, snapshot, window.first_period, window.last_period)
     history = SeriesSpill(opened.enter_context(tempfile.TemporaryFile()), keys, starts)
-    await _spill(history, files, [*keys, "period_start", "quantity", "observation_state"])
+    await _spill(history, files, keys, {"quantity": pa.float64(), "observation_state": pa.string()})
     parts = lake.read_parts(lake.layout.forecast_run_table(run.id, CORRECTIONS))
     corrections = SeriesSpill(opened.enter_context(tempfile.TemporaryFile()), keys, starts)
-    await _spill(corrections, parts, [*keys, "period_start", "corrected_quantity"])
-    selection = await RunRows.open(storage, context, run.id, SELECTION)
-    forecast = await RunRows.open(storage, context, run.id, FORECAST)
-    shape = ForecastShape.of(keys, horizon, forecast.schema.names)
+    await _spill(corrections, parts, keys, {"corrected_quantity": pa.float64()})
+    forecasts = lake.layout.forecast_run_table(run.id, FORECAST)
+    async with aclosing(lake.read_parts(forecasts)) as parts:  # the first one alone, for its columns
+        shape = ForecastShape.of(keys, horizon, (await anext(parts)).column_names)
+    loop = asyncio.get_running_loop()
 
     def blocks() -> Generator[pa.Table]:
         future: Periods | None = None
+        selection = RunRows(lake.read_parts(lake.layout.forecast_run_table(run.id, SELECTION)), loop)
+        forecast = RunRows(lake.read_parts(forecasts), loop)
         with closing(selection), closing(forecast):
             for block, start in enumerate(range(0, max(count, 1), BLOCK_SERIES)):
                 size = min(BLOCK_SERIES, count - start)
@@ -277,10 +280,14 @@ async def _forecast(
     return shape.header, blocks(), count * settings.window + predicted
 
 
-async def _spill(spill: SeriesSpill, tables: AsyncGenerator[pa.Table], columns: list[str]) -> None:
+async def _spill(
+    spill: SeriesSpill, tables: AsyncGenerator[pa.Table], keys: list[str], values: dict[str, pa.DataType]
+) -> None:
+    types = dict.fromkeys(keys, pa.string()) | {"period_start": pa.date32()} | values
+    schema = pa.schema([pa.field(name, kind) for name, kind in types.items()])
     async with aclosing(tables):
         async for rows in tables:
-            await asyncio.to_thread(spill.add, rows.select(columns))
+            await asyncio.to_thread(spill.add, rows.select(schema.names).cast(schema))
     await asyncio.to_thread(spill.finish)
 
 

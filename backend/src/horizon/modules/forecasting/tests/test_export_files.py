@@ -33,6 +33,7 @@ from horizon.modules.forecasting.application.forecast import FORECAST, forecast_
 from horizon.modules.forecasting.application.profiling import CORRECTIONS, CORRECTIONS_SCHEMA
 from horizon.modules.forecasting.application.run_tables import RunTables
 from horizon.modules.forecasting.application.runs import RunSettings
+from horizon.modules.forecasting.application.series_spill import SeriesSpill
 from horizon.modules.forecasting.domain import exports as domain
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportTooLarge
@@ -389,6 +390,17 @@ def test_a_run_that_does_not_line_up_is_refused(export: Export, made: Made, brok
     assert not [key for key in made.storage.objects if "/exports/" in key]
 
 
+def test_rows_without_a_code_come_first_in_their_block() -> None:
+    codes = [None, "", "A", None, "B", "", "C"]
+    spill = SeriesSpill(io.BytesIO(), ["item_code", "location_code"], [("A", "L"), ("B", "L")])
+    spill.add(pa.table({"item_code": pa.array(codes, pa.string()), "location_code": ["L"] * 7, "n": range(7)}))
+    spill.finish()
+
+    found = [spill.read(block) for block in range(2)]
+
+    assert [None if one is None else one.column("n").to_pylist() for one in found] == [[0, 3, 1, 5, 2], [4, 6]]
+
+
 def test_an_xlsx_refused_half_way_leaves_no_file_behind(
     export: Export, made: Made, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
@@ -454,6 +466,7 @@ def test_an_export_holds_a_few_blocks_whatever_the_size_of_the_run(
             export(made, ExportFormat.PARQUET)
         return sizes[0]
 
-    small, large = peak(300), peak(1_200)
+    peak(300)  # what the first export of a process allocates once
+    small, large = peak(300), peak(2_400)
 
-    assert large < 1.5 * small, (small, large)
+    assert large < 1.8 * small, (small, large)

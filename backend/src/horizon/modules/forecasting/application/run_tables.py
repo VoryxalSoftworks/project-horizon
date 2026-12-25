@@ -62,28 +62,23 @@ async def read_run_table(storage: ObjectStorage, context: TenantContext, run_id:
 
 
 class RunRows:
-    """The rows of a table of a run, a few at a time and in order, for a thread other than the event loop's, which
-    reads the parts from the lake as they are asked for. Memory holds about two parts."""
+    """The rows of a table of a run, a few at a time and in order, for a thread other than that of the event loop
+    `loop`, which reads the parts from the lake as they are asked for. Memory holds about two parts."""
 
-    def __init__(self, parts: AsyncGenerator[pa.Table], first: pa.Table, loop: asyncio.AbstractEventLoop) -> None:
-        self._parts, self._part, self._loop = parts, first, loop
-        self.schema = first.schema
-
-    @classmethod
-    async def open(cls, storage: ObjectStorage, context: TenantContext, run_id: UUID, name: str) -> RunRows:
-        lake = TenantLake(storage, context)
-        parts = lake.read_parts(lake.layout.forecast_run_table(run_id, name))
-        return cls(parts, await anext(parts), asyncio.get_running_loop())  # a table without rows has a part too
+    def __init__(self, parts: AsyncGenerator[pa.Table], loop: asyncio.AbstractEventLoop) -> None:
+        self._parts, self._loop = parts, loop
+        self._part: pa.Table | None = None
 
     def take(self, count: int) -> pa.Table:
         """The next `count` rows; fewer where the table ends."""
-        pieces = [self._part.slice(0, count)]
-        missing = count - pieces[0].num_rows
-        self._part = self._part.slice(count)
-        while missing > 0 and (part := self._wait(self._next())) is not None:
+        part = self._wait(self._next()) if self._part is None else self._part
+        pieces: list[pa.Table] = []
+        missing = count
+        while part is not None:
             pieces.append(part.slice(0, missing))
-            self._part = part.slice(missing)
             missing -= pieces[-1].num_rows
+            self._part = part.slice(pieces[-1].num_rows)
+            part = self._wait(self._next()) if missing else None
         return pa.concat_tables(pieces)
 
     def close(self) -> None:

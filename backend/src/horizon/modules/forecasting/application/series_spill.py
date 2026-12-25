@@ -40,10 +40,12 @@ class SeriesSpill:
         (batch,) = rows.take(order).combine_chunks().to_batches()
         codes = [batch.column(key) for key in self._keys]
 
-        def at(row: int) -> Codes:
-            return tuple(str(column[row].as_py() or "") for column in codes)
+        def at(row: int) -> list[tuple[bool, str]]:  # a null comes before every text, as in `_ranks`
+            found = [column[row].as_py() for column in codes]
+            return [(code is not None, code or "") for code in found]
 
-        cuts = [0, *(bisect_left(range(batch.num_rows), cut, key=at) for cut in self._cuts), batch.num_rows]
+        limits = [[(True, code) for code in cut] for cut in self._cuts]
+        cuts = [0, *(bisect_left(range(batch.num_rows), limit, key=at) for limit in limits), batch.num_rows]
         if self._writer is None:
             options = pa.ipc.IpcWriteOptions(compression="lz4")
             self._writer = pa.ipc.new_file(self._file, batch.schema, options=options)
