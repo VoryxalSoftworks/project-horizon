@@ -294,3 +294,24 @@ def test_every_agent_gets_the_runner_rule() -> None:
     command = "uv run --no-project tools/runner/enrol.py --auto"
     for path in ("AGENTS.md", ".claude/skills/work/SKILL.md"):
         assert command in (ROOT / path).read_text(encoding="utf-8"), path
+
+
+# -- Engineering and scale (issue #473) ---------------------------------------------------------------
+
+
+def test_plans_and_reviews_consider_scale() -> None:
+    title = "Engineering and scale"
+    standards = read("docs/03-engineering/coding-standards.md")
+    assert f"\n### {title}\n" in standards
+    section = standards.split(f"\n### {title}\n")[1].split("\n## ")[0]
+    assert "00-overview.md#8-scale-envelope" in section
+    assert "\n## 8. Scale envelope\n" in read("docs/01-architecture/00-overview.md")
+    plan = read("docs/03-engineering/ai-workflow.md").split("### Plan template")[1].split("\n### Handoff")[0]
+    assert "\nScale: <" in plan and "coding-standards.md#engineering-and-scale" in plan
+    for path in (
+        "AGENTS.md",
+        ".claude/skills/work/SKILL.md",
+        ".claude/agents/reviewer.md",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+    ):
+        assert title in read(path), f"{path} no longer refers to the rules"
