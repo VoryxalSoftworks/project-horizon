@@ -44,6 +44,7 @@ A missing period is never zero. A `missing` row with a quantity is rejected, and
 The `catalog` module stores the master datasets in the `catalog` schema (`catalog.api.load_master_data`, `read_master_data`).
 
 - **Entities** (items, locations, customers, channels) are upserted by code. An entity's `id` never changes. A row whose values did not change is not rewritten, so a repeated load writes nothing and `updated_at` is the time of the last real change. Entities are never deleted. A load inserts new codes and updates the codes it sends; codes it leaves out stay as they are. `attributes` is stored as JSON (`jsonb`): keys come back sorted, and an empty object reads back as null.
+- **Item-locations** are loaded from an upload only (`replace_item_locations_in`, `read_item_locations`), into one table of versions, `catalog.item_locations` ([data platform §2.5](../01-architecture/02-data-platform.md)). The worker inserts and reads it; the API has no grant.
 - **Hierarchies:** each load that changes a hierarchy makes a new, immutable version, with its levels, nodes and leaves. A load whose tree equals the latest version (same SHA-256 of its sorted rows) keeps that version. Every leaf must name an entity the tenant has, in this load or an earlier one.
 - **Bulk writes:** each statement writes up to 10,000 rows from column arrays (`unnest`). Inside a hierarchy version, parents, levels and leaf nodes are checked by the loader before the insert (`check_hierarchy`), not by per-row foreign keys. On rows filled in the same transaction, the planner has no statistics, and a per-row key lookup scans the table. Measured on the local stack: 1,000,000 items with their product hierarchy load in about 30 s, reload unchanged in about 12 s and read back in about 7 s.
 - **Grants:**
@@ -115,6 +116,20 @@ Business key: `channel_code`, unique in an upload.
 | `channel_code` | string | yes | The channel's code (code) |
 | `name` | string | yes | Name |
 | `attributes` | string | no | A JSON object of further attributes; checked when loaded |
+
+### `item_locations` v1
+
+How an item is replenished at a location.
+
+Business key: `item_code` and `location_code`, unique in an upload. Both name other master data, so their codes are checked as those of a fact ([data platform §2.2](../01-architecture/02-data-platform.md#22-data-quality-rules)). An empty value is not zero: a forecast run takes the tenant's default for it.
+
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `item_code` | string | yes | Item (code) |
+| `location_code` | string | yes | Location (code) |
+| `lead_time_days` | float64 | no | Days from an order to its receipt (0 to 3650) |
+| `lead_time_deviation_days` | float64 | no | Standard deviation of the lead time, in days (0 to 3650) |
+| `review_days` | float64 | no | Days between two orders (0 to 3650) |
 
 ### `hierarchy_levels` v1
 

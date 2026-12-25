@@ -190,10 +190,14 @@ def _with_history(dataset: str, change: str) -> str:
     """  # noqa: S608
 
 
+def lock_key(tenant_id: UUID, dataset: str) -> str:
+    return f"catalog.master_data:{tenant_id}:{dataset}"
+
+
 async def lock_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str) -> None:
     """Let one full load of the dataset at a time run, until this transaction ends."""
-    key = f"catalog.master_data:{tenant_id}:{dataset}"
-    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+    key = {"key": lock_key(tenant_id, dataset)}
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), key)
 
 
 async def lock_hierarchies(connection: AsyncConnection, tenant_id: UUID) -> None:

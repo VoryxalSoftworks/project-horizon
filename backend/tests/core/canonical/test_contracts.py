@@ -34,6 +34,13 @@ V1 = {
         "attributes": ("string", False),
     },
     "channels": {"channel_code": ("string", True), "name": ("string", True), "attributes": ("string", False)},
+    "item_locations": {
+        "item_code": ("string", True),
+        "location_code": ("string", True),
+        "lead_time_days": ("float64", False),
+        "lead_time_deviation_days": ("float64", False),
+        "review_days": ("float64", False),
+    },
     "hierarchy_levels": {"hierarchy": ("string", True), "level": ("int64", True), "level_name": ("string", True)},
     "hierarchy_nodes": {
         "hierarchy": ("string", True),

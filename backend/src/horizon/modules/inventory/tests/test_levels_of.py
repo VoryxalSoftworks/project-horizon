@@ -62,3 +62,20 @@ def test_an_item_location_without_a_forecast_says_so() -> None:
     (row,) = levels_of(stored(["invoice"], [310.0], ["order"]), policies).to_pylist()
 
     assert (row["uncomputed"], row["order_up_to"], row["method"]) == ("no_forecast", None, None)
+
+
+def test_master_data_counts_between_the_own_policy_and_the_default() -> None:
+    """Each value on its own: the lead time is the item-location's, its deviation the file's, the review the default."""
+    place = ItemLocation("A")
+    policies = PolicySet(
+        PolicyValues(lead_time_days=1, lead_time_deviation_days=1, review_days=1),
+        (ItemLocationPolicy(place, PolicyValues(lead_time_days=3)),),
+        {place: PolicyValues(lead_time_days=2, lead_time_deviation_days=2)},
+    )
+
+    (row,) = levels_of(stored([None], [310.0], [None]), policies).to_pylist()
+
+    assert (row["lead_time_days"], row["lead_time_basis"]) == (3, "item_location")
+    assert (row["lead_time_deviation_days"], row["lead_time_deviation_basis"]) == (2, "master_data")
+    assert (row["review_days"], row["review_basis"]) == (1, "default")
+    assert row["service_level_basis"] == "segment"

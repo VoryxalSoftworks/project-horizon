@@ -5,7 +5,6 @@ Every public function takes a `TenantContext`.
 """
 
 from horizon.modules.catalog.application.master_data import (
-    ENTITY_DATASETS,
     HIERARCHY_DATASETS,
     MasterDataLoad,
     add_placeholders_in,
@@ -13,12 +12,14 @@ from horizon.modules.catalog.application.master_data import (
     load_master_data,
     lock_hierarchies_in,
     lock_master_data_in,
+    read_item_locations,
     read_items_launched_after,
     read_items_no_longer_sold,
     read_known_codes,
     read_location_places,
     read_master_data,
     replace_hierarchies_in,
+    replace_item_locations_in,
     replace_master_data_in,
     unknown_location_codes_in,
 )
@@ -39,7 +40,6 @@ from horizon.modules.catalog.infrastructure.hierarchy_reads import read_members 
 from horizon.modules.catalog.infrastructure.hierarchy_reads import read_node_names as read_node_names_in
 
 __all__: list[str] = [
-    "ENTITY_DATASETS",
     "HIERARCHY_DATASETS",
     "CatalogError",
     "InvalidAttributes",
@@ -56,6 +56,7 @@ __all__: list[str] = [
     "read_hierarchy_level_counts_in",
     "read_hierarchy_lines_in",
     "read_hierarchy_members_in",
+    "read_item_locations",
     "read_items_launched_after",
     "read_items_no_longer_sold",
     "read_known_codes",
@@ -66,6 +67,7 @@ __all__: list[str] = [
     "read_node_names_in",
     "refused_attributes",
     "replace_hierarchies_in",
+    "replace_item_locations_in",
     "replace_master_data_in",
     "router",
     "unknown_location_codes_in",
