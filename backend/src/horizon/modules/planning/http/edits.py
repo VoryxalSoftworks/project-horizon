@@ -1,12 +1,12 @@
-"""The routes of a plan version's edits (issue #431, 05-planning-engine §3 to §5, 09-api-design §4). Keep handlers
-thin."""
+"""The routes of a plan version's edits (issues #431 and #31, 05-planning-engine §3 to §5, 09-api-design §4). Keep
+handlers thin."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, Request
@@ -31,6 +31,9 @@ from horizon.modules.planning.application.edits import Asked, Preview
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import Basis, Edit, EditStatus, Operation
 from horizon.modules.planning.domain.errors import (
+    AdjustmentBuiltOn,
+    AdjustmentNotFound,
+    AdjustmentsPending,
     AdjustmentStale,
     DemandTypeRequired,
     GridLoadFailed,
@@ -82,7 +85,7 @@ class ScopeIn(LevelIn):
 
 
 class PreviewIn(_Model):
-    operation: Operation = Field(
+    operation: Literal[Operation.SET_TOTAL, Operation.DELTA, Operation.SCALE] = Field(
         description="`set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: "
         "it is multiplied by `value`. The proportions between its series and periods stay"
     )
@@ -103,11 +106,16 @@ class PreviewIn(_Model):
         return Asked(self.operation, self.value, scope, self.first, self.last, self.demand_type)
 
 
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$")]
+
+
 class AdjustmentIn(PreviewIn):
     base_seq: int = Field(ge=0, description="The `seq` of the numbers that its author saw")
-    reason: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$")
-    ]
+    reason: Reason
+
+
+class UndoIn(_Model):
+    reason: Reason
 
 
 class ScopeOut(_Model):
@@ -120,8 +128,9 @@ class AdjustmentOut(_Model):
     id: UUID
     seq: int = Field(description="Its place among the version's edits, which are applied in this order")
     base_seq: int
-    operation: Operation
-    value: float
+    operation: Operation = Field(description="`undo` takes back what an earlier edit added")
+    value: float = Field(description="Of an undo: what it adds in all")
+    undoes: int | None = Field(description="The `seq` of the edit that an undo takes back; null for the others")
     scope: list[ScopeOut]
     first: date = Field(description="The start of its first period")
     last: date = Field(description="The start of its last period")
@@ -150,6 +159,7 @@ class AdjustmentOut(_Model):
             base_seq=edit.base_seq,
             operation=change.operation,
             value=change.value,
+            undoes=edit.undoes,
             scope=scope,
             first=change.first,
             last=change.last,
@@ -266,6 +276,59 @@ async def create_plan_adjustment(
         extra = {"current": stale.current, "seq": stale.seq, "adjustments": found}
         return problem(AdjustmentStale, detail=str(stale), instance=request.url.path, extra=extra)
     if response.status_code == 202:  # after the commit: the worker finds the edit. A replay asks for it again.
+        await start_edits(workflows, identity.tenant, plan_version_id, json.loads(bytes(response.body))["seq"])
+    return response
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo",
+    status_code=202,
+    response_model=AdjustmentOut,
+    dependencies=[_EDIT],
+)
+@audited("plan_version.adjusted")
+@raises(
+    PlanVersionNotFound,
+    AdjustmentNotFound,
+    PlanVersionWrongState,
+    InvalidAdjustment,
+    AdjustmentBuiltOn,
+    AdjustmentsPending,
+    WorkflowsUnavailable,
+)
+async def undo_plan_adjustment(
+    plan_version_id: UUID,
+    adjustment_id: UUID,
+    body: UndoIn,
+    request: Request,
+    identity: Identity,
+    actor: Caller,
+    idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
+    database: Database,
+    workflows: WorkflowsIfAny,
+) -> Response:
+    """Take an edit of a draft back: a new edit, `undo`, that takes away exactly what it added, applied in the
+    background as any other. While later edits of the same scope stand on it, it is refused with `409
+    adjustment_built_on`, which adds `adjustments`, those edits: undo them first, the newest first. An undo can be
+    undone. Send an `Idempotency-Key`: the same request is then one undo."""
+    try:
+        async with database.transaction(identity.tenant) as connection:
+
+            async def create() -> Response:
+                undo = await service.undo_edit_in(
+                    connection, identity.tenant, plan_version_id, adjustment_id, body.reason, actor=actor
+                )
+                return JSONResponse(AdjustmentOut.of(undo).model_dump(mode="json"), 202)
+
+            response = await idempotent.respond(connection, create)
+    except AdjustmentBuiltOn as refused:
+        extra = {"adjustments": [edit.model_dump(mode="json") for edit in _newest(refused.edits)]}
+        return problem(AdjustmentBuiltOn, detail=str(refused), instance=request.url.path, extra=extra)
+    except AdjustmentsPending:  # their workflow may have been lost
+        last = await service.last_edit(database, identity.tenant, plan_version_id)
+        await start_edits(workflows, identity.tenant, plan_version_id, last)
+        raise
+    if response.status_code == 202:  # after the commit, as above
         await start_edits(workflows, identity.tenant, plan_version_id, json.loads(bytes(response.body))["seq"])
     return response
 

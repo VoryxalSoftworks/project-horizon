@@ -1,10 +1,10 @@
-"""Ask for an edit of a plan version, or for what one would do (issue #431, 05-planning-engine §5): the API's side.
-The worker applies it (`apply_edits`)."""
+"""Ask for an edit of a plan version, for what one would do, or for one to be undone (issues #431 and #31,
+05-planning-engine §5): the API's side. The worker applies them (`apply_edits`)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import partial
 from uuid import UUID
@@ -24,22 +24,27 @@ from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
     Change,
     Edit,
+    EditStatus,
     Effect,
     Lines,
     Operation,
     Totals,
+    built_on,
     effect,
     overlap,
     span,
 )
 from horizon.modules.planning.domain.errors import (
+    AdjustmentBuiltOn,
+    AdjustmentNotFound,
+    AdjustmentsPending,
     AdjustmentStale,
     InvalidAdjustment,
     PlanVersionNotFound,
     PlanVersionWrongState,
 )
 from horizon.modules.planning.domain.grid import OUTSIDE, Filter, GridQuery, Hierarchy, Level, step
-from horizon.modules.planning.domain.versions import PlanStatus
+from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, versions_table
 
 
@@ -101,7 +106,7 @@ async def preview(unit_of_work: UnitOfWork, context: TenantContext, measured: Me
     """What the edit would do now. Raises NothingToSpread or InvalidAdjustment."""
     found = effect(measured.change, measured.totals)
     async with unit_of_work.transaction(context) as connection:
-        others = await _overlapping(connection, measured, after=0)
+        others = await _overlapping(connection, measured.version_id, measured.hierarchies, measured.change, after=0)
     return Preview(measured, found, tuple(reversed(others)))
 
 
@@ -119,8 +124,8 @@ async def add_edit_in(
     progress = await adjustments_table.progress(connection, version.id)
     if base_seq > progress.last:
         raise InvalidAdjustment("the plan version has no edit of this base_seq yet")
-    unseen = await _overlapping(connection, measured, after=base_seq)
     change = measured.change
+    unseen = await _overlapping(connection, version.id, measured.hierarchies, change, after=base_seq)
     if unseen and change.operation is Operation.SET_TOTAL:
         raise AdjustmentStale(
             "later edits changed the same scope: look at the current values first",
@@ -140,21 +145,65 @@ async def add_edit_in(
         reason=reason,
         by=actor.id,
     )
+    await _record(connection, context, version, edit, actor)
+    return edit, unseen
+
+
+async def undo_edit_in(
+    connection: AsyncConnection, context: TenantContext, version_id: UUID, edit_id: UUID, reason: str, *, actor: Actor
+) -> Edit:
+    """Add an undo of the edit to the version's log, in the caller's transaction. It names no `base_seq`: later edits of
+    the same scope are never undone unseen. Raises AdjustmentBuiltOn for an edit that later ones stand on,
+    AdjustmentsPending while it or they are being applied, PlanVersionNotFound, AdjustmentNotFound,
+    PlanVersionWrongState or, for one that changed nothing, InvalidAdjustment."""
+    await versions_table.lock_version(connection, version_id)
+    version = await versions_table.get_version(connection, version_id)
+    if version is None:
+        raise PlanVersionNotFound("no such plan version")
+    edit = await adjustments_table.get_edit(connection, version_id, id_=edit_id)
+    if edit is None:
+        raise AdjustmentNotFound("the plan version has no such edit")
+    _check_draft(version.status)
+    if edit.status is EditStatus.FAILED:
+        raise InvalidAdjustment("the edit failed and changed nothing: there is nothing to undo")
+    made_with = await versions_table.hierarchy_version_ids(connection, version_id)
+    hierarchies = {Hierarchy(name): id_ for name, id_ in made_with.items()}
+    later = await _overlapping(connection, version_id, hierarchies, edit.change, after=edit.seq)
+    if edit.delta is None or any(one.status is EditStatus.PENDING for one in later):
+        raise AdjustmentsPending("edits of the same scope are still being applied", retry_after=3)
+    above = built_on(later)
+    if above:
+        raise AdjustmentBuiltOn("later edits changed the same scope: undo them first, the newest first", edits=above)
+    last = (await adjustments_table.progress(connection, version_id)).last
+    undo = await adjustments_table.insert_edit(
+        connection,
+        context.tenant_id,
+        version_id,
+        replace(edit.change, operation=Operation.UNDO, value=0 - edit.delta),
+        id_=uuid7(),
+        seq=last + 1,
+        base_seq=last,
+        reason=reason,
+        by=actor.id,
+        undoes=edit.seq,
+    )
+    await _record(connection, context, version, undo, actor)
+    return undo
+
+
+async def _record(
+    connection: AsyncConnection, context: TenantContext, version: PlanVersion, edit: Edit, actor: Actor
+) -> None:
     details: dict[str, str | int | None] = {
         "scope": version.scope,
         "version": version.version,
         "seq": edit.seq,
-        "operation": change.operation.value,
+        "operation": edit.change.operation.value,
     }
-    await record(
-        connection,
-        context.tenant_id,
-        actor,
-        "plan_version.adjusted",
-        target=("plan_version", version.id),
-        details=details,
-    )
-    return edit, unseen
+    if edit.undoes is not None:
+        details["undoes"] = edit.undoes
+    target = ("plan_version", version.id)
+    await record(connection, context.tenant_id, actor, "plan_version.adjusted", target=target, details=details)
 
 
 async def list_edits(
@@ -177,12 +226,13 @@ def _check_draft(status: PlanStatus) -> None:
         raise PlanVersionWrongState(f"the version is {status.value}: only a draft is edited")
 
 
-async def _overlapping(connection: AsyncConnection, measured: Measured, *, after: int) -> list[Edit]:
-    change = measured.change
-    edits = await adjustments_table.edits_after(connection, measured.version_id, after, change.first, change.last)
+async def _overlapping(
+    connection: AsyncConnection, version_id: UUID, hierarchies: dict[Hierarchy, UUID], change: Change, *, after: int
+) -> list[Edit]:
+    edits = await adjustments_table.edits_after(connection, version_id, after, change.first, change.last)
     if not edits:
         return []
-    lines = await _lines(connection, measured.hierarchies, [change, *(edit.change for edit in edits)])
+    lines = await _lines(connection, hierarchies, [change, *(edit.change for edit in edits)])
     return [edit for edit in edits if overlap(change, edit.change, lines)]
 
 

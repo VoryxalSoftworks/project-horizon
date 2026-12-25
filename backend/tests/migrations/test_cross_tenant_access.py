@@ -141,6 +141,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
+    "POST /v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {"reason": "A test"},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
@@ -652,6 +653,7 @@ async def fill(world: World) -> None:
         ("reopen", ("submit",)),
         ("publish", ("submit",)),
         ("freeze", ("submit", "publish")),
+        ("undo", ()),  # and one with an edit to undo
         ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
@@ -661,6 +663,7 @@ async def fill(world: World) -> None:
             assert response.status_code == 200, response.text
     # Exported as it is: an edit that the sweep makes stays pending, and no plan is exported before its edits.
     ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
+    ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.
     world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
@@ -674,12 +677,17 @@ async def fill(world: World) -> None:
     world.inputs["event_id"] = attacked
     [due] = await run("webhooks.due")
     world.inputs["delivery_id"] = due.delivery_id
-    world.inputs["plan_version_id"] = world.ids["plan_version_id"]
-    await run("planning.grid.load")
     route = "POST /v1/plan-versions/{plan_version_id}/adjustments"
     body = {**EDIT, "base_seq": 0, "reason": "Before the test"}
-    world.inputs["seq"] = (await ask(route, 202, body))["seq"]
-    await run("planning.edits.apply")
+    # An edit to undo in a version of its own: one that the sweep makes over it would stand in the way.
+    undo, edited = f"{route}/{{adjustment_id}}:undo", world.ids["plan_version_id"]
+    for version in (world.ids[f"{undo} plan_version_id"], edited):
+        world.ids["plan_version_id"] = world.inputs["plan_version_id"] = version
+        await run("planning.grid.load")
+        edit = await ask(route, 202, body)
+        world.ids.setdefault("adjustment_id", edit["id"])
+        world.inputs["seq"] = edit["seq"]
+        await run("planning.edits.apply")
 
 
 @pytest.fixture(scope="module")

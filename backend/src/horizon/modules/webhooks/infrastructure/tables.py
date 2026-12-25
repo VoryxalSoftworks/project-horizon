@@ -1,4 +1,4 @@
-"""The tables of the `webhooks` schema (migration 20261225_1500_webhooks). Tenant tables under forced RLS: a
+"""The tables of the `webhooks` schema (migration 20261225_1600_webhooks). Tenant tables under forced RLS: a
 transaction sees only the tenant it is bound to. `api_rt` writes the signing secrets and cannot read them; keeping the
 replaced one is the table's trigger's work."""
 

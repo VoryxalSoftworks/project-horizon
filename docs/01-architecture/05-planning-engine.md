@@ -56,7 +56,7 @@ stateDiagram-v2
 - **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). It has two measures: `statistical`, the point forecast of the run, and `consensus`, the same with the version's edits (#431, §3). The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
-- **Not yet:** the automatic freeze with its snapshots (#32), undoing an edit (#31), making one in the web app (#432), copying a version and carrying edits forward (#433), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), copying a version and carrying edits forward (#433), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments
 
@@ -94,7 +94,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 |---|---|
 | Full audit trail for free | "Who changed March for Category X, and why?" is a query, not a forensic exercise |
 | **Forecast Value Added** | Every event has an author, a stage and a measure, so accuracy can be attributed per stage and per person ([forecasting §10](04-forecasting-engine.md#10-accuracy-measurement-in-production)) |
-| Undo / redo | Compensating events, while no later edit overlaps (#31) |
+| Undo / redo | Compensating events, while no later edit overlaps ([§5.5](#55-undo)) |
 | Replay on a new base | When a new statistical run arrives mid-cycle, adjustments can be replayed on the new base instead of being lost |
 | Scenarios | A scenario is a fork: shared events up to a point, then its own events |
 
@@ -110,7 +110,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 | `apply_profile` | Reshape over time using a seasonal / launch profile while keeping the total |
 | `paste_grid` | Bulk write from the clipboard or an Excel upload (a batch of `set_total` on leaf or aggregate cells) |
 
-`set_total`, `delta` and `scale` are implemented (#431).
+`set_total`, `delta` and `scale` are implemented (#431), and `undo` (#31, [§5.5](#55-undo)).
 
 ## 5. Adjustment engine
 
@@ -140,6 +140,7 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 - **Consistency for readers:** a grid read includes the `seq` that its numbers have, and whether later edits are still being applied. The targets stay those of [frontend §3](10-frontend.md#3-the-planning-grid): under 1 s for small scopes, and under 3 s for 50,000 series.
 - **Idempotency:** a request carries an `Idempotency-Key`; retries cannot apply twice.
 - **Submission** waits for the edits: `409 adjustments_pending`.
+- **Many edits** are folded into one row per series, so reads stay fast, and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
 - **Later:** `plan_version.updated` over WebSocket (#109).
 
 ### 5.3 Concurrency and conflicts
@@ -156,6 +157,16 @@ If a new statistical run is attached to a draft version mid-cycle:
 1. The engine re-materialises `statistical` from the new run.
 2. It replays the version's events in order. `set_total` and `set_each` events keep their meaning (the planner's target stands). `delta` and `scale` events re-apply to the new base.
 3. A **replay report** lists events whose effect changed by more than a threshold, so planners can review them.
+
+### 5.5 Undo
+
+**Implemented** (#31): `POST …/adjustments/{id}:undo`.
+
+- An undo is a new event, `undo`, that names the edit it takes back (`undoes`) and has its scope and periods. It takes away exactly the rows that the edit added, so the numbers are those of before.
+- **Only while nothing stands on the edit.** After × 2 and then × 0.1, taking the × 2 away would leave less than zero. So a later edit that overlaps refuses it: `409 adjustment_built_on`, with those edits. They are undone first, the newest first. An edit and its own undo, both later, count for nothing.
+- An undo can be undone, under the same rule.
+- While the edit, or a later one of its scope, is being applied, the answer is `409 adjustments_pending`. A failed edit changed nothing, so there is nothing to undo.
+- It needs `consensus.edit` and a draft, as an edit does.
 
 ## 6. Forecast Value Added (FVA)
 

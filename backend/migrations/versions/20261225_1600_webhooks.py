@@ -14,8 +14,8 @@ an event starts with, so it can neither mark one delivered nor park it.
 All are tenant tables under forced RLS.
 
 Revision ID: 2b9d7f4c81e6
-Revises: c7e1a4d92f56
-Create Date: 2026-12-25 15:00:00
+Revises: 4e8a1c6d9f27
+Create Date: 2026-12-25 16:00:00
 """
 
 from collections.abc import Sequence
@@ -25,7 +25,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "2b9d7f4c81e6"
-down_revision: str | Sequence[str] | None = "c7e1a4d92f56"
+down_revision: str | Sequence[str] | None = "4e8a1c6d9f27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

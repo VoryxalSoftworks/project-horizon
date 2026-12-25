@@ -186,6 +186,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `adjustment_built_on` | 409 | Later edits stand on this one | `modules.planning.domain.errors` |
+| `adjustment_not_found` | 404 | Edit not found | `modules.planning.domain.errors` |
 | `adjustment_stale` | 409 | The plan changed since | `modules.planning.domain.errors` |
 | `adjustments_pending` | 409 | Edits are still being applied | `modules.planning.domain.errors` |
 | `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
@@ -353,12 +355,13 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
-The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431) need `consensus.edit` and a draft; any role lists them:
+The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
 1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, how many series change and how many stay at zero, the other edits of the same scope, and the `seq` that these numbers have.
 2. `POST …/adjustments` makes it: `operation` (`set_total`, `delta` or `scale`), `value`, `scope` (levels and codes, as the grid's filters; empty for the whole plan), `first` and `last`, `reason`, and `base_seq`, the `seq` its author saw. Send an `Idempotency-Key`. It answers `202` with the edit, `pending`, and `unseen`, the later edits of the same scope that it applies on top of.
 3. A `set_total` over such edits is `409 adjustment_stale`. The problem adds `current`, the scope's total after the edits up to `seq`, and `adjustments`, the later edits.
-4. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
+4. `POST …/adjustments/{adjustment_id}:undo`, with a `reason`, takes an edit back: `202` with a new edit, `undo`, that names it in `undoes`. While later edits of the same scope stand on it, it is `409 adjustment_built_on`, whose problem adds them as `adjustments`; undo those first. While one is being applied, `409 adjustments_pending`.
+5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

@@ -1199,6 +1199,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Plan Adjustment
+         * @description Take an edit of a draft back: a new edit, `undo`, that takes away exactly what it added, applied in the
+         *     background as any other. While later edits of the same scope stand on it, it is refused with `409
+         *     adjustment_built_on`, which adds `adjustments`, those edits: undo them first, the newest first. An undo can be
+         *     undone. Send an `Idempotency-Key`: the same request is then one undo.
+         */
+        post: operations["undo_plan_adjustment_v1_plan_versions__plan_version_id__adjustments__adjustment_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/grid:ranges": {
         parameters: {
             query?: never;
@@ -1819,8 +1842,12 @@ export interface components {
         };
         /** AdjustmentIn */
         AdjustmentIn: {
-            /** @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay */
-            operation: components["schemas"]["Operation"];
+            /**
+             * Operation
+             * @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay
+             * @enum {string}
+             */
+            operation: "set_total" | "delta" | "scale";
             /** Value */
             value: number;
             /**
@@ -1862,9 +1889,18 @@ export interface components {
             seq: number;
             /** Base Seq */
             base_seq: number;
+            /** @description `undo` takes back what an earlier edit added */
             operation: components["schemas"]["Operation"];
-            /** Value */
+            /**
+             * Value
+             * @description Of an undo: what it adds in all
+             */
             value: number;
+            /**
+             * Undoes
+             * @description The `seq` of the edit that an undo takes back; null for the others
+             */
+            undoes: number | null;
             /** Scope */
             scope: components["schemas"]["ScopeOut"][];
             /**
@@ -2240,9 +2276,18 @@ export interface components {
             seq: number;
             /** Base Seq */
             base_seq: number;
+            /** @description `undo` takes back what an earlier edit added */
             operation: components["schemas"]["Operation"];
-            /** Value */
+            /**
+             * Value
+             * @description Of an undo: what it adds in all
+             */
             value: number;
+            /**
+             * Undoes
+             * @description The `seq` of the edit that an undo takes back; null for the others
+             */
+            undoes: number | null;
             /** Scope */
             scope: components["schemas"]["ScopeOut"][];
             /**
@@ -4045,7 +4090,7 @@ export interface components {
          * Operation
          * @enum {string}
          */
-        Operation: "set_total" | "delta" | "scale";
+        Operation: "set_total" | "delta" | "scale" | "undo";
         /** OptionsIn */
         OptionsIn: {
             /**
@@ -4219,8 +4264,12 @@ export interface components {
         };
         /** PreviewIn */
         PreviewIn: {
-            /** @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay */
-            operation: components["schemas"]["Operation"];
+            /**
+             * Operation
+             * @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay
+             * @enum {string}
+             */
+            operation: "set_total" | "delta" | "scale";
             /** Value */
             value: number;
             /**
@@ -4798,6 +4847,11 @@ export interface components {
             nodes: components["schemas"]["NodeModel"][];
             /** Leaves */
             leaves: components["schemas"]["LeafModel"][];
+        };
+        /** UndoIn */
+        UndoIn: {
+            /** Reason */
+            reason: string;
         };
         /** UnreadCountOut */
         UnreadCountOut: {
@@ -15104,6 +15158,156 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    undo_plan_adjustment_v1_plan_versions__plan_version_id__adjustments__adjustment_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+                adjustment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Edit not found; Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_not_found" | "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Later edits stand on this one; Edits are still being applied; Idempotency-Key in use; Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_built_on" | "adjustments_pending" | "idempotency_key_in_use" | "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; Invalid adjustment; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "invalid_adjustment" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };

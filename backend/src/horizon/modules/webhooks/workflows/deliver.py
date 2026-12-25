@@ -1,7 +1,7 @@
 """The webhook deliveries of a tenant (issue #133), on the queue of the webhooks worker.
 
 A new delivery makes the tenant's `webhook-delivery` row of `core.due_work` due (a trigger, migration
-`20261225_1500_webhooks`), and the scheduler starts this workflow for it (`starter`). One runs per tenant at a time and
+`20261225_1600_webhooks`), and the scheduler starts this workflow for it (`starter`). One runs per tenant at a time and
 sends one request at a time, so a tenant with slow endpoints never takes the worker from the others. An endpoint that
 does not answer, or whose attempt breaks, loses its turn for the rest of the run, so it holds up the tenant's
 others only once.

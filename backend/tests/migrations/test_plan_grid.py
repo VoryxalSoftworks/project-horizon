@@ -381,7 +381,7 @@ def test_a_query_reads_one_row_per_series(grid: Run) -> None:
         (last,) = await s.clickhouse.query(
             s.admin,
             "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' AND current_database = {db:String} "
-            "AND query LIKE '%sumForEach(arraySlice(forecast%' AND query NOT LIKE '%query_log%' "
+            "AND query LIKE '%arraySlice(sumForEach(forecast)%' AND query NOT LIKE '%query_log%' "
             "ORDER BY event_time_microseconds DESC LIMIT 1",
             {"db": s.clickhouse.database},
         )
