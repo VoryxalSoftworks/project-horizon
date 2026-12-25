@@ -33,6 +33,7 @@ runs = Table(
     Column("created_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
     Column("inventory_snapshot_id", Uuid),  # null for a run without one
+    Column("requested_by", Text),
     Column("published_at", DateTime(timezone=True)),  # first published; it stays when superseded
 )
 published_runs = Table(
@@ -185,4 +186,5 @@ def record(row: RowMapping) -> RunRecord:
         created_at=created,
         finished_at=row["finished_at"],
         inventory_snapshot_id=row["inventory_snapshot_id"],
+        requested_by=row["requested_by"],
     )

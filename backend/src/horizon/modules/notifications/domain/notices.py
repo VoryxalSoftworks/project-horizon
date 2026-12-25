@@ -1,0 +1,67 @@
+"""What a user is told, where, and how often its mail is tried (issue #115)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from uuid import UUID
+
+
+class NoticeKind(StrEnum):
+    """What happened. A kind is added with the event it comes from."""
+
+    RUN_COMPLETED = "run_completed"
+    RUN_FAILED = "run_failed"
+
+
+# The outbox topics of the forecasting module, whose `api` needs the `ml` group (a test keeps the names equal).
+TOPICS = {
+    "forecasting.run_completed": NoticeKind.RUN_COMPLETED,
+    "forecasting.run_failed": NoticeKind.RUN_FAILED,
+}
+RETENTION = timedelta(days=90)  # notices and the log of their deliveries
+
+
+@dataclass(frozen=True, slots=True)
+class Channels:
+    """Where a user wants a kind of notice. Everywhere, until they choose."""
+
+    in_app: bool = True
+    mail: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Notice:
+    id: UUID
+    kind: NoticeKind
+    run_id: UUID
+    scope: str
+    created_at: datetime
+    read_at: datetime | None
+
+
+class DeliveryStatus(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"  # the mail server took it
+    FAILED = "failed"  # refused for good, or every attempt failed
+    SKIPPED = "skipped"  # no address to send it to
+
+
+# How long after each attempt the next one waits: eight attempts, the last about 22 hours after the first.
+WAITS = (
+    timedelta(minutes=1),
+    timedelta(minutes=5),
+    timedelta(minutes=15),
+    timedelta(hours=1),
+    timedelta(hours=3),
+    timedelta(hours=6),
+    timedelta(hours=12),
+)
+MAX_ATTEMPTS = len(WAITS) + 1
+
+
+def wait_after(attempt: int) -> timedelta:
+    """How long after `attempt` (1 for the first) the delivery is due again. After the last one it is due once more,
+    only to be ended if nobody recorded how that attempt went."""
+    return WAITS[min(attempt, len(WAITS)) - 1]

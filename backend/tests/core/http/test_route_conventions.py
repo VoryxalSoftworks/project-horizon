@@ -36,7 +36,17 @@ def test_only_ones_own_profile_and_accepting_an_invitation_are_open_to_every_sig
         if hasattr(route.original_route, "dependant") and any(map(is_open, calls(route.dependant)))
         for method in route.methods or ()
     ]
-    assert sorted(open_routes) == ["GET /v1/me", "POST /v1/invitations:accept", "PUT /v1/me/locale"]
+    assert sorted(open_routes) == [
+        "GET /v1/me",
+        "GET /v1/me/notification-preferences",
+        "GET /v1/notifications",
+        "GET /v1/notifications/unread-count",
+        "POST /v1/invitations:accept",
+        "POST /v1/notifications/{notification_id}:read",
+        "POST /v1/notifications:read-all",
+        "PUT /v1/me/locale",
+        "PUT /v1/me/notification-preferences",
+    ]
 
 
 def test_routes_missing_a_convention_are_listed() -> None:

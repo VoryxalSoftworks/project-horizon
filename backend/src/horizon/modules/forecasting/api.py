@@ -72,6 +72,7 @@ from horizon.modules.forecasting.application.profiling import (
 from horizon.modules.forecasting.application.projections import project_run, projection_ready
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
+    FAILED_TOPIC,
     OUTPUT_MANIFEST,
     ProjectionsNotReady,
     RunSettings,
@@ -168,6 +169,7 @@ __all__ = [
     "export_activities",
     "CHALLENGERS",
     "COMPLETED_TOPIC",
+    "FAILED_TOPIC",
     "DEFAULT_SCOPE",
     "FORECAST",
     "FORECAST_COMPUTE_QUEUE",

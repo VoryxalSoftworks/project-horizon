@@ -15,6 +15,7 @@ from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main, registration_of, serve
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
 
 
@@ -34,6 +35,14 @@ def test_only_the_identity_queue_holds_the_members_client() -> None:
     assert (registration.database_role, registration.uses_lake) == (IDENTITY, False)
     with pytest.raises(RuntimeError, match="members client"):
         registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
+
+
+def test_only_the_notifications_queue_sends_mail() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+
+    assert [queue for queue in queues if registration_of(queue).sends_mail] == [notifications.NOTIFICATIONS_TASK_QUEUE]
+    with pytest.raises(RuntimeError, match="mail server"):
+        REGISTRY[notifications.NOTIFICATIONS_TASK_QUEUE].activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
 
 
 def test_the_default_task_queue_runs_the_purge_of_expired_grant_records() -> None:

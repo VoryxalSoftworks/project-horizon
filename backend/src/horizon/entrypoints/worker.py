@@ -27,7 +27,6 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import AUDITOR, IDENTITY, WORKER
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.logging import configure_logging
-from horizon.core.outbox import Consumer
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
@@ -44,12 +43,14 @@ from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 logger = logging.getLogger("horizon.worker")
 
 IDENTITY_TIMEOUT = 10.0  # seconds per call to the identity provider's admin API
+MAILS_AT_ONCE = 10  # per process, each of another tenant: a tenant sends one mail at a time
 
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
 _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
@@ -71,6 +72,9 @@ class Resources:
     object_retention: bool = True  # whether the store locks and versions single objects (not on OCI)
     # The identity provider's admin API, on the identity worker only (ADR-0023).
     members: tenancy.MembersDirectory | None = None
+    # The mail server and the web app its mail links to, on the notifications worker only.
+    mailer: notifications.Mailer | None = None
+    web_url: str | None = None
 
     @property
     def storage(self) -> ObjectStorage:
@@ -94,11 +98,13 @@ class Registration:
     uses_lake: bool = True
     # Whether the queue's worker holds the realm's members client, which no other runtime may (ADR-0023).
     manages_members: bool = False
+    # Whether the queue's worker sends mail: only it may hold the mail server's password.
+    sends_mail: bool = False
 
 
-# Who consumes outbox events: modules add theirs here as they gain them. None consumes an event yet, so the
-# dispatcher marks each one delivered.
-CONSUMERS: Sequence[Consumer] = ()
+def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    """The dispatcher's, with every consumer of outbox events: modules add theirs here as they gain them."""
+    return dispatch_activities(resources.unit_of_work, notifications.consumers(resources.unit_of_work))
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -129,6 +135,12 @@ def _identity_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     return tenancy.member_activities(resources.unit_of_work, resources.members)
 
 
+def _mail_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    if resources.mailer is None or resources.web_url is None:
+        raise RuntimeError("the notifications worker needs the mail server (Registration.sends_mail)")
+    return notifications.mail_activities(resources.unit_of_work, resources.mailer, resources.web_url)
+
+
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
 REGISTRY: dict[str, Registration] = {
     DEFAULT_TASK_QUEUE: Registration(
@@ -142,7 +154,7 @@ REGISTRY: dict[str, Registration] = {
         activity_factories=[
             lambda resources: purge_activities(resources.unit_of_work),
             lambda resources: grant_runs_purge.purge_activities(resources.unit_of_work),
-            lambda resources: dispatch_activities(resources.unit_of_work, CONSUMERS),
+            _outbox_activities,
         ],
     ),
     billing.BILLING_TASK_QUEUE: Registration(workflows=billing.WORKFLOWS, activity_factories=[_billing_activities]),
@@ -157,6 +169,14 @@ REGISTRY: dict[str, Registration] = {
         database_role=IDENTITY,
         uses_lake=False,
         manages_members=True,
+    ),
+    # The notifications worker (08 §9.1): a process of its own, which alone holds the mail server's password.
+    notifications.NOTIFICATIONS_TASK_QUEUE: Registration(
+        workflows=notifications.WORKFLOWS,
+        activity_factories=[_mail_activities],
+        max_concurrent_activities=MAILS_AT_ONCE,
+        uses_lake=False,
+        sends_mail=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
@@ -280,7 +300,14 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
     registration = registration_of(task_queue)
     # The run workflow publishes after the projection load, and the load needs ClickHouse.
     check_runtime(settings, needs_projections=task_queue in {FORECAST_TASK_QUEUE, PROJECTION_QUEUE})
-    refuse_job_credentials(settings, manages_members=registration.manages_members)  # Keycloak admin secrets
+    refuse_job_credentials(  # secrets of other runtimes
+        settings, manages_members=registration.manages_members, sends_mail=registration.sends_mail
+    )
+    if registration.sends_mail and not settings.mail_configured:
+        raise SettingsError(
+            "invalid configuration: the notifications worker sends mail; "
+            "set HORIZON_SMTP_HOST, HORIZON_SMTP_FROM and HORIZON_WEB_URL"
+        )
     grants = tenant_grants_from_settings(settings)
     if grants is None:  # checked in main too; kept here for callers that skip it
         raise SettingsError(_NO_GRANTS)
@@ -306,6 +333,8 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             settings.audit_lock_days,
             settings.object_retention,
             None if http is None else tenancy.KeycloakOrganizations.for_members(settings, http),
+            notifications.SmtpMailer.from_settings(settings) if registration.sends_mail else None,
+            settings.web_url if registration.sends_mail else None,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))

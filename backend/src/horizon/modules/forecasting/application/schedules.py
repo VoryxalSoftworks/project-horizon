@@ -37,7 +37,8 @@ logger = logging.getLogger("horizon.forecasting")
 
 SCHEDULE = "forecast_schedule"  # the audit target type
 _INSTANT = timedelta(microseconds=1)
-type StartRun = Callable[[TenantContext, RunManifest, UUID], Awaitable[None]]
+# The last argument is the user who last saved the schedule, None when it is not known.
+type StartRun = Callable[[TenantContext, RunManifest, UUID, str | None], Awaitable[None]]
 
 
 async def save_schedule(
@@ -58,7 +59,9 @@ async def save_schedule(
         before = await schedules_table.get_schedule(connection, scope)
         if before is None and await schedules_table.count_schedules(connection) >= MAX_SCHEDULES:
             raise ScheduleLimitReached(f"a tenant has at most {MAX_SCHEDULES} forecast schedules")
-        schedule = await schedules_table.put_schedule(connection, context.tenant_id, scope, recurrence, paused)
+        schedule = await schedules_table.put_schedule(
+            connection, context.tenant_id, scope, recurrence, paused, actor.user_id
+        )
         unchanged = before is not None and before.recurrence == recurrence and not before.paused
         if paused:
             await drop_due(connection, context.tenant_id, SCHEDULE_KIND, scope)
@@ -142,5 +145,5 @@ async def start_scheduled_run(
     if same is not None:
         logger.info("scheduled forecast run skipped: the same run exists", extra={"scope": scope})
         return following
-    await start(context, manifest, scheduled_run_id(context.tenant_id, scope, due_at))
+    await start(context, manifest, scheduled_run_id(context.tenant_id, scope, due_at), schedule.saved_by)
     return following
