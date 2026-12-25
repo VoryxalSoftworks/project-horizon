@@ -1347,3 +1347,15 @@ acceptance = [
   "The test waits for the focus to move, and still fails if it never does",
 ]
 prereqs = []
+
+# #469, found in #460
+[[issue]]
+key = "p1-web-effects-tests"
+milestone = "m1-forecasting"
+area = "frontend"
+title = "frontend: the tests of the API keys and invitation screens do not fail by chance"
+outcome = "The web tests of the API keys and of an accepted invitation do not fail by chance. They check an effect of the screen (the focus, or the listener that clears a new key when the page is put away) as soon as its text is found, and the effect can run just after it. `web` failed this way on #460, which does not touch those screens."
+acceptance = [
+  "The tests wait for the effect, and still fail if it never runs",
+]
+prereqs = []
