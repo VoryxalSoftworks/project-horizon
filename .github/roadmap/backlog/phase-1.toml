@@ -1335,3 +1335,15 @@ acceptance = [
   "Registering or computing a run still refuses other method versions",
 ]
 prereqs = ["p1-api-export"]
+
+# #451, found in #442
+[[issue]]
+key = "p1-data-browser-focus-test"
+milestone = "m1-forecasting"
+area = "frontend"
+title = "frontend: the data browser's focus test does not fail by chance"
+outcome = "The web tests do not fail by chance on the data browser. `DataBrowserPage.test.tsx` checks the focus right after the new rows are shown, but the focus moves just after them, so `web` failed on #442 and #450, which do not touch that screen."
+acceptance = [
+  "The test waits for the focus to move, and still fails if it never does",
+]
+prereqs = []
