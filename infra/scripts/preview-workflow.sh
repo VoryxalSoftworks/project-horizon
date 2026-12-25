@@ -5,9 +5,11 @@
 #   preview-workflow.sh services     start the services, migrate, create a tenant; needs no cluster, so both run at once
 #   preview-workflow.sh join         join the services to the cluster's network
 #   preview-workflow.sh check <ns> <api-release>   sign a planner of the tenant in, run the workflow through the API
+#   preview-workflow.sh browser <ns> the same path in a browser, in a tenant of its own (apps/web/e2e, #87)
 #   preview-workflow.sh logs <ns>    the API's and the workers' logs, after a failure
 #   preview-workflow.sh down         delete the cluster, stop the services and drop their data
-# Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator).
+# Run from the repository root, with uv and the backend's dev group (the driver and the synthetic generator);
+# `browser` also with pnpm, the web app's dependencies and Playwright's Chromium.
 set -euo pipefail
 project=horizon-preview
 services=(postgres clickhouse valkey minio temporal keycloak)
@@ -19,7 +21,11 @@ backend() { HORIZON_ENVIRONMENT=ci uv run --project backend --no-sync "$@"; }
 case "${1:-}" in
   cluster)
     kind delete cluster --name preview  # a run killed before its `down` leaves one; without one this does nothing
-    kind create cluster --name preview --wait 60s
+    if (exec 3<>"/dev/tcp/127.0.0.1/5173") 2>/dev/null; then
+      echo "port 5173 is in use on this runner (the web app's dev server?)" >&2
+      exit 1
+    fi
+    kind create cluster --name preview --config infra/environments/preview/kind.yaml --wait 60s
     ;;
   join)
     for service in "${services[@]}"; do
@@ -63,12 +69,29 @@ case "${1:-}" in
       --api-url http://127.0.0.1:18081 --token-file "$work/token" \
       --extract "$work/synthetic/erp/SD2.csv" --storage-address 127.0.0.1:9900
     ;;
+  browser)
+    ns="$2"
+    kubectl -n "$ns" apply -f infra/environments/preview/edge.yaml
+    kubectl -n "$ns" rollout status deploy/edge --timeout=60s
+    # A tenant of its own: in the first one `check` has loaded the same extract and saved its columns.
+    created="$(backend python -m horizon.entrypoints.admin create-tenant --slug "browser-$(date +%s)" --name "Browser")"
+    tenant="$(sed -n 's/^tenant created: \([0-9a-f-]*\) .*/\1/p' <<<"$created")"
+    (cd backend/tests/core/http && uv run --project ../../.. --no-sync python keycloak_token.py \
+      --tenant "$tenant" --roles planning-admin --account-out "$work/account.env")
+    set -a; source "$work/account.env"; set +a
+    # The object store's links name it as the cluster sees it (minio:9000); the runner has it on 9900.
+    HORIZON_E2E_URL=http://127.0.0.1:5173 HORIZON_E2E_HOST_RULES="MAP minio:9000 127.0.0.1:9900" \
+      HORIZON_E2E_EXTRACT="$work/synthetic/erp/SD2.csv" pnpm --filter @horizon/web run e2e
+    ;;
   logs)
     ns="$2"
     kubectl -n "$ns" get pods -o wide || true
     kubectl -n "$ns" describe pod -l app.kubernetes.io/name=horizon-worker || true  # restarts, OOM kills
     kubectl -n "$ns" logs job/horizon-migrations --tail=200 || true  # kept only when it failed
     kubectl -n "$ns" logs deploy/horizon-api --tail=200 || true
+    kubectl -n "$ns" describe pod -l app=edge || true
+    kubectl -n "$ns" logs deploy/edge --tail=100 || true
+    kubectl -n "$ns" logs deploy/horizon-web --tail=100 || true
     kubectl -n "$ns" logs deploy/horizon-worker --all-containers --prefix --tail=200 || true
     ;;
   down)
@@ -77,7 +100,7 @@ case "${1:-}" in
     rm -rf "$work"
     ;;
   *)
-    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | logs <namespace> | down" >&2
+    echo "usage: $0 cluster | services | join | check <namespace> <api-release> | browser <namespace> | logs <namespace> | down" >&2
     exit 2
     ;;
 esac

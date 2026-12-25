@@ -1,0 +1,8 @@
+# The cluster of the CI preview job (infra/scripts/preview-workflow.sh). The browser test (#87) opens the app at
+# http://127.0.0.1:5173, an address that the local Keycloak realm sends signed-in users back to.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30517, hostPort: 5173, listenAddress: 127.0.0.1 }  # the Service `edge` (edge.yaml)

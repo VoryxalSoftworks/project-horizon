@@ -5,6 +5,11 @@ import type { Level, Levels } from "./view";
 
 const ERRORS = [
   "plan_version_not_found",
+  "run_not_published",
+  "run_not_found",
+  "replaced_plan_changed",
+  "outcome_unknown",
+  "idempotency_key_in_use",
   "invalid_grid_query",
   "grid_not_ready",
   "grid_load_failed",

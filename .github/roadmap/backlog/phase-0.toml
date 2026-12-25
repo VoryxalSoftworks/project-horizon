@@ -1387,6 +1387,22 @@ acceptance = [
 ]
 prereqs = ["p0-data-ui", "p0-admin-ui", "p1-forecast-ui"]
 
+# #425, split from #87
+[[issue]]
+key = "p0-start-run-screen"
+milestone = "m0-app"
+area = "frontend"
+title = "frontend: start a forecast run in the web app"
+outcome = "A planner starts a forecast run in the web app, on the data they loaded, without calling the API by hand."
+acceptance = [
+  "A form offers the validated data versions, the first period to forecast and the horizon, with sensible values already filled in",
+  "It shows only to those who hold `forecast_runs.start`",
+  "The new run appears in the list of runs, which says when it is running, completed or failed, without a reload",
+  "A refusal of the API is shown in words",
+  "The end-to-end test starts its run here instead of through the API",
+]
+prereqs = ["p0-e2e"]
+
 
 # #194
 [[issue]]

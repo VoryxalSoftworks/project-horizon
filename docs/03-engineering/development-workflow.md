@@ -40,7 +40,7 @@ Implemented today in `.github/workflows/ci.yml`: `backend` (ruff, format, mypy, 
 | Tenant isolation | Cross-tenant test suite ([security §4](../01-architecture/08-multi-tenancy-and-security.md#4-tenant-isolation)) |
 | ML (nightly + on `ml/` changes) | Benchmark gate ([testing §5](testing-strategy.md#5-ml-evaluation-gates)) |
 | Build | Multi-arch images, SBOM (Syft), cosign signature |
-| E2E (on `main`) | Playwright against `sandbox` (against `dev` once AWS delivery is enabled) |
+| E2E | Playwright against the `preview` environment of the pull request; later also against `sandbox` after each deploy (against `dev` once AWS delivery is enabled) |
 
 ### What the checks cost
 

@@ -15,7 +15,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc -b",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@horizon/api-client-ts": "workspace:*",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@formatjs/icu-messageformat-parser": "^3.5.23",
+    "@playwright/test": "1.66.1",
     "@storybook/addon-a11y": "^11.0.5",
     "@storybook/addon-docs": "11.0.5",
     "@storybook/addon-themes": "^11.0.5",
