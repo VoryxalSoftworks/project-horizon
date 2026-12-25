@@ -255,6 +255,17 @@ def test_the_periods_after_the_end_of_sales_are_scored_and_learnt_as_recorded() 
     assert origin.scored.all() and not forecast(known, 60).scored[0].any()
 
 
+def test_the_periods_before_a_launch_are_scored_and_learnt_as_recorded() -> None:
+    demand, stock = with_empty_shelves(*range(65))
+    ended = pa.table({"item_code": pa.array([], pa.string()), "last_day_sold": pa.array([], pa.date32())})
+    launch = pa.array([demand.periods[65].item()], pa.date32())
+    known = demand.with_stock(stock)
+    dated = known.with_not_sold(not_sold(known, ended, pa.table({"item_code": ["S000"], "launch_date": launch})))
+    assert_same(forecast(dated, 70), forecast(demand, 70))
+    assert not np.array_equal(forecast(known, 70).point, forecast(demand, 70).point)
+    assert forecast(dated, 60).scored.all()
+
+
 def test_the_stock_of_a_scored_period_reaches_no_model() -> None:
     demand, stock = with_empty_shelves(61)
     one, two = forecast(demand, 60), forecast(demand.with_stock(stock), 60)

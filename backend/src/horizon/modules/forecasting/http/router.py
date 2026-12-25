@@ -43,10 +43,16 @@ from horizon.core.permissions import Permission
 from horizon.core.recurrence import Every, Recurrence
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
+from horizon.modules.forecasting.application import comparison, review, run_requests, schedules
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
-from horizon.modules.forecasting.application import review, run_requests, schedules
-from horizon.modules.forecasting.domain.errors import EventNotFound, InvalidEvent, TooManyEvents, UnknownLocations
+from horizon.modules.forecasting.domain.errors import (
+    EventNotFound,
+    InvalidEvent,
+    InvalidRunRequest,
+    TooManyEvents,
+    UnknownLocations,
+)
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
 from horizon.modules.forecasting.domain.exports import (
     ExportExpired,
@@ -60,7 +66,9 @@ from horizon.modules.forecasting.domain.exports import (
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
 from horizon.modules.forecasting.domain.runs import (
+    MODELS,
     SCOPE_PATTERN,
+    Pin,
     RunAccuracy,
     RunNotCompleted,
     RunNotFound,
@@ -172,6 +180,30 @@ class BacktestRequest(_Model):
         return self
 
 
+type Code = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class PinModel(_Model):
+    """A model chosen by hand for the series that have every code given: all the keys of the data's grain name one
+    series, fewer name a group, such as an item in every location."""
+
+    model: str = Field(description="The only model of those series", json_schema_extra={"enum": list(MODELS)})
+    item_code: Code | None = None
+    location_code: Code | None = None
+    customer_code: Code | None = None
+    channel_code: Code | None = None
+
+    @model_validator(mode="after")
+    def _names_series(self) -> Self:
+        if self.model not in MODELS:
+            raise ValueError("not a model that a run has")
+        self.pin()
+        return self
+
+    def pin(self) -> Pin:
+        return Pin(**self.model_dump())
+
+
 class RunStartRequest(_Model):
     snapshot_id: UUID = Field(description="The committed demand snapshot to forecast from")
     inventory_snapshot_id: UUID | None = Field(
@@ -184,6 +216,13 @@ class RunStartRequest(_Model):
     horizon: int = Field(ge=1, le=260, description="Periods forecast")
     window: int = Field(ge=1, le=3660, description="Periods of history used, the backtest's holdout included")
     backtest: BacktestRequest
+    pins: list[PinModel] | None = Field(
+        default=None,
+        max_length=1000,
+        description="Models chosen by hand. The pin with the most codes wins, then the first. Without this field the "
+        "run has the pins of its scope's published run; an empty list removes them. A code "
+        "that no series has pins nothing",
+    )
 
 
 class RunStartedOut(_Model):
@@ -202,7 +241,7 @@ class RunStartedOut(_Model):
     dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
 )
 @audited("forecast_run.requested")
-@raises(SnapshotNotFound, InventorySnapshotNotFound)
+@raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest)
 async def start_run(
     body: RunStartRequest,
     identity: Identity,
@@ -225,6 +264,7 @@ async def start_run(
         step=body.backtest.step,
         decision_lag=body.backtest.decision_lag,
         origins=body.backtest.origins,
+        pins=None if body.pins is None else tuple(pin.pin() for pin in body.pins),
     )
     tenant = identity.tenant
     # With a key, a retried start (after a rollback, or once the key has expired) starts the same run, not another;
@@ -233,10 +273,11 @@ async def start_run(
     digest = hashlib.sha256(request_json(request).encode()).hexdigest()
     run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
     await run_requests.check_snapshot(database, tenant, request)
+    resolved = await comparison.with_previous_run(database, tenant, request, run_id)
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:
-            await run_requests.request_run(connection, starter, tenant, request, run_id, actor=actor)
+            await run_requests.request_run(connection, starter, tenant, resolved, run_id, actor=actor)
             out = RunStartedOut(
                 id=run_id,
                 scope=request.scope,
@@ -504,6 +545,24 @@ class AccuracyOut(_Model):
         )
 
 
+class PinOut(_Model):
+    model: str
+    item_code: str | None = Field(description="Null when the pin is for every item, as for the other codes")
+    location_code: str | None
+    customer_code: str | None
+    channel_code: str | None
+
+    @classmethod
+    def of(cls, pin: Pin) -> PinOut:
+        return cls(
+            model=pin.model,
+            item_code=pin.item_code,
+            location_code=pin.location_code,
+            customer_code=pin.customer_code,
+            channel_code=pin.channel_code,
+        )
+
+
 class RunOut(_Model):
     id: UUID
     scope: str
@@ -513,6 +572,12 @@ class RunOut(_Model):
     as_of: date = Field(description="The first forecast period")
     horizon: int
     configuration_sha256: str
+    compared_run_id: UUID | None = Field(
+        description="The run whose models each series keeps unless the new ones are better by a margin; null for none"
+    )
+    pins: list[PinOut] = Field(
+        description="The models chosen by hand; the one with the most codes wins, then the first"
+    )
     created_at: datetime
     finished_at: datetime | None
     published_at: datetime | None = Field(
@@ -531,6 +596,8 @@ class RunOut(_Model):
             as_of=run.as_of,
             horizon=run.horizon,
             configuration_sha256=run.configuration_sha256,
+            compared_run_id=run.compared_run_id,
+            pins=[PinOut.of(pin) for pin in run.pins],
             created_at=run.created_at,
             finished_at=run.finished_at,
             published_at=summary.published_at,

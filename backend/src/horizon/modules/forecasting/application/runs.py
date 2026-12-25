@@ -39,6 +39,7 @@ from horizon.ml.foundation import MAX_HORIZON, PRETRAINED
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application.backtesting import BacktestInputs, backtest_series, rule_name
 from horizon.modules.forecasting.application.calendar import CalendarInputs, calendar_step, known_by
+from horizon.modules.forecasting.application.comparison import comparable
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.pretrained import run_models
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
@@ -47,6 +48,7 @@ from horizon.modules.forecasting.domain.runs import (
     RUN,
     Json,
     OutputsInvalid,
+    Pin,
     RunAccuracy,
     RunManifest,
     RunNotCompleted,
@@ -55,7 +57,10 @@ from horizon.modules.forecasting.domain.runs import (
     RunRecord,
     RunRequest,
     RunStatus,
+    Stability,
     canonical,
+    pins_of,
+    stability_of,
     supersedes,
 )
 from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
@@ -93,12 +98,18 @@ class RunSettings:
     challengers: tuple[str, ...] = tuple(CHALLENGERS)
     rule: str = TOP_MODELS  # what chooses the models of each series
     inventory: bool = False  # whether the run has an inventory snapshot; its manifest says which
+    stability: Stability | None = None  # the run its models are compared with; None for a scope's first
+    pins: tuple[Pin, ...] = ()  # the models chosen by hand
 
     def __post_init__(self) -> None:
         if unknown := set(self.challengers) - set(CHALLENGERS) - set(PRETRAINED):
             raise ValueError(f"unknown challengers: {sorted(unknown)}")
         if self.rule not in (BEST_MODEL, TOP_MODELS):
             raise ValueError(f"unknown rule: {self.rule}")
+        if self.rule != TOP_MODELS and (self.stability or self.pins):
+            raise ValueError("the rule before #28 neither compares runs nor has pinned models")
+        if unknown := {pin.model for pin in self.pins} - {backtest.BENCHMARK, *self.challengers}:
+            raise ValueError(f"pinned models the run does not have: {sorted(unknown)}")
 
     @property
     def pretrained(self) -> dict[str, Json]:
@@ -137,15 +148,28 @@ class RunSettings:
         }
         if self.pretrained:  # absent otherwise, so runs without them keep their configuration
             configuration["weights"] = self.pretrained
+        if self.stability is not None:  # as is what follows
+            configuration["stability"] = self.stability.as_json()
+        if self.pins:
+            configuration["pins"] = [pin.as_json() for pin in self.pins]
         return configuration
 
     @classmethod
     def from_configuration(cls, configuration: Mapping[str, Json]) -> RunSettings:
-        """The settings `configuration()` gave. Raises `RunInputsChanged` for one this code does not make, such as
-        other method versions: the run would give other results than its manifest says."""
+        """The settings `configuration()` gave, to compute with. Raises `RunInputsChanged` for one this code does not
+        make, such as other method versions: the run would give other results than its manifest says."""
+        settings = cls.recorded(configuration)
+        if settings.configuration() != dict(configuration):
+            raise RunInputsChanged("the run's configuration is not one this code makes")
+        return settings
+
+    @classmethod
+    def recorded(cls, configuration: Mapping[str, Json]) -> RunSettings:
+        """The settings a run was made with, whatever its method versions: to read its stored results, never to
+        compute. Raises `RunInputsChanged` for a configuration that cannot be read."""
         try:
             raw_backtest, raw_cleansing = _object(configuration["backtest"]), _object(configuration["cleansing"])
-            settings = cls(
+            return cls(
                 window=_int(configuration["window"]),
                 backtest=BacktestSettings(
                     horizon=_int(raw_backtest["horizon"]),
@@ -164,12 +188,11 @@ class RunSettings:
                 challengers=tuple(str(m) for m in _list(configuration["models"]) if m != backtest.BENCHMARK),
                 rule=str(configuration["choose"]),
                 inventory="stockouts" in _object(configuration["methods"]),
+                stability=stability_of(configuration),
+                pins=pins_of(configuration),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise RunInputsChanged("the run's configuration cannot be read") from error
-        if settings.configuration() != dict(configuration):
-            raise RunInputsChanged("the run's configuration is not one this code makes")
-        return settings
 
     def profiling(self, manifest: RunManifest) -> ProfilingInputs:
         return ProfilingInputs(
@@ -184,6 +207,8 @@ class RunSettings:
             self.backtest,
             self.cleansing,
             manifest.inventory_snapshot_id,
+            self.stability,
+            self.pins,
         )
 
     def forecasting(self, manifest: RunManifest) -> ForecastInputs:
@@ -240,6 +265,8 @@ def manifest_of(request: RunRequest) -> RunManifest:
                 origins=request.origins,
             ),
             inventory=request.inventory_snapshot_id is not None,
+            stability=None if request.previous_run_id is None else Stability(request.previous_run_id),
+            pins=request.pins or (),
         )
         return RunManifest(
             request.scope,
@@ -271,7 +298,21 @@ async def register_run(
         raise ForecastingError(f"a run with a pretrained model forecasts at most {MAX_HORIZON} periods")
     if settings.inventory != (manifest.inventory_snapshot_id is not None):
         raise RunInputsChanged("the run's configuration and its inventory snapshot do not go together")
-    await ingestion.get_snapshot(unit_of_work, context, manifest.snapshot_id)  # raises for a snapshot not here
+    snapshot = await ingestion.get_snapshot(unit_of_work, context, manifest.snapshot_id)  # raises for one not here
+    if settings.stability is not None:
+        try:
+            before = await get_run(unit_of_work, context, settings.stability.previous_run)
+        except RunNotFound:
+            raise RunInputsChanged("the run to compare with does not exist") from None
+        if before.scope != manifest.scope or not await comparable(
+            unit_of_work,
+            context,
+            before,
+            grain=snapshot.grain,
+            as_of=manifest.as_of,
+            holdout=settings.backtest.horizon,
+        ):
+            raise RunInputsChanged("the run cannot be compared with the one its configuration names")
     if manifest.inventory_snapshot_id is not None:
         await ingestion.get_inventory_snapshot(unit_of_work, context, manifest.inventory_snapshot_id)
     async with unit_of_work.transaction(context) as connection:
