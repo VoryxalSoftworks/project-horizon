@@ -1137,7 +1137,7 @@ wheels = [
 
 [[package]]
 name = "horizon"
-version = "0.12.0"
+version = "0.13.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -1181,6 +1181,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "pyyaml" },
     { name = "ruff" },
+    { name = "scipy" },
     { name = "statsforecast" },
     { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
@@ -1198,6 +1199,7 @@ ml = [
     { name = "mlforecast" },
     { name = "numpy" },
     { name = "polars" },
+    { name = "scipy" },
     { name = "statsforecast" },
     { name = "xlsxwriter" },
 ]
@@ -1248,6 +1250,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.8" },
+    { name = "scipy", specifier = ">=1.15" },
     { name = "statsforecast", specifier = ">=2.1.1" },
     { name = "torch", specifier = ">=2.7", index = "https://download.pytorch.org/whl/cpu" },
     { name = "types-pyyaml", specifier = ">=6" },
@@ -1263,6 +1266,7 @@ ml = [
     { name = "mlforecast", specifier = ">=1.0" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "polars", specifier = ">=2.2.0" },
+    { name = "scipy", specifier = ">=1.15" },
     { name = "statsforecast", specifier = ">=2.1.1" },
     { name = "xlsxwriter", specifier = ">=3.2" },
 ]
