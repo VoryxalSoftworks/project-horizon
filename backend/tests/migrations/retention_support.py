@@ -109,6 +109,7 @@ class Past:
         )
 
     async def subscribe(self, plan: str, years: int | None = None, *, days_ago: float = 60) -> None:
+        await self.admin.execute("SET session_replication_role = replica")  # the time is the database's otherwise
         await self.admin.execute(
             "INSERT INTO billing.subscriptions (tenant_id, plan, frozen_plan_years, updated_at) "
             "VALUES ($1, $2, $3, now() - $4 * interval '1 day') ON CONFLICT (tenant_id) DO UPDATE "
@@ -118,6 +119,7 @@ class Past:
             years,
             float(days_ago),
         )
+        await self.admin.execute("SET session_replication_role = origin")
 
     async def hold(self) -> None:
         await self.admin.execute(

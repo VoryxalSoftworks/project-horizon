@@ -16,9 +16,9 @@
 - `forecasting.expired_runs` and `planning.expired_plans`: what was deleted, written in the same transaction. The lake
   and ClickHouse are emptied from these rows. A row is closed, once, at least 7 days after it was written. The numbers
   of deleted plans stay used.
-- `tenancy.retention_holds`: a tenant in it loses neither runs nor plans.
+- `tenancy.retention_holds`: a tenant in it loses neither runs nor plans. Making a hold waits for a pass that runs.
 - `billing.subscriptions.frozen_plan_years`: how long the contract keeps frozen plans, in place of the plan's period; at
-  least 2.
+  least 2. A trigger writes `updated_at` when the plan or this changes: no frozen plan goes for 30 days after it.
 - `planning.plan_versions.based_on` becomes empty when the version it names is deleted, and only then.
 
 A table that starts to reference a run or a plan version must be added to these functions; a test fails until it is.
@@ -53,6 +53,9 @@ AS $$
         SELECT n.configuration #>> '{{stability,previous_run}}' AS run_id FROM forecasting.runs n
         WHERE n.tenant_id = {TENANT} AND n.status = 'running' AND n.created_at > now() - interval '760 minutes'
     )
+    , due_plans AS MATERIALIZED (
+        SELECT d.plan_version_id FROM planning.frozen_plans_past_retention() d WHERE d.held_by IS NULL
+    )
     SELECT r.id, e.ended_at, CASE
         WHEN EXISTS (SELECT 1 FROM tenancy.retention_holds h WHERE h.tenant_id = r.tenant_id) THEN 'hold'
         WHEN EXISTS (
@@ -60,12 +63,20 @@ AS $$
         ) THEN 'published'
         WHEN EXISTS (
             SELECT 1 FROM forecasting.run_pins p WHERE p.tenant_id = r.tenant_id AND p.run_id = r.id
-        ) THEN 'plan'
+        ) AND (EXISTS (
+            SELECT 1 FROM planning.plan_versions v WHERE v.tenant_id = r.tenant_id AND v.run_id = r.id
+              AND v.id NOT IN (SELECT d.plan_version_id FROM due_plans d)
+        ) OR NOT EXISTS (
+            SELECT 1 FROM planning.plan_versions v WHERE v.tenant_id = r.tenant_id AND v.run_id = r.id
+        )) THEN 'plan'
         WHEN EXISTS (
             SELECT 1 FROM forecasting.exports x
             WHERE x.tenant_id = r.tenant_id AND x.run_id = r.id AND x.expires_at > now()
         ) THEN 'export'
         WHEN r.id::text IN (SELECT c.run_id FROM compared c WHERE c.run_id IS NOT NULL) THEN 'running_run'
+        WHEN EXISTS (  -- all its plans are due: it goes after them, the same night
+            SELECT 1 FROM forecasting.run_pins p WHERE p.tenant_id = r.tenant_id AND p.run_id = r.id
+        ) THEN 'due_plans'
     END
     FROM forecasting.runs r
     -- One that never ended lived 12 h 40 min at most (RUN_LIFETIME).
@@ -213,6 +224,34 @@ END
 $$
 """  # noqa: S608
 
+# The lock is the one the passes take: the command that makes a hold, or changes a period, returns once a
+# pass that began
+# before it has ended.
+LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('forecasting.run_pins:' || NEW.tenant_id::text, 0));"
+HOLD_WAITS = f"""
+CREATE FUNCTION tenancy.retention_hold_waits() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    {LOCK}
+    RETURN NEW;
+END
+$$
+"""
+PERIOD_CHANGED = f"""
+CREATE FUNCTION billing.subscription_period_changed() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+    IF TG_OP = 'INSERT' OR (NEW.plan, NEW.frozen_plan_years) IS DISTINCT FROM (OLD.plan, OLD.frozen_plan_years) THEN
+        {LOCK}
+        NEW.updated_at := clock_timestamp();
+    ELSE
+        NEW.updated_at := greatest(OLD.updated_at, NEW.updated_at);
+    END IF;
+    RETURN NEW;
+END
+$$
+"""
+
 ORIGIN = """
 CREATE OR REPLACE FUNCTION planning.check_plan_version_origin() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -243,6 +282,14 @@ FUNCTIONS = {
     "planning.expire_frozen_plans(integer, timestamptz)": "worker_rt",
     "forecasting.runs_past_retention()": "api_rt",
     "planning.frozen_plans_past_retention()": "api_rt",
+}
+
+
+RECORDED = {
+    "tenancy.retention_holds": "true",
+    "billing.subscriptions": "frozen_plan_years IS NOT NULL",
+    "forecasting.expired_runs": "true",
+    "planning.expired_plans": "true",
 }
 
 
@@ -311,11 +358,21 @@ def upgrade() -> None:
     op.execute("GRANT SELECT, UPDATE (closed_at) ON forecasting.expired_runs, planning.expired_plans TO worker_rt")
     op.execute("GRANT SELECT ON planning.expired_plans TO api_rt")
 
+    op.execute(HOLD_WAITS)
+    op.execute(
+        "CREATE TRIGGER retention_hold_waits BEFORE INSERT ON tenancy.retention_holds "
+        "FOR EACH ROW EXECUTE FUNCTION tenancy.retention_hold_waits()"
+    )
+    op.execute(PERIOD_CHANGED)
+    op.execute(
+        "CREATE TRIGGER subscription_period_changed BEFORE INSERT OR UPDATE ON billing.subscriptions "
+        "FOR EACH ROW EXECUTE FUNCTION billing.subscription_period_changed()"
+    )
     op.execute(ORIGIN)
     op.execute("DROP TRIGGER plan_versions_lifecycle ON planning.plan_versions")
     # A change of `based_on` is judged by `plan_versions_origin` alone, which lets nothing else change with it.
     op.execute(LIFECYCLE.format(when="WHEN (OLD.based_on IS NOT DISTINCT FROM NEW.based_on) "))
-    for function in (RUNS_PAST, PLANS_PAST, EXPIRE_RUNS, EXPIRE_PLANS):
+    for function in (PLANS_PAST, RUNS_PAST, EXPIRE_RUNS, EXPIRE_PLANS):
         op.execute(function)
     for signature, role in FUNCTIONS.items():
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
@@ -323,6 +380,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # What these hold cannot be made again: without it, a hold or a contract's period is forgotten and files stay for
+    # good. The owner sees every tenant's rows only while row-level security is not forced on it.
+    for table, recorded in RECORDED.items():
+        op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+        op.execute(
+            f"DO $$ BEGIN IF EXISTS (SELECT 1 FROM {table} WHERE {recorded}) THEN "  # noqa: S608
+            f"RAISE EXCEPTION '{table} has records that a downgrade would lose'; END IF; END $$"
+        )
+        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+    op.execute("DROP TRIGGER subscription_period_changed ON billing.subscriptions")
+    op.execute("DROP FUNCTION billing.subscription_period_changed()")
     for signature in FUNCTIONS:
         op.execute(f"DROP FUNCTION {signature}")
     op.execute("DROP TRIGGER plan_versions_lifecycle ON planning.plan_versions")
@@ -333,4 +401,5 @@ def downgrade() -> None:
     op.execute("DROP TABLE planning.expired_plans")
     op.execute("DROP TABLE forecasting.expired_runs")
     op.execute("DROP TABLE tenancy.retention_holds")
+    op.execute("DROP FUNCTION tenancy.retention_hold_waits()")
     op.execute("ALTER TABLE billing.subscriptions DROP COLUMN frozen_plan_years")

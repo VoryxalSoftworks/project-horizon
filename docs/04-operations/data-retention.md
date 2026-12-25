@@ -26,12 +26,13 @@ New tenants are enrolled when they are created. For one made before:
    python -m horizon.entrypoints.admin retention-preview --tenant <id>
    ```
 
-   One line each: `run` or `plan`, its id, the day it ended or was frozen, and `due` or what holds it.
+   One line each: `run` or `plan`, its id, the day it ended or was frozen, and `due` or what holds it. `due_plans` is deleted too.
 
    | Held by | Meaning |
    |---|---|
    | `hold` | The tenant is on hold (§2) |
    | `published`, `plan`, `running_run` | The run is published, has a plan version, or is what a run being computed compares its models with |
+   | `due_plans` | Every plan version on the run is itself `due`: the run is deleted the same night, after them |
    | `export` | An export of it has not expired |
    | `no_period` | No period is known for its frozen plans: record one |
    | `period_changed` | The plan or the period changed in the last 30 days |
@@ -52,7 +53,7 @@ The reference is the id of the request, never a person's name. A hold keeps the 
 
 ## 3. A plan or a period was recorded wrong
 
-Correct it with `set-plan`. No frozen plan of the tenant is deleted for 30 days after any `set-plan`. To be sure, put the tenant on hold first.
+Correct it with `set-plan`. No frozen plan of the tenant is deleted for 30 days after any `set-plan`. To be sure, put the tenant on hold first. A hold or a `set-plan` waits for a pass that is running, and what that pass deleted is gone.
 
 ## 4. Something was deleted that should not have been
 

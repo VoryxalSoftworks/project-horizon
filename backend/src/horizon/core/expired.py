@@ -35,7 +35,8 @@ async def delete_rows(
     deletes, so the statement names the tenant.
 
     One id at a time: the largest run has hundreds of millions of rows, the reader's queries get 10 seconds and
-    a delete 10 minutes. An id without rows costs only the count, and that is the usual case: the projections pass deleted them."""
+    a delete 10 minutes. An id without rows costs only the count, and that is the usual case: the projections pass
+    deleted them."""
     found: dict[UUID, int] = {}
     for table in tables:
         count = f"SELECT count() AS n FROM {table} WHERE {column} = {{id:UUID}}"  # noqa: S608 - constants

@@ -3,13 +3,22 @@ the passes due. Run `make up` first."""
 
 from __future__ import annotations
 
+import asyncio
+import io
+from datetime import UTC, datetime
+
 import pytest
+from alembic import command
+from alembic.config import Config
+from conftest import BACKEND
 from retention_support import YEAR, Past, with_past
+from sqlalchemy.exc import DBAPIError
 
 from horizon.core.db_roles import API
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.entrypoints import admin
+from horizon.modules.forecasting.infrastructure import expired_runs_table
 from horizon.modules.tenancy import api as tenancy
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -30,11 +39,12 @@ def test_the_preview_is_what_the_pass_deletes(migrated: str, tenants: list[Tenan
             ("plan", str(frozen)): "due",
             ("run", str(due)): "due",
             ("run", str(shown)): "published",
-            ("run", str(base)): "plan",
+            ("run", str(base)): "due_plans",
         }
         assert (await x.runs(), await x.plans()) == before
         assert await x.expire_runs() == (1, 0) and await x.runs() == {shown, base}
         assert await x.expire_plans() == (1, 0, 1) and await x.plans() == set()
+        assert await x.expire_runs() == (1, 0) and await x.runs() == {shown}
 
     with_past(tenants, migrated, scenario)
 
@@ -59,6 +69,31 @@ def test_a_hold_is_made_once_audited_and_released(migrated: str, tenants: list[T
         ]
 
     with_past(tenants, migrated, scenario)
+
+
+def test_a_hold_waits_for_a_pass_that_runs(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(x: Past) -> None:
+        settings, tenant = load_settings(local_database_role=API), x.acme.tenant_id
+        await x.run(500)
+        async with x.work.transaction(x.acme) as connection:
+            assert await expired_runs_table.expire_runs(connection, 500, datetime.now(UTC)) == (1, 0)
+            holding = asyncio.create_task(admin._hold_retention(settings, tenant, "REQ-1"))
+            await asyncio.sleep(1)
+            assert not holding.done()  # "held" would be said of a run that is about to go
+        assert await holding
+
+    with_past(tenants, migrated, scenario)
+
+
+def test_a_downgrade_does_not_forget_a_hold(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(x: Past) -> None:
+        await x.hold()
+
+    with_past(tenants, migrated, scenario)
+    config = Config(toml_file=str(BACKEND / "pyproject.toml"), stdout=io.StringIO())
+    config.attributes["configure_logging"] = False
+    with pytest.raises(DBAPIError, match="tenancy.retention_holds has records"):
+        command.downgrade(config, "a4f8d2c6b173")
 
 
 def test_enrolling_makes_the_three_passes_due_in_order(migrated: str, tenants: list[TenantContext]) -> None:

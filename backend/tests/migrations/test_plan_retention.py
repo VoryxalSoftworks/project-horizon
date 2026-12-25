@@ -23,8 +23,8 @@ from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.pins import pin_published_run_in
 from horizon.modules.planning import api as planning
 from horizon.modules.planning.application.plan_retention import ExpiredPlans, expire_plans
-from horizon.modules.planning.application.versions import create_version_in
-from horizon.modules.planning.infrastructure import versions_table
+from horizon.modules.planning.application.versions import copy_version_in, create_version_in
+from horizon.modules.planning.infrastructure import expired_plans_table, versions_table
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -195,6 +195,43 @@ def test_a_copy_made_meanwhile_keeps_the_plan(migrated: str, tenants: list[Tenan
         finally:
             await other.close()
         assert old in await x.plans()
+
+    with_past(tenants, migrated, scenario)
+
+
+def test_a_copy_of_a_plan_that_goes_meanwhile_finds_none(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(x: Past) -> None:
+        await x.subscribe("essencial")
+        old = await x.plan(await x.run(3000), 3 * YEAR)
+
+        async def copy() -> None:
+            async with x.api.transaction(x.acme) as connection:
+                await copy_version_in(connection, x.acme, old, None, "Copy", pin_run=pin_published_run_in, actor=ACTOR)
+
+        async with x.work.transaction(x.acme) as connection:
+            assert (await expired_plans_table.expire_plans(connection, 50, datetime.now(UTC)))[0] == 1
+            copying = asyncio.create_task(copy())
+            await asyncio.sleep(1)
+            assert not copying.done()
+        with pytest.raises(planning.PlanVersionNotFound):
+            await copying
+
+    with_past(tenants, migrated, scenario)
+
+
+def test_the_30_days_are_the_databases(migrated: str, tenants: list[TenantContext]) -> None:
+    """Also for a correction by SQL, and for a time that somebody writes."""
+
+    async def scenario(x: Past) -> None:
+        await x.plan(await x.run(3000), 3 * YEAR)
+        for change in ("plan = 'essencial'", "frozen_plan_years = 2", "plan = 'essencial', updated_at = '2020-01-01'"):
+            await x.subscribe("enterprise")
+            async with x.api.transaction(x.acme) as connection:
+                await connection.execute(text(f"UPDATE billing.subscriptions SET {change}"))  # noqa: S608
+            assert [one.held_by for one in await planning.preview_plans(x.api, x.acme)] == ["period_changed"]
+        async with x.api.transaction(x.acme) as connection:  # without a change of the period, never earlier
+            await connection.execute(text("UPDATE billing.subscriptions SET updated_at = '2020-01-01'"))
+        assert await x.expire_plans() == (0, 0, 0)
 
     with_past(tenants, migrated, scenario)
 
