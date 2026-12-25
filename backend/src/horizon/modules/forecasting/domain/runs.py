@@ -240,6 +240,7 @@ class RunRecord:
     created_at: datetime
     finished_at: datetime | None
     inventory_snapshot_id: UUID | None = None
+    requested_by: str | None = None  # the user to tell how it ended; none for a key's run and for older ones
 
     @property
     def pins(self) -> tuple[Pin, ...]:

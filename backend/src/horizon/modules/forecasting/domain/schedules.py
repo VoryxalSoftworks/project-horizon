@@ -33,6 +33,7 @@ class RunSchedule:
     recurrence: Recurrence
     paused: bool
     updated_at: datetime
+    saved_by: str | None = None  # the user who last saved it, told how its runs end
 
 
 def scheduled_run_id(tenant_id: UUID, scope: str, due_at: datetime) -> UUID:

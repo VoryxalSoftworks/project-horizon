@@ -144,6 +144,7 @@ class ForecastActivities:
                 UUID(arg.run_id),
                 parse_manifest(arg.manifest) if arg.manifest else runs.manifest_of(parse_request(arg.request)),
                 code_version=self._code_version,
+                requested_by=arg.requested_by or None,
                 actor=_actor(),
             )
         except (ForecastingError, IngestionError) as error:

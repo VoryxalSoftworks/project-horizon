@@ -19,6 +19,7 @@ Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and work
 """
 
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
+from horizon.modules.tenancy.application.mail_contact import mail_contact
 from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.organizations import (
@@ -52,6 +53,7 @@ from horizon.modules.tenancy.domain.errors import (
     UserNotFound,
 )
 from horizon.modules.tenancy.domain.flags import Flag
+from horizon.modules.tenancy.domain.members import MailContact
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
@@ -74,6 +76,7 @@ __all__: list[str] = [
     "InvalidTenantName",
     "KeycloakOrganizations",
     "LastTenantAdmin",
+    "MailContact",
     "ManagedMember",
     "MemberDirectory",
     "MemberNotFound",
@@ -98,6 +101,7 @@ __all__: list[str] = [
     "feature_flags",
     "flag_enabled",
     "get_tenant",
+    "mail_contact",
     "member_activities",
     "members_router",
     "remove_member",

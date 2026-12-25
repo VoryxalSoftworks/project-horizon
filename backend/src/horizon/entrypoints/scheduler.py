@@ -33,7 +33,7 @@ from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.schedules import Starter, due_lag, run_due
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -48,6 +48,7 @@ from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.notifications import api as notifications
 
 logger = logging.getLogger("horizon.scheduler")
 
@@ -59,8 +60,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     """Each kind of due work and what starts it."""
     runs = StartedRuns.in_postgres(unit_of_work)
 
-    async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID) -> None:
-        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id)
+    async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID, saved_by: str | None) -> None:
+        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id, requested_by=saved_by)
 
     async def forecast_run(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
         return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now)
@@ -76,11 +77,18 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
 
+    async def notification_mail(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await notifications.start_due_mail(client, grants, runs, unit_of_work, context, item_id, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
+        notifications.MAIL_KIND: notification_mail,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
@@ -139,6 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=API)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
+        refuse_job_credentials(settings)  # secrets of other runtimes
         check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
     except SettingsError as exc:
         print(exc, file=sys.stderr)

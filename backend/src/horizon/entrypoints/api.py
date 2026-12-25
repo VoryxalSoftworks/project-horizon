@@ -57,6 +57,7 @@ from horizon.modules.forecasting.http.router import router as forecasting_router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
+from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
@@ -305,6 +306,7 @@ def create_app(
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(identity.router)
+    app.include_router(notifications.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

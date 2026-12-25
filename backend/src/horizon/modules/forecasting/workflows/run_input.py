@@ -46,6 +46,7 @@ class RunInput(TenantScoped):
     # RunRequest as JSON (`request_json`): a run started through the API, whose settings the worker resolves into
     # the manifest's configuration when it registers the run.
     request: str = ""
+    requested_by: str = ""  # the user who asked for the run, or saved its schedule; empty for an API key
     # Whether the run has the step of the segments. A run started before the step existed has a grant for the time
     # without it, so it goes on without.
     segments: bool = False

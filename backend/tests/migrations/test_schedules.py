@@ -52,8 +52,13 @@ class Started:
 
     runs: list[tuple[uuid.UUID, RunManifest, uuid.UUID]] = field(default_factory=list)
 
-    async def __call__(self, context: TenantContext, plan: RunManifest, run_id: uuid.UUID) -> None:
+    asked_by: list[str | None] = field(default_factory=list)
+
+    async def __call__(
+        self, context: TenantContext, plan: RunManifest, run_id: uuid.UUID, saved_by: str | None
+    ) -> None:
         self.runs.append((context.tenant_id, plan, run_id))
+        self.asked_by.append(saved_by)
 
 
 @dataclass
@@ -117,6 +122,21 @@ def test_a_schedule_starts_runs_with_new_ids(migrated: str, tenants: list[Tenant
             manifest(s.snapshot.id).horizon,
             compared_with(manifest(s.snapshot.id).configuration, s.published),
         )
+
+    scheduling(tenants, scenario)
+
+
+def test_a_scheduled_run_is_asked_for_by_the_user_who_last_saved_it(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(s: Scheduling) -> None:
+        for weeks, actor in enumerate((audit.Actor.user("ana"), audit.Actor.user("bruno"), ACTOR)):
+            await schedules.save_schedule(
+                s.api_work, s.acme, "default", MONDAYS, paused=False, actor=actor, now=NOW + timedelta(days=7 * weeks)
+            )
+            await s.tick(FIRST_DUE + timedelta(days=7 * weeks, seconds=1))
+
+        assert s.started.asked_by == ["ana", "bruno", None]  # the last was saved by no user
 
     scheduling(tenants, scenario)
 

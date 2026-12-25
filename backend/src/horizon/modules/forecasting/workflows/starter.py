@@ -40,12 +40,13 @@ async def start_forecast_run(
     manifest: RunManifest | RunRequest,
     *,
     run_id: UUID | None = None,
+    requested_by: str | None = None,
     task_queue: str = FORECAST_TASK_QUEUE,
     compute_queue: str = FORECAST_COMPUTE_QUEUE,
 ) -> UUID:
     """Start the run now and return its id, a new one unless `run_id` is given. Starting a run id again starts
     nothing: the run that has it goes on (or has finished). A `RunRequest` (the API's) is resolved into the
-    manifest by the worker when it registers the run."""
+    manifest by the worker when it registers the run. `requested_by` is the user to tell how the run ended."""
     fields = (
         {"request": request_json(manifest)}
         if isinstance(manifest, RunRequest)
@@ -60,7 +61,12 @@ async def start_forecast_run(
             context,
             RUN_KIND,
             lambda grant: RunInput(
-                grant=grant, run_id=str(run_id), compute_queue=compute_queue, segments=True, **fields
+                grant=grant,
+                run_id=str(run_id),
+                compute_queue=compute_queue,
+                segments=True,
+                requested_by=requested_by or "",
+                **fields,
             ),
             kind=RUN_KIND,
             key=str(run_id),
