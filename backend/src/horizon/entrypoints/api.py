@@ -43,7 +43,7 @@ from horizon.core.readiness import (
 )
 from horizon.core.settings import Settings, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry, instrument_app
-from horizon.core.temporal import connect
+from horizon.core.temporal import connect, tenant_keys
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantWorkflows
@@ -61,6 +61,7 @@ from horizon.modules.inventory.http.router import router as inventory_router  # 
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.api")
 
@@ -261,6 +262,7 @@ def create_app(
                 app.state.tenant_cache = tenant_cache
                 app.state.object_storage = object_storage
                 app.state.tenant_workflows = tenant_workflows
+                app.state.tenant_keys = tenant_keys(settings)
                 app.state.readiness_checks = {
                     **checks,
                     "identity": _identity_check(token_verifier),
@@ -287,6 +289,7 @@ def create_app(
     app.state.tenant_cache = TenantCache(None)  # the lifespan sets the real one; a pass-through until then
     app.state.object_storage = None  # set by the lifespan when object storage is configured
     app.state.tenant_workflows = None  # set by the lifespan when Temporal and the grant key are configured
+    app.state.tenant_keys = None  # set by the lifespan when a key service is configured
     app.state.serving = None  # set by the lifespan when ClickHouse and its key are configured
     install_problem_handlers(app)  # every error is application/problem+json (09-api-design §3.3)
     install_contract(app)  # the contract declares those errors, the token and Idempotency-Key
@@ -310,6 +313,7 @@ def create_app(
     app.include_router(tenancy.members_router)
     app.include_router(identity.router)
     app.include_router(notifications.router)
+    app.include_router(webhooks.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

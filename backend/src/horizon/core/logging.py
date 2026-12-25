@@ -142,6 +142,8 @@ def configure_logging(*, level: str, environment: str, extra_handlers: Sequence[
     # httpx logs each request with its whole URL, whose query can hold a person's address (the identity provider's
     # user search). Its spans say the rest.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # At debug level, httpcore logs the answer's headers: a webhook's receiver writes those.
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def _request_id(headers: Headers) -> str:
