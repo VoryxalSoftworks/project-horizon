@@ -133,5 +133,8 @@ ENGINE = Merge(${database}, '^plan_folds(_by_code)?$');
 
 GRANT SELECT ON ${database}.plan_folds_all TO ${database}_reader;
 
--- Retention deletes the errors of a pruned run from both.
+-- Retention deletes from both tables: a pruned run's errors, and all of an expired run or plan.
 GRANT ALTER DELETE ON ${database}.forecast_errors_by_code TO ${database}_retention;
+GRANT ALTER DELETE ON ${database}.forecast_series_by_code TO ${database}_retention;
+GRANT ALTER DELETE ON ${database}.plan_edits_by_code TO ${database}_retention;
+GRANT ALTER DELETE ON ${database}.plan_folds_by_code TO ${database}_retention;

@@ -147,6 +147,7 @@ The [ADR index](docs/02-adr/README.md) lists every significant decision, the alt
 | [Incident response](docs/04-operations/incident-response.md) | Severity levels, on-call, communication |
 | [Audit integrity](docs/04-operations/audit-integrity.md) | What each finding of the audit check means and what to do |
 | [Customer onboarding](docs/04-operations/customer-onboarding.md) | From signed contract to first published forecast |
+| [Data retention](docs/04-operations/data-retention.md) | What is deleted from a tenant every week, how to see it first, and how to stop it |
 | [Tenant offboarding](docs/04-operations/tenant-offboarding.md) | Closing a customer's tenant, reopening it, and when its data may be erased |
 | [Data subject requests](docs/04-operations/data-subject-requests.md) | Answering a person who asks for their data, its correction or its deletion |
 | [Self-hosted CI runner](docs/04-operations/self-hosted-runner.md) | Running each contributor's checks on their own PC, and the shared jobs on the admins' |

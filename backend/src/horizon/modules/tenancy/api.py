@@ -18,6 +18,8 @@ fills a tenant's list of members for the operator command `members-sync`.
 operator commands `tenant-close` and `tenant-reopen` (ADR-0026).
 `export_user`, `correct_user` and `delete_user` (`SubjectDirectory`, the same adapter) answer a user who asks for their
 data, for the operator commands `user-export`, `user-correct` and `user-delete` (ADR-0027).
+`hold_retention` and `release_retention` stop and resume the deletion of a tenant's old runs and plans, for the operator
+command `retention-hold` (issue #463).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
@@ -42,6 +44,7 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationDirectory,
     OrganizationExists,
 )
+from horizon.modules.tenancy.application.retention_hold import hold_retention, release_retention
 from horizon.modules.tenancy.application.revocation import Deactivation, MemberDirectory, deactivate_user, remove_member
 from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorDirectory,
@@ -145,10 +148,12 @@ __all__: list[str] = [
     "feature_flags",
     "flag_enabled",
     "get_tenant",
+    "hold_retention",
     "kept_after_deletion",
     "mail_contact",
     "member_activities",
     "members_router",
+    "release_retention",
     "remove_member",
     "reopen_tenant",
     "reset_second_factor",

@@ -58,6 +58,8 @@
 "ingestion.agents(enrolment_expires_at)" = ["INSERT"]
 "billing.subscriptions" = ["INSERT", "SELECT", "UPDATE"]
 "billing.usage_daily" = ["SELECT"]
+"planning.expired_plans" = ["SELECT"]  # the numbers of deleted versions stay used
+"tenancy.retention_holds" = ["DELETE", "INSERT", "SELECT"]
 "billing.usage_warnings" = ["SELECT"]
 "forecasting.runs" = ["SELECT"]
 "forecasting.published_runs" = ["SELECT"]
@@ -136,6 +138,10 @@
 "webhooks.deliveries" = ["SELECT"]
 
 [worker_rt]
+"forecasting.expired_runs" = ["SELECT"]
+"forecasting.expired_runs(closed_at)" = ["UPDATE"]
+"planning.expired_plans" = ["SELECT"]
+"planning.expired_plans(closed_at)" = ["UPDATE"]
 "planning.adjustments" = ["SELECT"]
 "planning.adjustments(status)" = ["UPDATE"]
 "planning.adjustments(series)" = ["UPDATE"]

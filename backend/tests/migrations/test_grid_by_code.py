@@ -358,7 +358,7 @@ def test_a_downgrade_stops_while_a_run_is_by_code(migrated: str) -> None:
         finally:
             await admin.close()
 
-    before = "a4f8d2c6b173"
+    before = "c5a8e1f4d729"
     asyncio.run(loaded(False))  # one in the old table does not stop it
     command.downgrade(alembic_config(), before)
     command.upgrade(alembic_config(), "head")

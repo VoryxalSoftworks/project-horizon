@@ -4,8 +4,8 @@
 every run loaded before this.
 
 Revision ID: 4c7e2a9d5b13
-Revises: a4f8d2c6b173
-Create Date: 2026-12-25 22:00:00
+Revises: c5a8e1f4d729
+Create Date: 2026-12-26 05:00:00
 """
 
 from collections.abc import Sequence
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "4c7e2a9d5b13"
-down_revision: str | Sequence[str] | None = "a4f8d2c6b173"
+down_revision: str | Sequence[str] | None = "c5a8e1f4d729"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
