@@ -1,5 +1,6 @@
 """What an edit does to numbers, and which edits meet, without a database (issue #431)."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from uuid import UUID
 
@@ -19,12 +20,14 @@ from horizon.modules.planning.domain.edits import (
     Span,
     Totals,
     built_on,
+    check_periods,
     effect,
     needs_fold,
     overlap,
     span,
+    to_carry,
 )
-from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread
+from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread, PeriodsGone
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, Level
 
 JAN, FEB = date(2027, 1, 4), date(2027, 2, 1)
@@ -171,3 +174,47 @@ def test_an_edit_and_its_undo_leave_nothing_to_stand_on(undoes: tuple[int | None
 def test_edits_are_folded_when_reads_feel_them() -> None:
     assert not needs_fold(FOLD_ROWS, 10) and needs_fold(FOLD_ROWS + 1, 10)
     assert not needs_fold(100_000, 200_000) and needs_fold(100_001, 200_000)
+
+
+def test_what_failed_or_was_undone_is_not_carried() -> None:
+    failed, *others = later(None, None, 3, None)
+    edits = [replace(failed, status=EditStatus.FAILED, series=None, delta=None, error_code="x"), *others]
+    assert [edit.seq for edit in to_carry(edits, ())] == [5]
+
+
+@pytest.mark.parametrize(
+    ("types", "named"),
+    [
+        ((), None),
+        ((DemandType.ORDER,), DemandType.ORDER),
+        ((DemandType.ORDER, DemandType.SHIPMENT), None),
+    ],
+)
+def test_a_carried_edit_names_the_only_demand_type_there_was(
+    types: tuple[DemandType, ...], named: DemandType | None
+) -> None:
+    (edit,) = to_carry(later(None), types)
+    assert edit.change.demand_type is named
+
+
+@pytest.mark.parametrize(
+    ("operation", "run_first", "periods", "own", "holds"),
+    [
+        (Operation.SET_TOTAL, JAN, 8, Bucket.WEEK, True),
+        (Operation.SET_TOTAL, date(2027, 1, 11), 8, Bucket.WEEK, False),  # the first week is over
+        (Operation.DELTA, date(2027, 1, 11), 8, Bucket.WEEK, False),
+        (Operation.SCALE, date(2027, 1, 11), 8, Bucket.WEEK, True),
+        (Operation.SET_TOTAL, JAN, 4, Bucket.WEEK, False),  # a shorter run: the last week is not in it
+        (Operation.SCALE, date(2027, 2, 8), 8, Bucket.WEEK, False),  # all of them are over
+        (Operation.SCALE, date(2027, 1, 1), 8, Bucket.MONTH, False),
+    ],
+)
+def test_an_amount_needs_all_of_its_periods(
+    operation: Operation, run_first: date, periods: int, own: Bucket, holds: bool
+) -> None:
+    asked = change(operation=operation)  # five weeks, from JAN to FEB
+    if holds:
+        check_periods(asked, Bucket.WEEK, run_first, periods, own)
+    else:
+        with pytest.raises(PeriodsGone):
+            check_periods(asked, Bucket.WEEK, run_first, periods, own)

@@ -18,8 +18,8 @@ from horizon.core.clickhouse_loads import COLUMNS, TENANT, ProjectionMismatch
 from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.modules.planning.domain.edits import Edit, EditStatus, Progress, effect, needs_fold, span
-from horizon.modules.planning.domain.errors import PlanVersionNotFound
+from horizon.modules.planning.domain.edits import Edit, EditStatus, Progress, check_periods, effect, needs_fold, span
+from horizon.modules.planning.domain.errors import DemandTypeRequired, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
@@ -113,6 +113,11 @@ async def _apply(
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         done = await adjustments_table.progress(connection, version.id)
         largest = await adjustments_table.largest_before(connection, version.id, edit.seq)
+        made_in = None  # the run that a carried edit was made for
+        if edit.carried_from is not None and version.based_on is not None:
+            earlier = await versions_table.get_version(connection, version.based_on)
+            if earlier is not None:
+                made_in = await grid_loads_table.get_run_periods(connection, earlier.run_id)
         undone = None
         if edit.undoes is not None:
             undone = await adjustments_table.get_edit(connection, version.id, seq=edit.undoes)
@@ -129,6 +134,14 @@ async def _apply(
     folded = done.folded if not again and done.folded < edit.seq else 0
     before = Progress(edit.seq - 1, failed, folded=folded, largest=largest)
     numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before)
+    if edit.carried_from is not None:
+        if made_in is None:
+            raise ProjectionMismatch(
+                f"plan version {version.id}, edit {edit.seq}: the run it was made for is not loaded"
+            )
+        if edit.change.demand_type is None and len(run.demand_types) > 1:
+            raise DemandTypeRequired("the run has series of several demand types, and the edit names none")
+        check_periods(edit.change, made_in.bucket, run.first, run.periods, run.bucket)
     places = span(edit.change.first, edit.change.last, run.first, run.periods, run.bucket)
     ask = partial(Serving(clickhouse, identities).query, context)
     found = effect(edit.change, await edit_reads.read_totals(ask, numbers, edit.change, places))

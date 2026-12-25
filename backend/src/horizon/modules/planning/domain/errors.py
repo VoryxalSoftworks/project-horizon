@@ -85,6 +85,23 @@ class NothingToSpread(PlanningError):
     title = "Nothing to spread the edit over"
 
 
+class PeriodsGone(PlanningError):
+    """An edit of an earlier version whose periods the new version's run does not have, or not all of them where the
+    edit is an amount: put on fewer periods, it would raise them more than its author asked."""
+
+    code = "periods_gone"
+    status = 422
+    title = "The plan no longer has these periods"
+
+
+class RunOfAnotherScope(PlanningError):
+    """A version is made from an earlier one on a run of the same scope only."""
+
+    code = "run_of_another_scope"
+    status = 422
+    title = "The forecast run is of another scope"
+
+
 class AdjustmentStale(PlanningError):
     """Edits that the author had not seen changed the same scope: a total is not set over them (ADR-0018)."""
 

@@ -9,7 +9,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -131,6 +131,9 @@ class AdjustmentOut(_Model):
     operation: Operation = Field(description="`undo` takes back what an earlier edit added")
     value: float = Field(description="Of an undo: what it adds in all")
     undoes: int | None = Field(description="The `seq` of the edit that an undo takes back; null for the others")
+    carried_from: int | None = Field(
+        description="The `seq` that it has in the version this one was made from (`based_on`); null when made here"
+    )
     scope: list[ScopeOut]
     first: date = Field(description="The start of its first period")
     last: date = Field(description="The start of its last period")
@@ -142,7 +145,8 @@ class AdjustmentOut(_Model):
     series: int | None = Field(description="How many series it changed, once applied")
     delta: float | None = Field(description="What it added in all, once applied")
     error_code: str | None = Field(
-        description="Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or "
+        description="Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, "
+        "`periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or "
         "`not_applied` for a fault of the service"
     )
 
@@ -160,6 +164,7 @@ class AdjustmentOut(_Model):
             operation=change.operation,
             value=change.value,
             undoes=edit.undoes,
+            carried_from=edit.carried_from,
             scope=scope,
             first=change.first,
             last=change.last,
@@ -179,6 +184,10 @@ class CreatedAdjustmentOut(AdjustmentOut):
         description=f"The edits after `base_seq` that changed the same scope, the newest {LISTED}: this one applies on "
         "top of them"
     )
+
+
+class CarriedAdjustmentOut(AdjustmentOut):
+    delta_before: float = Field(description="What it added in all in the earlier version; `delta` is what it adds here")
 
 
 class PreviewOut(_Model):
@@ -343,6 +352,35 @@ async def list_plan_adjustments(
     """The version's edits, the newest first."""
     found, cursor = await service.list_edits(database, identity.tenant, plan_version_id, page)
     return CursorPage(items=[AdjustmentOut.of(edit) for edit in found], next_cursor=cursor)
+
+
+@router.get(
+    "/plan-versions/{plan_version_id}/carried-adjustments",
+    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+)
+@raises(PlanVersionNotFound, AdjustmentsPending, WorkflowsUnavailable)
+async def list_carried_adjustments(
+    plan_version_id: UUID,
+    identity: Identity,
+    database: Database,
+    workflows: WorkflowsIfAny,
+    page: Annotated[PageParams, Depends(page_params)],
+    threshold: Annotated[
+        float, Query(ge=0, le=1000, allow_inf_nan=False, description="A share of `delta_before`: 0.1 is 10 %")
+    ] = 0.1,
+) -> CursorPage[CarriedAdjustmentOut]:
+    """Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
+    not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
+    that was not made from another. `409 adjustments_pending` until all of them are applied."""
+    try:
+        found, cursor = await service.list_carried(database, identity.tenant, plan_version_id, threshold, page)
+    except AdjustmentsPending:  # their workflow may have been lost
+        last = await service.lost_edits(database, identity.tenant, plan_version_id)
+        if last is not None:
+            await start_edits(workflows, identity.tenant, plan_version_id, last)
+        raise
+    items = [CarriedAdjustmentOut(**AdjustmentOut.of(edit).model_dump(), delta_before=before) for edit, before in found]
+    return CursorPage(items=items, next_cursor=cursor)
 
 
 def _newest(edits: Sequence[Edit]) -> list[AdjustmentOut]:
