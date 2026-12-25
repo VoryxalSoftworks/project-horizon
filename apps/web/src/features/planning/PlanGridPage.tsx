@@ -3,7 +3,7 @@ import { useIntl } from "react-intl";
 
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
-import { getPlan, type Plan } from "./api";
+import { getPlan, readDemandTypes, type Plan } from "./api";
 import { GridTable } from "./GridTable";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
@@ -57,6 +57,9 @@ export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
   );
 }
 
+/** The refusals of a request that names no demand type, or one that the plan does not have. */
+const UNTYPED = new Set(["demand_type_required", "invalid_grid_query"]);
+
 interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
   plan: Plan;
   levels: Levels;
@@ -64,18 +67,41 @@ interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
 
 function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
   const intl = useIntl();
-  const view = viewOf(search, levels);
+  const [types, setTypes] = useState(plan.demand_types);
+  const view = viewOf(search, levels, types);
   const grid = useGrid(plan.id, view);
+  /** A plan says its demand types only once it was opened: the first answer, or a refusal, means that it was. */
+  const canAskTypes =
+    types === null && (grid.state === "ready" || UNTYPED.has(grid.code ?? "")) ? grid.state : "no";
+  const [typesFailed, setTypesFailed] = useState(false);
+  useEffect(() => {
+    if (canAskTypes === "no") return;
+    let current = true;
+    readDemandTypes(plan.id).then(
+      (found) => {
+        if (!current) return;
+        setTypes(found);
+        setTypesFailed(found === null);
+      },
+      () => {
+        if (current) setTypesFailed(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [canAskTypes, plan.id]);
+  const asking = canAskTypes === "failed" && !typesFailed;
   /** The address that a change was refused at, for being too long: the message goes with it. */
   const [refusedAt, setRefusedAt] = useState<string>();
-  const here = JSON.stringify(addressOf(view, levels));
+  const here = JSON.stringify(addressOf(view, levels, types));
   // Two changes can come before the address has the first one.
   const latest = useRef(view);
   useEffect(() => {
     latest.current = view;
   });
   const show = (next: View, replace = false) => {
-    const address = addressOf(next, levels);
+    const address = addressOf(next, levels, types);
     const fits = fitsAddress(address);
     setRefusedAt(fits ? undefined : here);
     if (fits) {
@@ -88,20 +114,35 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
     <>
       <PlanHeader plan={plan} />
       <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.noEdits" })}</p>
-      <ViewControls planId={plan.id} levels={levels} view={view} onView={show} />
+      <ViewControls
+        planId={plan.id}
+        levels={levels}
+        types={types ?? []}
+        view={view}
+        onView={show}
+      />
+      {types !== null && view.type !== undefined && (
+        <p className="text-sm">
+          {intl.formatMessage(
+            { id: "planning.demand.shown" },
+            { type: intl.formatMessage({ id: `data.value.${view.type}` }) },
+          )}
+        </p>
+      )}
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
-      {(grid.state === "loading" || grid.state === "preparing") && (
+      {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
           {intl.formatMessage({
-            id: grid.state === "loading" ? "common.loading" : "planning.preparing",
+            id: grid.state === "preparing" ? "planning.preparing" : "common.loading",
           })}
         </p>
       )}
-      {grid.state === "failed" && (
+      {grid.state === "failed" && !asking && (
         <Failure
           message={errorMessage}
           code={grid.code ?? "unexpected"}
           onRetry={() => {
+            setTypesFailed(false);
             grid.read([]);
           }}
         />

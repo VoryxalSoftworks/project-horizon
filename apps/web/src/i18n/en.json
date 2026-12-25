@@ -648,5 +648,8 @@
   "planning.history.superseded": "Superseded on {day}",
   "planning.new.scopeGone": "The chosen scope has no published forecast in the list any more. Choose another.",
   "planning.new.openLoading": "Checking for plans in progress on this forecast…",
-  "planning.error.outcome_unknown": "It could not be confirmed whether the step was taken. Try again: if it was taken already, it is not repeated."
+  "planning.error.outcome_unknown": "It could not be confirmed whether the step was taken. Try again: if it was taken already, it is not repeated.",
+  "planning.demand": "Demand",
+  "planning.demand.shown": "Demand shown: {type}. The plan has more than one kind, and they are never added.",
+  "planning.error.demand_type_required": "This plan has more than one kind of demand, and which ones could not be read. Try again."
 }

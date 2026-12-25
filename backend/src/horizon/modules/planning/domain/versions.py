@@ -14,6 +14,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from uuid import UUID
 
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import PlanVersionWrongState
 
 
@@ -60,6 +61,7 @@ class PlanVersion:
     name: str
     run_id: UUID
     hierarchies: Mapping[str, int]  # the version of each hierarchy, by its name
+    demand_types: tuple[DemandType, ...] | None  # of its run's series; None while the grid never loaded the run
     status: PlanStatus
     revision: int  # grows with each move, so a state the version comes back to is another revision
     created_at: datetime

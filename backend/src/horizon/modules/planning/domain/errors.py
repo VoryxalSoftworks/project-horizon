@@ -35,6 +35,14 @@ class InvalidGridQuery(PlanningError):
     title = "Invalid grid query"
 
 
+class DemandTypeRequired(PlanningError):
+    """The plan's run has series of several demand types, which are never added, and the request names none."""
+
+    code = "demand_type_required"
+    status = 422
+    title = "Demand type required"
+
+
 class GridLoadFailed(RetryLater, PlanningError):
     """What the grid reads could not be loaded for this plan version, for a reason that asking again does not change.
     It is tried again after a while."""

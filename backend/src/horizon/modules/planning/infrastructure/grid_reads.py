@@ -76,6 +76,9 @@ def _by_row(
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
     where = ["run_id = {run:UUID}"]
+    if query.demand_type is not None:
+        where.append("demand_type = {demand_type:String}")
+        params["demand_type"] = query.demand_type.value
     for place, condition in enumerate(query.conditions):
         where.append(_condition(condition, versions, f"c{place}", params))
     if after is not None:

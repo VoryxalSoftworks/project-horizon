@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
+from horizon.modules.planning.infrastructure import grid_loads_table
 
 _metadata = MetaData(schema="planning")
 plan_versions = Table(
@@ -69,7 +70,17 @@ def _versions() -> Select[Any]:
         .where(pinned.c.tenant_id == plan_versions.c.tenant_id, pinned.c.plan_version_id == plan_versions.c.id)
         .scalar_subquery()
     )
-    return select(plan_versions, hierarchies.label("hierarchies"))
+    loads = grid_loads_table.grid_loads
+    types = (
+        select(loads.c.demand_types)
+        .where(
+            loads.c.tenant_id == plan_versions.c.tenant_id,
+            loads.c.kind == grid_loads_table.RUN,
+            loads.c.target_id == plan_versions.c.run_id,
+        )
+        .scalar_subquery()
+    )
+    return select(plan_versions, hierarchies.label("hierarchies"), types.label("demand_types"))
 
 
 def _version(row: RowMapping) -> PlanVersion:
@@ -79,6 +90,7 @@ def _version(row: RowMapping) -> PlanVersion:
             **values,
             "status": PlanStatus(row["status"]),
             "hierarchies": dict(sorted((row["hierarchies"] or {}).items())),
+            "demand_types": grid_loads_table.demand_types(row["demand_types"]),
         }
     )
 

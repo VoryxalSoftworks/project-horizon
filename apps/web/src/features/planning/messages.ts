@@ -11,6 +11,7 @@ const ERRORS = [
   "outcome_unknown",
   "idempotency_key_in_use",
   "invalid_grid_query",
+  "demand_type_required",
   "grid_not_ready",
   "grid_load_failed",
   "serving_busy",

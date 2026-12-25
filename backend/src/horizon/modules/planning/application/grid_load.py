@@ -5,7 +5,7 @@ recorded in `planning.grid_loads`, whatever the number of plans that use it. A r
 from __future__ import annotations
 
 import io
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date
 from typing import Protocol
 from uuid import UUID
@@ -19,6 +19,7 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.catalog.api import read_hierarchy_members_in
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import PlanVersionNotFound
 from horizon.modules.planning.domain.grid import Bucket
 from horizon.modules.planning.infrastructure import grid_loads_table, versions_table
@@ -38,6 +39,8 @@ class LoadedRun(Protocol):
     def periods(self) -> int: ...
     @property
     def bucket(self) -> str: ...
+    @property
+    def demand_types(self) -> Sequence[str]: ...
 
 
 # `forecasting.api.load_grid_series`. The worker passes it in: that module needs the `ml` group, which the API, where
@@ -74,7 +77,8 @@ async def load_grid(
         beat()
     if run is None:
         loaded = await load_run(unit_of_work, storage, clickhouse, identities, context, version.run_id, beat)
-        periods = RunPeriods(loaded.first_period, loaded.periods, Bucket(loaded.bucket))
+        types = tuple(DemandType(one) for one in loaded.demand_types)
+        periods = RunPeriods(loaded.first_period, loaded.periods, Bucket(loaded.bucket), types)
         async with unit_of_work.transaction(context) as connection:
             await grid_loads_table.record_run(connection, context.tenant_id, version.run_id, loaded.series, periods)
 

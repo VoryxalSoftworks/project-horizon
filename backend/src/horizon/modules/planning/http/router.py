@@ -34,6 +34,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import versions as service
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import PlanVersionNotFound, PlanVersionWrongState
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
 from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
@@ -71,6 +72,10 @@ class PlanVersionOut(_Model):
     hierarchies: dict[str, int] = Field(
         description="The version of each hierarchy the plan was made with, by the hierarchy's name"
     )
+    demand_types: list[DemandType] | None = Field(
+        description="The demand types of the run's series: with several, the grid needs one named. Empty when they "
+        "have none; null while the run was never loaded for the grid"
+    )
     status: str = Field(description="draft, in_review, published, superseded or frozen")
     created_at: datetime
     created_by: str
@@ -91,6 +96,7 @@ class PlanVersionOut(_Model):
             name=version.name,
             run_id=version.run_id,
             hierarchies=dict(version.hierarchies),
+            demand_types=None if version.demand_types is None else list(version.demand_types),
             status=version.status.value,
             created_at=version.created_at,
             created_by=version.created_by,

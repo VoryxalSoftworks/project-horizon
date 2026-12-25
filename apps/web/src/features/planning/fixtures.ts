@@ -13,6 +13,7 @@ export const plan: Plan = {
   name: "Janeiro",
   run_id: "01a2a8bc-0000-7000-8000-000000000002",
   hierarchies: { product: 4, location: 1 },
+  demand_types: [],
   status: "draft",
   created_at: "2026-12-24T12:00:00Z",
   created_by: "user-1",
@@ -46,6 +47,7 @@ const PERIODS: Record<string, string[] | undefined> = {
 /** The statuses of the API's refusals. */
 export const STATUS: Record<string, number | undefined> = {
   invalid_grid_query: 422,
+  demand_type_required: 422,
   rate_limited: 429,
   serving_busy: 503,
   serving_unavailable: 503,
@@ -85,6 +87,7 @@ export function answer(query: GridQuery, pageSize = 200) {
   const end = start + pageSize;
   return {
     measure: "statistical",
+    demand_type: query.demand_type ?? null,
     periods: PERIODS[query.bucket ?? "own"] ?? [],
     rows: all.slice(start, end).map(([code, name], place) => ({
       code,
@@ -98,9 +101,9 @@ export function answer(query: GridQuery, pageSize = 200) {
 }
 
 /** The plan's own answers; undefined for a path that is not of a plan. */
-export function planApi(path: string): Response | undefined {
-  if (path === "/api/v1/plan-versions") return Response.json({ items: [plan], next_cursor: null });
-  if (path === `/api/v1/plan-versions/${PLAN_ID}`) return Response.json(plan);
+export function planApi(path: string, made = plan): Response | undefined {
+  if (path === "/api/v1/plan-versions") return Response.json({ items: [made], next_cursor: null });
+  if (path === `/api/v1/plan-versions/${PLAN_ID}`) return Response.json(made);
   const hierarchy = /^\/api\/v1\/hierarchies\/(\w+)\/versions\/(\d+)$/.exec(path);
   if (hierarchy === null) return undefined;
   const [, name = "", version] = hierarchy;

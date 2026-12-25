@@ -5,6 +5,10 @@ export type Hierarchy = (typeof HIERARCHIES)[number];
 export const BUCKETS = ["week", "month", "quarter"] as const;
 export type Bucket = (typeof BUCKETS)[number];
 
+/** The demand to show first when a plan has several: orders, since stockouts hide less of them. */
+export const DEMAND_TYPES = ["order", "shipment", "invoice", "pos"] as const;
+export type DemandType = (typeof DEMAND_TYPES)[number];
+
 export interface Level {
   hierarchy: Hierarchy;
   level: number; // 1: the items, locations, customers or channels; then the nodes above them
@@ -27,6 +31,8 @@ export interface View {
   bucket?: Bucket;
   first?: string;
   last?: string;
+  /** The demand of every number, where the plan has several: they are never added. */
+  type?: DemandType;
 }
 
 /** The view in the address: without what is the default. */
@@ -37,6 +43,7 @@ export interface ViewSearch {
   bucket?: Bucket;
   first?: string;
   last?: string;
+  type?: DemandType;
 }
 
 const MAX_CODES = 200; // of a level's filter, as the API takes
@@ -105,6 +112,7 @@ export function searchOf(search: Record<string, unknown>): ViewSearch {
     bucket: BUCKETS.find((one) => one === bucket),
     first: dayOf(search.first),
     last: dayOf(search.last),
+    type: DEMAND_TYPES.find((one) => one === search.type),
   };
   return Object.fromEntries(Object.entries(kept).filter(([, value]) => value !== undefined));
 }
@@ -116,8 +124,18 @@ export function defaultRows(levels: Levels): Level[] {
     .sort((one, other) => other.level - one.level);
 }
 
-/** The view of the address for a plan: what its hierarchies do not have is left out. */
-export function viewOf(search: ViewSearch, levels: Levels): View {
+/** The demand a plan of several opens with; none for a plan of one, or without types. */
+function defaultType(types: readonly DemandType[]): DemandType | undefined {
+  return types.length > 1 ? DEMAND_TYPES.find((one) => types.includes(one)) : undefined;
+}
+
+/** The view of the address for a plan: what its hierarchies and its demand do not have is left out. `types`: null while
+ * they are not known, before the plan's first opening. */
+export function viewOf(
+  search: ViewSearch,
+  levels: Levels,
+  types: readonly DemandType[] | null,
+): View {
   const known = ({ hierarchy, level }: Level) =>
     levels[hierarchy].some((one) => one.level === level);
   const asked = rowsOf(search.rows ?? "");
@@ -134,11 +152,21 @@ export function viewOf(search: ViewSearch, levels: Levels): View {
     bucket: search.bucket,
     first: search.first,
     last: search.last,
+    type: types === null ? search.type : typeIn(types, search.type),
   };
 }
 
+function typeIn(types: readonly DemandType[], asked?: DemandType): DemandType | undefined {
+  const first = defaultType(types);
+  return first !== undefined && asked !== undefined && types.includes(asked) ? asked : first;
+}
+
 /** The address of a view. */
-export function addressOf(view: View, levels: Levels): ViewSearch {
+export function addressOf(
+  view: View,
+  levels: Levels,
+  types: readonly DemandType[] | null,
+): ViewSearch {
   const rows = view.rows.map(levelName).join(",");
   return {
     rows: rows === defaultRows(levels).map(levelName).join(",") ? undefined : rows,
@@ -147,6 +175,7 @@ export function addressOf(view: View, levels: Levels): ViewSearch {
     bucket: view.bucket,
     first: view.first,
     last: view.last,
+    type: view.type === defaultType(types ?? []) ? undefined : view.type,
   };
 }
 

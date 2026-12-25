@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-24 |
+| **Last reviewed** | 2026-12-25 |
 | **Related** | [ADR-0004](../02-adr/0004-postgresql-system-of-record.md) · [ADR-0005](../02-adr/0005-clickhouse-and-parquet-lake.md) · [Integrations](03-integrations.md) |
 
 ---
@@ -382,9 +382,10 @@ WHERE run_id = {run:UUID}
 GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
 ```
 
-- **Loads.** `PlanGridLoadWorkflow`, on the projection queue, loads the run and the hierarchy versions of a plan version, as the tenant's batch user: the lake's `forecast` parts as they are, turned into arrays by ClickHouse, and the members from PostgreSQL. Each run and each hierarchy version is loaded once, whatever the number of plans on it, counted, and recorded in `planning.grid_loads`.
+- **Loads.** `PlanGridLoadWorkflow`, on the projection queue, loads the run and the hierarchy versions of a plan version, as the tenant's batch user: the lake's `forecast` parts as they are, turned into arrays by ClickHouse, and the members from PostgreSQL. Each run and each hierarchy version is loaded once, whatever the number of plans on it, counted, and recorded in `planning.grid_loads`, with the demand types of the run's series. A run recorded before #427 has none there and counts as not loaded: loading it again sends nothing and records them.
 - **When.** It starts when a plan version is created. A query that finds something missing starts it again and answers `409 grid_not_ready`, which covers a start that failed and a version made before the grid. ClickHouse busy, or without an answer, is tried again for an hour. Any other failure is recorded (`planning.grid_load_failures`), queries answer `409 grid_load_failed`, and the first one after 15 minutes tries once more. Counts that differ (`projection_mismatch`) do not heal: no tenant user may delete, so an operator removes the rows.
 - **Retention.** Only the runs of plans are loaded, and those are pinned (§4.4), so nothing deletes these rows yet.
+- **Demand types** (#427). A run whose series have several gets one more condition, `demand_type = {demand_type:String}`, in every query of its rows. A request that names none is refused, so two types are never added.
 - **Ranges.** `grid:ranges` (#418) runs the same query on `forecast_errors`, which has a row per series and the same codes, with `sumForEach(errors)`, at the same time as the query of the numbers. Rows of one series take their own quantiles from `forecast`, by series id. The table is loaded before a run is published, and a plan's run is pinned, so there is nothing more to load.
 - **Months and quarters** are summed from the periods after the query, by the API. A week counts in the month it starts in.
 - **A series whose member is in no node** of the hierarchy version gets a row without a code, so the rows of every level add up to the same total.

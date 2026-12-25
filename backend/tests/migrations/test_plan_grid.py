@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -28,6 +28,7 @@ from test_ingestion import grants, new_tenant, runtime
 from test_upload_routes import Api, HeaderIdentity
 
 from horizon.core import lake
+from horizon.core.canonical.contracts import DEMAND_TYPES
 from horizon.core.clickhouse import ClickHouse, provision_tenant
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.db_roles import ADMIN, WORKER
@@ -46,6 +47,7 @@ from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.forecast import forecast_schema
 from horizon.modules.planning import api as planning
 from horizon.modules.planning.application.grid_load import load_grid
+from horizon.modules.planning.domain.demand_types import DemandType
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -58,6 +60,7 @@ MEMBERS = {
     "customer": ["C0", "C1"],
     "channel": ["H0", "H1"],
 }
+TYPES = ("order", "shipment")
 UNPLACED = "I-NEW"  # an item of the forecast that the hierarchy does not have
 FIRST = AS_OF
 WEEKS = [FIRST + timedelta(weeks=n) for n in range(HORIZON)]
@@ -94,12 +97,13 @@ def series() -> list[dict[str, str]]:
     return [dict(zip(KEYS, one, strict=True)) for place, one in enumerate(combinations) if place % 5]
 
 
-def forecast_rows() -> list[dict[str, Any]]:
+def forecast_rows(demand_types: Sequence[str | None] = (None,)) -> list[dict[str, Any]]:
+    """The series above, once for each type: those of the second are 1,000 more, and so on."""
     rows = []
-    for place, keys in enumerate(series()):
+    for (kind, demand_type), (place, keys) in every(enumerate(demand_types), enumerate(series())):
         for lag, start in enumerate(WEEKS, start=1):
-            point = float(place * 10 + lag)
-            codes = {KEYS[name]: code for name, code in keys.items()}
+            point = float(kind * 1000 + place * 10 + lag)
+            codes = {**{KEYS[name]: code for name, code in keys.items()}, "demand_type": demand_type}
             quantiles = {"p10": point / 2, "p50": point, "p90": point * 2}
             rows.append({**codes, "model": "ets", "lag": lag, "period_start": start, "forecast": point, **quantiles})
     return rows
@@ -125,14 +129,16 @@ class Grid:
         headers = self.api.caller(tenant, roles or (VIEWER,))
         return await self.api.http.request(method, f"/v1{path}", headers=headers, **options)
 
-    async def run(self, errors: pa.Table | None = None) -> uuid.UUID:
+    async def run(self, errors: pa.Table | None = None, demand_types: Sequence[str | None] = (None,)) -> uuid.UUID:
         """A published run with the forecast above, in parts of 7 rows, so that parts cut series. With `errors`, the run
         keeps them and its projections are loaded."""
         run_id = uuid.uuid4()
         plan = manifest(self.snapshot_id, as_of=AS_OF)
         await runs.register_run(self.work, self.acme, run_id, plan, code_version="test", actor=ACTOR)
-        self.rows = forecast_rows()
-        table = pa.Table.from_pylist(self.rows, schema=forecast_schema((0.1, 0.5, 0.9)))
+        rows = forecast_rows(demand_types)
+        if demand_types == (None,):
+            self.rows = rows
+        table = pa.Table.from_pylist(rows, schema=forecast_schema((0.1, 0.5, 0.9)))
         written = lake.TenantLake(self.storage, self.acme)
         with pytest.MonkeyPatch.context() as patched:
             patched.setattr(lake, "PART_ROWS", 7 * 25)
@@ -475,5 +481,91 @@ def test_a_missing_load_is_started_and_the_grid_answers_after_it(grid: Run) -> N
                 while (answer := await g.query([("product", 8)], version)).status_code == 409:
                     await asyncio.sleep(1)
         assert shown(answer) == g.expected("product", 8)
+
+    grid(scenario)
+
+
+def of_type(demand_type: str) -> dict[str, Any]:
+    """The part of `forecast_rows(TYPES)` that is of the type, by node: the members and the top of each hierarchy."""
+    rows = [row for row in forecast_rows(TYPES) if row["demand_type"] == demand_type]
+    found: dict[str, Any] = {}
+    for hierarchy, level in every(KEYS, (1, LEVELS)):
+        sums: dict[str | None, list[float]] = defaultdict(lambda: [0.0] * HORIZON)
+        for row in rows:
+            sums[node(hierarchy, row[KEYS[hierarchy]], level)][row["lag"] - 1] += row["forecast"]
+        found[f"{hierarchy}.{level}"] = dict(sums)
+    return found
+
+
+def test_a_number_is_of_one_demand_type(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        version = await g.plan(await g.run(demand_types=TYPES))
+        await g.load(version)
+        for demand_type in TYPES:
+            expected = of_type(demand_type)
+            for hierarchy, level in every(KEYS, (1, LEVELS)):
+                answer = await g.query([(hierarchy, level)], version, demand_type=demand_type)
+                assert shown(answer) == expected[f"{hierarchy}.{level}"], (demand_type, hierarchy, level)
+                assert answer.json()["demand_type"] == demand_type
+                assert sum(row["series"] for row in answer.json()["rows"]) == len(series())
+        page = (await g.query([("product", 1)], version, demand_type="order", limit=2)).json()
+        body = {"limit": 2, "cursor": page["next_cursor"]}
+        after = await g.query([("product", 1)], version, demand_type="order", **body)
+        assert len(shown(after)) == 2 and not set(shown(after)) & {row["code"] for row in page["rows"]}
+        other = await g.query([("product", 1)], version, demand_type="shipment", **body)
+        assert (other.status_code, other.json()["code"]) == (400, "invalid_cursor")
+
+    grid(scenario)
+
+
+def test_several_types_must_be_told_apart(grid: Run) -> None:
+    assert tuple(DemandType) == DEMAND_TYPES  # those a tenant's file may have
+
+    async def scenario(g: Grid) -> None:
+        version = await g.plan(await g.run(demand_types=TYPES))
+        assert (await g.ask("GET", f"/plan-versions/{version}")).json()["demand_types"] is None  # not loaded yet
+        await g.load(version)
+        assert (await g.ask("GET", f"/plan-versions/{version}")).json()["demand_types"] == list(TYPES)
+
+        unnamed = await g.query([("product", 8)], version)
+        assert (unnamed.status_code, unnamed.json()["code"]) == (422, "demand_type_required")
+        assert "order, shipment" in unnamed.json()["detail"]
+        absent = await g.query([("product", 8)], version, demand_type="invoice")
+        assert (absent.status_code, absent.json()["code"]) == (422, "invalid_grid_query")
+        unknown = await g.query([("product", 8)], version, demand_type="sales")
+        assert (unknown.status_code, unknown.json()["code"]) == (422, "validation_failed")
+
+    grid(scenario)
+
+
+def test_a_run_of_one_type_or_none_needs_no_name(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        one = await g.plan(await g.run(demand_types=("shipment",)))
+        await g.load(one)
+        for named in ({}, {"demand_type": "shipment"}):
+            answer = await g.query([("product", 8)], one, **named)
+            assert shown(answer) == g.expected("product", 8)
+            assert answer.json()["demand_type"] == "shipment"
+        assert (await g.ask("GET", f"/plan-versions/{one}")).json()["demand_types"] == ["shipment"]
+
+        none = await g.query([("product", 8)])
+        assert none.json()["demand_type"] is None
+        assert (await g.ask("GET", f"/plan-versions/{g.version}")).json()["demand_types"] == []
+        refused = await g.query([("product", 8)], demand_type="order")
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_grid_query")
+
+    grid(scenario)
+
+
+def test_a_run_loaded_before_the_types_is_loaded_again_once(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        count = "SELECT count() AS n FROM forecast_series"
+        before = await g.serving.count(g.acme.tenant_id, count)
+        await g.admin.execute("UPDATE planning.grid_loads SET demand_types = NULL")
+        waiting = await g.query([("product", 8)])
+        assert (waiting.status_code, waiting.json()["code"]) == (409, "grid_not_ready")
+        await g.load(g.version)
+        assert shown(await g.query([("product", 8)])) == g.expected("product", 8)
+        assert await g.serving.count(g.acme.tenant_id, count) == before
 
     grid(scenario)

@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from enum import StrEnum
 from urllib.parse import quote
 
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import InvalidGridQuery
 
 OUTSIDE = ""  # no code is empty
@@ -59,6 +60,7 @@ class GridQuery:
     bucket: Bucket | None  # None: the forecast's own periods
     first: date | None
     last: date | None
+    demand_type: DemandType | None = None  # None: that of the run, when it has one or none
 
     def __post_init__(self) -> None:
         if not self.rows or len(self.parents) >= len(self.rows):
@@ -154,6 +156,7 @@ class GridRow:
 
 @dataclass(frozen=True, slots=True)
 class GridPage:
+    demand_type: DemandType | None  # of every number; None: the run's series have none
     periods: tuple[date, ...]
     rows: tuple[GridRow, ...]
     next_cursor: str | None
@@ -177,6 +180,7 @@ class RangeRow:
 
 @dataclass(frozen=True, slots=True)
 class RangePage:
+    demand_type: DemandType | None
     unavailable: NoRanges | None
     periods: tuple[date, ...] = ()
     measured_periods: int = 0  # the first ones of `periods`, as far ahead as the backtest went

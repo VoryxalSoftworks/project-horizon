@@ -4,7 +4,15 @@ import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
 import { body, type Page } from "../../lib/apiError";
-import { HIERARCHIES, rowsOf, type Hierarchy, type Levels, type Path, type View } from "./view";
+import {
+  HIERARCHIES,
+  rowsOf,
+  type DemandType,
+  type Hierarchy,
+  type Levels,
+  type Path,
+  type View,
+} from "./view";
 
 export type Plan = components["schemas"]["PlanVersionOut"];
 export type Grid = components["schemas"]["GridOut"];
@@ -17,6 +25,16 @@ const ROWS = 200;
 
 export function listPlans(cursor?: string): Promise<Page<Plan>> {
   return body(api.GET("/v1/plan-versions", { params: { query: { limit: PAGE, cursor } } }));
+}
+
+/** The demand types of a plan, once it was opened; null before. */
+export async function readDemandTypes(planId: string): Promise<DemandType[] | null> {
+  const plan = await body(
+    api.GET("/v1/plan-versions/{plan_version_id}", {
+      params: { path: { plan_version_id: planId } },
+    }),
+  );
+  return plan.demand_types;
 }
 
 /** A plan version, and the levels of the hierarchies it was made with. */
@@ -65,18 +83,24 @@ export function readRows(planId: string, view: View, path: Path, cursor?: string
     bucket: view.bucket,
     first: view.first,
     last: view.last,
+    demand_type: view.type,
     limit: ROWS,
     cursor,
   });
 }
 
 /** The first members or nodes of a level that the plan has, to choose a filter from. */
-export async function readChoices(planId: string, level: string): Promise<GridRow[]> {
+export async function readChoices(
+  planId: string,
+  level: string,
+  type?: DemandType,
+): Promise<GridRow[]> {
   const { rows } = await ask(planId, {
     rows: rowsOf(level),
     parents: [],
     filters: [],
     bucket: "quarter", // few columns, whatever the forecast's periods
+    demand_type: type,
     limit: ROWS,
   });
   return rows;
