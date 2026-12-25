@@ -4,7 +4,9 @@ a public address, and only the last hop is led to the server here."""
 from __future__ import annotations
 
 import asyncio
+import socket
 import ssl
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -18,10 +20,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from horizon.modules.webhooks.domain.errors import InvalidWebhookUrl
-from horizon.modules.webhooks.infrastructure.sender import HttpsSender, Refused, SendError, Unanswered
+from horizon.modules.webhooks.infrastructure.sender import (
+    HttpsSender,
+    Refused,
+    SendError,
+    Unanswered,
+    resolve_name,
+)
 
 HOST = "hooks.example.com"
-URL = f"https://{HOST}/in?code=T0KEN"
+URL = f"https://{HOST}/in;a=b?code=T0KEN"
 PUBLIC = "93.184.216.34"
 OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 
@@ -151,7 +159,7 @@ def test_the_request_reaches_the_address_that_was_checked(tmp_path: Path) -> Non
     assert status == 200
     assert network.reached == [(PUBLIC, 443)]
     [request] = receiver.requests
-    assert request.startswith(b"POST /in?code=T0KEN HTTP/1.1\r\nHost: hooks.example.com\r\n")
+    assert request.startswith(b"POST /in;a=b?code=T0KEN HTTP/1.1\r\nHost: hooks.example.com\r\n")
     assert b"Horizon-Signature: t=1,v1=x\r\n" in request
     assert request.endswith(b"\r\n\r\n{}")
 
@@ -246,6 +254,29 @@ def test_a_name_without_an_address(tmp_path: Path) -> None:
     for resolve in (unknown, resolves_to()):
         error, _ = send(tmp_path, Receiver(), resolve=resolve)
         assert isinstance(error, Unanswered) and error.code == "name_not_found"
+
+
+def test_a_lookup_that_hangs_holds_none_of_the_threads_others_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    release, seen = threading.Event(), []
+
+    def hang(*_args: object, **_kwargs: object) -> list[object]:
+        seen.append(threading.current_thread().name)
+        release.wait(5)
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", hang)
+
+    async def run() -> str:
+        sender = HttpsSender(resolve=resolve_name, total_timeout=0.05)
+        with pytest.raises(Unanswered, match="timeout"):
+            await sender.send(URL, {}, b"{}")
+        return await asyncio.to_thread(lambda: threading.current_thread().name)
+
+    try:
+        assert not asyncio.run(run()).startswith("webhook-dns")
+    finally:
+        release.set()
+    assert [name.startswith("webhook-dns") for name in seen] == [True]
 
 
 def test_a_stored_url_is_checked_again() -> None:

@@ -255,6 +255,7 @@ A tenant's own systems are told of forecast runs that end and plans that are pub
 - **Slow and dead endpoints.** One workflow and one request at a time per tenant, 10 seconds in all for each. An endpoint that does not answer loses its turn until the next run, so it delays its tenant's others once per run, and other tenants not at all while the worker has free slots.
 - **Switching off.** When a delivery ends without success and none has succeeded for 3 days since the first failure, the endpoint is switched off, its pending deliveries end (`webhook_disabled`), and the change is audited (`webhook.disabled`). A tenant admin switches it on again. Nobody is told of it yet; `GET /v1/webhooks` shows it.
 - **Log.** Attempts, the last HTTP status and error code, and times, for 90 days. Nothing the receiver answered besides the status is read or kept. A URL may carry a token, so logs and traces never have it, and the audit log has its host only.
+- **Rollout.** The migration first, then the default queue's workers, then the API. A default worker without the module marks a published plan's event delivered and tells nobody; one that runs before the migration parks the events of runs, which `admin outbox-redrive` delivers later.
 - **Credentials.** The webhooks worker (queue `horizon-webhooks`) opens no lake and holds no other runtime's secret.
 
 ## 10. Audit log

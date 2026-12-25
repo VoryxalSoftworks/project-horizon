@@ -13,13 +13,18 @@ import asyncio
 import socket
 import ssl
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 import httpcore
 
-from horizon.modules.webhooks.domain.targets import checked_url, is_public
+from horizon.modules.webhooks.domain.targets import PORT, checked_url, host_of, is_public, target_of
 
 TOTAL_TIMEOUT = 10.0  # seconds: the name, the connection, the request and the status
 CONNECT_TIMEOUT = 3.0  # per address
+# A lookup cannot be cancelled: its thread stays until the system's resolver gives up, after the attempt did. These
+# threads are apart, and more than the attempts at once, so that names nobody answers for never take the process's
+# shared ones, which the key service and the database need too.
+_LOOKUPS = ThreadPoolExecutor(max_workers=128, thread_name_prefix="webhook-dns")
 
 type Resolve = Callable[[str, int], Awaitable[Sequence[str]]]
 
@@ -58,7 +63,9 @@ class _AddressRefused(Exception):
 
 async def resolve_name(host: str, port: int) -> Sequence[str]:
     """Every address of `host`, in the order the system prefers."""
-    found = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    found = await asyncio.get_running_loop().run_in_executor(
+        _LOOKUPS, lambda: socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    )
     return list(dict.fromkeys(str(entry[4][0]) for entry in found))
 
 
@@ -139,12 +146,14 @@ class HttpsSender:
         return status
 
     async def _post(self, url: str, headers: Mapping[str, str], body: bytes) -> int:
+        # Taken apart here: httpcore's own reading of a URL drops what follows a `;`.
+        address = httpcore.URL(scheme="https", host=host_of(url), port=PORT, target=target_of(url))
         limits = {"connect": CONNECT_TIMEOUT, "read": self._total, "write": self._total, "pool": self._total}
         async with (
             httpcore.AsyncConnectionPool(ssl_context=self._tls, network_backend=self._backend) as pool,
             # Only the status is read. What follows it is dropped with the connection.
             pool.stream(
-                "POST", url, headers=list(headers.items()), content=body, extensions={"timeout": limits}
+                "POST", address, headers=list(headers.items()), content=body, extensions={"timeout": limits}
             ) as answer,
         ):
             return answer.status

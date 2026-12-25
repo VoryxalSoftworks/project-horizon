@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from horizon.modules.webhooks.domain.errors import InvalidWebhookUrl
-from horizon.modules.webhooks.domain.targets import checked_url, host_of, is_public
+from horizon.modules.webhooks.domain.targets import checked_url, host_of, is_public, target_of
 
 
 @pytest.mark.parametrize(
@@ -26,6 +26,7 @@ def test_https_urls_with_a_name_are_taken_as_they_are(url: str) -> None:
     [
         "",
         "http://hooks.example.com/",
+        "HTTPS://hooks.example.com/",
         "ftp://hooks.example.com/",
         "//hooks.example.com/",
         "https://hooks.example.com:8443/",
@@ -59,6 +60,19 @@ def test_other_urls_are_refused_without_repeating_them(url: str) -> None:
 
 def test_the_host_of_a_url_leaves_out_what_may_be_a_token() -> None:
     assert host_of("https://hooks.example.com:443/T0KEN?code=T0KEN") == "hooks.example.com"
+
+
+@pytest.mark.parametrize(
+    ("url", "target"),
+    [
+        ("https://hooks.example.com", "/"),
+        ("https://hooks.example.com:443/a/b;token=x?code=y%20z&c", "/a/b;token=x?code=y%20z&c"),
+        ("https://hooks.example.com?a=1", "/?a=1"),
+        ("https://hooks.example.com//hooks.example.com/a?", "//hooks.example.com/a?"),
+    ],
+)
+def test_the_target_is_the_rest_of_the_url_as_it_was_typed(url: str, target: str) -> None:
+    assert target_of(checked_url(url)) == target
 
 
 @pytest.mark.parametrize("address", ["93.184.216.34", "8.8.8.8", "2606:2800:220:1:248:1893:25c8:1946"])

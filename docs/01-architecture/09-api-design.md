@@ -378,7 +378,7 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 
 ### 5.1 Webhooks
 
-A tenant admin registers a URL with `POST /v1/webhooks` (`url`, `events`). The answer carries the signing secret, only there. `GET /v1/webhooks` lists the endpoints, `DELETE /v1/webhooks/{id}` removes one with its log, `POST /v1/webhooks/{id}:rotate-secret` replaces the secret, and `POST /v1/webhooks/{id}:enable` switches on again an endpoint that was switched off because it kept failing. An endpoint is not edited: delete it and make another. An API key can do none of this.
+A tenant admin registers a URL with `POST /v1/webhooks` (`url`, `events`). The URL is `https://` in lower case, on port 443, with a public DNS name. The answer carries the signing secret, only there. `GET /v1/webhooks` lists the endpoints, `DELETE /v1/webhooks/{id}` removes one with its log, `POST /v1/webhooks/{id}:rotate-secret` replaces the secret, and `POST /v1/webhooks/{id}:enable` switches on again an endpoint that was switched off because it kept failing. An endpoint is not edited: delete it and make another. An API key can do none of this.
 
 ```http
 POST /in HTTP/1.1

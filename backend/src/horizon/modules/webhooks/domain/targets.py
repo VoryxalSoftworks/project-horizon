@@ -30,8 +30,8 @@ def checked_url(url: str) -> str:
         host, port = parts.hostname, parts.port
     except ValueError:
         raise InvalidWebhookUrl("not a URL") from None
-    if parts.scheme != "https":
-        raise InvalidWebhookUrl("only https:// URLs")
+    if not url.startswith("https://"):  # as the table's check has it: `HTTPS://` too is refused here, not there
+        raise InvalidWebhookUrl("only https:// URLs, in lower case")
     if "@" in parts.netloc:
         raise InvalidWebhookUrl("no user or password in the URL")
     if "#" in url:
@@ -46,6 +46,12 @@ def checked_url(url: str) -> str:
 def host_of(url: str) -> str:
     """The host of a checked URL."""
     return urlsplit(url).hostname or ""
+
+
+def target_of(url: str) -> str:
+    """What the request asks a checked URL's host for: the path and the query, as they were typed."""
+    rest = url.removeprefix("https://").removeprefix(urlsplit(url).netloc)
+    return rest if rest.startswith("/") else f"/{rest}"
 
 
 def is_public(address: str) -> bool:

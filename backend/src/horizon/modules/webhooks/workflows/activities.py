@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from cryptography.exceptions import InvalidTag
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -37,9 +38,12 @@ class WebhookActivities:
     @audited("webhook.disabled")
     async def send(self, arg: SendInput) -> str:
         actor = Actor.system(activity.info().workflow_id or "unknown")
-        outcome = await delivery.attempt(
-            self._unit_of_work, self._box, self._sender, _tenant(), UUID(arg.delivery_id), actor=actor
-        )
+        try:
+            outcome = await delivery.attempt(
+                self._unit_of_work, self._box, self._sender, _tenant(), UUID(arg.delivery_id), actor=actor
+            )
+        except InvalidTag:
+            raise ApplicationError("the endpoint's secret does not open", non_retryable=True) from None
         return outcome.value
 
     @activity.defn(name=PURGE)

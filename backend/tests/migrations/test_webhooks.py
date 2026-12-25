@@ -553,6 +553,8 @@ def test_the_scheduler_sends_what_is_due_passes_over_a_silent_endpoint_and_remov
         silent = "https://silent.example.com/"
         await w.endpoint(silent)
         await w.endpoint()
+        broken = (await w.endpoint("https://broken.example.com/")).endpoint.id
+        await w.change("UPDATE webhooks.endpoints SET secret = '\\x00' || secret WHERE id = :id", id=broken)
         for _ in range(4):
             await w.happen()
         w.receiver.silent = {silent}
@@ -565,7 +567,9 @@ def test_the_scheduler_sends_what_is_due_passes_over_a_silent_endpoint_and_remov
         ):
             await tick()
             urls = [url for url, *_ in w.receiver.requests]
-            assert (urls.count(silent), urls.count(URL)) == (1, 4)  # one timeout, and the other endpoint got it all
+            # One timeout, nothing for the endpoint whose secret does not open, and the third got it all.
+            assert (urls.count(silent), urls.count(URL), len(urls)) == (1, 4, 5)
+            await endpoints.delete_endpoint(w.api, w.acme, broken, actor=ADMINISTRATOR)
             w.receiver.silent = set()
             await w.make_due()
             await tick()
