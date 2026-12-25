@@ -56,6 +56,7 @@ from horizon.modules.forecasting.application.tested_periods import run_tested_pe
 from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
@@ -297,6 +298,7 @@ def create_app(
     app.include_router(billing.router)
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
+    app.include_router(inventory_router)
     app.include_router(planning.creation_router(run_pinner))
     app.include_router(planning.router)
     app.include_router(planning.grid_router)

@@ -1,7 +1,7 @@
 """The mail of a tenant's notices (issue #115), on the queue of the notifications worker.
 
 A new notice makes the tenant's `notification-mail` row of `core.due_work` due (a trigger, migration
-`20261225_1000_notifications`), and the scheduler starts this workflow for it (`starter`). One runs per tenant at a
+`20261225_1200_notifications`), and the scheduler starts this workflow for it (`starter`). One runs per tenant at a
 time and sends one mail at a time, so a tenant with many never takes the workers from the others. When the mail server
 is down the run stops: what is due waits for the next look instead of using up its attempts at once.
 

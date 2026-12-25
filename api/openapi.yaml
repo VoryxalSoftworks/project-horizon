@@ -9760,6 +9760,215 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/inventory/segmentation-settings:
+    get:
+      tags:
+      - inventory
+      summary: Read Segmentation Settings
+      description: How the tenant's forecast runs segment item-locations; the defaults until it saves its own.
+      operationId: read_segmentation_settings_v1_inventory_segmentation_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentationSettingsBody'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+    put:
+      tags:
+      - inventory
+      summary: Save Segmentation Settings
+      description: Applies to forecast runs registered from now on. The segments of earlier runs do not change.
+      operationId: save_segmentation_settings_v1_inventory_segmentation_settings_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SegmentationSettingsBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SegmentationSettingsBody'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Invalid segmentation settings; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_segmentation_settings
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: inventory_policies.manage
   /v1/plan-versions:
     post:
       tags:
@@ -17893,6 +18102,43 @@ components:
       - paused
       - updated_at
       title: ScheduleOut
+    SegmentationSettingsBody:
+      properties:
+        a_share:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: A Share
+          description: Class A is the item-locations that make this share of the value
+        b_share:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: B Share
+          description: Class B goes on to this share, above `a_share`; the rest is C
+        x_limit:
+          type: number
+          maximum: 100.0
+          exclusiveMinimum: 0.0
+          title: X Limit
+          description: Highest coefficient of variation of the de-seasonalised demand in X
+        y_limit:
+          type: number
+          maximum: 100.0
+          exclusiveMinimum: 0.0
+          title: Y Limit
+          description: Highest in Y, above `x_limit`; the rest is Z
+        service_levels:
+          $ref: '#/components/schemas/ServiceLevels'
+      additionalProperties: false
+      type: object
+      required:
+      - a_share
+      - b_share
+      - x_limit
+      - y_limit
+      - service_levels
+      title: SegmentationSettingsBody
     SeriesOut:
       properties:
         keys:
@@ -17940,6 +18186,67 @@ components:
       - missing
       - longest_gap
       title: SeriesOut
+    ServiceLevels:
+      properties:
+        AX:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Ax
+        AY:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Ay
+        AZ:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Az
+        BX:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Bx
+        BY:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: By
+        BZ:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Bz
+        CX:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Cx
+        CY:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Cy
+        CZ:
+          type: number
+          exclusiveMaximum: 1.0
+          exclusiveMinimum: 0.0
+          title: Cz
+      additionalProperties: false
+      type: object
+      required:
+      - AX
+      - AY
+      - AZ
+      - BX
+      - BY
+      - BZ
+      - CX
+      - CY
+      - CZ
+      title: ServiceLevels
+      description: 'The default service level of each segment, 0 to 1: `AX` is high value and steady demand.'
     TotalsOut:
       properties:
         series:

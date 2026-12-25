@@ -23,6 +23,9 @@ Where ClickHouse is configured, a completed run is loaded into it before it is p
 `forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
 operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
 
+The inventory module adds a step to every run between compute and verify (issue #111): `ForecastRunWorkflow` runs
+the activity `SEGMENT` on the compute queue. `run_history` and `RunTables` are what that step reads and writes with.
+
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
 
@@ -70,6 +73,8 @@ from horizon.modules.forecasting.application.profiling import (
     read_profiles,
 )
 from horizon.modules.forecasting.application.projections import project_run, projection_ready
+from horizon.modules.forecasting.application.run_history import RunHistory, run_history
+from horizon.modules.forecasting.application.run_tables import RunTables
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
     FAILED_TOPIC,
@@ -100,8 +105,10 @@ from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
+    SEGMENT,
 )
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
+from horizon.modules.ingestion.api import IngestionError
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
 PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
@@ -181,12 +188,15 @@ __all__ = [
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
     "RUN_KIND",
+    "SEGMENT",
     "WORKFLOWS",
     "ForecastInputs",
     "ForecastRunWorkflow",
+    "IngestionError",
     "OutputsInvalid",
     "ProjectionMismatch",
     "ProjectionsNotReady",
+    "RunHistory",
     "RunManifest",
     "RunNotCompleted",
     "RunNotFound",
@@ -194,6 +204,7 @@ __all__ = [
     "RunRecord",
     "RunSettings",
     "RunStatus",
+    "RunTables",
     "WorkerResources",
     "cancel_forecast_run",
     "compute_activities",
@@ -205,6 +216,7 @@ __all__ = [
     "get_run",
     "load_grid_series",
     "published_run",
+    "run_history",
     "read_calendar_features",
     "read_forecast",
     "read_forecast_errors",

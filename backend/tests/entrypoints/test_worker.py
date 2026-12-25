@@ -338,6 +338,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     )
     from horizon.modules.forecasting import api as forecasting
     from horizon.modules.ingestion import api as ingestion
+    from horizon.modules.inventory import api as inventory
 
     assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE, PROJECTION_QUEUE) == (
         forecasting.FORECAST_TASK_QUEUE,
@@ -350,7 +351,8 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)
-    assert compute.activity_factories == [forecasting.compute_activities] and compute.max_concurrent_activities == 1
+    assert compute.activity_factories == [forecasting.compute_activities, inventory.compute_activities]
+    assert compute.max_concurrent_activities == 1
     # A worker image without the ml group still imports the worker for its other queues. (pyarrow imports numpy
     # when it is installed, so numpy is not the sign.)
     probe = (

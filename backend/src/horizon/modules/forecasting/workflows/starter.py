@@ -64,6 +64,7 @@ async def start_forecast_run(
                 grant=grant,
                 run_id=str(run_id),
                 compute_queue=compute_queue,
+                segments=True,
                 requested_by=requested_by or "",
                 **fields,
             ),

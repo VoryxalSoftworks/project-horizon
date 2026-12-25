@@ -14,8 +14,8 @@ A run keeps the user who asked for it and a schedule the one who last saved it, 
 All are tenant tables under forced RLS.
 
 Revision ID: 8d1f6b3a9c47
-Revises: 5b8e2d6f0a94
-Create Date: 2026-12-25 10:00:00
+Revises: 6c2e9a4f7b13
+Create Date: 2026-12-25 12:00:00
 """
 
 from collections.abc import Sequence
@@ -25,7 +25,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "8d1f6b3a9c47"
-down_revision: str | Sequence[str] | None = "5b8e2d6f0a94"
+down_revision: str | Sequence[str] | None = "6c2e9a4f7b13"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

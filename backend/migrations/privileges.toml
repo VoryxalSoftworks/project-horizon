@@ -3,6 +3,7 @@
 # database and this file differ, so a new grant is reviewed here. Format: "schema.table" = ["SELECT", ...].
 
 [api_rt]
+"inventory.segmentation_settings" = ["INSERT", "SELECT"]
 "planning.grid_load_failures" = ["SELECT"]
 "planning.grid_loads" = ["SELECT"]
 "forecasting.run_pins" = ["INSERT", "SELECT"]
@@ -117,6 +118,7 @@
 "tenancy.members(email)" = ["SELECT"]
 "tenancy.members(locale)" = ["SELECT"]
 "tenancy.members(state)" = ["SELECT"]
+"inventory.segmentation_settings" = ["SELECT"]
 "planning.grid_load_failures" = ["INSERT", "SELECT"]
 "planning.grid_load_failures(code)" = ["UPDATE"]
 "planning.grid_load_failures(failed_at)" = ["UPDATE"]

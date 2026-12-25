@@ -1,4 +1,4 @@
-"""The tables of the `notifications` schema (migration 20261225_1000_notifications). Tenant tables under forced RLS: a
+"""The tables of the `notifications` schema (migration 20261225_1200_notifications). Tenant tables under forced RLS: a
 transaction sees only the tenant it is bound to. RLS does not know the user, so every statement of a user names them."""
 
 from __future__ import annotations
