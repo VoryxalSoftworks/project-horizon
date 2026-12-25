@@ -209,7 +209,7 @@
     {
       "clientId": "horizon-provisioner",
       "name": "Horizon tenant provisioning",
-      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): creates organizations only. Its secret is set per environment.",
+      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): manages organizations and the members of the group horizon-users (client admin-permissions). Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -233,7 +233,7 @@
     {
       "clientId": "horizon-members",
       "name": "Horizon tenant members",
-      "description": "Service account of the identity worker (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
+      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",

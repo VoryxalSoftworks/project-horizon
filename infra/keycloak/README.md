@@ -35,11 +35,12 @@ Locally, Compose imports the file on start when the realm is missing (`--import-
 
 - **It can** disable a user, end their sessions, read and remove memberships, and delete second factors (`reset-second-factor`).
 - **It cannot** create a user, set or delete a password, map a role, impersonate, or change a service account.
-- **Keycloak cannot separate** disabling a user from deleting them, changing their e-mail and profile, or adding an OTP or WebAuthn credential. Together these can take an account over, so the secret stays in the operator job.
+- **Keycloak cannot separate** disabling a user from deleting them, changing their e-mail and profile, linking them to an existing identity provider, or adding an OTP or WebAuthn credential. These can take an account over, so the secret stays in the operator job.
+- **`manage-organizations` remains.** It lets the client have Keycloak mail an organization's invitation; the recipient registers an account, which holds no role.
 
 The permissions' decision strategy is `AFFIRMATIVE`: with Keycloak's default, `UNANIMOUS`, the denial of `reset-password` also denies managing the user. Only the realm import can set it: the admin API refuses. With `AFFIRMATIVE` a grant wins over a denial, so a permission added later cannot take away what another gives.
 
-A realm imported before these permissions is deleted and imported again. A user brought in by a partial import joins no default group: the provisioner's commands are refused for them until they are added to `horizon-users`.
+A realm imported before these permissions is deleted and imported again. A user outside `horizon-users` (brought in by a partial import, or taken out of the group) is out of the provisioner's reach: its commands, `deactivate-user` included, are refused for them until a realm admin adds them to the group.
 
 ## The provisioner's secret
 
