@@ -28,7 +28,7 @@
 python -m horizon.entrypoints.admin tenant-close --tenant <id> --slug <slug> --reference <request id>
 ```
 
-The job runs with the database role `offboard_rt` and the realm's provisioning client. It prints the date from which the data may be erased. The database sets that date, and nothing moves it earlier.
+The job runs with the database role `offboard_rt` and the realm's provisioning client. As with every role, create it in the environment before the migration that grants to it runs (`horizon.core.db_roles` lists the roles). It prints the date from which the data may be erased. The database sets that date, and nothing moves it earlier.
 
 | What | When it stops |
 |---|---|
@@ -55,4 +55,4 @@ Users can sign in again, and keys, agents and schedules work as before. A schedu
 | `closing_changed` | Another command ran at the same time | Run again the one that should hold |
 | `tenant_not_closed` | There is nothing to reopen | Check the id |
 
-Both are in the tenant's audit log, as `tenant.closed` and `tenant.reopened`.
+Closings and reopenings are in the tenant's audit log, as `tenant.closed` and `tenant.reopened`.

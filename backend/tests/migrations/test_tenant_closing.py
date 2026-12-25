@@ -21,15 +21,17 @@ from test_ingestion import new_tenant, runtime
 from test_ingestion_gateway import Gateway
 from test_upload_routes import Api, with_api
 
+from horizon.core import schedules
 from horizon.core.db_roles import ADMIN, API, OFFBOARD
 from horizon.core.http import api_keys
 from horizon.core.http.pagination import PageParams
 from horizon.core.schedules import HOLD, due_lag, put_due, run_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.entrypoints.scheduler import hold_closed_tenants, starters
+from horizon.entrypoints.scheduler import WHILE_CLOSED, starters
 from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.application import closing as closing_service
 
 pytestmark = pytest.mark.integration
 ACTOR = audit.Actor.operator("test")
@@ -206,7 +208,11 @@ def test_an_administrator_s_insert_or_update_gets_the_database_s_dates_too(
                 "VALUES ($1, gen_random_uuid(), 'x', '2020-01-01', '2020-01-15', now())",
                 acme.tenant_id,
             )
-            await administrator.execute("UPDATE tenancy.closings SET erase_after = now(), reopened_at = '2020-01-01'")
+            for change in ("erase_after = now(), reopened_at = now()", "erase_after = erase_after + interval '1 day'"):
+                with pytest.raises(asyncpg.CheckViolationError, match="only by being reopened"):
+                    await administrator.execute(f"UPDATE tenancy.closings SET {change}")  # noqa: S608 - fixed
+            assert await administrator.fetchval("SELECT status FROM tenancy.tenants") == "closing"
+            await administrator.execute("UPDATE tenancy.closings SET reopened_at = '2020-01-01'")
             row = await administrator.fetchrow("SELECT *, now() AS now FROM tenancy.closings")
             with pytest.raises(asyncpg.CheckViolationError, match="reopened once"):
                 await administrator.execute("UPDATE tenancy.closings SET reopened_at = NULL")
@@ -217,6 +223,78 @@ def test_an_administrator_s_insert_or_update_gets_the_database_s_dates_too(
         assert row["now"] - row["reopened_at"] < timedelta(minutes=5)
 
     asyncio.run(main())
+
+
+def test_the_wait_is_14_whole_days_in_any_time_zone_and_starts_with_the_closing(
+    migrated: str, tenants: list[TenantContext], connect: Callable[[str, str], Awaitable[asyncpg.Connection]]
+) -> None:
+    async def main() -> None:
+        acme = await new_tenant(tenants, "acme")
+        connection = await connect(OFFBOARD, migrated)
+        try:
+            async with connection.transaction():
+                began = await connection.fetchval("SELECT now()")
+                await connection.execute("SELECT pg_sleep(1)")  # a transaction left open gains no time
+                await connection.execute("SET LOCAL TimeZone = 'America/New_York'")
+                await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id))
+                row = await connection.fetchrow(
+                    "INSERT INTO tenancy.closings (tenant_id, id, reference) VALUES ($1, gen_random_uuid(), 'x') "
+                    "RETURNING closed_at, erase_after",
+                    acme.tenant_id,
+                )
+        finally:
+            await connection.close()
+        administrator = await connect(ADMIN, migrated)
+        try:
+            body = await administrator.fetchval("SELECT pg_get_functiondef('tenancy.closing_times'::regproc)")
+        finally:
+            await administrator.close()
+        assert row["closed_at"] - began >= timedelta(seconds=1)
+        assert row["erase_after"] - row["closed_at"] == timedelta(hours=336)
+        assert "336 hours" in body  # calendar days would lose an hour when a zone's clocks go forward
+
+    asyncio.run(main())
+
+
+def test_the_open_closing_is_found_whatever_the_operator_s_clock_said(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = [UUID(int=(9 << 124) | 1), UUID(int=1)]  # the first closing's machine was ahead
+    monkeypatch.setattr(closing_service, "uuid7", lambda: ids.pop(0))
+
+    async def scenario(offboard: UnitOfWork, api: UnitOfWork, acme: TenantContext, directory: Directory) -> None:
+        await close(offboard, acme, directory)
+        await reopen(offboard, acme, directory)
+        second = await close(offboard, acme, directory)
+        assert (await close(offboard, acme, directory)).closing == second.closing
+        assert await reopen(offboard, acme, directory) is True
+        assert await status(api, acme) == "active"
+
+    on_a_tenant(tenants, scenario)
+
+
+def test_a_reopening_during_a_tick_leaves_no_hold(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(offboard: UnitOfWork, api: UnitOfWork, acme: TenantContext, directory: Directory) -> None:
+        await close(offboard, acme, directory)
+        async with api.engine.begin() as connection:
+            await connection.execute(text("DELETE FROM core.due_work"))
+            await put_due(connection, acme.tenant_id, "test-kind", "item", datetime.now(UTC) - timedelta(hours=1))
+        started: list[str] = []
+
+        async def closed_then_reopened(work: UnitOfWork, context: TenantContext) -> bool:
+            await reopen(offboard, acme, directory)  # right after the scheduler read the status
+            return False
+
+        async def start(context: TenantContext, item: str, due_at: datetime, now: datetime) -> None:
+            started.append(item)
+
+        monkeypatch.setattr(schedules, "tenant_is_active", closed_then_reopened)
+        await run_due(api.engine, {"test-kind": start})
+        assert started == ["item"]
+
+    on_a_tenant(tenants, scenario)
 
 
 def test_an_api_key_stops_while_its_tenant_is_closed(
@@ -283,7 +361,7 @@ def test_a_closed_tenant_s_work_waits_and_goes_on_once_reopened(migrated: str, t
         async def tick() -> set[tuple[UUID, str]]:
             started.clear()
             found = await run_due(
-                api.engine, {kind: starter(kind) for kind in kinds}, per_tenant=50, hold=hold_closed_tenants(api)
+                api.engine, {kind: starter(kind) for kind in kinds}, per_tenant=50, while_closed=WHILE_CLOSED
             )
             assert (found.started, found.failed) == (len(started), 0)
             return set(started)

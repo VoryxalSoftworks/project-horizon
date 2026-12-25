@@ -35,7 +35,9 @@ async def insert_closing(connection: AsyncConnection, tenant_id: UUID, closing_i
 
 
 async def last_closing(connection: AsyncConnection, tenant_id: UUID) -> Closing | None:
-    query = select(closings).where(closings.c.tenant_id == tenant_id).order_by(closings.c.id.desc()).limit(1)
+    """The open one, or else the newest by the database's clock: ids carry the time of the operator's machine."""
+    newest = (closings.c.reopened_at.is_(None).desc(), closings.c.closed_at.desc())
+    query = select(closings).where(closings.c.tenant_id == tenant_id).order_by(*newest).limit(1)
     row = (await connection.execute(query)).mappings().first()
     return None if row is None else _closing(row)
 

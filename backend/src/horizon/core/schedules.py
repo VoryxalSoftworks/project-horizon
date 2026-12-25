@@ -10,8 +10,8 @@
 - Every due and lease comparison uses the database's clock (`now()`), never a replica's: a replica whose clock is
   wrong neither takes rows early nor shortens or stretches a lease. The starters get that time too. `now=` replaces
   it in tests only, which need a fixed day.
-- A tenant that is not active (being closed, ADR-0026) starts nothing: `hold` says so for each row, which keeps its
-  due time and is looked at again after `HOLD`. Reopening the tenant ends the hold at once.
+- A tenant that is not active (being closed, ADR-0026) starts nothing, but for the kinds of `while_closed`: each row
+  keeps its due time and is looked at again after `HOLD`. Reopening the tenant ends the hold at once.
 
 This is the fourth place that makes a `TenantContext` (08 §4.1). A row names a tenant and an item, nothing else.
 The starter reads the item in that tenant's context, under RLS: a row that names an item its tenant does not have
@@ -23,15 +23,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from horizon.core.tenancy import TenantContext
+from horizon.core.tenant_status import is_active, tenant_is_active
+from horizon.core.unit_of_work import UnitOfWork
 
 logger = logging.getLogger("horizon.schedules")
 
@@ -194,10 +196,6 @@ async def _failed(engine: AsyncEngine, work: DueWork, now: datetime | None) -> N
 type Starter = Callable[[TenantContext, str, datetime, datetime], Awaitable[datetime | None]]
 
 
-# Whether a row of this kind waits, because its tenant is not active.
-type Hold = Callable[[TenantContext, str], Awaitable[bool]]
-
-
 @dataclass(frozen=True, slots=True)
 class Tick:
     started: int  # rows whose starter ran
@@ -213,18 +211,20 @@ async def run_due(
     limit: int = 200,
     per_tenant: int = 5,
     at_once: int = 16,
-    hold: Hold | None = None,
+    while_closed: Collection[str] = (),
     stop: asyncio.Event | None = None,
 ) -> Tick:
     """One tick: lease what is due and run each row's starter, `at_once` at a time. A starter that raises or runs
-    longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. A row that `hold`
-    keeps waiting starts nothing and counts as neither started nor failed. After `stop` is
+    longer than `START_TIMEOUT` is held back (`backoff`), and the tick goes on with the others. A row whose
+    tenant is not active is put on hold and counts as neither started nor failed, unless its kind is one of
+    `while_closed`. After `stop` is
     set, rows not begun yet are given back. Times are the database's; `now` replaces them in tests only."""
     taken_at, leased = await _lease(engine, now, list(starters), limit, per_tenant)
     if taken_at is None:  # nothing was due
         return Tick(0, 0, full=False)
     at = taken_at
     gate = asyncio.Semaphore(at_once)
+    unit_of_work = UnitOfWork(engine)
     outcomes: list[bool] = []
 
     async def one(work: DueWork) -> None:
@@ -235,8 +235,7 @@ async def run_due(
             try:
                 async with asyncio.timeout(START_TIMEOUT.total_seconds()):
                     context = TenantContext(work.tenant_id)
-                    if hold is not None and await hold(context, work.kind):
-                        await _put_on_hold(engine, work, at)
+                    if work.kind not in while_closed and await _held(unit_of_work, context, work, at):
                         return
                     next_due = await starters[work.kind](context, work.item_id, work.due_at, at)
                 await _finish(engine, work, next_due)
@@ -253,15 +252,24 @@ async def run_due(
     return Tick(outcomes.count(True), outcomes.count(False), len(leased) >= limit)
 
 
-async def _put_on_hold(engine: AsyncEngine, work: DueWork, at: datetime) -> None:
-    async with engine.begin() as connection:
+async def _held(unit_of_work: UnitOfWork, context: TenantContext, work: DueWork, at: datetime) -> bool:
+    """Whether the row waits because its tenant is not active; it is then on hold until `HOLD` after `at`.
+
+    The tenant may be reopened meanwhile, which ends its holds. So the status is read again under the row's lock: the
+    reopening either has committed and is seen here, or comes after the lock and clears the hold written here."""
+    if await tenant_is_active(unit_of_work, context):
+        return False
+    key = {"tenant": work.tenant_id, "kind": work.kind, "item": work.item_id}
+    row = "WHERE tenant_id = :tenant AND kind = :kind AND item_id = :item"
+    async with unit_of_work.transaction(context) as connection:
+        await connection.execute(text(f"SELECT due_at FROM core.due_work {row} FOR UPDATE"), key)  # noqa: S608
+        if (await connection.execute(select(is_active(context.tenant_id)))).scalar_one():
+            return False
         await connection.execute(
-            text(
-                "UPDATE core.due_work SET leased_until = NULL, held_until = :until "
-                "WHERE tenant_id = :tenant AND kind = :kind AND item_id = :item"
-            ),
-            {"tenant": work.tenant_id, "kind": work.kind, "item": work.item_id, "until": at + HOLD},
+            text(f"UPDATE core.due_work SET leased_until = NULL, held_until = :until {row}"),  # noqa: S608
+            key | {"until": at + HOLD},
         )
+    return True
 
 
 async def _give_back(engine: AsyncEngine, work: DueWork) -> None:

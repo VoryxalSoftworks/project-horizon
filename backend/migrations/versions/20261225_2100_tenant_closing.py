@@ -2,7 +2,8 @@
 
 - `tenancy.closings` has a row per closing of a tenant. `offboard_rt`, which only operator commands use, inserts one
   and may mark it reopened, nothing else. Triggers write every time in it with the database's clock: the earliest
-  erasure is 14 days after the closing, and no statement can name another date.
+  erasure is 14 days after the closing, and no statement can name another date. The days are counted in hours, since a
+  session's time zone can make a calendar day shorter, and from the statement, since a transaction can be left open.
 - The same triggers move the tenant between `active` and `closing`, so a waiting period never runs for a tenant that
   is still open, and no role needs `UPDATE` on `tenancy.tenants`. They are `SECURITY DEFINER` and write only the
   tenant of the row, which row-level security has accepted.
@@ -30,16 +31,19 @@ FUNCTIONS = (
     CREATE FUNCTION tenancy.closing_times() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
     BEGIN
         IF TG_OP = 'INSERT' THEN
-            NEW.closed_at := now();
-            NEW.erase_after := now() + interval '14 days';
+            NEW.closed_at := clock_timestamp();
+            NEW.erase_after := NEW.closed_at + interval '336 hours';
             NEW.reopened_at := NULL;
             RETURN NEW;
         END IF;
         IF OLD.reopened_at IS NOT NULL THEN
             RAISE EXCEPTION 'a closing is reopened once' USING ERRCODE = 'check_violation';
         END IF;
-        NEW := OLD;
-        NEW.reopened_at := now();
+        IF NEW.reopened_at IS NULL OR (NEW.tenant_id, NEW.id, NEW.reference, NEW.closed_at, NEW.erase_after)
+           IS DISTINCT FROM (OLD.tenant_id, OLD.id, OLD.reference, OLD.closed_at, OLD.erase_after) THEN
+            RAISE EXCEPTION 'a closing changes only by being reopened' USING ERRCODE = 'check_violation';
+        END IF;
+        NEW.reopened_at := clock_timestamp();
         RETURN NEW;
     END
     $$
@@ -83,7 +87,7 @@ def upgrade() -> None:
             erase_after timestamptz NOT NULL,
             reopened_at timestamptz,
             PRIMARY KEY (tenant_id, id),
-            CONSTRAINT closings_waiting_period CHECK (erase_after >= closed_at + interval '14 days')
+            CONSTRAINT closings_waiting_period CHECK (erase_after >= closed_at + interval '336 hours')
         )
         """
     )
