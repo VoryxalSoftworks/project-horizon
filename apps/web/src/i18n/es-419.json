@@ -604,6 +604,7 @@
   "admin.action.forecast_schedule.saved": "Programación de pronóstico: guardada",
   "admin.action.forecast_schedule.deleted": "Programación de pronóstico: eliminada",
   "admin.action.hierarchy.version_added": "Jerarquía: nueva versión",
+  "admin.action.inventory_policies.changed": "Políticas de inventario: modificadas",
   "admin.action.inventory_snapshot.removed": "Versión del inventario: eliminada",
   "admin.action.invitation.requested": "Invitación: solicitada",
   "admin.action.invitation.accepted": "Invitación: aceptada",

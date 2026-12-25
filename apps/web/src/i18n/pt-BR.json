@@ -604,6 +604,7 @@
   "admin.action.forecast_schedule.saved": "Agenda de previsão: salva",
   "admin.action.forecast_schedule.deleted": "Agenda de previsão: excluída",
   "admin.action.hierarchy.version_added": "Hierarquia: nova versão",
+  "admin.action.inventory_policies.changed": "Políticas de estoque: alteradas",
   "admin.action.inventory_snapshot.removed": "Versão do estoque: apagada",
   "admin.action.invitation.requested": "Convite: pedido",
   "admin.action.invitation.accepted": "Convite: aceito",

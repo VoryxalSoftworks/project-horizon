@@ -1,6 +1,6 @@
 [project]
 name = "horizon"
-version = "0.14.0"
+version = "0.15.0"
 description = "Horizon demand forecasting & planning platform (backend)"
 requires-python = ">=3.12"
 dependencies = [
@@ -53,6 +53,7 @@ ml = [
     "mlforecast>=1.0",
     "numpy>=2.5.5",
     "polars>=2.2.0",
+    "scipy>=1.15",
     "statsforecast>=2.1.1",
     "xlsxwriter>=3.2",
 ]
@@ -92,6 +93,10 @@ ignore = ["S101"]
 strict = true
 mypy_path = "src"
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["scipy.*"]  # no type information
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["chronos", "chronos.*"]  # no type information; used only by horizon.ml.foundation.chronos
