@@ -8,19 +8,24 @@ import asyncio
 import importlib.util
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 from uuid import UUID, uuid4
 
+import asyncpg
 import httpx
 import pytest
 
+from horizon.core.db_roles import ADMIN
 from horizon.core.settings import load_settings
+from horizon.entrypoints import admin as commands
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.application.data_subjects import delete_user
 
 pytestmark = pytest.mark.integration
+Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
 
 
 def _support() -> ModuleType:
@@ -52,6 +57,57 @@ def ask(call: str, *arguments: object) -> Any:  # noqa: ANN401 - each call has i
             return await getattr(directory, call)(*arguments)
 
     return asyncio.run(run())
+
+
+def test_the_commands_answer_a_user_from_the_terminal(
+    migrated: str,
+    connect: Connect,
+    admin: Any,  # noqa: ANN401
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The three commands as an operator runs them, on a real database and a real Keycloak; only the wait is cut."""
+    tenant = uuid4()
+    user = admin.user(admin.organization(tenant))
+    new = f"new-{uuid4().hex[:8]}@example.test"
+    who = ["--user", user.id, "--reference", "DSR-1"]
+    output, changes, address = tmp_path / "export.json", tmp_path / "changes.json", tmp_path / "email.txt"
+
+    assert commands.main(["user-export", *who, "--output", str(output)]) == 0
+    exported = json.loads(output.read_text(encoding="utf-8"))
+    assert exported["account"]["data"]["email"] == user.email
+    assert [each["tenant_id"] for each in exported["tenants"]] == [str(tenant)]
+
+    changes.write_text(json.dumps({"email": new}), encoding="utf-8")
+    assert commands.main(["user-correct", *who, "--changes", str(changes)]) == 0
+    assert admin.get(f"/users/{user.id}")["username"] == new
+
+    waited: list[float] = []
+
+    async def pause(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setitem(delete_user.__kwdefaults__, "pause", pause)
+    address.write_text(user.email, encoding="utf-8")
+    assert commands.main(["user-delete", *who, "--email-file", str(address)]) == 1  # the old address is not theirs now
+    assert admin.get(f"/users/{user.id}")["enabled"] and waited == []
+    address.write_text(new, encoding="utf-8")
+    assert commands.main(["user-delete", *who, "--email-file", str(address)]) == 0
+    assert admin.get(f"/users/{user.id}") is None and waited == [330]
+
+    async def recorded() -> list[str]:
+        root = await connect(ADMIN, migrated)
+        try:
+            query = "SELECT action FROM audit.events WHERE tenant_id = $1 AND target_id = $2 ORDER BY occurred_at"
+            return [row["action"] for row in await root.fetch(query, tenant, user.id)]
+        finally:
+            await root.close()
+
+    actions = ["user.data_exported", "user.corrected", "user.data_deleted", "user.account_deleted"]
+    assert asyncio.run(recorded()) == actions
+    printed = capsys.readouterr()
+    assert user.email not in printed.out + printed.err and new not in printed.out + printed.err
 
 
 def test_an_export_has_the_account_and_no_secret(admin: Any) -> None:  # noqa: ANN401

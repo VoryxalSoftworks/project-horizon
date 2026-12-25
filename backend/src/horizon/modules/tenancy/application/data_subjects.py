@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.permissions import TENANT_ADMIN
@@ -164,7 +165,6 @@ async def correct_user(
     confirming it. Before anything changes, raises `InvalidReference`, `UserNotFound`, `AddressTaken`, or
     `FederatedUser` for someone whose tenant's identity provider holds their profile."""
     reference = valid_reference(reference)
-    account = await directory.get_account(user_id)
     if await directory.is_federated(user_id):
         raise FederatedUser("the tenant's identity provider holds this user's profile, and would write it over: there")
     member_of = {each.tenant_id for each in await directory.organizations_of(user_id)}
@@ -180,16 +180,21 @@ async def correct_user(
         if holder is not None and holder.id != user_id:
             raise AddressTaken("another account has this address")
     await directory.correct_account(user_id, correction)
-    if correction.email is not None and correction.email != _lower(account.email):
+    if correction.email is not None:  # also when the account has it already: an earlier call may have stopped here
         await directory.end_sessions(user_id)
     details: dict[str, str | int | None] = {"reference": reference, "fields": ",".join(correction.fields)}
     for tenant_id in concerned:
-        async with unit_of_work.transaction(contexts(tenant_id)) as connection:
-            await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
-            if correction.email is not None:
-                person = await person_in_tenant(connection, str(user_id), None)
-                await correct_email(connection, person, correction.email)
-            await record(connection, tenant_id, actor, "user.corrected", target=("user", user_id), details=details)
+        try:
+            async with unit_of_work.transaction(contexts(tenant_id)) as connection:
+                await lock_user(connection, user_id, idle_seconds=IDLE_SECONDS)
+                if correction.email is not None:
+                    person = await person_in_tenant(connection, str(user_id), None)
+                    await correct_email(connection, person, correction.email)
+                await record(connection, tenant_id, actor, "user.corrected", target=("user", user_id), details=details)
+        except IntegrityError:  # `from None`: the database's error names the address
+            raise AddressTaken(
+                "the account is corrected, and meanwhile another member of one of the user's tenants got this address"
+            ) from None
     return concerned
 
 
@@ -337,7 +342,7 @@ async def _forget(connection: AsyncConnection, person: Person, *ways: OnDeletion
 async def _corrects(unit_of_work: UnitOfWork, context: TenantContext, user_id: UUID, correction: Correction) -> bool:
     """Whether the tenant lists the user. Raises `AddressTaken` when the new address is another member's there."""
     async with unit_of_work.transaction(context) as connection:
-        listed = len((await person_in_tenant(connection, str(user_id), None)).ids) > 1
+        listed = (await person_in_tenant(connection, str(user_id), None)).listed
         if listed and correction.email and await address_of_another(connection, correction.email, str(user_id)):
             raise AddressTaken("another member of one of the user's tenants has this address")
         return listed
@@ -359,7 +364,7 @@ async def _lock_out(
         try:
             async with asyncio.timeout(CHECK_SECONDS):
                 account = await directory.get_account(user_id)
-                admin = account.enabled and TENANT_ADMIN in await directory.roles_of(user_id)
+                admin = TENANT_ADMIN in await directory.roles_of(user_id)
             for number, tenant_id in enumerate(sorted(organizations) if admin else ()):
                 connection = await held.enter_async_context(unit_of_work.transaction(contexts(tenant_id)))
                 if number == 0:  # one lock for the whole user: a second connection would wait for the first
@@ -372,7 +377,8 @@ async def _lock_out(
                         alone.append(tenant_id)
         except TimeoutError as error:
             raise IdentityProviderUnavailable("the identity provider took too long to say who is an admin") from error
-        if alone and not leave_without_admin:
+        # A disabled admin was not counted on any more, so they are not refused: an earlier call may have disabled them.
+        if alone and account.enabled and not leave_without_admin:
             raise LastTenantAdmin(
                 f"the user is the last tenant admin of {', '.join(str(each) for each in alone)}: "
                 "the customer names another first"

@@ -29,8 +29,9 @@ class OnDeletion(StrEnum):
 class UserData:
     """What one table holds about a user.
 
-    `match` finds the user's rows. It binds `:user` (their id), `:email` and `:ids` (their id and their member ids, as
-    text[]). `exports` are the columns the export shows, the time first; empty for a place the commands do not read.
+    `match` finds the user's rows. It binds `:user` (their id), `:email` and `:ids` (their id and the ids they had as a
+    member, as text[]). `exports` are the columns the export shows, the time first; empty for a place the commands do
+    not read.
     """
 
     table: str
@@ -60,7 +61,10 @@ USER_DATA: tuple[UserData, ...] = (
         "tenancy.member_changes",
         ("email", "locale", "roles", "roles_before"),
         "Invitations and changes of the user's membership",
-        "email = :email OR CAST(member_id AS text) = ANY(CAST(:ids AS text[]))",
+        # By the address too, for an invitation under way, but never a change of someone else's membership: a tenant's
+        # list can still have an address that its owner gave up and the user has now.
+        "CAST(member_id AS text) = ANY(CAST(:ids AS text[])) OR (email = :email AND NOT EXISTS ("
+        "SELECT FROM tenancy.members m WHERE m.id = member_changes.member_id AND m.user_id <> :user))",
         ("created_at", "kind", "email", "roles", "roles_before", "status"),
         OnDeletion.CLEAR,
         clears="email",
@@ -69,7 +73,7 @@ USER_DATA: tuple[UserData, ...] = (
         "tenancy.members",
         ("user_id", "email", "locale", "roles", "state"),
         "The tenant's list of members",
-        "user_id = :user OR email = :email",
+        "user_id = :user",
         ("created_at", "updated_at", "email", "locale", "roles", "state"),
         OnDeletion.DELETE,
     ),
@@ -257,8 +261,29 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
 }
 
 
-# What stays after a deletion outside PostgreSQL's live tables: (what, how long, why).
+_SERIES = ("item_code", "location_code", "customer_code", "channel_code", "demand_type")
+# Every column of ClickHouse that can hold text. None holds a user's personal data: a person who asks for something is
+# named in PostgreSQL only.
+CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
+    "demand_history": ("source", *_SERIES, "observation_state"),
+    "forecast": ("source", *_SERIES, "model"),
+    "forecast_errors": ("source", *_SERIES),
+    "forecast_series": ("source", *_SERIES),
+    "hierarchy_members": ("member_code", "nodes"),
+    "plan_edits": _SERIES,
+    "plan_folds": _SERIES,
+    "schema_migrations": ("name", "sha256"),
+    "snapshot_files": ("source",),
+}
+
+
+# What else stays after a deletion: (what, how long, why).
 KEPT_ELSEWHERE: tuple[tuple[str, str, str], ...] = (
+    (
+        "A notice of a run that ended after the deletion: the user's id",
+        "90 days",
+        "The run was already going. The same command, run again, deletes it",
+    ),
     ("Digests of the audit log: ids and hashes", "5 years", "Locked in the audit bucket: nobody can shorten it"),
     ("Workflow histories: the user's id", "The environment's workflow retention", "Technical, with ids only"),
     ("Keycloak's sign-in and admin events: id, e-mail, IP", "30 days", "Security investigation"),

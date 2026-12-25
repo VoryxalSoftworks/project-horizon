@@ -10,8 +10,10 @@ from pathlib import Path
 import asyncpg
 import pytest
 
-from horizon.core.db_roles import OWNER
-from horizon.core.personal_data import OTHER_COLUMNS, USER_DATA, OnDeletion
+from horizon.core.clickhouse import ClickHouse, admin_credentials
+from horizon.core.db_roles import ADMIN, OWNER
+from horizon.core.personal_data import CLICKHOUSE_COLUMNS, OTHER_COLUMNS, USER_DATA, OnDeletion
+from horizon.core.settings import load_settings
 from horizon.modules.tenancy.api import kept_after_deletion
 
 SECURITY = Path(__file__).resolve().parents[3] / "docs/01-architecture/08-multi-tenancy-and-security.md"
@@ -45,6 +47,28 @@ def test_every_column_that_can_hold_text_is_declared(migrated: str, connect: Con
     assert (users | others) - actual == set(), "these are gone: remove them from horizon.core.personal_data"
     deliveries = {("notifications.deliveries", "status"), ("notifications.deliveries", "error_code")}
     assert users & others == set() and deliveries <= users
+
+
+@pytest.mark.integration
+def test_every_clickhouse_column_that_can_hold_text_is_declared(clickhouse_database: str) -> None:
+    settings = load_settings(local_database_role=ADMIN)
+
+    async def read() -> set[tuple[str, str]]:
+        clickhouse, admin = ClickHouse.from_settings(settings), admin_credentials(settings)
+        assert clickhouse is not None and admin is not None
+        try:
+            rows = await clickhouse.query(
+                admin,
+                "SELECT table, name FROM system.columns WHERE database = {db:String} "
+                "AND match(type, 'String|JSON|Object|Dynamic|Variant|IPv[46]|Enum')",
+                {"db": clickhouse_database},
+            )
+            return {(str(row["table"]), str(row["name"])) for row in rows}
+        finally:
+            await clickhouse.aclose()
+
+    declared = {(table, column) for table, columns in CLICKHOUSE_COLUMNS.items() for column in columns}
+    assert asyncio.run(read()) == declared, "a user's data in ClickHouse needs an export and a deletion there"
 
 
 def test_what_is_kept_has_a_reason_and_a_time() -> None:

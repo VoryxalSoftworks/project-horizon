@@ -221,6 +221,7 @@ Horizon processes mostly **business data**. Personal data is limited to: users o
 | audit.events: What the user did, and what was done to their account | 5 years | Append-only and sealed: removing an event would look like tampering. It holds ids, never a name |
 | core.outbox: The id of who asked for a run, until its notice is made | Until it is delivered and purged | Technical: an event on its way to a worker, with ids only |
 | platform.idempotency_keys: The stored answer of a request, for one that is repeated | 24 hours, then purged daily | Technical: it can hold an invited address, and nothing in it says whose it is |
+| A notice of a run that ended after the deletion: the user's id | 90 days | The run was already going. The same command, run again, deletes it |
 | Digests of the audit log: ids and hashes | 5 years | Locked in the audit bucket: nobody can shorten it |
 | Workflow histories: the user's id | The environment's workflow retention | Technical, with ids only |
 | Keycloak's sign-in and admin events: id, e-mail, IP | 30 days | Security investigation |

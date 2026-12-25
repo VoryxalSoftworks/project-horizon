@@ -7,7 +7,7 @@ adds to it. `horizon.core.personal_data` says what is done with each column.
 
 Revision ID: 2e7b4c9d6a15
 Revises: 5d0f8b2e7a13
-Create Date: 2026-12-25 23:00:00
+Create Date: 2026-12-26 02:00:00
 """
 
 from collections.abc import Sequence

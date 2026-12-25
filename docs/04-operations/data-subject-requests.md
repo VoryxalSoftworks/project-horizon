@@ -99,6 +99,8 @@ python -m horizon.entrypoints.admin user-delete --user <id> --reference DSR-7 --
 
 The command ends by printing what is kept, for how long and why. The answer to the requester has that list ([Security §8](../01-architecture/08-multi-tenancy-and-security.md#8-lgpd-and-privacy)).
 
+**If a forecast run was going**, it still leaves a notice with the user's id when it ends. Run the same command again the next day: it deletes that too, and works without the account.
+
 **After a restore from a backup**, before users come back: run `user-delete` again for each deletion of the register made after the restored moment. It also works when the account is already gone.
 
 ## 8. When a command fails

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -406,6 +407,101 @@ def test_a_correction_is_refused_before_anything_changes(migrated: str, connect:
             )
         assert stage.ana.email == "ana@example.test" and stage.ana.sessions_ended == 0
         assert [await stage.recorded(tenant) for tenant in stage.tenants] == [[], [], []]
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_row_with_the_users_address_but_another_id_is_somebody_elses(migrated: str, connect: Connect) -> None:
+    """A tenant's list can still have an address its owner gave up, and the user has now."""
+
+    async def scenario(stage: Stage) -> None:
+        stranger, member, tenant = str(uuid4()), uuid4(), stage.former.tenant_id
+        await stage.root.execute(
+            "INSERT INTO tenancy.members (tenant_id, id, user_id, email, roles, state) "
+            "VALUES ($1, $2, $3, $4, '{approver}', 'active')",
+            *(tenant, member, stranger, stage.ana.email),
+        )
+        await stage.root.execute(
+            "INSERT INTO tenancy.member_changes (tenant_id, id, member_id, kind, email, locale, roles, requested_by) "
+            "VALUES ($1, $2, $3, 'invite', $4, 'en', '{approver}', $5)",
+            *(tenant, uuid4(), member, stage.ana.email, str(stage.bruno.id)),
+        )
+        assert "approver" not in json.dumps((await stage.export()).document, default=str)
+        await stage.delete()
+        assert await stage.root.fetchval("SELECT user_id FROM tenancy.members WHERE id = $1", member) == stranger
+        kept = await stage.root.fetchval("SELECT email FROM tenancy.member_changes WHERE member_id = $1", member)
+        assert kept == stage.ana.email
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_an_export_has_what_was_done_to_a_membership_that_ended(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        old, tenant = uuid4(), stage.former.tenant_id
+        await stage.root.execute(
+            "INSERT INTO tenancy.member_changes (tenant_id, id, member_id, kind, requested_by) "
+            "VALUES ($1, $2, $3, 'accept', $4)",
+            *(tenant, uuid4(), old, str(stage.ana.id)),
+        )
+        await stage.root.execute(
+            "INSERT INTO audit.events (tenant_id, id, actor_type, actor_id, action, target_type, target_id) "
+            "VALUES ($1, $2, 'user', $3, 'member.removal_requested', 'member', $4)",
+            *(tenant, uuid4(), str(stage.bruno.id), str(old)),
+        )
+        content = json.dumps((await stage.export()).document, default=str)
+        assert "member.removal_requested" in content and str(stage.bruno.id) not in content
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_notice_that_came_after_the_deletion_goes_with_the_same_command(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        await stage.delete()
+        await stage.root.execute(
+            "INSERT INTO notifications.notices (tenant_id, id, user_id, kind, run_id, scope, in_app) "
+            "VALUES ($1, $2, $3, 'run_completed', $2, 's', true)",
+            *(stage.acme.tenant_id, uuid4(), str(stage.ana.id)),
+        )
+        assert (await stage.delete()).deleted == 1
+        assert ("notifications.notices", "user_id") not in await stage.rows(stage.ana)
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_last_admin_is_named_also_by_the_command_that_completes(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        async def fails(_: float) -> None:
+            raise tenancy.IdentityProviderUnavailable("stopped")
+
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await stage.delete("bruno@example.test", stage.bruno.id, leave_without_admin=True, pause=fails)
+        done = await stage.delete("bruno@example.test", stage.bruno.id, leave_without_admin=True)
+        assert sorted(done.without_admin) == sorted([stage.acme.tenant_id, stage.beta.tenant_id])
+        assert (await stage.recorded(stage.beta))[0][1]["tenant_admins"] == "none left"
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_correction_that_stopped_still_ends_the_sessions(
+    migrated: str, connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(stage: Stage) -> None:
+        stage.directory.fail = ["end_sessions"]
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await stage.correct(email="ana.new@example.test")
+        assert stage.ana.sessions_ended == 0
+        await stage.correct(email="ana.new@example.test")
+        assert stage.ana.sessions_ended == 1
+
+        async def nobody(*_: object) -> bool:  # another member gets the address after the check
+            return False
+
+        monkeypatch.setattr(data_subjects, "address_of_another", nobody)
+        del stage.directory.users[stage.bruno.id]
+        with pytest.raises(tenancy.AddressTaken) as refused:
+            await stage.correct(email="bruno@example.test")
+        shown = "".join(traceback.format_exception(refused.value))
+        assert "bruno@example.test" not in shown.replace('correct(email="bruno@example.test")', "")
 
     on_stage(migrated, connect, scenario)
 

@@ -9,7 +9,8 @@ from sqlalchemy import CursorResult, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.personal_data import OnDeletion, UserData
-from horizon.modules.tenancy.infrastructure.members_table import members
+from horizon.modules.tenancy.domain.members import ChangeKind
+from horizon.modules.tenancy.infrastructure.members_table import member_changes, members
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,7 +19,8 @@ class Person:
 
     user_id: str
     email: str | None
-    ids: tuple[str, ...]  # the user's id and the ids of their member rows
+    ids: tuple[str, ...]  # the user's id and the ids they have, or had, as a member
+    listed: bool  # the tenant's list of members has them now
 
     def binds(self, place: UserData) -> dict[str, object]:
         values: dict[str, object] = {"user": self.user_id, "email": self.email, "ids": list(self.ids)}
@@ -26,8 +28,14 @@ class Person:
 
 
 async def person_in_tenant(connection: AsyncConnection, user_id: str, email: str | None) -> Person:
-    found = await connection.execute(select(members.c.id).where(members.c.user_id == user_id))
-    return Person(user_id, email, (user_id, *(str(each) for each in found.scalars())))
+    now = select(members.c.id).where(members.c.user_id == user_id)
+    listed = [str(each) for each in (await connection.execute(now)).scalars()]
+    # A removed member's row is gone; that they once accepted the invitation still says which id it had.
+    before = select(member_changes.c.member_id).where(
+        member_changes.c.kind == ChangeKind.ACCEPT.value, member_changes.c.requested_by == user_id
+    )
+    earlier = [str(each) for each in (await connection.execute(before)).scalars()]
+    return Person(user_id, email, tuple(dict.fromkeys((user_id, *listed, *earlier))), listed=bool(listed))
 
 
 async def listed_email(connection: AsyncConnection, user_id: str) -> str | None:
