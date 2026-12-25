@@ -1,12 +1,13 @@
-"""The route of the planning grid (issue #414, 09-api-design §4). Keep handlers thin."""
+"""The routes of the planning grid (issues #414 and #418, 09-api-design §4). Keep handlers thin."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from horizon.core.auditing import not_audited
@@ -21,9 +22,20 @@ from horizon.core.http.rate_limits import cost
 from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
-from horizon.modules.planning.application.grid import query_grid
+from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.modules.planning.application.grid import LEVELS, StartLoad, TestedPeriods, query_grid, query_ranges
 from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, InvalidGridQuery, PlanVersionNotFound
-from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, GridPage, GridQuery, Hierarchy, Level
+from horizon.modules.planning.domain.grid import (
+    OUTSIDE,
+    Bucket,
+    Filter,
+    GridPage,
+    GridQuery,
+    Hierarchy,
+    Level,
+    NoRanges,
+    RangePage,
+)
 from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
 
 router = api_router(tags=["planning"])
@@ -105,6 +117,61 @@ class GridOut(_Model):
         return cls(measure="statistical", periods=list(page.periods), rows=rows, next_cursor=page.next_cursor)
 
 
+class RangeRowOut(_Model):
+    code: str | None = Field(description="As in the grid: null for the series that are under no node")
+    series: int = Field(description="How many series the row adds up")
+    measured_series: int = Field(
+        description="Those with an error in the run's backtest. The others, such as new items, add to the forecast "
+        "and not to the range: with many of them the range is too narrow. A row of one series has the series' own "
+        "range, measured or not"
+    )
+    low: list[float] | None = Field(description="By period, never below 0; null with too few errors for a range")
+    high: list[float] | None = Field(description="By period; null with too few errors for a range")
+
+
+class GridRangesOut(_Model):
+    unavailable: NoRanges | None = Field(
+        description="Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, "
+        "and for a run that is not weekly; "
+        "`run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand"
+    )
+    levels: tuple[float, float] = Field(description="The quantiles that `low` and `high` are")
+    periods: list[date] = Field(description="As in the grid")
+    measured_periods: int = Field(
+        description="How many of `periods`, from the first, are as near as those the run's backtest tested. The range "
+        "of a later one has the same width and is probably too narrow"
+    )
+    rows: list[RangeRowOut] = Field(description="The rows that `grid:query` answers to the same request, in its order")
+    next_cursor: str | None
+
+    @classmethod
+    def of(cls, page: RangePage) -> GridRangesOut:
+        return cls(
+            unavailable=page.unavailable,
+            levels=LEVELS,
+            periods=list(page.periods),
+            measured_periods=page.measured_periods,
+            rows=[
+                RangeRowOut(
+                    code=row.code or None,
+                    series=row.series,
+                    measured_series=row.measured_series,
+                    low=None if row.low is None else list(row.low),
+                    high=None if row.high is None else list(row.high),
+                )
+                for row in page.rows
+            ],
+            next_cursor=page.next_cursor,
+        )
+
+
+def _starter(workflows: TenantWorkflows | None) -> StartLoad:
+    async def start(context: TenantContext, version_id: UUID) -> None:
+        await start_grid_load(workflows, context, version_id)
+
+    return start
+
+
 @router.post(
     "/plan-versions/{plan_version_id}/grid:query",
     dependencies=[
@@ -133,12 +200,62 @@ async def query_plan_grid(
 ) -> GridOut:
     """The plan version's numbers by the levels asked for, one level of rows at a time. The rows of a level, of all its
     pages, add up to the row they are in. The first query of a plan version may answer `409 grid_not_ready`: ask again
-    after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile, so there are none."""
-
-    async def start_load(context: TenantContext, version_id: UUID) -> None:
-        await start_grid_load(workflows, context, version_id)
+    after `Retry-After`. The numbers are points: a sum of quantiles is not a quantile. `grid:ranges` has the ranges of
+    the same rows."""
 
     page = PageParams(body.limit, body.cursor)
     return GridOut.of(
-        await query_grid(database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=start_load)
+        await query_grid(
+            database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=_starter(workflows)
+        )
     )
+
+
+def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:
+    """The route of the rows' ranges. `tested_periods` is the forecasting module's dependency (`TestedPeriods`)."""
+    ranges = api_router(tags=["planning"])
+
+    @ranges.post(
+        "/plan-versions/{plan_version_id}/grid:ranges",
+        dependencies=[
+            Depends(require_permission(Permission.DATA_READ)),
+            Depends(not_idempotent("a read: it changes nothing")),
+        ],
+        openapi_extra=cost(5),
+    )
+    @not_audited("a read: it may start the load of the plan version for the grid, which changes no tenant data")
+    @raises(
+        PlanVersionNotFound,
+        InvalidGridQuery,
+        InvalidCursor,
+        GridNotReady,
+        GridLoadFailed,
+        ServingBusy,
+        WorkflowsUnavailable,
+    )
+    async def query_plan_grid_ranges(
+        plan_version_id: UUID,
+        body: GridQueryIn,
+        identity: Identity,
+        database: Database,
+        serving: ServingStore,
+        workflows: WorkflowsIfAny,
+        tested: TestedPeriods = Depends(tested_periods),  # noqa: B008 - an argument, so not in the annotation
+    ) -> GridRangesOut:
+        """The 80 % range of the rows that `grid:query` answers to the same request, its cursor included, so the
+        numbers need not wait for it. The range of a row comes from what the run's backtest missed for all its series
+        together, never from their quantiles: ranges of rows cannot be added. Weeks only."""
+
+        found = await query_ranges(
+            database,
+            serving,
+            identity.tenant,
+            plan_version_id,
+            body.query(),
+            PageParams(body.limit, body.cursor),
+            start_load=_starter(workflows),
+            tested_periods=tested,
+        )
+        return GridRangesOut.of(found)
+
+    return ranges

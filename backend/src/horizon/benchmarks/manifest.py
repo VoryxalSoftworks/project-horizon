@@ -48,14 +48,16 @@ class Dataset:
     bucket: str | None = None  # the period of the data: week or month
     uri: str | None = None
     license: str | None = None
-    # Groups of items that the item codes name, by how many of a code's parts (split at "_") they share.
+    # Groups of items, and of locations, that the codes name, by how many of a code's parts (split at "_") they share.
     item_levels: dict[str, int] | None = None
+    location_levels: dict[str, int] | None = None
 
     def entry_sha256(self) -> str:
         """Hash of the whole entry, so a result also records the split it used."""
         entry = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in asdict(self).items()}
-        if self.item_levels is None:  # the hash of an entry without them is that of before they existed
-            del entry["item_levels"]
+        for levels in ("item_levels", "location_levels"):
+            if entry[levels] is None:  # the hash of an entry without them is that of before they existed
+                del entry[levels]
         return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
 
 
@@ -83,7 +85,7 @@ def _dataset(name: str, entry: dict[str, object]) -> Dataset:
     if source not in _BY_SOURCE:
         raise ManifestError(f"{name}: source must be one of {', '.join(_BY_SOURCE)}, got {source!r}")
     expected = {*_REQUIRED, *_BY_SOURCE[str(source)]}
-    errors += [f"unknown field {key!r}" for key in sorted(set(entry) - expected - {"item_levels"})]
+    errors += [f"unknown field {key!r}" for key in sorted(set(entry) - expected - {"item_levels", "location_levels"})]
     errors += [f"missing field {key!r}" for key in sorted(expected - set(entry))]
 
     for key in ("season_length", "horizon"):
@@ -114,9 +116,10 @@ def _dataset(name: str, entry: dict[str, object]) -> Dataset:
             errors.append("license must name the dataset's licence")
     if "bucket" in expected and entry.get("bucket") not in ("week", "month"):
         errors.append(f"bucket must be week or month, got {entry.get('bucket')!r}")
-    levels = entry.get("item_levels", {"": 1})
-    if not isinstance(levels, dict) or not all(type(parts) is int and parts > 0 for parts in levels.values()):
-        errors.append(f"item_levels must give each level a number of code parts, got {levels!r}")
+    for key in ("item_levels", "location_levels"):
+        levels = entry.get(key, {"": 1})
+        if not isinstance(levels, dict) or not all(type(parts) is int and parts > 0 for parts in levels.values()):
+            errors.append(f"{key} must give each level a number of code parts, got {levels!r}")
     if errors:
         raise ManifestError(f"{name}: " + "; ".join(errors))
 

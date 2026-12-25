@@ -117,6 +117,7 @@ class Grid:
     worker: Callable[..., Worker]  # one that loads grids, not started
     admin: asyncpg.Connection
     version: str = ""
+    without_errors: str = ""  # for the tests of the ranges, whose `version` has errors
     rows: list[dict[str, Any]] = field(default_factory=list)
 
     async def ask(self, method: str, path: str, *roles: str, **options: Any) -> httpx.Response:  # noqa: ANN401
@@ -124,8 +125,9 @@ class Grid:
         headers = self.api.caller(tenant, roles or (VIEWER,))
         return await self.api.http.request(method, f"/v1{path}", headers=headers, **options)
 
-    async def run(self) -> uuid.UUID:
-        """A published run with the forecast above, in parts of 7 rows, so that parts cut series."""
+    async def run(self, errors: pa.Table | None = None) -> uuid.UUID:
+        """A published run with the forecast above, in parts of 7 rows, so that parts cut series. With `errors`, the run
+        keeps them and its projections are loaded."""
         run_id = uuid.uuid4()
         plan = manifest(self.snapshot_id, as_of=AS_OF)
         await runs.register_run(self.work, self.acme, run_id, plan, code_version="test", actor=ACTOR)
@@ -135,7 +137,12 @@ class Grid:
         with pytest.MonkeyPatch.context() as patched:
             patched.setattr(lake, "PART_ROWS", 7 * 25)
             await written.write_table(written.layout.forecast_run_table(run_id, "forecast"), table)
+            if errors is not None:
+                await written.write_table(written.layout.forecast_run_table(run_id, "forecast_errors"), errors)
         await runs.complete_run(self.work, self.acme, run_id, "0" * 64, actor=ACTOR)
+        if errors is not None:
+            s = self.serving
+            await forecasting.project_run(self.work, self.storage, s.clickhouse, s.identities, self.acme, run_id)
         assert await runs.publish_run(self.work, self.acme, run_id, actor=ACTOR)
         return run_id
 

@@ -52,22 +52,28 @@ def test_the_coverage_of_groups_is_reported_by_level(stored: Result) -> None:
     assert "item" in found and all(level.share is not None for level in found.values())
 
 
-def test_the_levels_of_a_dataset_are_its_keys_and_the_groups_its_item_codes_name() -> None:
-    dataset = replace(load_manifest(MANIFEST).get("synthetic-tiny"), item_levels={"department": 2, "category": 1})
-    keys = {"item_code": ["F_1_1", "F_1_2", "F_2_1", "H_1_1"] * 2, "location_code": ["X"] * 4 + ["Y"] * 4}
+def test_the_levels_are_every_pair_of_the_two_hierarchies() -> None:
+    named = {"item_levels": {"department": 2, "category": 1}, "location_levels": {"state": 1}}
+    dataset = replace(load_manifest(MANIFEST).get("synthetic-tiny"), **named)
+    items, places = ["F_1_1", "F_1_2", "F_2_1", "H_1_1"], ["A_1", "A_2", "B_1"]
+    keys = {"item_code": items * 3, "location_code": [place for place in places for _ in items]}
     found = {level.name: level.group.tolist() for level in levels_of(keys, dataset)}
     assert found == {
-        "total": [0] * 8,
-        "item": [0, 1, 2, 3] * 2,
-        "location": [0] * 4 + [1] * 4,
-        "department": [0, 0, 1, 2] * 2,
-        "location x department": [0, 0, 1, 2, 3, 3, 4, 5],
-        "category": [0, 0, 0, 1] * 2,
-        "location x category": [0, 0, 0, 1, 2, 2, 2, 3],
+        "total": [0] * 12,
+        "state": [0] * 8 + [1] * 4,
+        "location": [0] * 4 + [1] * 4 + [2] * 4,
+        "department": [0, 0, 1, 2] * 3,
+        "state x department": [0, 0, 1, 2] * 2 + [3, 3, 4, 5],
+        "location x department": [0, 0, 1, 2, 3, 3, 4, 5, 6, 6, 7, 8],
+        "category": [0, 0, 0, 1] * 3,
+        "state x category": [0, 0, 0, 1] * 2 + [2, 2, 2, 3],
+        "location x category": [0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5],
+        "item": [0, 1, 2, 3] * 3,
+        "state x item": [0, 1, 2, 3] * 2 + [4, 5, 6, 7],
     }
     one_store = {name: codes[:4] for name, codes in keys.items()}  # an item is a series there, and the store the total
-    assert "item" not in {level.name for level in levels_of(one_store, dataset)}
-    assert "location" not in {level.name for level in levels_of(one_store, dataset)}
+    names = {level.name for level in levels_of(one_store, dataset)}
+    assert not {"item", "state x item", "location", "state"} & names and "category" in names
 
 
 def test_the_coverage_of_a_level_worked_by_hand() -> None:

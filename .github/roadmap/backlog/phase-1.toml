@@ -703,6 +703,36 @@ acceptance = [
 ]
 prereqs = ["p1-grid"]
 
+# 426, follow-up of #418
+[[issue]]
+key = "p1-grid-ranges-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: ranges in the planning grid"
+outcome = "Planners switch on the ranges in the planning grid and see, under each number, the low and the high value that `grid:ranges` (#418) answers, and what they do not cover."
+acceptance = [
+  "A switch, off at first, shows the low and the high value of each row and week; the numbers never wait for them, and nothing is asked while it is off",
+  "Months, quarters and plans on a run without joint errors say in words that they have no ranges, and keep their numbers",
+  "Weeks further ahead than the run's backtest, rows with series that were never measured, and the top levels that no benchmark can judge are told apart or explained in words",
+  "The texts are in pt-BR, en and es-419, and the switch works by keyboard and keeps its state in the URL",
+]
+prereqs = ["p1-grid-ranges", "p1-grid"]
+
+# 427, found while planning #418
+[[issue]]
+key = "p1-grid-demand-types"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: the grid never adds demand types together"
+outcome = "A number of the planning grid is of one kind of demand. When the series of a run have a demand type (order, shipment, invoice, pos), `grid:query` and `grid:ranges` add all of them in one row today, so an item that is ordered and shipped counts twice. `GET /v1/forecast-runs/{id}/ranges` never adds two types."
+acceptance = [
+  "No row of `grid:query` or `grid:ranges` adds series of two demand types",
+  "The caller can tell which demand type a number is of, and which ones the plan version has",
+  "A run whose series have no demand type answers as before",
+  "The grid's screen shows which demand type it is showing when the plan has several",
+]
+prereqs = ["p1-grid-ranges", "p1-grid"]
+
 # #314
 [[issue]]
 key = "p1-plan-export"

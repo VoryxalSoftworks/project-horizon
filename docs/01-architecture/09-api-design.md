@@ -46,6 +46,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions                  (POST, GET list; /{id}: GET)
 │   ├── /{id}/grid:query            (POST, read-only query)
+│   ├── /{id}/grid:ranges           (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
 │   ├── /{id}/locks, /{id}/comments
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
@@ -319,7 +320,13 @@ The planning grid reads a plan version by levels ([data platform §4.3](02-data-
 - `filters`: nodes of any level of any hierarchy. A series passes all of them.
 - `bucket` (`day`, `week`, `month`, `quarter`), `first` and `last`: the columns, at most 104. Without `bucket` they are the forecast's own periods.
 
-It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, `409 grid_load_failed` for 15 minutes after a load that failed for good, and `422 invalid_grid_query` for a level the version does not have, or for filters with too many codes (about 30,000 characters in all). Rows hold points only: a sum of quantiles is not a quantile, so there are none (ranges: #418).
+It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, `409 grid_load_failed` for 15 minutes after a load that failed for good, and `422 invalid_grid_query` for a level the version does not have, or for filters with too many codes (about 30,000 characters in all). Rows hold points only: a sum of quantiles is not a quantile.
+
+`POST /v1/plan-versions/{plan_version_id}/grid:ranges` (#418) takes the same request, its cursor included, and answers the 80 % range of the same rows in the same order, so a client shows the numbers first and asks for the ranges after them. Same permission, cost and errors. The range of a row comes from the joint errors of its series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)):
+
+- `rows`: `low` and `high` by period, at the quantiles in `levels`; `null` for a row of several series with too few errors, such as new items. A row of one series has the series' own calibrated range, also when `measured_series` is 0. `measured_series` beside `series` says how many of the row's series the backtest measured: the others add to the forecast and not to the range.
+- `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
+- `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
