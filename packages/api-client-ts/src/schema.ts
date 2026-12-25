@@ -4535,7 +4535,7 @@ export interface components {
             level: number;
             /**
              * Codes
-             * @description Any of them; null, alone, for the series under no node. The codes of a scope have a limit of about 30,000 characters
+             * @description Any of them; null, alone, for the series with no code at this level. The codes of a scope have a limit of about 30,000 characters
              */
             codes: (string | null)[];
         };

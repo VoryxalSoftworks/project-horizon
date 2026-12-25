@@ -18,6 +18,7 @@ from typing import Any
 import asyncpg
 import httpx
 import pytest
+import test_plan_grid
 from conftest import connect_as
 from test_forecast_runs import HORIZON
 from test_plan_grid import KEYS, LEVELS, UNPLACED, WEEKS, Grid, build, node, series
@@ -739,7 +740,7 @@ def test_many_edits_are_folded(grid: Run, monkeypatch: pytest.MonkeyPatch) -> No
 def test_an_edit_is_of_one_demand_type(grid: Run) -> None:
     async def scenario(g: Grid) -> None:
         plan = await Plan.new(g)
-        # Its run replaces the published one, so this test is the last.
+        # Its run replaces the published one, so this test and the next, which has its own, are the last.
         plan.id = await g.plan(await g.run(demand_types=("order", "shipment")))
         await g.load(plan.id)
 
@@ -760,5 +761,31 @@ def test_an_edit_is_of_one_demand_type(grid: Run) -> None:
         assert await total("order", "consensus") == pytest.approx(5000)
         assert await total("shipment", "consensus") == pytest.approx(2 * shipped)
         assert await total("shipment", "values") == shipped
+
+    grid(scenario)
+
+
+def test_the_series_without_a_customer_are_edited(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario(g: Grid) -> None:
+        rows = test_plan_grid.forecast_rows()
+        for row in rows:
+            row["customer_code"] = None if row["customer_code"] == "C1" else row["customer_code"]
+        monkeypatch.setattr(test_plan_grid, "forecast_rows", lambda _: rows)
+        plan = Plan(g, await g.plan(await g.run()))
+        await g.load(plan.id)
+        before = await plan.consensus("customer", 1)
+        assert set(before) == {"C0", None}
+        nobody = ("customer", 1, [None])
+        preview = (await plan.preview("set_total", 500, nobody)).json()
+        assert (preview["before"], preview["after"]) == (pytest.approx(sum(before[None])), 500)
+        assert (await plan.post("set_total", 500, nobody)).status_code == 202
+        await plan.apply()
+        after = await plan.consensus("customer", 1)
+        assert sum(after[None]) == pytest.approx(500) and after["C0"] == pytest.approx(before["C0"])
+        # An edit of a customer is elsewhere; one of everything is not.
+        elsewhere = await plan.post("set_total", 7, ("customer", 1, ["C0"]), base_seq=0)
+        assert elsewhere.status_code == 202, elsewhere.text
+        refused(await plan.post("set_total", 7, nobody, base_seq=0), 409, "adjustment_stale")
+        refused(await plan.post("set_total", 7, ("customer", 1, ["C0", None])), 422, "invalid_adjustment")
 
     grid(scenario)
