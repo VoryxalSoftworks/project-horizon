@@ -58,7 +58,7 @@ This handles skewed, intermittent demand and variable lead times correctly. Thos
 - **Intermittent and lumpy demand:** 10,000 paths from the quantiles of each period, flat below the p10 and with an exponential tail above the p90. Lead times are drawn from a gamma until there is a receipt history. The draws are fixed, so a retry gives the same levels.
 - **Correlation** is measured on the errors of the backtest, between the periods of a forecast and between the series of an item-location, over all the series of a demand class. A class with fewer than 200 pairs takes the value of all, a negative one counts as zero, and a run that does not average models has none, so its periods count as independent. The class of an item-location is that of the series with most of its demand.
 - **Levels.** The target is the cycle service level. Safety stock can be below zero, for very skewed demand at a low level. The reorder point is the expected demand over the lead time plus the safety stock; with a review period of 0 it is the `s` of (s, Q).
-- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes. The API cannot read the table: its identity reads only exports in the lake.
+- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes. The API does not answer with the results yet: its identity reads only exports in the lake, so they need a projection ([#455](https://github.com/VoryxalSoftworks/project-horizon/issues/455)).
 
 ## 5. Service-level optimization
 

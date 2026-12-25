@@ -914,6 +914,20 @@ acceptance = [
 ]
 prereqs = ["p1-inventory"]
 
+# #455, split from #33
+[[issue]]
+key = "p1-inventory-policy-reads"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: read the inventory policies of a run"
+outcome = "Planners and API clients read the inventory policies of a forecast run, with every number that explains them. Since #33 each run stores them in the lake table `inventory_policies`, which the API may not read: its identity reads only exports there. As the series of a run do, they need a projection in ClickHouse."
+acceptance = [
+  "A completed run's `inventory_policies` are loaded into ClickHouse with its other projections, for the tenant's users only, and leave with them in retention",
+  "`GET /v1/forecast-runs/{run_id}/inventory-policies` lists them by page and by item, each with the numbers and the `*_basis` fields that explain it",
+  "A run that is not loaded yet answers `409 run_not_projected`, one made before #33 says it has none, and another tenant's run answers 404",
+]
+prereqs = ["p1-inventory"]
+
 [[issue]]
 key = "p1-inventory-health"
 milestone = "m1-inventory"
@@ -924,7 +938,7 @@ acceptance = [
   "Dashboard flags excess and stockout risk",
   "Drill-down to item-location",
 ]
-prereqs = ["p1-inventory", "p1-forecast-ui"]
+prereqs = ["p1-inventory", "p1-inventory-policy-reads", "p1-forecast-ui"]
 
 
 # =========================================================================== M1.5 Customer platform
