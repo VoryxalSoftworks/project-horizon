@@ -11,7 +11,6 @@ from collections.abc import Iterator
 from datetime import date
 from uuid import UUID
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -82,7 +81,7 @@ def block_of(found: pa.Table, starts: list[date]) -> pa.Table:
     """A row per series and period, from one per series with its periods in arrays. A code that the series does not have
     is null."""
     count, periods = found.num_rows, len(starts)
-    each = pa.array(np.repeat(np.arange(count, dtype=np.int64), periods), pa.int64())
+    each = pc.list_parent_indices(found.column(MEASURES[0]).combine_chunks())  # not numpy: the API imports this module
     columns: dict[str, pa.Array[pa.Scalar[pa.DataType]]] = {}
     for key in KEYS:
         codes = found.column(key).cast(pa.string()).combine_chunks()
