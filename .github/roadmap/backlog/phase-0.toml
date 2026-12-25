@@ -2004,3 +2004,18 @@ acceptance = [
   "Work management §10 says what counts, who is credited and which time zone splits the days. Tests cover those rules with fixture data and no network access",
 ]
 prereqs = []
+
+[[issue]]
+key = "p0-design-for-scale"
+milestone = "m0-local"
+area = "infra"
+title = "docs: every plan and review considers engineering quality and scale"
+outcome = "Every change is designed and reviewed for the sizes Horizon has to handle. The sizes and the principles exist (00-overview §1.3 and §8), but no plan, review or pull request asks about them, so whether a change was thought through at scale depends on who made it."
+acceptance = [
+  "The coding standards have one short section of engineering and scale rules, which refers to the scale envelope and repeats no number of it",
+  "The plan template has a `Scale:` line: the largest size the change meets, what it costs there, and what bounds it, or `none` with the reason",
+  "The `reviewer` agent checks the diff against those rules, and the pull request template asks for the evidence",
+  "`AGENTS.md` points to the section, so that every area's work reads it",
+  "A test fails when one of these places no longer refers to the section",
+]
+prereqs = []

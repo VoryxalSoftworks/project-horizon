@@ -36,6 +36,7 @@ Start with the issue: `gh issue view N --json title,body,labels,milestone`. Then
 
 | Area | Read |
 |---|---|
+| any change | coding-standards §1 "Engineering and scale" (each plan has a `Scale:` line) |
 | any backend code | coding-standards §1–2 · repository-structure §2 · testing-strategy §1–2 |
 | platform, security | 08-multi-tenancy-and-security §1–4, §10 · 09-api-design §3 · ADR-0016 |
 | data | 01-domain-model §2–6 · 02-data-platform (the section the issue names) |
