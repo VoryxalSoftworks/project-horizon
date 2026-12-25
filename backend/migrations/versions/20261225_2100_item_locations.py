@@ -6,7 +6,7 @@ updates or deletes: a load adds a version of what changed and an inactive one of
 reads the table, so the API has no grant on it.
 
 Revision ID: 7c1e9a5d3f46
-Revises: 9d3b7f1c5e28
+Revises: 5d0f8b2e7a13
 Create Date: 2026-12-25 21:00:00
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "7c1e9a5d3f46"
-down_revision: str | Sequence[str] | None = "9d3b7f1c5e28"
+down_revision: str | Sequence[str] | None = "5d0f8b2e7a13"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
