@@ -13,6 +13,7 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { ApiKeysPage } from "../features/admin/ApiKeysPage";
 import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
@@ -54,6 +55,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
 
@@ -263,6 +265,15 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const apiKeysRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/api-keys",
+  staticData: { openTo: "api_keys.manage" },
+  component: function ApiKeysRoute() {
+    return <ApiKeysPage canReadMembers={useCan()("users.manage")} />;
+  },
+});
+
 const auditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/audit",
@@ -294,6 +305,7 @@ const routeTree = rootRoute.addChildren([
   plansRoute,
   planGridRoute,
   membersRoute,
+  apiKeysRoute,
   auditRoute,
 ]);
 
