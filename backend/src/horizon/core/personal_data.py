@@ -269,7 +269,10 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "demand_history": ("source", *_SERIES, "observation_state"),
     "forecast": ("source", *_SERIES, "model"),
     "forecast_errors": ("source", *_SERIES),
+    "forecast_errors_all": ("source", *_SERIES),
+    "forecast_errors_by_code": ("source", *_SERIES),
     "forecast_series": ("source", *_SERIES),
+    "forecast_series_by_code": ("source", *_SERIES),
     "hierarchy_members": ("member_code", "nodes"),
     "inventory_policies": (
         *("source", "item_code", "location_code", "demand_type", "segment", "demand_class", "method", "uncomputed"),
@@ -277,7 +280,11 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
         *("period_correlation_basis", "series_correlation_basis"),
     ),
     "plan_edits": _SERIES,
+    "plan_edits_all": _SERIES,
+    "plan_edits_by_code": _SERIES,
     "plan_folds": _SERIES,
+    "plan_folds_all": _SERIES,
+    "plan_folds_by_code": _SERIES,
     "schema_migrations": ("name", "sha256"),
     "snapshot_files": ("source",),
 }

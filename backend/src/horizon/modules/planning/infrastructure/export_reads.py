@@ -33,7 +33,7 @@ async def last_of_block(
     params: dict[str, Value] = {"run": numbers.run_id, "limit": limit}
     later = "" if after is None else _bound("after", ">", after, params)
     sql = (
-        f"SELECT {COLUMNS} FROM (SELECT {COLUMNS} FROM forecast_series "  # noqa: S608 - fixed pieces
+        f"SELECT {COLUMNS} FROM (SELECT {COLUMNS} FROM {numbers.forecast_table} "  # noqa: S608 - fixed pieces
         f"WHERE run_id = {{run:UUID}} AND first_lag = 1{later} ORDER BY {COLUMNS} LIMIT {{limit:UInt32}}) "
         f"ORDER BY {', '.join(f'{key} DESC' for key in KEYS)} LIMIT 1"
     )
@@ -61,7 +61,8 @@ async def read_block(
         f"if(max(edited) = 1, arrayMap((one, more) -> round(one + more, {DECIMALS}), statistical, sumForEach(added)), "
         "statistical) AS consensus FROM ("
         f"SELECT {COLUMNS}, forecast AS forecasts, arrayWithConstant({{periods:UInt32}}, 0.) AS added, 0 AS edited "
-        f"FROM forecast_series WHERE run_id = {{run:UUID}}{block}{edits}) GROUP BY {COLUMNS} ORDER BY {COLUMNS}"
+        f"FROM {numbers.forecast_table} WHERE run_id = {{run:UUID}}{block}{edits}) "
+        f"GROUP BY {COLUMNS} ORDER BY {COLUMNS}"
     )
     body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
     return pq.read_table(io.BytesIO(body))

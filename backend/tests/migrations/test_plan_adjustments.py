@@ -119,11 +119,12 @@ class Plan:
 
     async def lose(self, table: str, where: str = "1") -> None:
         s = self.grid.serving
-        await s.clickhouse.execute(
-            s.admin,
-            f"DELETE FROM {table} WHERE plan_version_id = {{version:UUID}} AND {where}",  # noqa: S608
-            {"version": uuid.UUID(self.id)},
-        )
+        for one in (table, f"{table}_by_code"):  # its rows may be in both
+            await s.clickhouse.execute(
+                s.admin,
+                f"DELETE FROM {one} WHERE plan_version_id = {{version:UUID}} AND {where}",  # noqa: S608
+                {"version": uuid.UUID(self.id)},
+            )
 
     async def replay(self) -> None:
         g = self.grid

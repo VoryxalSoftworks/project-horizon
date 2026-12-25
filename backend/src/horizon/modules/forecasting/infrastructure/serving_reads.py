@@ -120,7 +120,7 @@ async def group_errors(
         serving,
         context,
         f"SELECT {_code(by)} AS code, toString(demand_type) AS type, count() AS series, "  # noqa: S608 - constants
-        "sumForEach(errors) AS sums FROM forecast_errors WHERE run_id = {run:UUID}"
+        "sumForEach(errors) AS sums FROM forecast_errors_all WHERE run_id = {run:UUID}"
         f"{beyond} GROUP BY code, type ORDER BY code, type LIMIT {{limit:UInt32}}",
         params,
     )

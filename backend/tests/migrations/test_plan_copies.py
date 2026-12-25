@@ -106,7 +106,7 @@ async def kept(plan: Plan) -> list[Any]:
     ]
     query = "SELECT count() AS n, sum(cityHash64(*)) AS h FROM {} WHERE plan_version_id = {{version:UUID}}"
     reader = await g.serving.identities.reader(g.acme.tenant_id)
-    for table in ("plan_edits", "plan_folds"):
+    for table in ("plan_edits_all", "plan_folds_all"):
         found.append(await g.serving.clickhouse.query(reader, query.format(table), {"version": id_}))
     return found
 

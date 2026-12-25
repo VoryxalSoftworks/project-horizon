@@ -1,6 +1,7 @@
-"""A run's point forecast in the shape the planning grid reads (issue #414, 02-data-platform §4.3): ClickHouse's
-`forecast_series`, one row per series with its periods in an array. Loaded for the runs that plans are built on, which
-retention never prunes (`run_pins`).
+"""A run's point forecast in the shape the planning grid reads (issue #414, 02-data-platform §4.3): one row per series
+with its periods in an array, in ClickHouse's `forecast_series_by_code`, ordered by code, or in `forecast_series`, as
+`HORIZON_SERIES_BY_CODE` says (issue #476). Loaded for the runs that plans are built on, which retention never prunes
+(`run_pins`).
 
 Like the other loads, it sends each part of the lake's `forecast` table as it is, as one insert of one block, and is
 idempotent: `cells` says how many rows of its part each row stands for, so the parts that are there are counted
@@ -48,6 +49,7 @@ class GridSeries:
     periods: int
     bucket: Bucket
     demand_types: tuple[str, ...]  # of its series, by name; none for a grain without the type
+    by_code: bool  # whether this load put it in `forecast_series_by_code`, or in `forecast_series`
 
 
 async def load_grid_series(
@@ -72,7 +74,8 @@ async def load_grid_series(
         raise ProjectionMismatch(f"run {run.id}: a forecast part has no checksum to load it by")
     expected = {str(part.sha256): part.rows for part in parts if part.rows}
     reader, batch = await identities.reader(context.tenant_id), await identities.batch(context.tenant_id)
-    sent = complete(await _cells(clickhouse, reader, run.id), expected, f"run {run.id}")
+    table = clickhouse.target("forecast_series")
+    sent = complete(await _cells(clickhouse, reader, table, run.id), expected, f"run {run.id}")
     keys = ", ".join(f"ifNull(`{key}`, '') AS k_{key}" for key in KEYS)
     names = ", ".join(f"k_{key}" for key in KEYS)
     async for part, data in lake.read_part_bytes(prefix, skip=sent):
@@ -81,7 +84,7 @@ async def load_grid_series(
         schema = pq.read_schema(pa.BufferReader(pa.py_buffer(data)))  # the footer only
         params: dict[str, Value] = {"run": run.id, "run_date": run.created_at.date(), "source": part.sha256}
         sql = (  # names are constants or checked (structure); the horizon is a number
-            f"INSERT INTO forecast_series (tenant_id, run_id, run_date, source, series_id, {COLUMNS}, "  # noqa: S608
+            f"INSERT INTO {table} (tenant_id, run_id, run_date, source, series_id, {COLUMNS}, "  # noqa: S608
             "first_lag, first_period, cells, forecast) "
             f"SELECT {TENANT}, {{run:UUID}}, {{run_date:Date}}, {{source:String}}, id, {names}, min(at), "
             f"min(starts), count(), groupArrayInsertAt(0., {int(run.horizon)})(point, toUInt32(at - 1)) "
@@ -93,12 +96,12 @@ async def load_grid_series(
             batch, sql, data, params, one_block(part, f"{context.tenant_id}:{run.id}:{part.sha256}")
         )
         beat()
-    if await _cells(clickhouse, reader, run.id) != expected:
+    if await _cells(clickhouse, reader, table, run.id) != expected:
         raise ProjectionMismatch(f"run {run.id}: ClickHouse does not hold the lake's rows")
     (found,) = await clickhouse.query(
         reader,
-        "SELECT count() AS series, min(first_period) AS first, max(first_period) AS last, "
-        "arraySort(groupUniqArray(toString(demand_type))) AS types FROM forecast_series "
+        "SELECT count() AS series, min(first_period) AS first, max(first_period) AS last, "  # noqa: S608 - a constant
+        f"arraySort(groupUniqArray(toString(demand_type))) AS types FROM {table} "
         "WHERE run_id = {run:UUID} AND first_lag = 1",
         {"run": run.id},
     )
@@ -107,13 +110,13 @@ async def load_grid_series(
     first = date.fromisoformat(str(found["first"]))
     types = found["types"] if isinstance(found["types"], list) else []
     named = tuple(str(one) for one in types if one)  # empty for a grain without the type
-    return GridSeries(int(str(found["series"])), first, run.horizon, snapshot.grain.bucket, named)
+    return GridSeries(int(str(found["series"])), first, run.horizon, snapshot.grain.bucket, named, clickhouse.by_code)
 
 
-async def _cells(clickhouse: ClickHouse, reader: Credentials, run_id: UUID) -> dict[str, int]:
+async def _cells(clickhouse: ClickHouse, reader: Credentials, table: str, run_id: UUID) -> dict[str, int]:
     rows = await clickhouse.query(
         reader,
-        "SELECT source, sum(cells) AS n FROM forecast_series WHERE run_id = {run:UUID} GROUP BY source",
+        f"SELECT source, sum(cells) AS n FROM {table} WHERE run_id = {{run:UUID}} GROUP BY source",  # noqa: S608 - a constant
         {"run": run_id},
     )
     return {str(row["source"]): int(str(row["n"])) for row in rows}

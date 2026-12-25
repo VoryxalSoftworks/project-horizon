@@ -1,6 +1,8 @@
 """Load what the grid reads for a plan version into ClickHouse (issue #414, 02-data-platform §4.3): the point forecast
 of its run by series, and the members of its hierarchy versions. Each run and each version is loaded once, checked, and
-recorded in `planning.grid_loads`, whatever the number of plans that use it. A repeat loads what is missing."""
+recorded in `planning.grid_loads`, whatever the number of plans that use it. A repeat loads what is missing. A run
+loaded before its series were ordered by code is loaded once more, for the next plan on it, and read where it was
+until that is recorded."""
 
 from __future__ import annotations
 
@@ -41,6 +43,8 @@ class LoadedRun(Protocol):
     def bucket(self) -> str: ...
     @property
     def demand_types(self) -> Sequence[str]: ...
+    @property
+    def by_code(self) -> bool: ...
 
 
 # `forecasting.api.load_grid_series`. The worker passes it in: that module needs the `ml` group, which the API, where
@@ -75,10 +79,10 @@ async def load_grid(
         async with unit_of_work.transaction(context) as connection:
             await grid_loads_table.record_hierarchy(connection, context.tenant_id, hierarchy_version_id, members)
         beat()
-    if run is None:
+    if run is None or (clickhouse.by_code and not run.by_code):
         loaded = await load_run(unit_of_work, storage, clickhouse, identities, context, version.run_id, beat)
         types = tuple(DemandType(one) for one in loaded.demand_types)
-        periods = RunPeriods(loaded.first_period, loaded.periods, Bucket(loaded.bucket), types)
+        periods = RunPeriods(loaded.first_period, loaded.periods, Bucket(loaded.bucket), types, loaded.by_code)
         async with unit_of_work.transaction(context) as connection:
             await grid_loads_table.record_run(connection, context.tenant_id, version.run_id, loaded.series, periods)
 

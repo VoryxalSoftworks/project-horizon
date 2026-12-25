@@ -151,8 +151,10 @@ def test_a_cluster_makes_replicated_tables_on_every_node_with_the_same_checksums
 
     tables = [s for m in cluster for s in m.statements if s.startswith("CREATE TABLE")]
     assert [m.sha256 for m in cluster] == [m.sha256 for m in one_node]
-    assert len(tables) == 9
-    assert all(" ON CLUSTER horizon\n" in s and "ENGINE = Replicated" in s for s in tables)
+    merged = [s for s in tables if "ENGINE = Merge(horizon_x, " in s]  # no rows of their own to replicate
+    assert (len(tables), len(merged)) == (16, 3)
+    assert all(" ON CLUSTER horizon\n" in s for s in tables)
+    assert all("ENGINE = Replicated" in s for s in tables if s not in merged)
     assert not any("ON CLUSTER" in s for m in cluster for s in m.statements if not s.startswith("CREATE TABLE"))
 
 
@@ -200,6 +202,15 @@ def test_a_deployed_worker_that_publishes_runs_needs_clickhouse(monkeypatch: pyt
     check_runtime(settings, needs_projections=False)  # an ingestion worker, say
     with pytest.raises(SettingsError, match="projections"):
         check_runtime(settings, needs_projections=True)
+
+
+def test_the_setting_says_where_new_rows_of_the_grid_go(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployed(monkeypatch, HORIZON_CH_URL="https://clickhouse:8443")
+    for value, table in ((None, "plan_edits_by_code"), ("true", "plan_edits_by_code"), ("false", "plan_edits")):
+        if value is not None:
+            monkeypatch.setenv("HORIZON_SERIES_BY_CODE", value)
+        clickhouse = ClickHouse.from_settings(load_settings())
+        assert clickhouse is not None and clickhouse.target("plan_edits") == table
 
 
 def test_no_answer_is_a_retryable_error_and_an_insert_may_run_long() -> None:

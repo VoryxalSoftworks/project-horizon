@@ -61,7 +61,7 @@ async def read_plan_rows(
     if folded and await count_added(partial(serving.query, context), "plan_folds", version_id, folded) != rows:
         folded = 0
     applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
-    numbers = Numbers(version_id, version.run_id, {}, run.periods, applied)
+    numbers = Numbers(version_id, version.run_id, {}, run.periods, applied, run.forecast_table)
     limit = max(1, BLOCK_ROWS // run.periods)
     starts = [step(run.first, place, run.bucket) for place in range(run.periods)]
     loop = asyncio.get_running_loop()

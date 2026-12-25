@@ -794,6 +794,22 @@ acceptance = [
 ]
 prereqs = ["p1-adjustments", "p1-grid-demand-types"]
 
+# #476
+[[issue]]
+key = "p1-grid-reads-its-page"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: a page of the grid reads only the series it shows"
+outcome = "A page of the planning grid reads the series it shows, not the whole run, so the grid keeps its 300 ms on tenants larger than the 200,000 series it was measured with."
+acceptance = [
+  "A page of SKUs and a query inside one product node read a part of the run's rows, checked by a test on the rows read, for the numbers, the edits and the ranges",
+  "Every answer is the same as before, for all levels, filters and pages",
+  "Runs that are already loaded keep answering during and after the change",
+  "`python -m horizon.benchmarks grid` is reported before and after on the same machine, and no kind of query gets slower",
+  "The plan says, with measurements, whether answers are worth keeping in the tenant cache, since a plan's numbers are fixed by its version and last edit",
+]
+prereqs = []
+
 # #433, split from #31
 [[issue]]
 key = "p1-plan-carry-forward"

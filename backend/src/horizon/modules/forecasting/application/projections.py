@@ -202,6 +202,7 @@ async def _load(
     reader, batch = await identities.reader(tenant), await identities.batch(tenant)
     prefix = lake.layout.forecast_run_table(run.id, table)
     sent = complete(await _counts(clickhouse, reader, run, table), expected, f"run {run.id}")
+    into_table = clickhouse.target(table) if table == ERRORS_TABLE else table
     async for part, data in lake.read_part_bytes(prefix, skip=sent):
         if not part.rows:
             continue
@@ -222,7 +223,7 @@ async def _load(
         else:
             keys, key_values = f"series_id, {COLUMNS}", f"{SERIES_ID}, {KEY_VALUES}"
         sql = (
-            f"INSERT INTO {table} (tenant_id, run_id, run_date, source, {keys}, {into}) "  # noqa: S608 - names checked
+            f"INSERT INTO {into_table} (tenant_id, run_id, run_date, source, {keys}, {into}) "  # noqa: S608 - names checked
             f"SELECT {TENANT}, {{run:UUID}}, {{run_date:Date}}, {{source:String}}, {key_values}, {values} "
             f"FROM input('{structure(schema)}') FORMAT Parquet"
         )
@@ -236,9 +237,10 @@ async def _load(
 
 
 async def _counts(clickhouse: ClickHouse, reader: Credentials, run: RunRecord, table: str) -> dict[str, int]:
+    held = f"{table}_all" if table == ERRORS_TABLE else table  # the errors of a run are in one of two tables
     rows = await clickhouse.query(
         reader,
-        f"SELECT source, count() AS n FROM {table} WHERE run_id = {{run:UUID}} GROUP BY source",  # noqa: S608 - a constant
+        f"SELECT source, count() AS n FROM {held} WHERE run_id = {{run:UUID}} GROUP BY source",  # noqa: S608 - a constant
         {"run": run.id},
     )
     return {str(row["source"]): int(str(row["n"])) for row in rows}

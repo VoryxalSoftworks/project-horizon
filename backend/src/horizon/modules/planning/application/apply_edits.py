@@ -136,7 +136,7 @@ async def _apply(
     failed = tuple(seq for seq in done.failed if seq < edit.seq)
     folded = done.folded if not again and done.folded < edit.seq else 0
     before = Progress(edit.seq - 1, failed, folded=folded, largest=largest)
-    numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before)
+    numbers = Numbers(version.id, version.run_id, hierarchies, run.periods, before, run.forecast_table)
     if edit.carried_from is not None:
         if made_in is None:
             raise ProjectionMismatch(
@@ -230,7 +230,7 @@ async def _keep(
         block = pq.read_metadata(io.BytesIO(found)).num_rows + 1
         await clickhouse.insert(
             await identities.batch(context.tenant_id),
-            f"INSERT INTO {table} (tenant_id, plan_version_id, seq, series_id, {COLUMNS}, added) "  # noqa: S608
+            f"INSERT INTO {clickhouse.target(table)} (tenant_id, plan_version_id, seq, series_id, {COLUMNS}, added) "  # noqa: S608
             f"SELECT {TENANT}, {{version:UUID}}, {{seq:UInt32}}, series_id, {COLUMNS}, added "
             f"FROM input('series_id UInt64, {_ROWS}, added Array(Float64)') FORMAT Parquet",
             memoryview(found),

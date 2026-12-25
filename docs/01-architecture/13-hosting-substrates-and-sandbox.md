@@ -78,6 +78,7 @@ What the projections ([02 §4](02-data-platform.md#4-serving-store-clickhouse)) 
 | Tenant key service (`HORIZON_KEY_SERVICE`, `HORIZON_CH_KEY`) | `local` | OCI Vault key ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | AWS KMS HMAC key |
 | Tenant keys (`HORIZON_TENANT_KEY_PATTERN`, 08 §6) | names only | none yet: tenants are created without a key and run no workflow; then one key per environment, and creating a tenant again completes it ([#166](https://github.com/VoryxalSoftworks/project-horizon/issues/166)) | one KMS key per tenant, made with the tenant; the operator job also needs `HORIZON_TENANT_KEY_POLICY` |
 | `HORIZON_CH_PASSWORD_VERSION` | `1` | raised for a rotation, then `admin clickhouse-identities` twice (08 §4.2) | same |
+| `HORIZON_SERIES_BY_CODE` | on | on; a cell that already has plans is deployed once with it off ([02 §4.3](02-data-platform.md#43-grid-query-pattern)) | same |
 | `HORIZON_CH_ADMIN_*` | the compose administrator | migration and operator jobs only; runtimes refuse it | same |
 
 Server settings the loads and retention rely on, in the installation's configuration:
