@@ -15,6 +15,7 @@ export const run: RunReview = {
   pins: [],
   created_at: "2026-12-13T10:00:00Z",
   finished_at: "2026-12-13T10:05:00Z",
+  error_code: null,
   published_at: "2026-12-13T10:06:00Z",
   accuracy: {
     lag_first: 1,

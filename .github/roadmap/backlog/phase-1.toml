@@ -1336,7 +1336,7 @@ acceptance = [
   "The web app shows the reason in words, and a code it does not know as a general failure",
   "The code holds no data of the tenant and no internal message",
 ]
-prereqs = ["p0-forecast-ci"]
+prereqs = ["p0-start-run-screen"]
 
 # #435, found in #425
 [[issue]]

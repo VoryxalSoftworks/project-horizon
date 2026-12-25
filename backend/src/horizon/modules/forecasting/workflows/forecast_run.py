@@ -21,6 +21,7 @@ from uuid import UUID
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
+from temporalio.exceptions import TimeoutError as TemporalTimeout
 
 with workflow.unsafe.imports_passed_through():
     from horizon.core.auditing import audited, not_audited
@@ -38,7 +39,7 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.audit.api import Actor
     from horizon.modules.forecasting.application import export_files, runs
     from horizon.modules.forecasting.domain.errors import ForecastingError
-    from horizon.modules.forecasting.domain.runs import RunStatus
+    from horizon.modules.forecasting.domain.runs import RunFailure, RunStatus
     from horizon.modules.forecasting.workflows.run_input import (
         COMPUTE_ATTEMPT,
         COMPUTE_WINDOW,
@@ -62,6 +63,9 @@ _PROJECTIONS = "projections-18"  # the patch that added the load: runs started b
 HEARTBEAT = timedelta(seconds=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 SEGMENT_RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=SEGMENT_ATTEMPTS)
+# The failures that are errors of the module; the others are what the workflow or the reader makes of a run.
+_FAILURES = frozenset(RunFailure)
+_OWN_ERRORS = _FAILURES - {RunFailure.TIMED_OUT, RunFailure.LOST, RunFailure.FAILED}
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
 
 
@@ -91,6 +95,18 @@ class SegmentInput(TenantScoped):
 class EndInput(TenantScoped):
     run_id: str
     status: str
+    failure: str | None = None  # a `RunFailure`; none for a cancelled run, and from a worker of before #434
+
+
+def failure_of(error: ActivityError) -> RunFailure:
+    """Why a run fails: the module's own error that a step raised, a step out of time (a worker that keeps dying is
+    one), or `FAILED`. Nothing else of the error leaves the workflow: its message can hold a value or a path."""
+    cause = error.cause
+    if isinstance(cause, TemporalTimeout):
+        return RunFailure.TIMED_OUT
+    if isinstance(cause, ApplicationError) and cause.non_retryable and cause.type in _OWN_ERRORS:
+        return RunFailure(cause.type)
+    return RunFailure.FAILED
 
 
 def _actor() -> Actor:
@@ -211,9 +227,12 @@ class ForecastActivities:
     @activity.defn(name="forecasting.end")
     @audited("forecast_run.cancelled", "forecast_run.failed")
     async def end(self, arg: EndInput) -> str:
+        failure = None
+        if arg.failure is not None:  # a code of a later version is not known here: the run still ends
+            failure = RunFailure(arg.failure) if arg.failure in _FAILURES else RunFailure.FAILED
         try:
             status = await runs.end_run(
-                self._unit_of_work, _tenant(), UUID(arg.run_id), RunStatus(arg.status), actor=_actor()
+                self._unit_of_work, _tenant(), UUID(arg.run_id), RunStatus(arg.status), actor=_actor(), failure=failure
             )
         except ForecastingError as error:
             raise _final(error) from None
@@ -257,7 +276,10 @@ class ForecastRunWorkflow:
             raise
         except ActivityError as error:  # an activity cancelled with the workflow, or failed for good
             cancelled = isinstance(error.cause, CancelledError)
-            await self._end(arg, RunStatus.CANCELLED if cancelled else RunStatus.FAILED)
+            if cancelled:
+                await self._end(arg, RunStatus.CANCELLED)
+            else:
+                await self._end(arg, RunStatus.FAILED, failure_of(error))
             raise
         # Completed: cancelling from here on, or a failed load, leaves a completed run that is not published.
         if workflow.patched(_PROJECTIONS) and await self._step(ForecastActivities.projections, arg):
@@ -290,10 +312,11 @@ class ForecastRunWorkflow:
             retry_policy=RETRY_POLICY,
         )
 
-    async def _end(self, arg: RunInput, status: RunStatus) -> None:
+    async def _end(self, arg: RunInput, status: RunStatus, failure: RunFailure | None = None) -> None:
         """Mark the run. If that fails too (the run was never registered, say), the step's own error is what the
         workflow fails with: the caller re-raises it."""
         try:
-            await self._step(ForecastActivities.end, EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value))
+            ended = EndInput(grant=arg.grant, run_id=arg.run_id, status=status.value, failure=failure)
+            await self._step(ForecastActivities.end, ended)
         except ActivityError:
             workflow.logger.warning("the run could not be marked", extra={"status": status.value})
