@@ -40,7 +40,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
-├── /demand-snapshots/{id}/rows
+├── /demand-snapshots/{id}/rows, /inventory-snapshots
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
@@ -268,6 +268,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
 8. `GET /v1/demand-snapshots/{id}/rows` pages through a demand snapshot's rows, from ClickHouse: the newest month first, by series and period within a file (a month above 1,000,000 rows has several), with an optional `search` in the codes. The id is the batch's `snapshot_id`, or the one that `GET /v1/data-readiness` gives per grain. The rows are there shortly after the commit. Until then, and once the snapshot was replaced and its rows deleted ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), the answer is `409 snapshot_not_projected`.
+9. `GET /v1/inventory-snapshots` pages through the inventory snapshots of every grain, the newest first: id, grain, version, `created_at`, and the days of the first and last balance (null when it has none). A forecast run may be given one.
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
