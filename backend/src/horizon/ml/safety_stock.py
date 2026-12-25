@@ -332,10 +332,19 @@ def _even(drawn: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
 
 
 def _lead_times(mean: float, deviation: float) -> Vector:
-    """A lead time for each path, in days: a gamma, so that none is negative."""
-    uniform = _even(np.random.default_rng([_SEED, 0]).random(size=PATHS))
+    """A lead time for each path, in days: a gamma, so that none is negative. Its quantile function is slow, so it is
+    worked out at some of the ranks, all of the outer ones among them, and joined by lines."""
+    rank, some = _lead_time_ranks()
     shape = (mean / deviation) ** 2
-    return np.asarray(gammaincinv(shape, uniform) * mean / shape, dtype=np.float64)
+    days = gammaincinv(shape, (some + 0.5) / PATHS) * mean / shape
+    return np.asarray(np.interp(rank, some, days), dtype=np.float64)
+
+
+@lru_cache(maxsize=1)
+def _lead_time_ranks() -> tuple[Indices, Indices]:
+    """The rank of each path's lead time, and those to work the gamma out at."""
+    rank = np.argsort(np.random.default_rng([_SEED, 0]).random(size=PATHS))
+    return rank, np.unique(np.concatenate([np.arange(200), np.arange(0, PATHS, 25), np.arange(PATHS - 200, PATHS)]))
 
 
 @lru_cache(maxsize=2 * MAX_SERIES)

@@ -7,15 +7,18 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.special import gammaincinv
 
 from horizon.ml.safety_stock import (
     HORIZON_TOO_SHORT,
     NO_FORECAST,
     NO_LEAD_TIME,
+    PATHS,
     Correlation,
     Demand,
     Levels,
     Terms,
+    _lead_times,
     correlation,
     levels,
 )
@@ -171,6 +174,14 @@ def test_a_simulated_lead_time_varies_as_its_deviation_says() -> None:
     found = one(levels(steady, tied(), terms(21, deviation=4)))
     assert found["deviation"] == pytest.approx(40, rel=0.03)
     assert found["order_up_to"] > found["expected"] == pytest.approx(210)
+
+
+def test_the_lead_times_drawn_are_those_of_the_gamma() -> None:
+    for mean, deviation in ((21.0, 4.0), (10.0, 15.0)):
+        drawn, shape = np.sort(_lead_times(mean, deviation)), (mean / deviation) ** 2
+        exact = gammaincinv(shape, (np.arange(PATHS) + 0.5) / PATHS) * mean / shape
+        assert np.abs(drawn - exact).max() < 0.01 * mean
+        assert (drawn.mean(), drawn.std()) == pytest.approx((mean, deviation), rel=0.01)
 
 
 def test_the_same_inputs_always_give_the_same_levels() -> None:
