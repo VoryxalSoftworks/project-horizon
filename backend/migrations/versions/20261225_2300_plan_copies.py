@@ -4,7 +4,7 @@
 - `adjustments.carried_from`: the `seq` that an edit has in that version. No edit is carried twice into one version.
 
 Revision ID: a4f8d2c6b173
-Revises: b6e4d2a8f713
+Revises: 5d0f8b2e7a13
 Create Date: 2026-12-25 23:00:00
 """
 
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "a4f8d2c6b173"
-down_revision: str | Sequence[str] | None = "b6e4d2a8f713"
+down_revision: str | Sequence[str] | None = "5d0f8b2e7a13"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
