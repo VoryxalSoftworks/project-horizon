@@ -19,6 +19,14 @@ class InvalidRunRequest(ForecastingError):
     title = "Invalid forecast run request"
 
 
+class HistoryTooShort(ForecastingError):
+    """The history a run may use does not hold its backtest, or has no recorded period."""
+
+    code = "history_too_short"
+    status = 422
+    title = "Not enough history for a forecast run"
+
+
 class ModelWeightsUnavailable(ForecastingError):
     """A run names a pretrained model whose pinned weights the lake does not have, or has other bytes for."""
 

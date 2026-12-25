@@ -18,6 +18,12 @@ const admin = meFixture({
   permissions: ["data.read", "data.ingest", "api_keys.manage", "users.manage"],
 });
 const day = 86_400_000;
+/** The new key's card, once its effects ran: they take the focus and listen to the page, and can run after the key is
+ * there to be found. */
+const shown = () =>
+  waitFor(() => {
+    expect(screen.getByRole("region", { name: ptBR["admin.apiKeys.made"] })).toHaveFocus();
+  });
 const at = (days: number) => new Date(Date.now() + days * day).toISOString();
 
 function apiKey(change: Partial<ApiKey>): ApiKey {
@@ -196,7 +202,7 @@ describe("the API keys screen", () => {
     open();
     await make();
     expect(await screen.findByText(SECRET)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: ptBR["admin.apiKeys.made"] })).toHaveFocus();
+    await shown();
     expect(document.activeElement).toHaveAccessibleDescription(ptBR["admin.apiKeys.once"]);
     expect(screen.getByText(ptBR["admin.apiKeys.once"])).toBeInTheDocument();
     expect(await rowOf("BI")).toBeInTheDocument(); // the list was read again
@@ -254,7 +260,7 @@ describe("the API keys screen", () => {
   it("forgets the key when the browser puts the page away", async () => {
     open();
     await make();
-    await screen.findByText(SECRET);
+    await shown();
     fireEvent(window, new Event("pagehide"));
     expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
   });
@@ -325,7 +331,10 @@ describe("the API keys screen", () => {
     expect(sent).toEqual([]);
     click(revokeOf("ERP"));
     click(ptBR["admin.apiKeys.revoke"]);
-    expect(await screen.findByText(/^ERP foi revogada\. .* 30 segundos/)).toHaveFocus();
+    const done = await screen.findByText(/^ERP foi revogada\. .* 30 segundos/);
+    await waitFor(() => {
+      expect(done).toHaveFocus();
+    });
     expect(sent).toEqual([{ method: "DELETE", path: "/api-keys/k-erp", body: undefined }]);
     await waitFor(async () => {
       expect(await rowOf("ERP")).toHaveTextContent(ptBR["admin.apiKeys.state.revoked"]);

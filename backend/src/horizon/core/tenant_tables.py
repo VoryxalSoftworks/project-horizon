@@ -35,6 +35,7 @@ CROSS_TENANT_INDEX = "core.due_work"
 CROSS_TENANT_INDEX_COLUMNS = (  # sorted, with their types
     "attempts smallint",
     "due_at timestamp with time zone",
+    "held_until timestamp with time zone",
     "item_id text",
     "kind text",
     "leased_until timestamp with time zone",

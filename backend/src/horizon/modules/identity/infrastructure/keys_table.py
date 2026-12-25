@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.api_keys import KeyRecord
 from horizon.core.http.pagination import PageParams, paginate
 from horizon.core.permissions import Permission
+from horizon.core.tenant_status import is_active
 from horizon.modules.identity.domain.keys import KeyInfo
 
 api_keys = Table(
@@ -103,7 +104,9 @@ async def revoke_key(connection: AsyncConnection, key_id: UUID) -> bool | None:
 
 
 async def find_record(connection: AsyncConnection, key_id: UUID) -> KeyRecord | None:
-    row = (await connection.execute(select(api_keys).where(api_keys.c.id == key_id))).mappings().first()
+    """What accepting the key takes. None too while its tenant is not active (being closed, ADR-0026)."""
+    query = select(api_keys).where(api_keys.c.id == key_id, is_active(api_keys.c.tenant_id))
+    row = (await connection.execute(query)).mappings().first()
     if row is None:
         return None
     return KeyRecord(row["secret_sha256"], _permissions(row), row["expires_at"], row["revoked_at"] is not None)

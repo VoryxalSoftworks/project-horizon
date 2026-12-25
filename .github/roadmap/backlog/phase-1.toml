@@ -1121,6 +1121,81 @@ acceptance = [
 ]
 prereqs = ["p0-observability", "p0-infra-production"]
 
+# #461
+[[issue]]
+key = "p1-tenant-closing"
+milestone = "m1-production"
+area = "security"
+title = "security: close a tenant with a waiting period before erasure"
+outcome = "A tenant that leaves loses access the same day, its data waits 14 days before anything may erase it, and until then the closing can be undone. First part of the split of #121; nothing is deleted."
+acceptance = [
+  "An operator closes a tenant with its id, its slug typed and a reference to the written request; a slug that does not match changes nothing",
+  "The database sets the earliest erasure date, 14 days after the closing by its own clock; nothing shortens it, not even SQL as the command's role",
+  "Users, API keys and Bridge Agents of a closed tenant are refused within 5 minutes; those of another tenant are not",
+  "No scheduled work starts for a closed tenant, except the daily audit seal and check",
+  "Reopening restores access, keys and schedules; a repeated or interrupted command completes",
+  "Closing and reopening are audited, and the new database role holds only its declared privileges",
+]
+prereqs = []
+
+# #462
+[[issue]]
+key = "p1-tenant-erasure"
+milestone = "m1-production"
+area = "security"
+title = "security: erase a closed tenant in every store, with a certificate"
+outcome = "The data of a closed tenant is erased from PostgreSQL, the lake, ClickHouse and Keycloak after its waiting period, checked by a second look, and proved by a certificate. Second part of the split of #121; the plan's decisions are there."
+acceptance = [
+  "Tenant offboarding deletes data across PostgreSQL, lake and ClickHouse, and the Keycloak organization, with a certificate",
+  "Erasure refuses to start before the waiting period ends, and a stopped erasure resumes with the same command",
+  "What is erased comes from the databases' catalogs: a new tenant table is erased by default, and one that is kept is declared with its reason",
+  "A verification at least 7 days after the erasure finds nothing before the certificate is issued; it says what each store held, what is kept and why, and when backups age out",
+  "Another tenant's data is untouched in every store",
+]
+prereqs = ["p1-tenant-closing"]
+
+# #463
+[[issue]]
+key = "p1-run-plan-retention"
+milestone = "m1-production"
+area = "data"
+title = "data: retention of forecast runs and frozen plans"
+outcome = "Forecast runs and frozen plans are deleted when their retention ends, in every store that holds them. Third part of the split of #121."
+acceptance = [
+  "Forecast runs that nothing pins are deleted 400 days after they finish, from PostgreSQL, the lake and ClickHouse",
+  "Frozen plans are kept 2 or 5 years by the tenant's plan, or as its contract says, then deleted with the pins they hold",
+  "A stopped pass resumes, and each pass is audited with counts",
+]
+prereqs = []
+
+# #464
+[[issue]]
+key = "p1-audit-usage-retention"
+milestone = "m1-production"
+area = "security"
+title = "security: retention of the audit log and usage records, and a declared retention for every store"
+outcome = "Audit events and usage records are deleted after 5 years, and no table or lake prefix exists without a declared retention. Fourth part of the split of #121."
+acceptance = [
+  "Whole months of the audit log are dropped once they are 5 years old, and the integrity check accepts it",
+  "Daily usage and usage warnings are deleted after 5 years, and nothing else can delete them",
+  "Every tenant table and lake prefix declares its data class and what enforces its retention; a test fails for one that does not",
+]
+prereqs = []
+
+# #465
+[[issue]]
+key = "p1-data-subject-requests"
+milestone = "m1-production"
+area = "security"
+title = "security: data subject requests (export, correct, delete a user's data)"
+outcome = "A request of a data subject under LGPD can be answered on time with operator commands and a runbook. Fifth part of the split of #121."
+acceptance = [
+  "Operator commands export, correct and delete a user's personal data in PostgreSQL and Keycloak, and are audited",
+  "What is kept after a deletion is listed with its reason",
+  "A runbook gives who answers, the deadlines, how the requester is identified, and how a request about a customer's own data reaches that customer",
+]
+prereqs = []
+
 [[issue]]
 key = "p1-lgpd"
 milestone = "m1-production"
@@ -1128,11 +1203,9 @@ area = "security"
 title = "security: LGPD readiness (retention, deletion, DPA, data subject requests)"
 outcome = "Horizon can sign a DPA: retention and deletion work across every store, and data subject requests have a process."
 acceptance = [
-  "Tenant offboarding deletes data across PostgreSQL, lake and ClickHouse, with a certificate",
-  "Retention per data class enforced",
   "DPA and sub-processor list published",
 ]
-prereqs = ["p0-cross-tenant", "p1-api-export"]
+prereqs = ["p0-cross-tenant", "p1-api-export", "p1-tenant-closing", "p1-tenant-erasure", "p1-run-plan-retention", "p1-audit-usage-retention", "p1-data-subject-requests"]
 
 # #213
 [[issue]]
@@ -1336,7 +1409,7 @@ acceptance = [
   "The web app shows the reason in words, and a code it does not know as a general failure",
   "The code holds no data of the tenant and no internal message",
 ]
-prereqs = ["p0-forecast-ci"]
+prereqs = ["p0-start-run-screen"]
 
 # #435, found in #425
 [[issue]]
@@ -1374,5 +1447,17 @@ title = "frontend: the data browser's focus test does not fail by chance"
 outcome = "The web tests do not fail by chance on the data browser. `DataBrowserPage.test.tsx` checks the focus right after the new rows are shown, but the focus moves just after them, so `web` failed on #442 and #450, which do not touch that screen."
 acceptance = [
   "The test waits for the focus to move, and still fails if it never does",
+]
+prereqs = []
+
+# #469, found in #460
+[[issue]]
+key = "p1-web-effects-tests"
+milestone = "m1-forecasting"
+area = "frontend"
+title = "frontend: the tests of the API keys and invitation screens do not fail by chance"
+outcome = "The web tests of the API keys and of an accepted invitation do not fail by chance. They check an effect of the screen (the focus, or the listener that clears a new key when the page is put away) as soon as its text is found, and the effect can run just after it. `web` failed this way on #460, which does not touch those screens."
+acceptance = [
+  "The tests wait for the effect, and still fail if it never runs",
 ]
 prereqs = []

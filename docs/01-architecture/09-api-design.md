@@ -132,6 +132,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
 | `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
+| `history_too_short` | 422 | Not enough history for a forecast run | `modules.forecasting.domain.errors` |
 | `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
@@ -223,6 +224,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
 | `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
+| `closing_changed` | 409 | Closing changed meanwhile | `modules.tenancy.domain.errors` |
+| `invalid_reference` | 422 | Invalid reference | `modules.tenancy.domain.errors` |
+| `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
+| `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
+| `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
@@ -320,6 +326,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
+
+A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

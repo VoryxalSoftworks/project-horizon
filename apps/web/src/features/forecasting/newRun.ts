@@ -1,6 +1,6 @@
 /**
- * The values of a new forecast run, from the data it is made of. The API accepts a combination that cannot make a run
- * and only fails later, so the screen offers what this file works out and no field for the rest.
+ * The values of a new forecast run, from the data it is made of. The API refuses a combination that cannot make a run,
+ * so the screen offers what this file works out and no field for the rest.
  *
  * Days are the API's, "2026-12-31", and count in UTC: a period is the same wherever the browser is.
  */

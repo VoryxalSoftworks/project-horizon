@@ -14,10 +14,13 @@ operator command `reset-second-factor`.
 Invitations and the changes a tenant admin asks for (issue #77, ADR-0023) are requested through `members_router` and
 made by the identity worker: `member_activities` on `IDENTITY_TASK_QUEUE`, with a `MembersDirectory`. `sync_members`
 fills a tenant's list of members for the operator command `members-sync`.
+`close_tenant` and `reopen_tenant` (`ClosingDirectory`, the same adapter) end and restore a tenant's access for the
+operator commands `tenant-close` and `tenant-reopen` (ADR-0026).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
+from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
 from horizon.modules.tenancy.application.mail_contact import mail_contact
 from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
@@ -35,11 +38,14 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     reset_second_factor,
 )
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
+from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.errors import (
+    ClosingChanged,
     FederatedUser,
     FlagNotFound,
     FlagNotTenantChoice,
     IdentityProviderUnavailable,
+    InvalidReference,
     InvalidSlug,
     InvalidTenantName,
     LastTenantAdmin,
@@ -48,7 +54,10 @@ from horizon.modules.tenancy.domain.errors import (
     OrganizationConflict,
     RolesShared,
     TenancyError,
+    TenantNotActive,
+    TenantNotClosed,
     TenantNotFound,
+    TenantSlugMismatch,
     TenantSlugTaken,
     UserNotFound,
 )
@@ -64,6 +73,10 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
+    "Closed",
+    "Closing",
+    "ClosingChanged",
+    "ClosingDirectory",
     "Deactivation",
     "FederatedUser",
     "Flag",
@@ -72,6 +85,7 @@ __all__: list[str] = [
     "IDENTITY_TASK_QUEUE",
     "IdentityProviderRefused",
     "IdentityProviderUnavailable",
+    "InvalidReference",
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
@@ -91,11 +105,15 @@ __all__: list[str] = [
     "SecondFactorReset",
     "TenancyError",
     "Tenant",
+    "TenantNotActive",
+    "TenantNotClosed",
     "TenantNotFound",
+    "TenantSlugMismatch",
     "TenantSlugTaken",
     "TenantStatus",
     "UserNotFound",
     "WORKFLOWS",
+    "close_tenant",
     "create_tenant",
     "deactivate_user",
     "feature_flags",
@@ -105,6 +123,7 @@ __all__: list[str] = [
     "member_activities",
     "members_router",
     "remove_member",
+    "reopen_tenant",
     "reset_second_factor",
     "router",
     "set_flag",

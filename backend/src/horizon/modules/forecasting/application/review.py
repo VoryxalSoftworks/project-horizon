@@ -5,7 +5,7 @@ API serves it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -63,13 +63,16 @@ async def list_runs(
     if scope is not None:
         query = query.where(runs.c.scope == scope)
     if status is not None:
-        query = query.where(runs.c.status == status.value)
+        query = query.where(runs_table.current_status == status.value)
     key = query_digest("forecast-runs", scope or "", status.value if status else "")
     async with unit_of_work.transaction(context) as connection:
         rows, cursor = await paginate(
             connection, query, [runs.c.created_at, runs.c.id], page, query_id=key, descending=True
         )
-    return [RunSummary(runs_table.record(row._mapping), row._mapping["first_published_at"]) for row in rows], cursor
+    now = datetime.now(UTC)
+    return [
+        RunSummary(runs_table.record(row._mapping).seen_at(now), row._mapping["first_published_at"]) for row in rows
+    ], cursor
 
 
 async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunReview:
@@ -84,7 +87,7 @@ async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: U
         ).scalar()
         accuracy = await accuracy_table.get_accuracy(connection, run_id)
         loaded = await projections_table.get_loaded(connection, run_id)
-    return RunReview(RunSummary(run, published), accuracy, loaded is not None)
+    return RunReview(RunSummary(run.seen_at(datetime.now(UTC)), published), accuracy, loaded is not None)
 
 
 async def list_series(
