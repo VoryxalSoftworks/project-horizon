@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-25 |
 
 Standards exist to make code easy to read for the next person. Tools enforce what they can; reviews handle the rest.
 
@@ -15,6 +15,19 @@ Standards exist to make code easy to read for the next person. Tools enforce wha
 - Names say what things are in domain language (see the [glossary](../glossary.md)): `plan_version`, `adjustment`, `series_id`. Avoid generic names like `data`, `info`, `manager`.
 - No secrets in code, config files or logs. Configuration comes from the environment and Secrets Manager.
 - Every log line and span includes tenant context through the shared telemetry helpers. **Never log business values** (quantities, prices, customer names).
+
+### Engineering and scale
+
+Every plan has a `Scale:` line ([AI workflow §4](ai-workflow.md#4-the-loop)), and every review checks the change against these rules.
+
+1. **Know the size.** Design for the design limit per tenant of the [scale envelope](../01-architecture/00-overview.md#8-scale-envelope), and for many tenants at once.
+2. **Everything has a bound.** Lists are read by cursor. Queries, batches, payloads, queues and retries have a limit. The API never loads all of a tenant's data into memory.
+3. **The work fits the store.** No query per row. A new PostgreSQL query has an index led by `tenant_id`. Analytics go to ClickHouse, and files to the lake.
+4. **Long or heavy work is a workflow** ([Workflows](#workflows-temporal)). Its steps can be repeated, and it goes on after a stop.
+5. **One tenant does not slow the others.** Shared work has a cap per tenant.
+6. **Things fail.** A call to another system has a timeout. The change says what happens when it fails half-way, or runs twice at once.
+7. **Measure, don't guess.** A change on a path with a [time budget](../01-architecture/00-overview.md#11-quality-attributes-in-priority-order) brings a measurement, or names the issue that will measure it.
+8. **Simple first.** Clear names, small modules and tests come before cleverness. Add no service, cache or layer for a size that the envelope does not have.
 
 ## 2. Python (backend, ML)
 
