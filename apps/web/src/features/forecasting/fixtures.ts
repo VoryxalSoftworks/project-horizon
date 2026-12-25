@@ -11,6 +11,8 @@ export const run: RunReview = {
   as_of: "2026-12-14",
   horizon: 2,
   configuration_sha256: "ab".repeat(32),
+  compared_run_id: null,
+  pins: [],
   created_at: "2026-12-13T10:00:00Z",
   finished_at: "2026-12-13T10:05:00Z",
   published_at: "2026-12-13T10:06:00Z",

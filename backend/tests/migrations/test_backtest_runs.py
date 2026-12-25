@@ -17,8 +17,19 @@ from test_demand_snapshots import committed
 from test_ingestion import new_tenant
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import LAUNCHED
 from test_master_data_commit import committed as committed_master_data
-from test_series_profiles import EMPTY, history_until, master_data, run, same
+from test_series_profiles import (
+    EMPTY,
+    LAUNCH,
+    NOT_YET,
+    history_from,
+    history_until,
+    launch_data,
+    master_data,
+    run,
+    same,
+)
 
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -28,6 +39,7 @@ from horizon.ml import backtest
 from horizon.ml.baselines import Forecast
 from horizon.ml.metrics import Matrix
 from horizon.modules.forecasting import api as forecasting
+from horizon.modules.forecasting.domain.runs import Stability
 from horizon.modules.ingestion import api as ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -173,7 +185,9 @@ def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
         chosen_times, forecast_cuts = [], []
 
         async def fails_after(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
-            if "last_day_sold" not in table.column_names:  # the items no longer sold come first, with inventory
+            if not {"last_day_sold", "launch_date"} & set(
+                table.column_names
+            ):  # with inventory, the sales dates come first
                 if len(done) == writes:
                     raise ConnectionError
                 done.append(prefix)
@@ -374,6 +388,27 @@ def test_a_discontinued_item_is_scored_on_its_recorded_demand(migrated: str, ten
     run(tenants, scenario)
 
 
+def test_the_backtest_leaves_the_time_before_a_launch_as_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_from())
+        inventory = await committed_inventory(acme, balances(*NOT_YET))
+        results = []
+        for launch, found in ((None, inventory.id), (week(LAUNCH), inventory.id), (None, None)):
+            await committed_master_data(acme, launch_data(launch), LAUNCHED)
+            run_id, asked = uuid.uuid4(), replace(inputs(snapshot.id), inventory_snapshot_id=found)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+            results.append(await everything(storage, acme, run_id))
+        unknown, dated, without = results
+        assert all(same(one, two) for one, two in zip(dated, without, strict=True))  # no stockout anywhere
+        means = [
+            [r["forecast"] for r in table.to_pylist() if (r["item_code"], r["model"]) == ("A", "mean")]
+            for table in (unknown[0], dated[0])
+        ]
+        assert max(means[1]) < 10 <= min(means[0])  # trained on the zeros, and on the level of after the launch
+
+    run(tenants, scenario)
+
+
 def test_the_backtest_reads_the_items_that_profiling_recorded(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
         snapshot = await committed(acme, history_until())
@@ -492,5 +527,81 @@ def test_the_challengers_compete_and_the_choice_is_scored_on_the_holdout(
         assert set(chosen) == {"A", "B", "C"} and set(chosen.values()) <= set(names)
         windows = {(s["window"], s["model"]) for s in scores.to_pylist()}
         assert {("holdout", "chosen"), *(("rolling", name) for name in names)} <= windows
+
+    run(tenants, scenario)
+
+
+def all_mean(errors: forecasting.RollingErrors) -> Matrix:
+    weights = np.zeros_like(errors.absolute_error)
+    weights[:, errors.models.index("mean")] = 1
+    return weights
+
+
+def test_another_holdout_does_not_change_which_models_are_kept(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        before, results = uuid.uuid4(), []
+        first = inputs((await committed(acme, history())).id)
+        await forecasting.backtest_series(work, storage, acme, before, first, models={"mean": mean}, weigh=all_mean)
+        for body in (history(), history(holdout=5000)):
+            run_id = uuid.uuid4()
+            asked = replace(inputs((await committed(acme, body)).id), stability=Stability(before))
+            await forecasting.backtest_series(
+                work, storage, acme, run_id, asked, models={"mean": mean}, weigh=forecasting.choose_top_k
+            )
+            results.append(await forecasting.read_selection(storage, acme, run_id))
+        one, two = results
+        assert one.equals(two)
+        # A is better with its mean, which it keeps. The mean of B and C is worse than their last value by far more.
+        decided = {row["item_code"]: (row["model"], row["decided_by"]) for row in one.to_pylist()}
+        assert decided["A"] == ("mean", "kept") and "rule" in {how for _, how in decided.values()}
+
+    run(tenants, scenario)
+
+
+def test_the_kept_weights_are_those_the_average_is_judged_and_calibrated_with(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        before, run_id = uuid.uuid4(), uuid.uuid4()
+        first = inputs((await committed(acme, history())).id)
+        await forecasting.backtest_series(work, storage, acme, before, first, models={"mean": mean}, weigh=all_mean)
+        asked = replace(first, stability=Stability(before, 0.99))  # hardly anything is that much better
+        await forecasting.backtest_series(
+            work, storage, acme, run_id, asked, models={"mean": mean}, weigh=forecasting.choose_top_k
+        )
+        selection = await forecasting.read_selection(storage, acme, run_id)
+        assert set(selection.column("model").to_pylist()) == {"mean"}
+        old = await forecasting.read_selection(storage, acme, before)
+        assert selection.column("absolute_error").equals(old.column("absolute_error"))
+        shifts: dict[str, list[tuple[object, ...]]] = {}
+        for row in (await forecasting.read_calibration(storage, acme, run_id)).to_pylist():
+            shifts.setdefault(row.pop("model"), []).append(tuple(row.values()))
+        assert shifts["chosen"] == shifts["mean"]
+
+    run(tenants, scenario)
+
+
+def test_a_run_is_compared_with_one_of_the_rule_before_or_of_models_it_has_no_more(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        older, gone, one, two = [uuid.uuid4() for _ in range(4)]
+        first = inputs((await committed(acme, history())).id)
+        await forecasting.backtest_series(work, storage, acme, older, first, models={"mean": mean}, choose=lowest)
+        await forecasting.backtest_series(work, storage, acme, gone, first, models={"mean": mean}, weigh=all_mean)
+
+        # One model per series counts as all of its weight.
+        asked = replace(first, stability=Stability(older, 0.99))
+        rule = forecasting.choose_top_k
+        await forecasting.backtest_series(work, storage, acme, one, asked, models={"mean": mean}, weigh=rule)
+        before = await forecasting.read_selection(storage, acme, older)
+        kept = await forecasting.read_selection(storage, acme, one)
+        assert kept.column("model").equals(before.column("model"))
+        assert "kept" in kept.column("decided_by").to_pylist()
+
+        asked = replace(first, stability=Stability(gone, 0.99))
+        await forecasting.backtest_series(work, storage, acme, two, asked, weigh=rule)
+        free = (await forecasting.read_selection(storage, acme, two)).to_pylist()
+        assert {(row["model"], row["decided_by"]) for row in free} == {("seasonal_naive", "rule")}
 
     run(tenants, scenario)
