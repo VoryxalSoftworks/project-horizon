@@ -265,6 +265,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
           narrowed={asked.narrowed}
           settled={edits.settled}
           demand={demand}
+          stopped={edits.stopped}
+          onLook={edits.look}
           onSeen={(seq) => {
             if (seq > (edits.pages.items[0]?.seq ?? 0)) edits.look();
           }}

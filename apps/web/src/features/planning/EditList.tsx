@@ -24,6 +24,7 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
   const intl = useIntl();
   const words = useEditWords(levels);
   const gone = undone(pages.items);
+  const going = undone(pages.items, true);
   return (
     <Card
       ref={ref}
@@ -81,7 +82,7 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                   </td>
                   {onUndo !== undefined && (
                     <td className="py-2 text-right">
-                      {edit.status === "applied" && !gone.has(edit.seq) && (
+                      {edit.status === "applied" && !gone.has(edit.seq) && !going.has(edit.seq) && (
                         <Button
                           size="sm"
                           variant="secondary"

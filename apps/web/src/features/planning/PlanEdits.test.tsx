@@ -354,6 +354,7 @@ describe("two people at once", () => {
       { timeout: 4000 },
     );
     expect(previews()).toHaveLength(2);
+    expect(screen.getByText(ptBR["planning.edit.behind"])).toHaveFocus(); // not the reason
     send("Carnaval", ptBR["planning.edit.confirmOver"]);
     await closed();
     expect(edited()[0]?.body.base_seq).toBe(1);
@@ -373,6 +374,31 @@ describe("two people at once", () => {
     const [first, second] = edited();
     expect(first).toEqual(second);
     expect(first?.key).toBeTruthy();
+  });
+});
+
+describe("an answer that does not come", () => {
+  it("counts a fault of the service as one", async () => {
+    open();
+    await type("72000");
+    await checked();
+    refusals.adjustments = ["internal_error"];
+    send("Carnaval");
+    await said("planning.edit.unknown");
+    expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveAttribute("readonly");
+  });
+
+  it("does not say that an edit was refused when the plan was submitted since", async () => {
+    lost = true;
+    open();
+    await type("72000");
+    await checked();
+    send("Carnaval");
+    await said("planning.edit.unknown");
+    made = { ...plan, status: "in_review" };
+    fireEvent.click(screen.getByRole("button", { name: ptBR["planning.edit.confirm"] }));
+    await said("planning.edit.gone");
+    expect(edits).toHaveLength(1);
   });
 });
 
@@ -418,6 +444,20 @@ describe("the edits of a plan", () => {
     await waitFor(() => {
       expect(screen.getByRole("region", { name: ptBR["planning.edits.title"] })).toHaveFocus();
     });
+  });
+
+  it("says that an edit is undone only once it is", async () => {
+    quick = false;
+    apply(add({ value: 9000 }));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Desfazer o ajuste 1" }));
+    await dialog();
+    send("Engano", ptBR["planning.undo.confirm"]);
+    await closed();
+    await said("planning.edits.isPending");
+    expect(list().getByText(ptBR["planning.edits.applied"])).toBeInTheDocument();
+    expect(list().queryByText(ptBR["planning.edits.undone"])).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Desfazer o ajuste/ })).not.toBeInTheDocument();
   });
 
   it("says which edits to undo first", async () => {
@@ -631,6 +671,7 @@ describe("by keyboard, and what is said", () => {
     await closed();
     const alert = await screen.findByRole("alert", {}, { timeout: 4000 });
     expect(alert).toHaveTextContent(ptBR["planning.edits.oldNumbers"]);
+    expect(screen.queryByText(ptBR["planning.edits.isApplied"])).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
     await said("planning.edits.isApplied");
     expect(within(grid()).getByText("72.000")).toBeInTheDocument();

@@ -716,6 +716,7 @@
   "planning.edit.confirm": "Confirmar ajuste",
   "planning.edit.confirmOver": "Confirmar sobre os valores atuais",
   "planning.edit.unknown": "Não foi possível confirmar se foi gravado. Tente de novo: se já tiver sido, não será repetido.",
+  "planning.edit.gone": "O plano não é mais um rascunho, e não foi possível confirmar se este ajuste foi gravado. Feche e veja se ele está na lista de ajustes.",
   "planning.edits.title": "Ajustes do plano",
   "planning.edits.column.seq": "Nº",
   "planning.edits.column.when": "Quando e quem",

@@ -87,6 +87,8 @@ describe("a number that a person typed", () => {
 
   it.each([
     ["pt-BR", "1.5"], // one and a half, or a slip of fifteen hundred
+    ["pt-BR", "0.500"], // a half, for who writes a point
+    ["en", "0,500"],
     ["pt-BR", "12.34,5"],
     ["pt-BR", "1,234.5"],
     ["pt-BR", "-5"],
@@ -108,6 +110,8 @@ describe("the list of edits", () => {
     expect(undone([edit(1), edit(2, { undoes: 1 })])).toEqual(new Set([1]));
     const again = [edit(3, { undoes: 2 }), edit(2, { undoes: 1 }), edit(1)];
     expect(undone(again)).toEqual(new Set([2]));
+    const going = [edit(2, { undoes: 1, status: "pending" }), edit(1)];
+    expect([undone(going), undone(going, true)]).toEqual([new Set(), new Set([1])]);
     expect(undone([edit(2, { undoes: 1, status: "failed" }), edit(1)])).toEqual(new Set());
   });
 

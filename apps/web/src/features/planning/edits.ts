@@ -60,7 +60,7 @@ export function readNumber(text: string, sample: Intl.NumberFormatPart[]): numbe
   const mark = (type: string) =>
     `\\${sample.find((part) => part.type === type)?.value ?? (type === "group" ? "," : ".")}`;
   const written = new RegExp(
-    `^(\\d+|\\d{1,3}(?:${mark("group")}\\d{3})+)(?:${mark("decimal")}(\\d+))?$`,
+    `^(\\d+|[1-9]\\d{0,2}(?:${mark("group")}\\d{3})+)(?:${mark("decimal")}(\\d+))?$`,
   );
   const found = written.exec(text.trim());
   if (found === null) return undefined;
@@ -69,11 +69,16 @@ export function readNumber(text: string, sample: Intl.NumberFormatPart[]): numbe
   return value <= LARGEST ? value : undefined;
 }
 
-/** The edits that an undo took back, or is taking back, by `seq`. An undo that was itself undone counts no more. */
-export function undone(edits: readonly Edit[]): ReadonlySet<number> {
+/** The edits that an undo took back, by `seq`; with `started`, also those that one is taking back now. An undo that was
+ * itself undone counts no more. */
+export function undone(edits: readonly Edit[], started = false): ReadonlySet<number> {
   const gone = new Set<number>();
   for (const edit of [...edits].sort((one, other) => other.seq - one.seq))
-    if (edit.undoes !== null && edit.status !== "failed" && !gone.has(edit.seq))
+    if (
+      edit.undoes !== null &&
+      (edit.status === "applied" || (started && edit.status === "pending")) &&
+      !gone.has(edit.seq)
+    )
       gone.add(edit.undoes);
   return gone;
 }
@@ -82,6 +87,7 @@ export function undone(edits: readonly Edit[]): ReadonlySet<number> {
 const MAYBE_MADE = new Set([
   "unreachable",
   "unexpected",
+  "internal_error",
   "workflows_unavailable",
   "idempotency_key_in_use",
 ]);

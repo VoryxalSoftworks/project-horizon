@@ -716,6 +716,7 @@
   "planning.edit.confirm": "Confirm edit",
   "planning.edit.confirmOver": "Confirm over the current values",
   "planning.edit.unknown": "It could not be confirmed whether it was saved. Try again: if it was, it is not repeated.",
+  "planning.edit.gone": "The plan is no longer a draft, and it could not be confirmed whether this edit was saved. Close this and see if it is in the list of edits.",
   "planning.edits.title": "Edits of the plan",
   "planning.edits.column.seq": "No.",
   "planning.edits.column.when": "When and who",

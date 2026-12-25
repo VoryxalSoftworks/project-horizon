@@ -52,6 +52,9 @@ export interface TotalDialogProps extends FormProps {
   narrowed: boolean;
   /** Which demand the numbers are of, where the plan has several. */
   demand?: string;
+  /** The edits are not followed any more, until `onLook`. */
+  stopped: boolean;
+  onLook: () => void;
   /** An edit that the list may not have yet. */
   onSeen: (seq: number) => void;
 }
@@ -77,6 +80,8 @@ export function TotalDialog({
   settled,
   narrowed,
   demand,
+  stopped,
+  onLook,
   onSeen,
   onMade,
   onMoved,
@@ -126,13 +131,13 @@ export function TotalDialog({
       current = false;
     };
   }, [attempt]);
-  useEffect(() => {
-    // What had the focus must not confirm, by a second press of Enter, what nobody read.
-    if (stale && preview !== undefined) warning.current?.focus();
-  }, [stale, preview]);
-
   const meanwhile = (preview?.others ?? []).filter((one) => one.seq > base.seq);
   const changed = stale || meanwhile.length > 0;
+  useEffect(() => {
+    // What had the focus must not confirm, by a second press of Enter, what nobody read.
+    if (changed && preview !== undefined) warning.current?.focus();
+  }, [changed, preview]);
+
   const quantity = (value: number) => number(value, { maximumFractionDigits: 2 });
   const facts: [string, string][] =
     preview === undefined
@@ -222,6 +227,11 @@ export function TotalDialog({
           levels={levels}
         />
       )}
+      {waiting && stopped && (
+        <Button size="sm" variant="secondary" className="self-start" onClick={onLook}>
+          {intl.formatMessage({ id: "planning.edits.look" })}
+        </Button>
+      )}
       {asked.kind === "failed" && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="alert" className="font-medium text-danger">
@@ -307,6 +317,8 @@ function ReasonDialog({
   /** A request with this reason may have been made: the same one, sent again, makes it once. */
   const [locked, setLocked] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  /** The first answer was lost, and the plan was moved since: only the list says whether it was made. */
+  const gone = locked && code === "plan_version_wrong_state";
   const canSend = ready && !sending;
   return (
     <Dialog
@@ -361,7 +373,7 @@ function ReasonDialog({
         {code !== undefined && (
           <p role="alert" className="font-medium text-danger">
             {intl.formatMessage({
-              id: editError(code, true),
+              id: gone ? "planning.edit.gone" : editError(code, true),
             })}
           </p>
         )}

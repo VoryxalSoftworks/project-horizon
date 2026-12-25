@@ -1,6 +1,7 @@
 import { useIntl } from "react-intl";
 
 import { Button } from "../../design-system";
+import type { Edit } from "./edits";
 import { errorMessage, refusalMessage } from "./messages";
 import type { Edits } from "./useEdits";
 import type { GridState } from "./useGrid";
@@ -20,17 +21,7 @@ export function EditStatus({ edits, made, grid, behind }: EditStatusProps) {
   const intl = useIntl();
   const mine = edits.pages.items.filter((edit) => made.includes(edit.seq));
   const last = mine[0];
-  const status = edits.stopped
-    ? "planning.edits.isSlow"
-    : edits.pending
-      ? "planning.edits.isPending"
-      : behind && grid.refreshCode === undefined
-        ? "planning.edits.isReading"
-        : last?.status === "applied"
-          ? last.operation === "undo"
-            ? "planning.edits.isUndone"
-            : "planning.edits.isApplied"
-          : undefined;
+  const status = statusOf(edits, behind, grid.refreshCode !== undefined, last);
   return (
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">
@@ -62,4 +53,12 @@ export function EditStatus({ edits, made, grid, behind }: EditStatusProps) {
       )}
     </>
   );
+}
+
+function statusOf(edits: Edits, behind: boolean, failed: boolean, last?: Edit) {
+  if (edits.stopped) return "planning.edits.isSlow";
+  if (edits.pending) return "planning.edits.isPending";
+  if (behind) return failed ? undefined : "planning.edits.isReading"; // the alert says why
+  if (last?.status !== "applied") return undefined;
+  return last.operation === "undo" ? "planning.edits.isUndone" : "planning.edits.isApplied";
 }

@@ -71,7 +71,7 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
       });
     } catch (error) {
       setRead((before) =>
-        before === undefined || before.edits.length === 0
+        before === undefined || before.code !== undefined
           ? { edits: [], next: null, loading: false, code: codeOf(error) }
           : before,
       );

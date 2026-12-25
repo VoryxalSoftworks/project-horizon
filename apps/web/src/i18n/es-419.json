@@ -716,6 +716,7 @@
   "planning.edit.confirm": "Confirmar ajuste",
   "planning.edit.confirmOver": "Confirmar sobre los valores actuales",
   "planning.edit.unknown": "No se pudo confirmar si se guardó. Intente de nuevo: si ya se guardó, no se repetirá.",
+  "planning.edit.gone": "El plan ya no es un borrador, y no se pudo confirmar si este ajuste se guardó. Cierre y vea si está en la lista de ajustes.",
   "planning.edits.title": "Ajustes del plan",
   "planning.edits.column.seq": "N.º",
   "planning.edits.column.when": "Cuándo y quién",
