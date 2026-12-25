@@ -1,13 +1,23 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
+} from "react";
 import { useIntl } from "react-intl";
 
 import { cx, focusRing } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import type { GridRow } from "./api";
+import { readNumber } from "./edits";
 import { errorMessage } from "./messages";
 import type { Line } from "./useGrid";
-import type { Bucket, Level, Path } from "./view";
+import { pathKey, type Bucket, type Level, type Path } from "./view";
 
 const ROW_HEIGHT = 36;
 const NAME_WIDTH = 260;
@@ -21,7 +31,21 @@ const INDENT = 16;
 /** Deeper rows are no further in, or their names would not fit; `aria-level` has the depth. */
 const MAX_INDENTS = 7;
 
+/** A new total that a person typed in a cell. */
+export interface Typed {
+  path: Path;
+  /** The first day of the column's period. */
+  start: string;
+  value: number;
+  /** What the cell showed. */
+  shown: number;
+  /** The cell in words: its row, inside the rows above it, and its period. */
+  row: string;
+  period: string;
+}
+
 export interface GridTableProps {
+  ref?: Ref<HTMLDivElement>;
   label: string;
   lines: Line[];
   periods: string[];
@@ -31,12 +55,15 @@ export interface GridTableProps {
   onToggle: (path: Path) => void;
   /** The next page inside a row, or again what failed. */
   onRead: (path: Path) => void;
+  /** Takes the new total of a cell. Without it, nothing can be typed. */
+  onType?: (typed: Typed) => void;
 }
 
 /** The rows of a view as a tree with the periods beside them. Only what is on screen is in the page, so thousands of
  * rows stay fast. The table takes the focus as a whole, and the arrows move the cell that is read: a cell that
  * scrolls away never loses the keyboard's place. */
 export function GridTable({
+  ref,
   label,
   lines,
   periods,
@@ -44,11 +71,13 @@ export function GridTable({
   levels,
   onToggle,
   onRead,
+  onType,
 }: GridTableProps) {
   const intl = useIntl();
   const { number, day, month } = useFormat();
   const id = useId();
   const scroller = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => scroller.current as HTMLDivElement);
   const [active, setActive] = useState({ key: lines[0]?.key, row: 0, column: NAME });
   // By its key while the line is there; a line that left, such as "load more", gives its place to the next one.
   const found = lines.findIndex((line) => line.key === active.key);
@@ -88,6 +117,51 @@ export function GridTable({
   const width = columnsShown.getTotalSize();
   const visible = columnsShown.getVirtualItems();
 
+  const [typing, setTyping] = useState<Typing>();
+  // Gone when editing ends, such as when the plan is submitted, and with the cell.
+  const field =
+    onType !== undefined && typing?.row === lines[activeRow]?.key && typing?.column === activeColumn
+      ? typing
+      : undefined;
+  const startTyping = (line: Line | undefined, column: number, text?: string) => {
+    if (onType === undefined || line?.kind !== "row") return;
+    const value = line.row.consensus[column - BEFORE_PERIODS];
+    if (value === undefined) return;
+    const before = number(value, { useGrouping: false, maximumFractionDigits: 6 });
+    setTyping({ row: line.key, column, before, text: text ?? before, wrong: false });
+  };
+  const stopTyping = () => {
+    setTyping(undefined);
+    scroller.current?.focus({ preventScroll: true });
+  };
+  const send = ({ before, text, column }: Typing) => {
+    const line = lines[activeRow];
+    const start = periods[column - BEFORE_PERIODS];
+    if (text === before || line?.kind !== "row" || start === undefined) {
+      stopTyping();
+      return;
+    }
+    const value = readNumber(text, intl.formatNumberToParts(12345.6));
+    if (value === undefined) {
+      setTyping((now) => now && { ...now, wrong: true });
+      return;
+    }
+    stopTyping();
+    const inside = line.path.flatMap((_, place) => {
+      const key = pathKey(line.path.slice(0, place + 1));
+      const above = lines.find((one) => one.key === key);
+      return above?.kind === "row" ? [nameOf(above)] : [];
+    });
+    onType?.({
+      path: line.path,
+      start,
+      value,
+      shown: line.row.consensus[column - BEFORE_PERIODS] ?? 0,
+      row: inside.join(" › "),
+      period: period(start),
+    });
+  };
+
   const goTo = (row: number, column: number) => {
     const at = Math.max(0, Math.min(row, lines.length - 1));
     const to = Math.max(0, Math.min(column, columns - 1));
@@ -104,6 +178,16 @@ export function GridTable({
   const onKeyDown = (event: KeyboardEvent) => {
     const line = lines[activeRow];
     if (line === undefined || event.altKey || event.metaKey) return;
+    if (event.target !== event.currentTarget) return; // of the field in a cell
+    const canType = onType !== undefined && line.kind === "row" && activeColumn >= BEFORE_PERIODS;
+    if (
+      canType &&
+      (["Enter", "F2"].includes(event.key) || (/^\d$/.test(event.key) && !event.ctrlKey))
+    ) {
+      event.preventDefault();
+      startTyping(line, activeColumn, event.key.length === 1 ? event.key : undefined);
+      return;
+    }
     const atName = activeColumn === NAME;
     const moves: Record<string, () => void> = {
       ArrowDown: () => {
@@ -154,12 +238,22 @@ export function GridTable({
   const monthly =
     bucket === "month" ||
     (bucket === undefined && periods.length > 1 && periods.every((start) => start.endsWith("-01")));
-  const onClick = (event: MouseEvent) => {
+  const placeOf = (event: MouseEvent) => {
+    if (event.target instanceof HTMLInputElement) return undefined;
     const cell = (event.target as Element).closest("[aria-colindex]");
-    const row = cell?.closest("[aria-rowindex]")?.getAttribute("aria-rowindex");
+    const row = Number(cell?.closest("[aria-rowindex]")?.getAttribute("aria-rowindex"));
     // Not the header, whose index is 1.
-    if (cell && Number(row) > 1)
-      goTo(Number(row) - 2, Number(cell.getAttribute("aria-colindex")) - 1);
+    return cell && row > 1
+      ? { row: row - 2, column: Number(cell.getAttribute("aria-colindex")) - 1 }
+      : undefined;
+  };
+  const onClick = (event: MouseEvent) => {
+    const place = placeOf(event);
+    if (place) goTo(place.row, place.column);
+  };
+  const onDoubleClick = (event: MouseEvent) => {
+    const place = placeOf(event);
+    if (place) startTyping(lines[place.row], place.column);
   };
 
   const period = (start: string) => {
@@ -178,7 +272,7 @@ export function GridTable({
     );
   const valueAt = (row: GridRow, column: number) => {
     if (column === SERIES) return number(row.series);
-    const value = row.values[column - BEFORE_PERIODS];
+    const value = row.consensus[column - BEFORE_PERIODS];
     return value === undefined ? "–" : quantity(value);
   };
   const nameOf = (line: Line & { kind: "row" }) =>
@@ -204,146 +298,243 @@ export function GridTable({
   const atColumn = (start: number) => ({ left: start, width: COLUMN_WIDTH });
   const nameCell = "sticky left-0 z-10 border-r border-line bg-surface";
 
+  const wrongId = `${id}-wrong`;
+
   return (
-    <div
-      ref={scroller}
-      role="treegrid"
-      tabIndex={0}
-      aria-label={label}
-      aria-rowcount={lines.length + 1}
-      aria-colcount={columns}
-      aria-activedescendant={lines.length > 0 ? cellId(activeRow, activeColumn) : undefined}
-      className={cx(
-        "group max-h-[70vh] overflow-auto rounded-card border border-line bg-surface text-sm",
-        focusRing,
+    <>
+      {field?.wrong === true && (
+        <p id={wrongId} role="alert" className="text-sm font-medium text-danger">
+          {intl.formatMessage({ id: "planning.edit.notNumber" }, { example: number(1234.5) })}
+        </p>
       )}
-      onKeyDown={onKeyDown}
-      onClick={onClick}
-    >
       <div
-        role="rowgroup"
-        className="relative"
-        style={{ height: rowsShown.getTotalSize(), width, minWidth: "100%" }}
+        ref={scroller}
+        role="treegrid"
+        aria-readonly={onType === undefined}
+        tabIndex={0}
+        aria-label={label}
+        aria-rowcount={lines.length + 1}
+        aria-colcount={columns}
+        aria-activedescendant={lines.length > 0 ? cellId(activeRow, activeColumn) : undefined}
+        className={cx(
+          "group max-h-[70vh] overflow-auto rounded-card border border-line bg-surface text-sm",
+          focusRing,
+        )}
+        onKeyDown={onKeyDown}
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
       >
         <div
-          role="row"
-          aria-rowindex={1}
-          className="sticky top-0 z-20 border-b border-line bg-surface font-medium text-fg-muted"
-          style={{ height: ROW_HEIGHT }}
+          role="rowgroup"
+          className="relative"
+          style={{ height: rowsShown.getTotalSize(), width, minWidth: "100%" }}
         >
           <div
-            role="columnheader"
-            aria-colindex={1}
-            className={cx("flex h-full items-center px-3", nameCell)}
-            style={{ width: NAME_WIDTH }}
+            role="row"
+            aria-rowindex={1}
+            className="sticky top-0 z-20 border-b border-line bg-surface font-medium text-fg-muted"
+            style={{ height: ROW_HEIGHT }}
           >
-            {intl.formatMessage({ id: "planning.column.name" })}
-          </div>
-          {visible.map(({ index, start }) => (
             <div
-              key={index}
               role="columnheader"
-              aria-colindex={index + 2}
-              className="absolute top-0 flex h-full items-center justify-end px-3"
-              style={atColumn(start)}
+              aria-colindex={1}
+              className={cx("flex h-full items-center px-3", nameCell)}
+              style={{ width: NAME_WIDTH }}
             >
-              {index + 1 === SERIES
-                ? intl.formatMessage({ id: "planning.column.series" })
-                : period(periods[index + 1 - BEFORE_PERIODS] ?? "")}
+              {intl.formatMessage({ id: "planning.column.name" })}
             </div>
-          ))}
-        </div>
-        {rowsShown.getVirtualItems().map(({ index, start, key }) => {
-          const line = lines[index];
-          if (line === undefined) return null;
-          const depth = line.kind === "row" ? line.path.length : line.path.length + 1;
-          const indent = { paddingLeft: 12 + Math.min(depth - 1, MAX_INDENTS) * INDENT };
-          const row = {
-            role: "row",
-            "aria-rowindex": index + 2,
-            "aria-level": depth,
-            className: "absolute left-0 border-b border-line-subtle",
-            style: { top: start, height: ROW_HEIGHT, width: "100%" },
-          };
-          const press = () => {
-            scroller.current?.focus({ preventScroll: true });
-            act(line);
-          };
-          if (line.kind !== "row")
+            {visible.map(({ index, start }) => (
+              <div
+                key={index}
+                role="columnheader"
+                aria-colindex={index + 2}
+                className="absolute top-0 flex h-full items-center justify-end px-3"
+                style={atColumn(start)}
+              >
+                {index + 1 === SERIES
+                  ? intl.formatMessage({ id: "planning.column.series" })
+                  : period(periods[index + 1 - BEFORE_PERIODS] ?? "")}
+              </div>
+            ))}
+          </div>
+          {rowsShown.getVirtualItems().map(({ index, start, key }) => {
+            const line = lines[index];
+            if (line === undefined) return null;
+            const depth = line.kind === "row" ? line.path.length : line.path.length + 1;
+            const indent = { paddingLeft: 12 + Math.min(depth - 1, MAX_INDENTS) * INDENT };
+            const row = {
+              role: "row",
+              "aria-rowindex": index + 2,
+              "aria-level": depth,
+              className: "absolute left-0 border-b border-line-subtle",
+              style: { top: start, height: ROW_HEIGHT, width: "100%" },
+            };
+            const press = () => {
+              scroller.current?.focus({ preventScroll: true });
+              act(line);
+            };
+            if (line.kind !== "row")
+              return (
+                <div key={key} {...row}>
+                  <div
+                    role="gridcell"
+                    aria-colspan={columns}
+                    {...cell(index, activeColumn, "sticky left-0 w-max gap-3 text-fg-muted")}
+                    aria-colindex={1}
+                    style={indent}
+                  >
+                    {line.kind === "loading" && intl.formatMessage({ id: "common.loading" })}
+                    {line.kind === "failed" &&
+                      intl.formatMessage({ id: errorMessage(line.code ?? "unexpected") })}
+                    {line.kind !== "loading" && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="text-accent underline"
+                        onClick={press}
+                      >
+                        {intl.formatMessage({
+                          id: line.kind === "failed" ? "common.retry" : "common.more",
+                        })}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            const name = nameOf(line);
             return (
-              <div key={key} {...row}>
+              <div key={key} {...row} aria-expanded={line.canOpen ? line.isOpen : undefined}>
                 <div
-                  role="gridcell"
-                  aria-colspan={columns}
-                  {...cell(index, activeColumn, "sticky left-0 w-max gap-3 text-fg-muted")}
-                  aria-colindex={1}
-                  style={indent}
+                  role="rowheader"
+                  {...cell(index, NAME, cx(nameCell, "gap-2"))}
+                  style={{ ...indent, width: NAME_WIDTH }}
                 >
-                  {line.kind === "loading" && intl.formatMessage({ id: "common.loading" })}
-                  {line.kind === "failed" &&
-                    intl.formatMessage({ id: errorMessage(line.code ?? "unexpected") })}
-                  {line.kind !== "loading" && (
+                  {line.canOpen ? (
                     <button
                       type="button"
                       tabIndex={-1}
-                      className="text-accent underline"
+                      aria-label={intl.formatMessage(
+                        { id: line.isOpen ? "planning.close" : "planning.open" },
+                        { name },
+                      )}
+                      className="flex size-5 shrink-0 items-center justify-center rounded-control hover:bg-surface-raised"
                       onClick={press}
                     >
-                      {intl.formatMessage({
-                        id: line.kind === "failed" ? "common.retry" : "common.more",
-                      })}
+                      <span aria-hidden="true">{line.isOpen ? "▾" : "▸"}</span>
                     </button>
+                  ) : (
+                    <span className="size-5 shrink-0" />
+                  )}
+                  <span className="truncate" title={name}>
+                    {name}
+                  </span>
+                  {line.row.name !== null && (
+                    <span className="truncate text-xs text-fg-muted">{line.row.code}</span>
                   )}
                 </div>
+                {visible.map(({ index: place, start: left }) => {
+                  return (
+                    <div
+                      key={place}
+                      role="gridcell"
+                      {...cell(index, place + 1, "justify-end tabular-nums")}
+                      style={atColumn(left)}
+                    >
+                      {field !== undefined && index === activeRow && place + 1 === activeColumn ? (
+                        <CellField
+                          label={intl.formatMessage(
+                            { id: "planning.edit.field" },
+                            {
+                              row: name,
+                              period: period(periods[place + 1 - BEFORE_PERIODS] ?? ""),
+                            },
+                          )}
+                          typing={field}
+                          wrongId={wrongId}
+                          onText={(text) => {
+                            setTyping({ ...field, text, wrong: false });
+                          }}
+                          onSend={() => {
+                            send(field);
+                          }}
+                          onStop={stopTyping}
+                          onLeave={() => {
+                            setTyping(undefined);
+                          }}
+                        />
+                      ) : (
+                        valueAt(line.row, place + 1)
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
-          const name = nameOf(line);
-          return (
-            <div key={key} {...row} aria-expanded={line.canOpen ? line.isOpen : undefined}>
-              <div
-                role="rowheader"
-                {...cell(index, NAME, cx(nameCell, "gap-2"))}
-                style={{ ...indent, width: NAME_WIDTH }}
-              >
-                {line.canOpen ? (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={intl.formatMessage(
-                      { id: line.isOpen ? "planning.close" : "planning.open" },
-                      { name },
-                    )}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-control hover:bg-surface-raised"
-                    onClick={press}
-                  >
-                    <span aria-hidden="true">{line.isOpen ? "▾" : "▸"}</span>
-                  </button>
-                ) : (
-                  <span className="size-5 shrink-0" />
-                )}
-                <span className="truncate" title={name}>
-                  {name}
-                </span>
-                {line.row.name !== null && (
-                  <span className="truncate text-xs text-fg-muted">{line.row.code}</span>
-                )}
-              </div>
-              {visible.map(({ index: place, start: left }) => {
-                return (
-                  <div
-                    key={place}
-                    role="gridcell"
-                    {...cell(index, place + 1, "justify-end tabular-nums")}
-                    style={atColumn(left)}
-                  >
-                    {valueAt(line.row, place + 1)}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
+          })}
+        </div>
       </div>
-    </div>
+    </>
+  );
+}
+
+/** What is being typed in a cell. */
+interface Typing {
+  row: string; // the line's key
+  column: number;
+  /** The text of the number that was there: without a change there is nothing to ask. */
+  before: string;
+  text: string;
+  wrong: boolean;
+}
+
+interface CellFieldProps {
+  label: string;
+  typing: Typing;
+  /** The element that says what is wrong. */
+  wrongId: string;
+  onText: (text: string) => void;
+  onSend: () => void;
+  /** Gives up, and the grid takes the focus. */
+  onStop: () => void;
+  /** The focus went elsewhere in the page. */
+  onLeave: () => void;
+}
+
+/** The field over a cell. It takes the focus as it opens: with the number selected, or after the digit that opened it. */
+function CellField({ label, typing, wrongId, onText, onSend, onStop, onLeave }: CellFieldProps) {
+  const field = useRef<HTMLInputElement>(null);
+  const [selected] = useState(typing.text === typing.before);
+  useLayoutEffect(() => {
+    field.current?.focus({ preventScroll: true });
+    if (selected) field.current?.select();
+  }, [selected]);
+  return (
+    <input
+      ref={field}
+      inputMode="decimal"
+      autoComplete="off"
+      aria-label={label}
+      aria-invalid={typing.wrong || undefined}
+      aria-describedby={typing.wrong ? wrongId : undefined}
+      className={cx(
+        "absolute inset-0 w-full border-2 bg-surface px-3 text-right tabular-nums focus:outline-none",
+        typing.wrong ? "border-danger" : "border-accent",
+      )}
+      value={typing.text}
+      onChange={(event) => {
+        onText(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onSend();
+        else if (event.key === "Escape") onStop();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onBlur={(event) => {
+        // Another window took the focus, and gives it back.
+        if (document.activeElement !== event.currentTarget) onLeave();
+      }}
+    />
   );
 }

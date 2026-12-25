@@ -89,14 +89,14 @@ export function answer(query: GridQuery, pageSize = 200) {
     measure: "statistical",
     demand_type: query.demand_type ?? null,
     periods: PERIODS[query.bucket ?? "own"] ?? [],
-    rows: all.slice(start, end).map(([code, name], place) => ({
-      code,
-      name,
-      series: 12,
-      values:
-        query.bucket === "month" || query.bucket === "quarter" ? [3001] : [1500.4 + place, 0.05],
-    })),
+    rows: all.slice(start, end).map(([code, name], place) => {
+      const values =
+        query.bucket === "month" || query.bucket === "quarter" ? [3001] : [1500.4 + place, 0.05];
+      return { code, name, series: 12, values, consensus: values };
+    }),
     next_cursor: end < all.length ? String(end) : null,
+    seq: 0,
+    pending: false,
   };
 }
 

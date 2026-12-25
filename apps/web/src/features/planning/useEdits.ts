@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { ApiError } from "../../lib/apiError";
+import type { Pages } from "../../lib/usePages";
+import { listEdits, type Edit } from "./edits";
+
+/** While an edit is being applied: how often the list is read again, at first and later. */
+export const OFTEN_MS = 1000;
+const OFTEN_FOR_MS = 30_000;
+const SELDOM_MS = 5000;
+
+interface Read {
+  edits: Edit[]; // the newest first
+  next: string | null;
+  loading: boolean;
+  code?: string;
+}
+
+export interface Edits {
+  pages: Pages<Edit>;
+  /** Every edit up to this one has ended: numbers that include them are the newest. */
+  settled: number;
+  /** An edit is still being applied. */
+  pending: boolean;
+  /** Reads the newest edits again. */
+  look: () => void;
+  /** An edit that was just made. */
+  add: (edit: Edit) => void;
+}
+
+/** The newest page over what is here. An edit never leaves the list, and one that ended never changes, so older pages
+ * stay; but not when edits between them were missed, or when one of them still waits. */
+export function merged(before: Read | undefined, edits: Edit[], next: string | null): Read {
+  const fresh: Read = { edits, next, loading: false };
+  const oldest = edits.at(-1)?.seq ?? 0;
+  const older = (before?.edits ?? []).filter((edit) => edit.seq < oldest);
+  if (before === undefined || older[0]?.seq !== oldest - 1) return fresh;
+  if (older.some((edit) => edit.status === "pending")) return fresh;
+  return { ...before, edits: [...edits, ...older] };
+}
+
+const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "unexpected");
+
+/** The edits of a plan, read again while one of them is being applied. `seen`: the newest edit that the grid knows of,
+ * which can be one that the list does not have yet. */
+export function useEdits(planId: string, seen: { seq: number; pending: boolean }): Edits {
+  const [read, setRead] = useState<Read>();
+  /** Answers of the first page come in the order they were asked for, or are dropped. */
+  const asked = useRef({ last: 0, shown: 0 });
+
+  const look = useCallback(async () => {
+    const mine = (asked.current.last += 1);
+    try {
+      const page = await listEdits(planId);
+      if (mine < asked.current.shown) return;
+      asked.current.shown = mine;
+      setRead((before) => {
+        // An edit that was just made can be newer than an answer that was on its way.
+        const newest = page.items[0]?.seq ?? 0;
+        const made = (before?.edits ?? []).filter((edit) => edit.seq > newest);
+        const found = merged(before, page.items, page.next_cursor);
+        return { ...found, edits: [...made, ...found.edits] };
+      });
+    } catch (error) {
+      setRead((before) =>
+        before === undefined || before.edits.length === 0
+          ? { edits: [], next: null, loading: false, code: codeOf(error) }
+          : before,
+      );
+    }
+  }, [planId]);
+
+  useEffect(() => {
+    void look();
+  }, [look]);
+
+  const edits = read?.edits ?? [];
+  const newest = edits[0]?.seq ?? 0;
+  const waiting = edits.findLast((edit) => edit.status === "pending");
+  const known = read !== undefined && read.code === undefined;
+  const following = known && (waiting !== undefined || seen.pending || seen.seq > newest);
+  useEffect(() => {
+    if (!following) return;
+    const since = Date.now();
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      const pause = Date.now() - since < OFTEN_FOR_MS ? OFTEN_MS : SELDOM_MS;
+      timer = setTimeout(() => {
+        void (document.hidden ? Promise.resolve() : look()).then(() => {
+          if (current) next();
+        });
+      }, pause);
+    };
+    next();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [following, look]);
+
+  const more = () => {
+    const cursor = read?.next;
+    if (cursor === null || cursor === undefined) return;
+    setRead((before) => before && { ...before, loading: true, code: undefined });
+    listEdits(planId, cursor).then(
+      (page) => {
+        // Not over a list that started again meanwhile.
+        setRead((before) =>
+          before?.next === cursor
+            ? {
+                edits: [...before.edits, ...page.items],
+                next: page.next_cursor,
+                loading: false,
+              }
+            : before,
+        );
+      },
+      (error: unknown) => {
+        setRead((before) =>
+          before?.next === cursor ? { ...before, loading: false, code: codeOf(error) } : before,
+        );
+      },
+    );
+  };
+
+  const failed = read?.code !== undefined && edits.length === 0;
+  return {
+    pages: {
+      state: read === undefined ? "loading" : failed ? "failed" : "ready",
+      code: read?.code,
+      items: edits,
+      more: read === undefined || read.next === null || read.loading ? undefined : more,
+      loadingMore: read?.loading ?? false,
+    },
+    settled: waiting === undefined ? newest : waiting.seq - 1,
+    pending: waiting !== undefined || seen.pending,
+    look: () => void look(),
+    add: (edit) => {
+      setRead((before) => {
+        const others = (before?.edits ?? []).filter((one) => one.seq !== edit.seq);
+        // One that came back from a repeated request can be older than the newest.
+        const all = [...others, edit].sort((one, other) => other.seq - one.seq);
+        return { next: null, loading: false, ...before, code: undefined, edits: all };
+      });
+      void look();
+    },
+  };
+}
