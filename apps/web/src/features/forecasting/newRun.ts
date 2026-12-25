@@ -8,6 +8,8 @@ import type { components } from "@horizon/api-client-ts";
 
 export type Bucket = "day" | "week" | "month";
 export type RunRequest = components["schemas"]["RunStartRequest"];
+type Grain = components["schemas"]["GrainOut"];
+type Inventory = components["schemas"]["InventorySnapshotOut"];
 
 /** What the data says: its kind of period, and the first day of its first and last ones. */
 export interface History {
@@ -100,16 +102,50 @@ export function setupOf({ bucket, first }: History, asOf: string): Setup | { lac
   return { window, tests: Math.min(TESTS, Math.floor(spare / tested) + 1) };
 }
 
+/** Balances with something in them. */
+export type Balances = Inventory & { first_day: string; last_day: string };
+
+/**
+ * The newest stock balances that a run of this data can use, of `inventory` with the newest first. A run finds the
+ * balance of a series by its item and, when the data has locations, its location. It reads the balances of its own
+ * history only, so some must be from it. Their kind of period may be another (04-forecasting-engine.md §4).
+ */
+export function balancesFor(
+  { keys }: Grain,
+  { first }: History,
+  asOf: string,
+  inventory: Inventory[],
+): Balances | undefined {
+  const needed = ["item_code", ...(keys.includes("location_code") ? ["location_code"] : [])];
+  const fitting = inventory.filter(
+    (one): one is Balances =>
+      needed.every((key) => one.grain.keys.includes(key)) &&
+      one.first_day !== null &&
+      one.last_day !== null &&
+      one.first_day < asOf &&
+      one.last_day >= first,
+  );
+  const [newest] = fitting;
+  if (newest === undefined) return undefined;
+  // Two of a grain committed at the same moment can be listed in either order: the version says which is newer.
+  const line = ({ grain }: Balances) => `${grain.bucket} ${[...grain.keys].sort().join()}`;
+  return fitting
+    .filter((one) => line(one) === line(newest))
+    .sort((one, other) => other.version - one.version)[0];
+}
+
 export function requestOf(
   snapshotId: string,
   bucket: Bucket,
   asOf: string,
   horizon: number,
   { window, tests }: Setup,
+  inventoryId?: string,
 ): RunRequest {
   const { tested, lag } = RULES[bucket];
   return {
     snapshot_id: snapshotId,
+    ...(inventoryId === undefined ? {} : { inventory_snapshot_id: inventoryId }),
     scope: "default",
     as_of: asOf,
     horizon,

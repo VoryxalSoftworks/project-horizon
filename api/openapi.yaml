@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.8.0
+  version: 0.9.0
 paths:
   /v1/agents:
     post:
@@ -1826,6 +1826,147 @@ paths:
                       - identity_unavailable
                       - serving_busy
                       - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/inventory-snapshots:
+    get:
+      tags:
+      - ingestion
+      summary: List Inventory Snapshots
+      description: The tenant's inventory snapshots, newest first. A forecast run may be given one.
+      operationId: list_inventory_snapshots_v1_inventory_snapshots_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_InventorySnapshotOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -13643,6 +13784,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[HierarchyVersionOut]
+    CursorPage_InventorySnapshotOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/InventorySnapshotOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[InventorySnapshotOut]
     CursorPage_ItemOut_:
       properties:
         items:
@@ -15083,6 +15241,46 @@ components:
       required:
       - dataset
       title: IngestRequest
+    InventorySnapshotOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        grain:
+          $ref: '#/components/schemas/GrainOut'
+        version:
+          type: integer
+          title: Version
+          description: 1, 2, 3, … within the grain
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        first_day:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First Day
+          description: The day of its first balance; null when it has none
+        last_day:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last Day
+          description: The day of its last balance; null when it has none
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - grain
+      - version
+      - created_at
+      - first_day
+      - last_day
+      title: InventorySnapshotOut
     InvitationIn:
       properties:
         email:

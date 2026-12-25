@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  balancesFor,
   between,
   firstPeriods,
   later,
@@ -69,6 +70,12 @@ describe("the tests of a run", () => {
     expect(since(most + 5, bucket, end)).toEqual({ window: most, tests: 4 });
   });
 
+  it("name the stock balances only when they are used", () => {
+    const setup = { window: 107, tests: 4 };
+    expect(requestOf("s1", "week", asOf, 52, setup)).not.toHaveProperty("inventory_snapshot_id");
+    expect(requestOf("s1", "week", asOf, 52, setup, "i1").inventory_snapshot_id).toBe("i1");
+  });
+
   it("are what the API gets", () => {
     expect(requestOf("s1", "week", asOf, 52, { window: 107, tests: 4 })).toEqual({
       snapshot_id: "s1",
@@ -78,5 +85,44 @@ describe("the tests of a run", () => {
       window: 107,
       backtest: { horizon: 13, step: 13, decision_lag: [5, 13], origins: 4 },
     });
+  });
+});
+
+describe("the stock balances offered", () => {
+  const both = ["item_code", "location_code"];
+  const of = (
+    id: string,
+    keys = both,
+    first_day: string | null = "2026-01-05",
+    last_day = first_day,
+  ) => ({
+    id,
+    grain: { keys, bucket: "day" as const },
+    version: 1,
+    created_at: "2026-12-24T12:00:00Z",
+    first_day,
+    last_day,
+  });
+  const offered = (keys: string[], ...inventory: ReturnType<typeof of>[]) =>
+    balancesFor({ keys, bucket: "week" }, weekly, "2026-12-21", inventory)?.id;
+
+  it("are the newest, of any kind of period", () => {
+    expect(offered(both, of("new"), of("old"))).toBe("new");
+    expect(offered(both, of("one"), { ...of("two"), version: 2 })).toBe("two"); // made at once
+    expect(offered(both)).toBeUndefined();
+  });
+
+  it("have the locations of the data, which may have none", () => {
+    expect(offered(both, of("items", ["item_code"]), of("places"))).toBe("places");
+    expect(offered(["item_code"], of("places"))).toBe("places");
+    expect(offered(["item_code", "customer_code"], of("items", ["item_code"]))).toBe("items");
+  });
+
+  it("have a balance in the history that the run reads", () => {
+    expect(offered(both, of("empty", both, null), of("full"))).toBe("full");
+    expect(offered(both, of("later", both, "2026-12-21"))).toBeUndefined();
+    expect(offered(both, of("before", both, "2024-12-01"))).toBeUndefined();
+    expect(offered(both, of("edge", both, "2024-01-01", "2024-12-02"))).toBe("edge");
+    expect(offered(both, of("last day", both, "2026-12-20", "2027-01-10"))).toBe("last day");
   });
 });
