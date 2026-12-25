@@ -148,7 +148,7 @@ def test_main_writes_the_job_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 # --------------------------------------------------------------------------- a push to main
 
-PASSED = {**dict.fromkeys(ALL - {"integration"}, "success"), "integration (1)": "success", "integration (2)": "success"}
+PASSED = dict.fromkeys(ALL - {"integration"} | {f"integration ({part})" for part in (1, 2, 3)}, "success")
 
 
 class Main:
