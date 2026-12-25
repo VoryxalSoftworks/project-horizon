@@ -182,9 +182,14 @@ def _forecast() -> Registration:
 
 def _forecast_compute() -> Registration:
     from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.inventory import api as inventory  # noqa: PLC0415 - needs the ml group
 
-    # One run holds a tenant's panel in memory: one compute at a time per process.
-    return Registration(workflows=(), activity_factories=[forecasting.compute_activities], max_concurrent_activities=1)
+    # One run holds a tenant's panel in memory: one compute at a time per process, or the segments of one run.
+    return Registration(
+        workflows=(),
+        activity_factories=[forecasting.compute_activities, inventory.compute_activities],
+        max_concurrent_activities=1,
+    )
 
 
 def _forecast_export() -> Registration:

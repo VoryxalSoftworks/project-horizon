@@ -49,6 +49,7 @@ from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory import api as inventory
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -576,7 +577,12 @@ def with_worker(
                     activities=steps,
                     interceptors=interceptors,
                 ),
-                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
+                Worker(
+                    client,
+                    task_queue=queue + COMPUTE,
+                    activities=[made.compute, inventory.InventoryActivities(work, storage).segment],
+                    interceptors=interceptors,
+                ),
             ):
                 await scenario(client, queue, made, work, acme, snapshot)
 
@@ -615,6 +621,10 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
             accuracy = await accuracy_table.get_accuracy(connection, run_id)
         assert accuracy is not None and accuracy.lag_first == min(SETTINGS.decision_lag)
         run = await forecasting.get_run(work, acme, run_id)
+        async with runtime(WORKER) as (_, storage):
+            lake = TenantLake(storage, acme)
+            listed = json.loads(await lake.read_file(lake.layout.forecast_run(run_id), forecasting.OUTPUT_MANIFEST))
+        assert inventory.SEGMENTS in {table["name"] for table in listed["tables"]}  # verified with the others (#111)
         assert run.status == "completed" and (await forecasting.published_run(work, acme, "default")).id == run_id  # type: ignore[union-attr]
         assert [event["payload"]["run_id"] for event in await events(work, acme)] == [str(run_id)]  # once
 

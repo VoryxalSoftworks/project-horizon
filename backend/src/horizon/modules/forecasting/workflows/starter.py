@@ -59,7 +59,9 @@ async def start_forecast_run(
             runs,
             context,
             RUN_KIND,
-            lambda grant: RunInput(grant=grant, run_id=str(run_id), compute_queue=compute_queue, **fields),
+            lambda grant: RunInput(
+                grant=grant, run_id=str(run_id), compute_queue=compute_queue, segments=True, **fields
+            ),
             kind=RUN_KIND,
             key=str(run_id),
             task_queue=task_queue,
