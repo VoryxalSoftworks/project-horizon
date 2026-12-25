@@ -20,6 +20,7 @@ from test_demand_snapshots import committed, rows_of
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import LAUNCHED
 from test_master_data_commit import committed as committed_master_data
 
 from horizon.core.db_roles import WORKER
@@ -313,12 +314,77 @@ def test_a_retry_reads_the_items_the_run_recorded(
                 await forecasting.profile_series(work, storage, acme, run_id, asked)
         await committed_master_data(acme, master_data("active"))  # sold again, after the run read it
         names = await forecasting.profile_series(work, storage, acme, run_id, asked)
-        assert names == ["items_not_sold", "corrections", "profiles"]
+        assert names == ["items_not_sold", "item_launches", "corrections", "profiles"]
         assert await stockouts_of(storage, acme, run_id) == []
 
         alone = uuid.uuid4()
-        assert await forecasting.profile_series(work, storage, acme, alone, inputs(snapshot.id)) == names[1:]
-        with pytest.raises(InvalidLakePath, match="no finished table"):  # nothing read, nothing recorded
-            await read_run_table(storage, acme, alone, "items_not_sold")
+        assert await forecasting.profile_series(work, storage, acme, alone, inputs(snapshot.id)) == names[2:]
+        for name in names[:2]:
+            with pytest.raises(InvalidLakePath, match="no finished table"):  # nothing read, nothing recorded
+                await read_run_table(storage, acme, alone, name)
+
+    run(tenants, scenario)
+
+
+# ---- items not launched yet (#388) ------------------------------------------------------------------------- #
+
+LAUNCH = 8  # the first week in which A has stock and sales
+
+
+def history_from(launch: int = LAUNCH) -> bytes:
+    rows = [f"A,{week(n)},{0 if n < launch else 10 + n % 2}\nB,{week(n)},{0 if n % 3 else 6}" for n in range(WEEKS)]
+    return ("\n".join(["sku,week,qty", *rows]) + "\n").encode()
+
+
+def launch_data(launch: date | None) -> bytes:
+    return f"sku,name,unit,status,launch\nA,Anvil,UN,active,{launch or ''}\nB,Bolt,UN,active,\n".encode()
+
+
+NOT_YET = [("A", week(n), 0) for n in range(LAUNCH)]
+
+
+def test_an_item_keeps_its_recorded_demand_before_its_launch(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_from())
+        inventory = await committed_inventory(acme, balances(*NOT_YET))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        weeks = [day for _, day, _ in NOT_YET]
+        for launch, censored in ((None, 8), (week(0), 8), (week(5), 3), (week(LAUNCH), 0)):
+            await committed_master_data(acme, launch_data(launch), LAUNCHED)
+            run_id = uuid.uuid4()
+            await forecasting.profile_series(work, storage, acme, run_id, asked)
+            profiles = (await forecasting.read_profiles(storage, acme, run_id)).to_pylist()
+            assert [p["censored_periods"] for p in profiles] == [censored, 0]
+            filled = await stockouts_of(storage, acme, run_id)
+            assert set(filled) <= set(weeks[LAUNCH - censored :])
+            assert len(filled) == censored or launch == week(5)  # beside zeros that count, a fill may be zero too
+
+    run(tenants, scenario)
+
+
+def test_a_retry_reads_the_launches_the_run_recorded(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_from())
+        inventory = await committed_inventory(acme, balances(*NOT_YET))
+        asked = replace(inputs(snapshot.id), inventory_snapshot_id=inventory.id)
+        await committed_master_data(acme, launch_data(week(LAUNCH)), LAUNCHED)
+        run_id, real = uuid.uuid4(), TenantLake.write_table
+
+        async def only_the_dates(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
+            if not {"last_day_sold", "launch_date"} & set(table.column_names):
+                raise ConnectionError
+            return await real(lake, prefix, table)  # type: ignore[arg-type]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(TenantLake, "write_table", only_the_dates)
+            with pytest.raises(ConnectionError):
+                await forecasting.profile_series(work, storage, acme, run_id, asked)
+        await committed_master_data(acme, launch_data(None), LAUNCHED)  # corrected after the run read it
+        await forecasting.profile_series(work, storage, acme, run_id, asked)
+        assert await stockouts_of(storage, acme, run_id) == []
+        recorded = await read_run_table(storage, acme, run_id, "item_launches")
+        assert recorded.to_pylist() == [{"item_code": "A", "launch_date": week(LAUNCH)}]
 
     run(tenants, scenario)

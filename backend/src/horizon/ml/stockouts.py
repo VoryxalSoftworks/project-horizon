@@ -13,7 +13,8 @@ every period between them recorded a demand of zero: a delivery would still be t
 proves that one came, and nobody knows which periods it lasted, so those periods stay as recorded.
 
 An item that is no longer sold has no stock and no demand after its last sale, which looks like a stockout. Demand and
-balances cannot tell the two apart, but master data can (`not_sold`, #361): those periods stay as recorded.
+balances cannot tell the two apart, but master data can (`not_sold`, #361): those periods stay as recorded. So do the
+ones that ended before an item's launch, when it had no stock yet (#388).
 
 A balance belongs to the period that contains its date, and only balances inside the panel's periods count: a
 panel ends at its as-of date, so nothing found here can have seen a later balance. When the grain has a location
@@ -35,7 +36,7 @@ from horizon.ml.cleansing import CleansingSettings, expected_demand
 from horizon.ml.metrics import Matrix
 from horizon.ml.panel import CENSORED, OBSERVED, Panel
 
-METHOD = "in-stock-3"  # changes with any change to which periods this module finds
+METHOD = "in-stock-4"  # changes with any change to which periods this module finds
 # What the balances of a period say. One empty balance makes a period out of stock (`had_none`), and the codes after
 # OUT_OF_STOCK, whose first and last balances are empty, say which of those two had stock: the last, the first or both.
 NO_BALANCE, IN_STOCK, OUT_OF_STOCK, RESTOCKED, RAN_OUT, EMPTY_BETWEEN = 0, 1, 2, 3, 4, 5
@@ -54,12 +55,7 @@ class StockBuilder:
         index = pa.array(np.arange(panel.series.num_rows, dtype=np.int64))
         self._series = panel.series.select(self._keys).append_column(_INDEX, index)
         self._periods = panel.periods
-        last = panel.periods[-1]
-        if panel.bucket == "month":
-            end = (last.astype("datetime64[M]") + 1).astype("datetime64[D]")
-        else:
-            end = last + _NEXT[panel.bucket]
-        self._first, self._end = _day(panel.periods[0]), _day(end)
+        self._first, self._end = _day(panel.periods[0]), _day(_end(panel))
         # Of each period, its first and last balance as 2 x day of the period + which it was, and if any was empty.
         # On the same day the empty one counts, whatever the order of the files.
         self._opening: Stock = np.full(panel.quantity.shape, _NONE_YET, dtype=np.int8)
@@ -113,39 +109,52 @@ def had_none(stock: Stock) -> Mask:
     return none
 
 
-def not_sold(panel: Panel, items: pa.Table) -> Mask:
-    """The periods of `panel`, which has its `stock`, after the end of sales of the `items` that are no longer sold
-    (`item_code`, `last_day_sold`). With a last day they start after its period. Without one they start after the last
-    period that had stock, or sold without a balance to say so: the final run of periods without stock. What sold in a
-    period of that run does not end it: a last sale of what was left looks the same."""
+def not_sold(panel: Panel, items: pa.Table, launches: pa.Table | None = None) -> Mask:
+    """The periods of `panel`, which has its `stock`, in which an item was not on sale.
+
+    After the end of sales of the `items` that are no longer sold (`item_code`, `last_day_sold`). With a last day they
+    start after its period. Without one they start after the last period that had stock, or sold without a balance to
+    say so: the final run of periods without stock. What sold in a period of that run does not end it: a last sale of
+    what was left looks the same.
+
+    Before the `launches` (`item_code`, `launch_date`): the periods that ended before that date. The one it is in is
+    one of sales."""
     mask: Mask = np.zeros(panel.quantity.shape, dtype=np.bool_)
-    if panel.stock is None or items.num_rows == 0:
+    if panel.stock is None:
         return mask
-    codes = items.column("item_code")
-    found = pc.index_in(panel.series.column("item_code"), value_set=codes.combine_chunks())
-    rows = np.flatnonzero(pc.is_valid(found).to_numpy())
-    if rows.size == 0:
-        return mask
-    last_day = items.column("last_day_sold").take(found.drop_null())
-    ends = last_day.to_numpy(zero_copy_only=False).astype("datetime64[D]")
+    if launches is not None:
+        rows, first_day = _dates_of(panel, launches, "launch_date")
+        next_period = np.append(panel.periods[1:], _end(panel))
+        mask[rows] = next_period[None] <= first_day[:, None]
+
+    rows, ends = _dates_of(panel, items, "last_day_sold")
     dated = ~np.isnat(ends)
-    mask[rows[dated]] = panel.periods[None] > ends[dated, None]
+    mask[rows[dated]] |= panel.periods[None] > ends[dated, None]
 
     open_ended = rows[~dated]
     stock, quantity = panel.stock[open_ended], panel.quantity[open_ended]
     sold_unseen = (stock == NO_BALANCE) & np.isfinite(quantity) & (quantity > 0)  # a return is no sale
     alive = ~np.isin(stock, (NO_BALANCE, OUT_OF_STOCK)) | sold_unseen
-    mask[open_ended] = ~np.logical_or.accumulate(alive[:, ::-1], axis=1)[:, ::-1]
+    mask[open_ended] |= ~np.logical_or.accumulate(alive[:, ::-1], axis=1)[:, ::-1]
     return mask
 
 
+def _dates_of(panel: Panel, items: pa.Table, column: str) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.datetime64]]:
+    """The series of `panel` whose item is one of `items`, and the date that `column` has for each."""
+    codes = items.column("item_code")
+    found = pc.index_in(panel.series.column("item_code"), value_set=codes.combine_chunks())
+    rows = np.flatnonzero(pc.is_valid(found).to_numpy())
+    dates = items.column(column).take(found.drop_null())
+    return rows, dates.to_numpy(zero_copy_only=False).astype("datetime64[D]")
+
+
 def find_stockouts(
-    panel: Panel, stock: Stock, settings: CleansingSettings | None = None, after_end: Mask | None = None
+    panel: Panel, stock: Stock, settings: CleansingSettings | None = None, off_sale: Mask | None = None
 ) -> Mask:
     """The observed periods with no stock on hand, by a balance or between two empty ones, that sold less than their
     expected demand, which is estimated from the periods that are not among them. A series with too few of those to be
     classified has none. With stockout corrections turned off there are none: a period would be censored and never
-    filled. Nor is there one `after_end`, the end of the item's sales."""
+    filled. Nor is there one where the item was `off_sale` (`not_sold`)."""
     if not (settings or CleansingSettings()).stockouts:
         return np.zeros(panel.state.shape, dtype=np.bool_)
     empty = had_none(stock) | _unsold_gaps(panel.quantity, stock)
@@ -157,7 +166,7 @@ def find_stockouts(
     expected = expected_demand(others, classes, settings)
     with np.errstate(invalid="ignore"):
         found: Mask = candidates & (panel.quantity < expected) & (classes.code != SHORT_HISTORY)[:, None]
-    return found if after_end is None else found & ~after_end
+    return found if off_sale is None else found & ~off_sale
 
 
 def _unsold_gaps(quantity: Matrix, stock: Stock) -> Mask:
@@ -201,6 +210,16 @@ def mark_stockouts(recorded: Panel, settings: CleansingSettings | None = None) -
     found = find_stockouts(recorded, recorded.stock, settings, recorded.not_sold)
     marked = with_stockouts(recorded, found) if found.any() else recorded
     return marked, classify(marked), found
+
+
+def _end(panel: Panel) -> np.datetime64:
+    """The day after the last period."""
+    end: np.datetime64 = panel.periods[-1]
+    if panel.bucket == "month":
+        end = (end.astype("datetime64[M]") + 1).astype("datetime64[D]")
+    else:
+        end = end + _NEXT[panel.bucket]
+    return end
 
 
 def _day(value: np.datetime64) -> date:

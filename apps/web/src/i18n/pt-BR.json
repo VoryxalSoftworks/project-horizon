@@ -627,6 +627,7 @@
   "admin.action.projection.redrive_requested": "Dados para consulta: nova carga pedida",
   "admin.action.projection.reloaded": "Dados para consulta: carregados de novo",
   "admin.action.projection.pruned": "Dados para consulta: versões antigas apagadas",
+  "admin.action.segmentation_settings.changed": "Segmentos ABC / XYZ: configuração alterada",
   "admin.action.snapshot.created": "Versão dos dados: criada",
   "admin.action.subscription.changed": "Assinatura: alterada",
   "admin.action.tenant.created": "Organização: criada",

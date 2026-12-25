@@ -13,8 +13,9 @@ The results are tables under the run's prefix in the lake, written in this order
 6. `backtest_scores`: the scores of both windows, and the coverage and pinball loss of the holdout's quantiles.
 
 Given an inventory snapshot, the stockouts it finds are neither scored nor trained on as recorded (#266): each origin
-finds them with the demand and the balances before it. After the end of an item's sales there are none (#361):
-`items_not_sold`, which profiling lists among its tables, says which items those are.
+finds them with the demand and the balances before it. Before an item's launch (#388) and after the end
+of its sales (#361) there are none: `item_launches` and `items_not_sold`, which profiling lists among its tables, say
+which items those are.
 
 A run compared with an earlier one keeps the models of a series unless the new ones are better by a margin, and a
 series with a pinned model has only that one (#402). Either is what the run averages, calibrates and scores, as if the
@@ -62,7 +63,7 @@ from horizon.ml.calibration import Calibration, Residuals
 from horizon.ml.classification import CLASSES, UNCLASSIFIED
 from horizon.ml.cleansing import CleansingSettings
 from horizon.ml.metrics import Matrix
-from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, Periods, complete_periods
+from horizon.ml.panel import SEASON_LENGTH, Panel, PanelBuilder, complete_periods
 from horizon.ml.selection import Weigh
 from horizon.ml.stockouts import mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import ahead_features, explained_periods
@@ -74,6 +75,7 @@ from horizon.modules.forecasting.application.run_tables import (
     read_history,
     read_run_table,
 )
+from horizon.modules.forecasting.application.series_totals import SeriesTotals
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
 from horizon.modules.forecasting.domain.runs import Pin, Stability
 from horizon.modules.ingestion import api as ingestion
@@ -232,7 +234,7 @@ async def backtest_series(
 
     builder = PanelBuilder(grain, as_of=inputs.as_of, window=inputs.window)
     last_season = periods[max(holdout - SEASON_LENGTH[grain.bucket], 0) : holdout]
-    totals = _SeriesTotals(sorted(grain.keys), last_season)
+    totals = SeriesTotals(sorted(grain.keys), last_season)
     await read_history(storage, context, snapshot, builder, also=totals.add)
     panel = await asyncio.to_thread(builder.build)
     if inputs.cleansing.respect_events:  # each origin keeps the peaks known events explain (#231)
@@ -241,7 +243,7 @@ async def backtest_series(
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, 0))
 
     if inputs.inventory_snapshot_id is not None:
-        panel, ended = await with_balances(
+        panel, ended, launches = await with_balances(
             unit_of_work,
             storage,
             context,
@@ -251,12 +253,12 @@ async def backtest_series(
             as_of=inputs.as_of,
         )
 
-    async def with_end_of_sales(history: Panel) -> Panel:
-        """`history` with the periods after the end of sales. An end that master data does not date is deduced from
-        the balances of `history`, so the holdout's cannot change what chooses and calibrates."""
+    async def with_sales_dates(history: Panel) -> Panel:
+        """`history` with the periods before a launch or after the end of sales. An end that master data does not
+        date is deduced from the balances of `history`, so the holdout's cannot change what chooses and calibrates."""
         if history.stock is None:
             return history
-        return history.with_not_sold(await asyncio.to_thread(not_sold, history, ended))
+        return history.with_not_sold(await asyncio.to_thread(not_sold, history, ended, launches))
 
     async def marked(history: Panel) -> Panel:
         """`history` with the stockouts found over all of its periods, which says what is scored."""
@@ -306,8 +308,8 @@ async def backtest_series(
         )
         return Origin(cut, forecasts, series, point, spread, recorded, scored, scale)
 
-    known = await with_end_of_sales(backtest.before_holdout(panel, settings))
-    panel = await with_end_of_sales(panel)
+    known = await with_sales_dates(backtest.before_holdout(panel, settings))
+    panel = await with_sales_dates(panel)
     value, basis, unit_value = await asyncio.to_thread(totals.by_series, panel.series)
     judged = await marked(known)  # without the holdout, which cannot change what chooses and calibrates
     scopes = await asyncio.to_thread(backtest.scopes_of, judged, value, unit_value)
@@ -414,47 +416,6 @@ async def read_selection_weights(storage: ObjectStorage, context: TenantContext,
 
 async def read_backtest_scores(storage: ObjectStorage, context: TenantContext, run_id: UUID) -> pa.Table:
     return await read_run_table(storage, context, run_id, SCORES)
-
-
-class _SeriesTotals:
-    """The recorded value and quantity of each series over some periods."""
-
-    def __init__(self, keys: Sequence[str], periods: Periods) -> None:
-        self._keys = list(keys)
-        self._first, self._last = (pa.scalar(date.fromisoformat(str(day))) for day in (periods[0], periods[-1]))
-        self._parts: list[pa.Table] = []
-
-    def add(self, rows: pa.Table) -> None:
-        day = rows.column("period_start")
-        inside = rows.filter(pc.and_(pc.greater_equal(day, self._first), pc.less_equal(day, self._last)))
-        if inside.num_rows:
-            self._parts.append(self._sum(inside.select([*self._keys, "value", "quantity"])))
-
-    def by_series(self, series: pa.Table) -> tuple[Vector, str, Vector | None]:
-        """What each of `series` was worth, by which column (the quantity if no row has a value), and what one unit of
-        it was worth: 0 where that is unknown, None by quantity."""
-        worth: Vector = np.zeros(series.num_rows)
-        if not self._parts:
-            return worth, "value", None
-        totals = self._sum(pa.concat_tables(self._parts))
-        basis = "quantity" if totals.column("value").null_count == totals.num_rows else "value"
-        numbered = series.append_column("__row", pa.array(np.arange(series.num_rows)))
-        found = numbered.join(totals, keys=self._keys, join_type="inner")
-        rows = found.column("__row").to_numpy()
-        worth[rows] = np.nan_to_num(found.column(basis).to_numpy())  # a null is NaN
-        if basis == "quantity":
-            return worth, basis, None
-        quantity: Vector = np.zeros(series.num_rows)
-        quantity[rows] = np.nan_to_num(found.column("quantity").to_numpy())
-        sold = (quantity > 0) & (worth > 0)
-        return worth, basis, np.divide(worth, quantity, out=np.zeros_like(worth), where=sold)
-
-    def _sum(self, rows: pa.Table) -> pa.Table:
-        # On one thread: the order of a sum of floats changes its last bits, and a run must give the same result.
-        summed = rows.group_by(self._keys, use_threads=False).aggregate([("value", "sum"), ("quantity", "sum")])
-        return summed.select([*self._keys, "value_sum", "quantity_sum"]).rename_columns(
-            [*self._keys, "value", "quantity"]
-        )
 
 
 def _quantile(quantile: float) -> str:

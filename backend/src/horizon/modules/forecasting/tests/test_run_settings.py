@@ -49,6 +49,19 @@ def test_a_run_names_the_version_of_the_cleansing_method() -> None:
         RunSettings.from_configuration({**configuration, "methods": {**methods, "cleansing": "median-sqrt-2"}})
 
 
+def test_the_settings_of_a_run_made_by_an_older_method_can_be_read_but_not_computed_with() -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS, inventory=True)
+    configuration = settings.configuration()
+    methods = configuration["methods"]
+    assert isinstance(methods, dict)
+    older = {**configuration, "methods": {**methods, "stockouts": "in-stock-1"}}
+    assert RunSettings.recorded(older) == settings
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration(older)
+    with pytest.raises(RunInputsChanged):
+        RunSettings.recorded({**older, "window": "long"})
+
+
 BACKTEST = BacktestSettings(horizon=4, step=4, decision_lag=(2, 3), origins=2)
 
 
