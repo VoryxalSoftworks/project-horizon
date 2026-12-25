@@ -397,7 +397,7 @@ describe("the list", () => {
   });
 
   it.each([
-    ["history_too_short", "Envie mais histórico", false],
+    ["history_too_short", "Envie dados que cubram", false],
     ["run_timed_out", "Inicie outra", true],
     ["run_lost", "Inicie outra", true],
   ] as const)("says why a run failed, and what to do: %s", async (code, todo, forSupport) => {

@@ -59,7 +59,8 @@ _PROJECTIONS = "projections-18"  # the patch that added the load: runs started b
 HEARTBEAT = timedelta(seconds=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 # The failures that are errors of the module; the others are what the workflow or the reader makes of a run.
-_OWN_ERRORS = frozenset(RunFailure) - {RunFailure.TIMED_OUT, RunFailure.LOST, RunFailure.FAILED}
+_FAILURES = frozenset(RunFailure)
+_OWN_ERRORS = _FAILURES - {RunFailure.TIMED_OUT, RunFailure.LOST, RunFailure.FAILED}
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
 
 
@@ -215,7 +216,9 @@ class ForecastActivities:
     @activity.defn(name="forecasting.end")
     @audited("forecast_run.cancelled", "forecast_run.failed")
     async def end(self, arg: EndInput) -> str:
-        failure = None if arg.failure is None else RunFailure(arg.failure)
+        failure = None
+        if arg.failure is not None:  # a code of a later version is not known here: the run still ends
+            failure = RunFailure(arg.failure) if arg.failure in _FAILURES else RunFailure.FAILED
         try:
             status = await runs.end_run(
                 self._unit_of_work, _tenant(), UUID(arg.run_id), RunStatus(arg.status), actor=_actor(), failure=failure

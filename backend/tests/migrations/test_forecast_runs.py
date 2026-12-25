@@ -486,6 +486,17 @@ def test_a_run_without_a_recorded_period_fails_instead_of_ending_empty(
     scenario_with(tenants, scenario)
 
 
+def test_a_history_inside_the_holdout_alone_still_makes_a_run(migrated: str, tenants: list[TenantContext]) -> None:
+    """No origin knows a series: the shortest history the API lets through, with every model (issue #434)."""
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        run_id, _ = await produced(work, storage, acme, manifest(snapshot.id, as_of=week(2), settings=EVERY_MODEL))
+        forecast = await read_run_table(storage, acme, run_id, "forecast")
+        assert set(forecast.column("item_code").to_pylist()) == {"A", "B"}  # C starts later
+
+    scenario_with(tenants, scenario)
+
+
 def test_a_run_whose_end_nobody_marked_is_read_as_failed(migrated: str, tenants: list[TenantContext]) -> None:
     """In the list, its filter, the run itself, and what a schedule and retention ask."""
 

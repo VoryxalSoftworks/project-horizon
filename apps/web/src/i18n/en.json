@@ -688,10 +688,10 @@
   "forecast.new.partial": "The data already has a part of this period. It is left out, since an incomplete period would look like a drop.",
   "forecast.new.moved": "The forecast everyone sees changed while this page was open. Check the notice above and click again to start.",
   "forecast.state.replaced": "Replaced",
-  "forecast.reason.history_too_short": "There is not enough history before the first period to forecast.",
+  "forecast.reason.history_too_short": "There is too little history in the period the forecast learns from.",
   "forecast.reason.run_timed_out": "It did not finish in the time it has to run.",
   "forecast.reason.run_lost": "It stopped before the end.",
-  "forecast.todo.history_too_short": "Upload more history, or start the forecast later.",
+  "forecast.todo.history_too_short": "Upload data that covers the period before the forecast starts.",
   "forecast.todo.again": "Start another. If it happens again, give this code to Horizon support: {id}",
   "forecast.error.invalid_run_request": "That data does not have enough history for a forecast from that period."
 }

@@ -688,10 +688,10 @@
   "forecast.new.partial": "Los datos ya tienen una parte de este período. No se usa, porque un período incompleto parecería una caída.",
   "forecast.new.moved": "El pronóstico que todos ven cambió mientras esta página estaba abierta. Revisa el aviso de arriba y haz clic de nuevo para iniciar.",
   "forecast.state.replaced": "Reemplazado",
-  "forecast.reason.history_too_short": "No hay historial suficiente antes del primer período del pronóstico.",
+  "forecast.reason.history_too_short": "Hay muy poco historial en el período del que aprende el pronóstico.",
   "forecast.reason.run_timed_out": "No terminó en el tiempo que tiene para ejecutarse.",
   "forecast.reason.run_lost": "Se detuvo antes de terminar.",
-  "forecast.todo.history_too_short": "Envía más historial o empieza el pronóstico más tarde.",
+  "forecast.todo.history_too_short": "Envía datos que cubran el período anterior al inicio del pronóstico.",
   "forecast.todo.again": "Inicia otro. Si vuelve a pasar, informa este código al soporte de Horizon: {id}",
   "forecast.error.invalid_run_request": "Esos datos no tienen historial suficiente para un pronóstico desde ese período."
 }
