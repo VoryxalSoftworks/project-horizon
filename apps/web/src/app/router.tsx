@@ -26,12 +26,12 @@ import { RunsPage } from "../features/forecasting/RunsPage";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
 import { searchOf } from "../features/planning/view";
-import { useLocale } from "../i18n/I18nProvider";
 import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
 import { HomePage } from "./HomePage";
 import { useTheme } from "./theme";
+import { useProfileLocale } from "./useProfileLocale";
 
 /** Who may open a route: the holders of a permission, or everyone who is signed in. */
 type OpenTo = Permission | "everyone";
@@ -67,7 +67,7 @@ function screenOf(fullPath: string): string {
 
 function Root() {
   const { choice, setChoice } = useTheme();
-  const { locale, setLocale } = useLocale();
+  const { locale, changeLocale } = useProfileLocale();
   const intl = useIntl();
   const { me, signOut, switchOrganization } = useAccount();
   const can = useCan();
@@ -89,7 +89,7 @@ function Root() {
       themeChoice={choice}
       onThemeChange={setChoice}
       locale={locale}
-      onLocaleChange={setLocale}
+      onLocaleChange={changeLocale}
       userName={me.display_name}
       organization={me.tenant.name}
       onSignOut={signOut}

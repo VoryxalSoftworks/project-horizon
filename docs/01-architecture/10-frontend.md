@@ -139,6 +139,7 @@ Requirements and design of the whole grid, edits included:
 ## 5. Internationalisation and localisation
 
 - Languages: **pt-BR (default)**, en, es-419. Every string goes through the message catalogue; CI fails on missing keys.
+- The user's choice is on their profile, per tenant (`PUT /v1/me/locale`), so it follows them to every browser. After sign-in the app applies it; local storage (`horizon.locale`) is a copy for the pages before sign-in. Until the user chooses, the copy or the browser's language applies.
 - Number and date formats from the user's locale (`1.234,56` in pt-BR); currency from the tenant / measure. es-419 has no single format, so its numbers and dates follow the country in the browser's first Spanish tag (`1,234.56` in es-MX, `1.234,56` in es-AR).
 - Domain terms are translated consistently using the [glossary](../glossary.md) (for example "consensus forecast" → "previsão de consenso").
 - Tenant fiscal calendars (4-4-5, fiscal year start) drive period labels.
