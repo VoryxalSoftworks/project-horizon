@@ -100,6 +100,8 @@ LOCATION = {"name": "Plant 1", "location_type": "plant"}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
 FOR_USERS = "POST /v1/invitations:accept"
+# Needs no permission, but refuses every key: a key has no profile.
+REFUSES_KEYS = "PUT /v1/me/locale"
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
@@ -136,6 +138,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
+    "PUT /v1/me/locale": {"locale": "en"},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
     "PUT /v1/forecast-schedules/{scope}": {"every": "daily", "time": "07:00", "time_zone": "America/Sao_Paulo"},
@@ -191,7 +194,7 @@ class Surface:
         return sorted(route for route, callable_by_key in self._routes().items() if callable_by_key or not self.by_key)
 
     def closed(self) -> list[str]:
-        """The `/v1` routes that need a permission no key can hold."""
+        """The `/v1` routes that need a permission no key can hold, or refuse every key."""
         return sorted(route for route, by_key in self._routes().items() if not by_key and " /v1/" in route)
 
     def _routes(self) -> dict[str, bool]:
@@ -203,7 +206,8 @@ class Surface:
             by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
             for method in context.methods or ("WEBSOCKET",):
                 if method not in ("HEAD", "OPTIONS"):
-                    found[f"{method} {context.path}"] = by_key
+                    route = f"{method} {context.path}"
+                    found[route] = by_key and route != REFUSES_KEYS
         return found
 
     def references(self, route: str) -> set[str]:
@@ -672,7 +676,8 @@ def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
     keys = next(surface for surface in w.surfaces if surface.by_key)
 
     async def scenario() -> None:
-        assert {"POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"} <= set(keys.closed())
+        closed = {REFUSES_KEYS, "POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"}
+        assert closed <= set(keys.closed())
         for route in keys.closed():
             answer = await w.request(keys, route, w.acme)
             assert (answer.status_code, answer.json()["code"]) == (403, "forbidden"), route

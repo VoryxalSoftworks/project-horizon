@@ -1,7 +1,8 @@
 """HTTP routes of the identity module. Keep handlers thin.
 
 `GET /v1/me`: who is signed in, in which tenant, and what they may do (issue #253). The web app reads it to guard
-its routes and hide actions; the API enforces every permission on its own.
+its routes and hide actions; the API enforces every permission on its own. `PUT /v1/me/locale` saves the caller's
+language (issue #240).
 
 `/v1/api-keys`: a tenant admin makes, lists and revokes the keys of the tenant's own systems (issue #399, ADR-0024).
 """
@@ -16,9 +17,10 @@ from fastapi import Depends
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from horizon.core.auditing import audited
+from horizon.core.auditing import audited, not_audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import Forbidden
 from horizon.core.http.idempotency import not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -26,7 +28,7 @@ from horizon.core.http.permissions import no_permission_needed, require_permissi
 from horizon.core.http.resources import Cache, Database
 from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
-from horizon.modules.identity.application import keys
+from horizon.modules.identity.application import keys, preferences
 from horizon.modules.identity.domain.keys import (
     MAX_DAYS,
     MAX_NAME,
@@ -35,6 +37,7 @@ from horizon.modules.identity.domain.keys import (
     InvalidApiKey,
     KeyInfo,
 )
+from horizon.modules.identity.domain.preferences import Locale
 from horizon.modules.tenancy import api as tenancy
 
 router = api_router(tags=["identity"])
@@ -57,6 +60,13 @@ class MeOut(_Model):
     tenant: ActiveTenantOut = Field(description="The tenant the access token or API key was issued for")
     roles: list[str] = Field(description="The caller's roles, in order; an API key has none")
     permissions: list[Permission] = Field(description="Every permission the caller holds, in order")
+    locale: Locale | None = Field(
+        description="The language the user chose in this tenant; null until they choose one, and for an API key"
+    )
+
+
+class LocaleChoice(_Model):
+    locale: Locale = Field(description="The language of the web app for this user")
 
 
 @router.get(
@@ -68,13 +78,29 @@ async def read_me(identity: Identity, database: Database, cache: Cache) -> MeOut
     """The signed-in caller, their active tenant, their roles and what those roles allow. Any valid access token
     or API key may call it, also a token with no role, which gets no permissions."""
     tenant = await tenancy.get_tenant(database, identity.tenant, cache)
+    locale = None if identity.is_key else await preferences.get_locale(database, identity.tenant, identity.user_id)
     return MeOut(
         user_id=identity.user_id,
         display_name=identity.display_name,
         tenant=ActiveTenantOut(id=tenant.id, name=tenant.name),
         roles=sorted(identity.roles),
         permissions=sorted(identity.permissions),
+        locale=locale,
     )
+
+
+@router.put(
+    "/me/locale",
+    dependencies=[Depends(no_permission_needed("it changes only the caller's own language, whatever their roles"))],
+)
+@not_audited("a display preference of the caller, which changes no business data")
+@raises(Forbidden)
+async def update_my_locale(body: LocaleChoice, identity: Identity, database: Database) -> LocaleChoice:
+    """Save the signed-in user's language in their active tenant. An API key has no profile: `403 forbidden`."""
+    if identity.is_key:
+        raise Forbidden("an API key has no language to save")
+    await preferences.set_locale(database, identity.tenant, identity.user_id, body.locale)
+    return body
 
 
 class ApiKeyIn(_Model):

@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from horizon.core.canonical.contracts import FactShape, Grain
+from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.lake import PART_ROWS, LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -26,6 +27,7 @@ from horizon.modules.ingestion.domain.errors import InventorySnapshotNotFound, S
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
 from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.snapshots import (
+    DatedVersion,
     DemandSnapshot,
     InventorySnapshot,
     Merged,
@@ -166,6 +168,14 @@ async def latest_demand_snapshot(
     """The newest demand snapshot of `grain`, or None before the first one."""
     async with unit_of_work.transaction(context) as conn:
         return await snapshot_tables.latest_snapshot(conn, snapshot_tables.DEMAND, grain)
+
+
+async def list_inventory_snapshots(
+    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
+) -> tuple[list[DatedVersion], str | None]:
+    """One page of the tenant's inventory snapshots, of every grain, newest first."""
+    async with unit_of_work.transaction(context) as conn:
+        return await snapshot_tables.page_versions(conn, snapshot_tables.INVENTORY, page)
 
 
 async def latest_inventory_snapshot(

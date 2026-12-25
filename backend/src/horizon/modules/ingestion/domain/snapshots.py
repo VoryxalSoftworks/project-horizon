@@ -89,6 +89,13 @@ class SnapshotVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class DatedVersion(SnapshotVersion):
+    """A snapshot without its files, for who chooses one."""
+
+    periods: Window | None  # of its first and last row, from any batch; None for a snapshot without rows
+
+
+@dataclass(frozen=True, slots=True)
 class Merged:
     """A batch merged into the months of its window. It holds for every base whose files in the window's first
     and last month are `edges`: nothing else of the base was read."""
