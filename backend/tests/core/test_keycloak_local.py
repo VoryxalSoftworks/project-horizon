@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 
 import keycloak_local
 
@@ -24,9 +24,7 @@ def test_a_realm_older_than_the_fine_grained_permissions_is_refused(
         seen.append((request.method, request.url.path))
         if request.url.path.endswith("/token"):
             return httpx.Response(200, json={"access_token": "synthetic"})
-        return httpx.Response(
-            200, json={"realm": "horizon", "adminPermissionsEnabled": False}
-        )
+        return httpx.Response(200, json={"realm": "horizon", "adminPermissionsEnabled": False})
 
     client = httpx.Client
     monkeypatch.setattr(
