@@ -899,6 +899,21 @@ acceptance = [
 ]
 prereqs = ["p1-abc-xyz"]
 
+# #454, split from #33
+[[issue]]
+key = "p1-item-location-master-data"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: lead times from master data"
+outcome = "A tenant loads its item-locations' lead times from a file, as the rest of its master data. Inventory policies need them, and since #33 they can only be set through `PUT /v1/inventory/policies` or as the tenant's default: `ItemLocation` (01-domain-model §2.1) has no canonical dataset, no catalog table and no import."
+acceptance = [
+  "An `item_location` master dataset with a canonical contract is uploaded, mapped, checked and committed as `item` and `location` are, with lead time, its standard deviation and review period in days",
+  "A forecast run uses the item-location's own policy first, then its master data, then the tenant's default, and each row of `inventory_policies` says which one it used",
+  "A row naming an item or a location that master data does not have is handled as the referential-integrity check does for facts",
+  "The new tenant table has forced RLS and a cross-tenant test",
+]
+prereqs = ["p1-inventory"]
+
 [[issue]]
 key = "p1-inventory-health"
 milestone = "m1-inventory"
