@@ -9,6 +9,7 @@ import {
   type AnyRoute,
   type RouterHistory,
 } from "@tanstack/react-router";
+import { createContext, use } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
@@ -24,6 +25,9 @@ import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
+import { NotificationsPage } from "../features/notifications/NotificationsPage";
+import { PreferencesPage } from "../features/notifications/PreferencesPage";
+import { useUnreadCount } from "../features/notifications/useUnreadCount";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
 import { searchOf } from "../features/planning/view";
@@ -67,7 +71,11 @@ function screenOf(fullPath: string): string {
   return fullPath.replace(/\/\$.*$/, "") || "/";
 }
 
+/** Reads the unread count of the header again. */
+const RefreshUnread = createContext<() => void>(() => undefined);
+
 function Root() {
+  const { unread, refresh } = useUnreadCount();
   const { choice, setChoice } = useTheme();
   const { locale, changeLocale } = useProfileLocale();
   const intl = useIntl();
@@ -94,6 +102,7 @@ function Root() {
       onLocaleChange={changeLocale}
       userName={me.display_name}
       organization={me.tenant.name}
+      unread={unread}
       onSignOut={signOut}
       onSwitchOrganization={
         switchOrganization &&
@@ -102,7 +111,9 @@ function Root() {
         })
       }
     >
-      {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
+      <RefreshUnread value={refresh}>
+        {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
+      </RefreshUnread>
     </AppShell>
   );
 }
@@ -293,6 +304,22 @@ const auditRoute = createRoute({
   },
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications",
+  staticData: { openTo: "everyone" },
+  component: function NotificationsRoute() {
+    return <NotificationsPage onRead={use(RefreshUnread)} />;
+  },
+});
+
+const notificationPreferencesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications/preferences",
+  staticData: { openTo: "everyone" },
+  component: PreferencesPage,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   dataRoute,
@@ -307,6 +334,8 @@ const routeTree = rootRoute.addChildren([
   membersRoute,
   apiKeysRoute,
   auditRoute,
+  notificationsRoute,
+  notificationPreferencesRoute,
 ]);
 
 /** The app's router; tests pass a memory history. */
