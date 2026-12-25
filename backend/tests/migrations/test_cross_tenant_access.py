@@ -69,6 +69,7 @@ from horizon.core.outbox import write_event
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
+from horizon.core.temporal import tenant_keys
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped, workflow_id
@@ -83,12 +84,14 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
+from horizon.modules.webhooks.infrastructure.sender import Unanswered
 from horizon_gateway import app as gateway_entrypoint
 
 pytestmark = pytest.mark.integration
 
 ONLY_ACME = "ACME-ONLY-ITEM"  # a code globex does not have; the others are the same in both tenants
 FLAG = tenancy.Flag("planning.scenarios", "planning", date(2099, 1, 1), "a test flag", tenant_choice=True)
+PUBLISHED_EVENT = "0197f2f4-0000-7000-8000-000000000133"
 KIND = "cross-tenant"  # the kind of the workflows the activities run in here
 TENANT_KEY = re.compile(r"t:\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}:")
 FAR = datetime(2099, 1, 1, tzinfo=UTC)
@@ -157,8 +160,13 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/me/notification-preferences": {"preferences": [{"kind": "run_failed", "in_app": True, "mail": True}]},
     "POST /v1/notifications/{notification_id}:read": {},
     "POST /v1/notifications:read-all": {},
+    "POST /v1/webhooks": {"url": "https://hooks.example.com/in", "events": ["plan_version.published"]},
+    "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
+    "POST /v1/webhooks/{webhook_id}:enable": {},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
+    "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
     "PUT /v1/inventory/segmentation-settings": {
         **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
         "service_levels": {
@@ -182,6 +190,7 @@ BODIES: dict[str, dict[str, Any]] = {
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
 QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
+    "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
 }
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
@@ -206,6 +215,13 @@ class NoMail:
 
     def send(self, mail: Mail) -> None:
         raise MailServerDown("unreachable")
+
+
+class NoWebhook:
+    """Nor a customer's server."""
+
+    async def send(self, url: str, headers: Mapping[str, str], body: bytes) -> int:
+        raise Unanswered("connection_failed")
 
 
 @dataclass(frozen=True)
@@ -460,6 +476,8 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
             members=InMemoryDirectory(acme.tenant_id, globex.tenant_id),
             mailer=NoMail(),
             web_url="https://app.example.test",
+            tenant_keys=tenant_keys(settings),
+            webhook_sender=NoWebhook(),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -611,6 +629,8 @@ async def fill(world: World) -> None:
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
     await ask("PUT /v1/inventory/segmentation-settings", 200)
+    await ask("PUT /v1/inventory/policy-defaults", 200, {"lead_time_days": 5})
+    await ask("PUT /v1/inventory/policies", 200, {"policies": [{"item_code": "A", "lead_time_days": 6}]})
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
@@ -649,6 +669,18 @@ async def fill(world: World) -> None:
     ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
     ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     world.ids |= ready
+    # A webhook, and the delivery of an event to it that is due.
+    world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
+    async with world.work.transaction(acme) as connection:
+        payload = {"plan_version_id": world.ids["plan_version_id"], "version": 1, "run_id": world.ids["run_id"]}
+        topic = "planning.version_published"
+        await write_event(connection, acme, uuid.UUID(PUBLISHED_EVENT), topic, {**payload, "scope": "default"})
+    attacked = world.inputs["event_id"]
+    world.inputs["event_id"] = PUBLISHED_EVENT
+    assert await run("outbox.deliver") is True
+    world.inputs["event_id"] = attacked
+    [due] = await run("webhooks.due")
+    world.inputs["delivery_id"] = due.delivery_id
     route = "POST /v1/plan-versions/{plan_version_id}/adjustments"
     body = {**EDIT, "base_seq": 0, "reason": "Before the test"}
     # An edit to undo in a version of its own: one that the sweep makes over it would stand in the way.

@@ -17,3 +17,19 @@ class InvalidSegmentationSettings(InventoryError):
     code = "invalid_segmentation_settings"
     status = 422
     title = "Invalid segmentation settings"
+
+
+class InvalidInventoryPolicy(InventoryError):
+    """A time or a service level out of range, or an item-location given twice."""
+
+    code = "invalid_inventory_policy"
+    status = 422
+    title = "Invalid inventory policy"
+
+
+class UnknownItemLocations(InventoryError):
+    """A policy names items or locations that master data does not have."""
+
+    code = "unknown_item_locations"
+    status = 422
+    title = "Unknown items or locations"

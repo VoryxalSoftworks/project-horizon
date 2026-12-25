@@ -9,6 +9,7 @@ Every public function takes a `TenantContext`.
 from collections.abc import Sequence
 
 from horizon.modules.planning.application.export_rows import read_plan_rows
+from horizon.modules.planning.application.versions import PUBLISHED_TOPIC
 from horizon.modules.planning.domain.errors import PlanningError, PlanVersionNotFound, PlanVersionWrongState
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
 from horizon.modules.planning.http.edits import router as edits_router
@@ -24,6 +25,7 @@ GRID_WORKFLOWS: Sequence[type] = (PlanGridLoadWorkflow, PlanEditsWorkflow)
 
 __all__: list[str] = [
     "GRID_WORKFLOWS",
+    "PUBLISHED_TOPIC",
     "GridActivities",
     "PlanStatus",
     "PlanVersion",

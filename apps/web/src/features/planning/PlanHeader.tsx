@@ -30,12 +30,17 @@ type Notice =
   | { kind: "changed" }
   | { kind: "failed"; code: string };
 
+export interface PlanHeaderProps {
+  plan: Plan;
+  /** The plan as it is now: a step was taken, here or by someone else. */
+  onPlan: (plan: Plan) => void;
+}
+
 /** What a plan is, where its life is, and the steps that the person may take from there. */
-export function PlanHeader({ plan: loaded }: { plan: Plan }) {
+export function PlanHeader({ plan, onPlan: setPlan }: PlanHeaderProps) {
   const intl = useIntl();
   const can = useCan();
   const { me } = useAccount();
-  const [plan, setPlan] = useState(loaded);
   const [reading, setReading] = useState(false);
   const [asked, setAsked] = useState<{ move: Move; seen: Seen; code?: string }>();
   const [notice, setNotice] = useState<Notice>();

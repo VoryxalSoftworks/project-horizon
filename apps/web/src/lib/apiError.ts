@@ -5,9 +5,12 @@ export interface Page<T> {
   next_cursor: string | null;
 }
 
-/** An answer of the API that is not a success: its problem `code`, or `unreachable`. */
+/** An answer of the API that is not a success: its problem `code`, or `unreachable`, and all that the problem says. */
 export class ApiError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly problem?: object,
+  ) {
     super(code);
     this.name = "ApiError";
   }
@@ -23,7 +26,8 @@ export async function body<T>(call: Promise<{ data?: T; error?: unknown }>): Pro
   }
   if (answer.data === undefined) {
     const problem = answer.error as { code?: unknown } | undefined;
-    throw new ApiError(typeof problem?.code === "string" ? problem.code : "unexpected");
+    if (typeof problem?.code !== "string") throw new ApiError("unexpected");
+    throw new ApiError(problem.code, problem);
   }
   return answer.data;
 }

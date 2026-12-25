@@ -49,6 +49,7 @@ from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
 from horizon.modules.forecasting.workflows.retention_starter import start_due_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.notifications import api as notifications
+from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
 
@@ -83,12 +84,19 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # the starter reads what is due
         return await notifications.start_due_mail(client, grants, runs, unit_of_work, context, item_id, now)
 
+    async def webhook_delivery(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await webhooks.start_due_webhooks(client, grants, runs, unit_of_work, context, item_id, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
         notifications.MAIL_KIND: notification_mail,
+        webhooks.WEBHOOK_KIND: webhook_delivery,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
