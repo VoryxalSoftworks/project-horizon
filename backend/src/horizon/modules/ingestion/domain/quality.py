@@ -119,16 +119,15 @@ def assess(
     checked = validate(table, contract, grain)
     findings = [Finding(v.rule, Severity.BLOCKING, v.column, v.rows, v.first_rows) for v in checked.violations]
     if contract.fact is None or grain is None:
+        _add_unknown(findings, table, contract.references, known_codes, unknown_code_severity)
         current = profile(table, contract)
         _compare_volume(findings, current, earlier)
         return QualityReport(table.num_rows, tuple(findings), None, (), current)
 
     period = contract.fact.period
     _add(findings, "future_period", Severity.BLOCKING, period, pc.greater(table.column(period), pa.scalar(today)))
-    for key in contract.fact.keys:
-        known = (known_codes or {}).get(key)
-        if key in grain.keys and known is not None and len(known):
-            _add(findings, "unknown_code", unknown_code_severity, key, unknown_rows(table.column(key), known))
+    keys = [key for key in contract.fact.keys if key in grain.keys]
+    _add_unknown(findings, table, keys, known_codes, unknown_code_severity)
     observations = "observation_state" in contract.names
     if observations:
         negative = pc.less(table.column("quantity"), pa.scalar(0.0))
@@ -153,6 +152,19 @@ def _add(findings: list[Finding], rule: str, severity: Severity, column: str, ma
     if count:
         rows = pc.indices_nonzero(mask).slice(0, SAMPLE_ROWS).to_pylist()
         findings.append(Finding(rule, severity, column, count, tuple(int(i) for i in rows if i is not None)))
+
+
+def _add_unknown(
+    findings: list[Finding],
+    table: pa.Table,
+    keys: Sequence[str],
+    known_codes: Mapping[str, pa.StringArray] | None,
+    severity: Severity,
+) -> None:
+    for key in keys:
+        known = (known_codes or {}).get(key)
+        if known is not None and len(known):
+            _add(findings, "unknown_code", severity, key, unknown_rows(table.column(key), known))
 
 
 def _compare_volume(findings: list[Finding], current: BatchProfile, earlier: Sequence[BatchProfile]) -> None:

@@ -10,9 +10,8 @@ from datetime import date
 from uuid import UUID
 
 import pyarrow as pa
-import pyarrow.compute as pc
 
-from horizon.core.canonical.contracts import FactShape, Grain
+from horizon.core.canonical.contracts import ITEM_LOCATIONS, FactShape, Grain
 from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.lake import PART_ROWS, LakePrefix, TenantLake
@@ -20,12 +19,16 @@ from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
-from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS, add_placeholders_in, find_missing_codes
-from horizon.modules.ingestion.application.master_data import commit_hierarchy_batch, commit_master_batch
+from horizon.modules.catalog.api import ENTITY_DATASETS, HIERARCHY_DATASETS
+from horizon.modules.ingestion.application.master_data import (
+    add_missing,
+    codes_missing,
+    commit_hierarchy_batch,
+    commit_master_batch,
+)
 from horizon.modules.ingestion.application.quality import read_existing_batch
 from horizon.modules.ingestion.domain.errors import InventorySnapshotNotFound, SnapshotNotFound
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
-from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.snapshots import (
     DatedVersion,
     DemandSnapshot,
@@ -44,11 +47,12 @@ from horizon.modules.ingestion.domain.snapshots import (
     window_of,
 )
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
-from horizon.modules.ingestion.infrastructure import history_tables, snapshot_tables, tables
+from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
 
 # Merges before giving the attempt back to Temporal, which waits and retries. A merge is done again only when
 # another batch changed the months at the edges of this one's window meanwhile.
 MERGE_ATTEMPTS = 5
+MASTER_DATASETS = frozenset({*ENTITY_DATASETS, *HIERARCHY_DATASETS, ITEM_LOCATIONS.name})
 WRITES_AT_ONCE = 8  # months written side by side: a first load has years of them, each a small file
 logger = logging.getLogger("horizon.ingestion")
 
@@ -77,7 +81,7 @@ async def commit_batch(
     async with unit_of_work.transaction(context) as conn:
         batch = await read_existing_batch(conn, batch_id)
         store = snapshot_tables.STORES.get(batch.dataset)
-        master = batch.dataset in ENTITY_DATASETS or batch.dataset in HIERARCHY_DATASETS
+        master = batch.dataset in MASTER_DATASETS
         if batch.status is not BatchStatus.VALIDATED or (store is None and not master):
             return batch
     if batch.dataset in HIERARCHY_DATASETS:
@@ -92,10 +96,7 @@ async def commit_batch(
     table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
     # The codes of the grain's keys that master data lacks, found before any lock: the commit transaction, which
     # holds the grain, only checks these candidates again (02-data-platform §2.2).
-    keys = {
-        key: [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()] for key in mapping.grain.keys
-    }
-    candidates = await find_missing_codes(unit_of_work, context, keys)
+    candidates = await codes_missing(unit_of_work, context, table, mapping.grain.keys)
     for _ in range(MERGE_ATTEMPTS):
         snapshot_id = uuid7()
         prefix = lake.layout.curated(batch.dataset, snapshot_id)
@@ -110,9 +111,7 @@ async def commit_batch(
             if not merged.fits(before):
                 continue
             files, replaced = merged.onto(before)
-            placeholders: dict[str, int] = {}
-            if candidates and await history_tables.read_severity(conn) is Severity.WARNING:  # as of this commit
-                placeholders = await add_placeholders_in(conn, context, candidates, batch_id=batch_id)
+            placeholders = await add_missing(conn, context, candidates, batch_id=batch_id)
             await snapshot_tables.insert_snapshot(
                 conn,
                 store,

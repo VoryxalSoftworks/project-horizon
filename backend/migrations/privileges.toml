@@ -221,6 +221,7 @@
 "catalog.locations_history" = ["INSERT", "SELECT"]
 "catalog.customers_history" = ["INSERT", "SELECT"]
 "catalog.channels_history" = ["INSERT", "SELECT"]
+"catalog.item_locations" = ["INSERT", "SELECT"]
 "tenancy.tenants" = ["SELECT"]
 "tenancy.feature_flags" = ["SELECT"]
 

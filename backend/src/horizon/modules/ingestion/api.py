@@ -14,8 +14,9 @@ The flow:
    blocks. `get_report` and `list_series` return the report.
 6. A validated demand or inventory batch is merged into a new snapshot of its dataset and ends `committed`.
    `get_snapshot` and `get_inventory_snapshot` return it by id and `read_snapshot` its rows: a run keeps the id
-   and reads the same rows later. A validated batch of items, locations, customers or channels replaces that
-   dataset in the catalog, which keeps the history, and ends `committed`. A hierarchy batch ends `validated`.
+   and reads the same rows later. A validated batch of items, locations, customers, channels or item-locations
+   replaces that dataset in the catalog, which keeps the history, and ends `committed`. A hierarchy batch ends
+   `validated`.
 7. `get_upload` and `get_batch` report progress: statuses, rejection codes, problem counts.
 8. `set_severity` says whether codes missing from master data warn or block, and `get_readiness` scores the
    tenant's demand history, per grain.

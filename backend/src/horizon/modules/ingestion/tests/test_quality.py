@@ -208,3 +208,19 @@ def test_a_report_never_carries_a_value_outside_the_series() -> None:
     table = demand(row(0, item_code="SECRET"), row(0, item_code="SECRET"), row(1, channel_code="SECRET"))
 
     assert "SECRET" not in str([f.as_dict() for f in assess(table, DEMAND, WEEKLY, today=TODAY).findings])
+
+
+@pytest.mark.parametrize("severity", [Severity.WARNING, Severity.BLOCKING])
+def test_unknown_codes_of_item_locations_are_reported(severity: Severity) -> None:
+    contract = CONTRACTS["item_locations"]
+    rows = [{"item_code": item, "location_code": place, "lead_time_days": 5.0} for item, place in ("AX", "BX", "AY")]
+    table = pa.Table.from_pylist(rows, schema=arrow_schema(contract))
+    known = {"item_code": pa.array(["A"]), "location_code": pa.array(["X"]), "customer_code": pa.array(["1"])}
+
+    report = assess(table, contract, None, today=TODAY, known_codes=known, unknown_code_severity=severity)
+
+    found = [(f.rule, f.column, f.severity, f.first_rows) for f in report.findings]
+    assert found == [("unknown_code", "item_code", severity, (1,)), ("unknown_code", "location_code", severity, (2,))]
+    assert report.blocked == (severity is Severity.BLOCKING)
+    nothing = {"item_code": pa.array([], pa.string())}  # no items loaded: nothing to compare with
+    assert assess(table, contract, None, today=TODAY, known_codes=nothing).findings == ()
