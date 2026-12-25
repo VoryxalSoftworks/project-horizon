@@ -4689,7 +4689,7 @@ export interface components {
             lead_time_days: number | null;
             /**
              * Lead Time Basis
-             * @description `item_location` or `default`; null without a lead time
+             * @description `item_location`, `master_data` or `default`; null without a lead time
              */
             lead_time_basis: string | null;
             /**
@@ -4699,7 +4699,7 @@ export interface components {
             lead_time_deviation_days: number;
             /**
              * Lead Time Deviation Basis
-             * @description `item_location`, `default`, or `constant`: none was set, so it is 0
+             * @description `item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0
              */
             lead_time_deviation_basis: string;
             /**
@@ -4709,7 +4709,7 @@ export interface components {
             review_days: number;
             /**
              * Review Basis
-             * @description `item_location`, `default`, or `standard`: none was set, so it is weekly
+             * @description `item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly
              */
             review_basis: string;
             /**

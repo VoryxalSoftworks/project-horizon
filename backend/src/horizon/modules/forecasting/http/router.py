@@ -782,13 +782,17 @@ class RunPolicyOut(_Model):
     service_level: float = Field(description="Cycle service level, 0 to 1")
     service_level_basis: str = Field(description="`segment`, or `item_location` when it has its own")
     lead_time_days: float | None = Field(description="Null when none was set: then there are no levels")
-    lead_time_basis: str | None = Field(description="`item_location` or `default`; null without a lead time")
+    lead_time_basis: str | None = Field(
+        description="`item_location`, `master_data` or `default`; null without a lead time"
+    )
     lead_time_deviation_days: float = Field(description="Standard deviation of the lead time")
     lead_time_deviation_basis: str = Field(
-        description="`item_location`, `default`, or `constant`: none was set, so it is 0"
+        description="`item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0"
     )
     review_days: float = Field(description="Days between orders")
-    review_basis: str = Field(description="`item_location`, `default`, or `standard`: none was set, so it is weekly")
+    review_basis: str = Field(
+        description="`item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly"
+    )
     expected_demand: float | None = Field(description="Over the lead time and the review period")
     lead_time_demand: float | None = Field(description="Expected over the lead time")
     deviation: float | None = Field(

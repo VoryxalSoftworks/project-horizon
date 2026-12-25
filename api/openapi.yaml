@@ -21105,7 +21105,7 @@ components:
           - type: string
           - type: 'null'
           title: Lead Time Basis
-          description: '`item_location` or `default`; null without a lead time'
+          description: '`item_location`, `master_data` or `default`; null without a lead time'
         lead_time_deviation_days:
           type: number
           title: Lead Time Deviation Days
@@ -21113,7 +21113,7 @@ components:
         lead_time_deviation_basis:
           type: string
           title: Lead Time Deviation Basis
-          description: '`item_location`, `default`, or `constant`: none was set, so it is 0'
+          description: '`item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0'
         review_days:
           type: number
           title: Review Days
@@ -21121,7 +21121,7 @@ components:
         review_basis:
           type: string
           title: Review Basis
-          description: '`item_location`, `default`, or `standard`: none was set, so it is weekly'
+          description: '`item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly'
         expected_demand:
           anyOf:
           - type: number
