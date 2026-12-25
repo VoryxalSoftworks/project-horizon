@@ -8,6 +8,8 @@ import { listEdits, type Edit } from "./edits";
 export const OFTEN_MS = 1000;
 const OFTEN_FOR_MS = 30_000;
 const SELDOM_MS = 5000;
+/** After this it is read only when asked: a page that reads on its own keeps an idle session from ending. */
+export const FOLLOW_MS = 300_000;
 
 interface Read {
   edits: Edit[]; // the newest first
@@ -22,7 +24,9 @@ export interface Edits {
   settled: number;
   /** An edit is still being applied. */
   pending: boolean;
-  /** Reads the newest edits again. */
+  /** An edit has waited so long that the list is not read on its own any more. */
+  stopped: boolean;
+  /** Reads the newest edits again, and goes on while one of them is being applied. */
   look: () => void;
   /** An edit that was just made. */
   add: (edit: Edit) => void;
@@ -48,7 +52,11 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
   /** Answers of the first page come in the order they were asked for, or are dropped. */
   const asked = useRef({ last: 0, shown: 0 });
 
-  const look = useCallback(async () => {
+  /** How often a person asked, and the time of asking that was given up. */
+  const [asks, setAsks] = useState(0);
+  const [stoppedAt, setStoppedAt] = useState<number>();
+
+  const readNewest = useCallback(async () => {
     const mine = (asked.current.last += 1);
     try {
       const page = await listEdits(planId);
@@ -71,8 +79,8 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
   }, [planId]);
 
   useEffect(() => {
-    void look();
-  }, [look]);
+    void readNewest();
+  }, [readNewest]);
 
   const edits = read?.edits ?? [];
   const newest = edits[0]?.seq ?? 0;
@@ -85,9 +93,14 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const next = () => {
-      const pause = Date.now() - since < OFTEN_FOR_MS ? OFTEN_MS : SELDOM_MS;
+      const waited = Date.now() - since;
+      if (waited >= FOLLOW_MS) {
+        setStoppedAt(asks);
+        return;
+      }
+      const pause = waited < OFTEN_FOR_MS ? OFTEN_MS : SELDOM_MS;
       timer = setTimeout(() => {
-        void (document.hidden ? Promise.resolve() : look()).then(() => {
+        void (document.hidden ? Promise.resolve() : readNewest()).then(() => {
           if (current) next();
         });
       }, pause);
@@ -97,7 +110,7 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
       current = false;
       clearTimeout(timer);
     };
-  }, [following, look]);
+  }, [following, readNewest, asks]);
 
   const more = () => {
     const cursor = read?.next;
@@ -135,7 +148,11 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
     },
     settled: waiting === undefined ? newest : waiting.seq - 1,
     pending: waiting !== undefined || seen.pending,
-    look: () => void look(),
+    stopped: following && stoppedAt === asks,
+    look: () => {
+      setAsks((before) => before + 1);
+      void readNewest();
+    },
     add: (edit) => {
       setRead((before) => {
         const others = (before?.edits ?? []).filter((one) => one.seq !== edit.seq);
@@ -143,7 +160,8 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
         const all = [...others, edit].sort((one, other) => other.seq - one.seq);
         return { next: null, loading: false, ...before, code: undefined, edits: all };
       });
-      void look();
+      setAsks((before) => before + 1);
+      void readNewest();
     },
   };
 }

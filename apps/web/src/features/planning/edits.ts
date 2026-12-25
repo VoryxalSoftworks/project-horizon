@@ -35,7 +35,12 @@ function endOf(start: string, bucket: Bucket | undefined): string {
 export function cellOf(view: View, path: Path, start: string): Cell {
   const inRow = path.flatMap((code, place) => {
     const level = view.rows[place];
-    return level === undefined ? [] : [{ ...level, codes: [code] }];
+    // A node is inside one node of each level above it: naming those says nothing more.
+    const named = path.some(
+      (one, deeper) =>
+        deeper > place && one !== null && view.rows[deeper]?.hierarchy === level?.hierarchy,
+    );
+    return level === undefined || named ? [] : [{ ...level, codes: [code] }];
   });
   const filters = Object.entries(view.filters).flatMap(([name, codes]) =>
     rowsOf(name).map((level) => ({ ...level, codes })),

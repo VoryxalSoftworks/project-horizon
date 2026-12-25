@@ -20,20 +20,27 @@ export function EditStatus({ edits, made, grid, behind }: EditStatusProps) {
   const intl = useIntl();
   const mine = edits.pages.items.filter((edit) => made.includes(edit.seq));
   const last = mine[0];
-  const status = edits.pending
-    ? "planning.edits.isPending"
-    : behind && grid.refreshCode === undefined
-      ? "planning.edits.isReading"
-      : last?.status === "applied"
-        ? last.operation === "undo"
-          ? "planning.edits.isUndone"
-          : "planning.edits.isApplied"
-        : undefined;
+  const status = edits.stopped
+    ? "planning.edits.isSlow"
+    : edits.pending
+      ? "planning.edits.isPending"
+      : behind && grid.refreshCode === undefined
+        ? "planning.edits.isReading"
+        : last?.status === "applied"
+          ? last.operation === "undo"
+            ? "planning.edits.isUndone"
+            : "planning.edits.isApplied"
+          : undefined;
   return (
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">
         {status !== undefined && intl.formatMessage({ id: status })}
       </p>
+      {edits.stopped && (
+        <Button size="sm" variant="secondary" className="self-start" onClick={edits.look}>
+          {intl.formatMessage({ id: "planning.edits.look" })}
+        </Button>
+      )}
       {mine
         .filter((edit) => edit.status === "failed")
         .map((edit) => (

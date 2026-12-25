@@ -317,7 +317,7 @@ export function GridTable({
         aria-colcount={columns}
         aria-activedescendant={lines.length > 0 ? cellId(activeRow, activeColumn) : undefined}
         className={cx(
-          "group max-h-[70vh] overflow-auto rounded-card border border-line bg-surface text-sm",
+          "group isolate max-h-[70vh] overflow-auto rounded-card border border-line bg-surface text-sm",
           focusRing,
         )}
         onKeyDown={onKeyDown}

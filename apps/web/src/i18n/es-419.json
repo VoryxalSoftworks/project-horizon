@@ -734,6 +734,8 @@
   "planning.edits.added": "{delta} en {series, plural, one {# serie} other {# series}}",
   "planning.edits.notApplied": "El ajuste no se pudo aplicar, y nada cambió. Hágalo de nuevo; si continúa, contacte al soporte de Horizon.",
   "planning.edits.isPending": "Hay ajustes aplicándose. Hasta entonces, la tabla muestra los números de antes.",
+  "planning.edits.isSlow": "Un ajuste está tardando más de lo normal. La tabla muestra los números de antes.",
+  "planning.edits.look": "Verificar de nuevo",
   "planning.edits.isReading": "Los ajustes terminaron. Leyendo los números nuevos…",
   "planning.edits.isApplied": "Ajuste aplicado. La tabla ya muestra los números nuevos.",
   "planning.edits.isUndone": "Ajuste deshecho. La tabla ya muestra los números nuevos.",

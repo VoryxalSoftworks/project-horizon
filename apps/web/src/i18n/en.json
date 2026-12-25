@@ -734,6 +734,8 @@
   "planning.edits.added": "{delta} in {series, plural, one {# series} other {# series}}",
   "planning.edits.notApplied": "The edit could not be applied, and nothing changed. Make it again; if it continues, contact Horizon support.",
   "planning.edits.isPending": "Edits are being applied. Until then, the table shows the numbers from before them.",
+  "planning.edits.isSlow": "An edit is taking longer than usual. The table shows the numbers from before it.",
+  "planning.edits.look": "Check again",
   "planning.edits.isReading": "The edits are done. Reading the new numbers…",
   "planning.edits.isApplied": "Edit applied. The table shows the new numbers.",
   "planning.edits.isUndone": "Edit undone. The table shows the new numbers.",

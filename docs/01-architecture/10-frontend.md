@@ -17,7 +17,7 @@
 | Routing | TanStack Router | Type-safe routes and search params (grid state lives in the URL) |
 | Server state | **TanStack Query** | Caching, background refetch, optimistic updates |
 | Client state | Zustand (small, local stores) | Only for UI state that is not server state |
-| Planning grid | A table of our own on **TanStack Virtual**, to read plans (#30). **AG Grid Enterprise** is decided with the edits (#31) | Reading needs a tree, sticky headers and only the visible cells in the page, and a page of rows has at most 200. The paid licence is for range selection, clipboard and fill, which come with the edits. |
+| Planning grid | A table of our own on **TanStack Virtual**, to read plans (#30) and to edit them (#432). No AG Grid for now (#31) | It needs a tree, sticky headers and only the visible cells in the page, and a page of rows has at most 200. An edit is one cell, a preview and a confirmation, which no grid has ready made. A paid licence is for range selection, clipboard and fill, and is looked at again with them. |
 | Charts | Apache ECharts | Fan charts, large time series, good performance |
 | Components | Radix UI primitives + our design system (Tailwind CSS tokens) | Accessible primitives, our own look |
 | Forms | React Hook Form + Zod | Schema shared with generated API types |
@@ -103,7 +103,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 The grid is the most important screen.
 
-**Implemented** (`features/planning`, #30): reading a plan version. It has one measure, the statistical forecast, and says that the plan has no edits yet.
+**Implemented** (`features/planning`, #30, #432): reading a plan version and editing it. It shows one measure, `consensus`: the forecast with the plan's edits.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
 - **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
@@ -111,13 +111,24 @@ The grid is the most important screen.
 - **First opening.** While the API answers `409 grid_not_ready`, the screen says that the plan is being prepared and asks again every 3 s, for 5 minutes at most.
 - **Only the visible cells are in the page.** The table is one stop of the Tab key (`role="treegrid"`), and `aria-activedescendant` names the current cell, which stays in the page when it scrolls away. Arrows, Home, End, Page Up and Page Down move it, with Ctrl to the first and last rows. Right opens a row, Left closes it or goes to the row it is in, and Enter does what the row's button does.
 
+**Editing** (#432) is for whoever has `consensus.edit`, on a draft. Everyone else sees the same grid, read-only, and the list of edits.
+
+- **Typing.** Enter, F2, a digit or a double click on a number opens a field over it; Enter previews, Esc gives up. The text is a new total (`set_total`), read as the user's language writes numbers. Separators in the wrong place, such as `1.5` in pt-BR, are refused and never guessed.
+- **What it changes.** The series inside the row that pass the filters, in the column's periods that the dates let through (`cellOf` in `edits.ts`). The dialog says when filters or dates narrow it.
+- **The preview** is a dialog with the totals now and after, how many series change and how many stay at zero. It asks for a reason. The edit carries the `seq` of that preview as its `base_seq`.
+- **Two people at once.** On `409 adjustment_stale` the dialog reads a new preview, shows the edits made meanwhile and asks again; the focus goes to that warning, so that a second Enter confirms nothing. Edits newer than the grid's numbers are shown the same way. While an earlier edit of the same numbers is being applied, the dialog waits for it, since the API would refuse the total.
+- **A lost answer:** trying again sends the same request with the same `Idempotency-Key`, and the reason can no longer be changed.
+- **Pending, applied, refused.** The cell keeps its number until the edit is applied: a total that can still be refused must not look saved. A status line says where the edits are. The list of edits is read every second, every 5 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again.
+- **Reading the numbers again.** When an edit ended that the grid does not have, or its pages are of before and after one, all its loaded pages are read again and changed at once. Open rows, the scroll and the current cell stay.
+- **The list of edits** has each one's date, author ("you", or another person: the API has no names), scope by code, reason and state. An applied edit can be undone, with a reason. When later edits stand on it, the dialog names those to undo first.
+
 Requirements and design of the whole grid, edits included:
 
 | Requirement | Design |
 |---|---|
 | Hundreds of thousands of rows | Only the visible cells are in the page; expanding a hierarchy node fetches its children through `grid:query` |
 | Any hierarchy level as rows; week / month / quarter as columns | Grid state (row dimensions, levels, filters, measures, periods) is a typed object serialised in the URL; the backend compiles it to a ClickHouse query |
-| Edit an aggregate and see it spread | Edits produce `set_total` adjustments; the grid applies an **optimistic** value to the edited cell, marks dependent cells as pending, and reconciles when the `plan_version.updated` event with the expected `seq` arrives |
+| Edit an aggregate and see it spread | Edits produce `set_total` adjustments, applied by the worker. The grid shows the new numbers once they are applied, and says until then that an edit is pending. The `plan_version.updated` event replaces reading the list (#109) |
 | Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |
 | Context everywhere | Cell side panel: history (adjustment timeline), comments, explanation, accuracy for that scope, fan chart |
 | Locks and permissions visible | Locked cells hatched; read-only cells greyed; tooltip explains why (role, scope, stage) |
@@ -129,7 +140,6 @@ Requirements and design of the whole grid, edits included:
 |---|---|
 | Initial page load (cached assets) | < 1.5 s to interactive |
 | Expand a node / scroll a block (≤ 200 rows × 52 columns) | < 300 ms |
-| Optimistic cell edit | < 50 ms (local) |
 | Adjustment reflected in all visible cells | < 1 s for small scopes, < 3 s up to 50 k leaves |
 
 ## 4. Real-time collaboration

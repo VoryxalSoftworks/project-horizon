@@ -14,6 +14,7 @@ import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import type { Edit } from "./edits";
 import { answer, plan, planApi, PLAN_ID, type GridQuery } from "./fixtures";
+import { FOLLOW_MS } from "./useEdits";
 
 const PAGE = `/plans/${PLAN_ID}`;
 const ROOT = `/api/v1/plan-versions/${PLAN_ID}`;
@@ -591,6 +592,34 @@ describe("by keyboard, and what is said", () => {
     expect(screen.getByRole("row", { name: /Refrigerantes/ })).toBeInTheDocument();
     expect(grid()).toHaveAttribute("aria-activedescendant", place);
     expect(queries).toHaveLength(asked + 2);
+  });
+
+  it("stops asking after five minutes, and goes on when a person asks", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const slow = add();
+      open();
+      await said("planning.edits.isPending");
+      let reads = 0;
+      const next = provider.api;
+      provider.api = (request) => {
+        if (request.url.endsWith("/adjustments")) reads += 1;
+        return next(request);
+      };
+      await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS + 10_000));
+      await said("planning.edits.isSlow");
+      reads = 0;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(reads).toBe(0);
+      apply(slow);
+      fireEvent.click(screen.getByRole("button", { name: ptBR["planning.edits.look"] }));
+      await waitFor(() => {
+        expect(within(grid()).getByText("1.000")).toBeInTheDocument();
+      });
+      expect(screen.queryByText(ptBR["planning.edits.isSlow"])).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says that the numbers are old when they cannot be read again", async () => {

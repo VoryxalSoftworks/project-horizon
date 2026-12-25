@@ -30,6 +30,17 @@ describe("the cell of a row and a column", () => {
     ]);
   });
 
+  it("names only the lowest node of a hierarchy, which is inside the others", () => {
+    const products: View = {
+      ...view,
+      rows: [3, 2, 1].map((level) => ({ hierarchy: "product", level })),
+    };
+    const inside = (path: (string | null)[]) => cellOf(products, path, "2027-01-04").scope;
+    expect(inside(["BEB", "REF"])).toEqual([{ hierarchy: "product", level: 2, codes: ["REF"] }]);
+    expect(inside([null, null, "SKU-9"])).toMatchObject([{ level: 1, codes: ["SKU-9"] }]);
+    expect(inside([null, null])).toMatchObject([{ codes: [null] }, { codes: [null] }]);
+  });
+
   it("keeps the filters and the demand of the view", () => {
     const filtered: View = { ...view, filters: { "product.1": ["A", "B"] }, type: "order" };
     expect(cellOf(filtered, ["SP"], "2027-01-04")).toMatchObject({
