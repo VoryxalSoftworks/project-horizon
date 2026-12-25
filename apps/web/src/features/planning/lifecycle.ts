@@ -4,6 +4,7 @@ import type { components } from "@horizon/api-client-ts";
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
 import { body } from "../../lib/apiError";
+import { isLater } from "../../lib/runs";
 import type { Plan } from "./api";
 
 export type Run = components["schemas"]["RunOut"];
@@ -87,7 +88,7 @@ export function movePlan({ plan, version }: Seen, move: Move): Promise<Plan> {
 const RUNS = 1000; // the most that one request reads
 
 /** Each scope's published run, by scope: the only one that a plan can be made from. The API tells which runs were ever
- * published, and a run is replaced only by one with a later first period or, with the same one, a later start. */
+ * published, not which one is now. */
 export async function currentRuns(): Promise<Run[]> {
   const { items } = await body(
     api.GET("/v1/forecast-runs", { params: { query: { status: "completed", limit: RUNS } } }),
@@ -99,12 +100,6 @@ export async function currentRuns(): Promise<Run[]> {
     if (other === undefined || isLater(run, other)) current.set(run.scope, run);
   }
   return [...current.values()].sort((one, other) => one.scope.localeCompare(other.scope));
-}
-
-function isLater(run: Run, other: Run): boolean {
-  if (run.as_of !== other.as_of) return run.as_of > other.as_of;
-  const [start, otherStart] = [Date.parse(run.created_at), Date.parse(other.created_at)];
-  return start === otherStart ? run.id > other.id : start > otherStart;
 }
 
 /** The plans on a run that are still being worked on. */
