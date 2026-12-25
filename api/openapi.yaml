@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.16.0
+  version: 0.17.0
 paths:
   /v1/agents:
     post:
@@ -9761,6 +9761,195 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/forecast-runs/{run_id}/inventory-policies:
+    get:
+      tags:
+      - forecasting
+      summary: List Run Policies
+      description: 'The safety stock, reorder point and order-up-to level of each item-location of the run, by item and location,
+
+        with the numbers that explain them.'
+      operationId: list_run_policies_v1_forecast_runs__run_id__inventory_policies_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: item_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 256
+          - type: 'null'
+          title: Item Code
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_RunPolicyOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: Forecast run is not projected; Forecast run has no inventory policies
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_projected
+                      - run_without_inventory_policies
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/inventory/segmentation-settings:
     get:
       tags:
@@ -17525,6 +17714,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[RunOut]
+    CursorPage_RunPolicyOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RunPolicyOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[RunPolicyOut]
     CursorPage_RunSeriesOut_:
       properties:
         items:
@@ -20853,6 +21059,165 @@ components:
       - error_code
       - published_at
       title: RunOut
+    RunPolicyOut:
+      properties:
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Location Code
+          description: Null when the demand has no locations
+        demand_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Demand Type
+          description: The one the levels were made from; null when the demand has none
+        segment:
+          type: string
+          title: Segment
+          description: '`AX` to `CZ`: value share, then how steady the demand is'
+        demand_class:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Demand Class
+          description: Of the series with most of the demand, such as `smooth` or `intermittent`; null without one
+        service_level:
+          type: number
+          title: Service Level
+          description: Cycle service level, 0 to 1
+        service_level_basis:
+          type: string
+          title: Service Level Basis
+          description: '`segment`, or `item_location` when it has its own'
+        lead_time_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lead Time Days
+          description: 'Null when none was set: then there are no levels'
+        lead_time_basis:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lead Time Basis
+          description: '`item_location`, `master_data` or `default`; null without a lead time'
+        lead_time_deviation_days:
+          type: number
+          title: Lead Time Deviation Days
+          description: Standard deviation of the lead time
+        lead_time_deviation_basis:
+          type: string
+          title: Lead Time Deviation Basis
+          description: '`item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0'
+        review_days:
+          type: number
+          title: Review Days
+          description: Days between orders
+        review_basis:
+          type: string
+          title: Review Basis
+          description: '`item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly'
+        expected_demand:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Expected Demand
+          description: Over the lead time and the review period
+        lead_time_demand:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lead Time Demand
+          description: Expected over the lead time
+        deviation:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Deviation
+          description: Standard deviation of the demand over the lead time and the review period
+        period_correlation:
+          type: number
+          title: Period Correlation
+          description: Between periods, of the errors of the run's backtest
+        period_correlation_basis:
+          type: string
+          title: Period Correlation Basis
+          description: 'What it was measured on: `demand_class`, `all` series, or `none`, for periods taken as independent'
+        series_correlation:
+          type: number
+          title: Series Correlation
+          description: Between the series of an item-location, of the same errors
+        series_correlation_basis:
+          type: string
+          title: Series Correlation Basis
+          description: As `period_correlation_basis`
+        method:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Method
+          description: 'How demand over the interval was made: `gamma` or `simulation`; null without levels'
+        order_up_to:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Order Up To
+          description: The level an order brings the stock position to
+        safety_stock:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Safety Stock
+          description: '`order_up_to` less `expected_demand`'
+        reorder_point:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Reorder Point
+          description: '`lead_time_demand` plus `safety_stock`'
+        uncomputed:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Uncomputed
+          description: Why there are no levels, such as `no_lead_time`, `horizon_too_short` or `no_forecast`
+      additionalProperties: false
+      type: object
+      required:
+      - item_code
+      - location_code
+      - demand_type
+      - segment
+      - demand_class
+      - service_level
+      - service_level_basis
+      - lead_time_days
+      - lead_time_basis
+      - lead_time_deviation_days
+      - lead_time_deviation_basis
+      - review_days
+      - review_basis
+      - expected_demand
+      - lead_time_demand
+      - deviation
+      - period_correlation
+      - period_correlation_basis
+      - series_correlation
+      - series_correlation_basis
+      - method
+      - order_up_to
+      - safety_stock
+      - reorder_point
+      - uncomputed
+      title: RunPolicyOut
+      description: 'An item-location''s levels in this run, with every number they came from. A `*_basis` says where the value was
+
+        set; more of them may be added.'
     RunReviewOut:
       properties:
         id:

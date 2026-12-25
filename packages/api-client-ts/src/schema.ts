@@ -983,6 +983,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs/{run_id}/inventory-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Policies
+         * @description The safety stock, reorder point and order-up-to level of each item-location of the run, by item and location,
+         *     with the numbers that explain them.
+         */
+        get: operations["list_run_policies_v1_forecast_runs__run_id__inventory_policies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inventory/segmentation-settings": {
         parameters: {
             query?: never;
@@ -2550,6 +2571,13 @@ export interface components {
         CursorPage_RunOut_: {
             /** Items */
             items: components["schemas"]["RunOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[RunPolicyOut] */
+        CursorPage_RunPolicyOut_: {
+            /** Items */
+            items: components["schemas"]["RunPolicyOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -4615,6 +4643,135 @@ export interface components {
              * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
             published_at: string | null;
+        };
+        /**
+         * RunPolicyOut
+         * @description An item-location's levels in this run, with every number they came from. A `*_basis` says where the value was
+         *     set; more of them may be added.
+         */
+        RunPolicyOut: {
+            /** Item Code */
+            item_code: string;
+            /**
+             * Location Code
+             * @description Null when the demand has no locations
+             */
+            location_code: string | null;
+            /**
+             * Demand Type
+             * @description The one the levels were made from; null when the demand has none
+             */
+            demand_type: string | null;
+            /**
+             * Segment
+             * @description `AX` to `CZ`: value share, then how steady the demand is
+             */
+            segment: string;
+            /**
+             * Demand Class
+             * @description Of the series with most of the demand, such as `smooth` or `intermittent`; null without one
+             */
+            demand_class: string | null;
+            /**
+             * Service Level
+             * @description Cycle service level, 0 to 1
+             */
+            service_level: number;
+            /**
+             * Service Level Basis
+             * @description `segment`, or `item_location` when it has its own
+             */
+            service_level_basis: string;
+            /**
+             * Lead Time Days
+             * @description Null when none was set: then there are no levels
+             */
+            lead_time_days: number | null;
+            /**
+             * Lead Time Basis
+             * @description `item_location`, `master_data` or `default`; null without a lead time
+             */
+            lead_time_basis: string | null;
+            /**
+             * Lead Time Deviation Days
+             * @description Standard deviation of the lead time
+             */
+            lead_time_deviation_days: number;
+            /**
+             * Lead Time Deviation Basis
+             * @description `item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0
+             */
+            lead_time_deviation_basis: string;
+            /**
+             * Review Days
+             * @description Days between orders
+             */
+            review_days: number;
+            /**
+             * Review Basis
+             * @description `item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly
+             */
+            review_basis: string;
+            /**
+             * Expected Demand
+             * @description Over the lead time and the review period
+             */
+            expected_demand: number | null;
+            /**
+             * Lead Time Demand
+             * @description Expected over the lead time
+             */
+            lead_time_demand: number | null;
+            /**
+             * Deviation
+             * @description Standard deviation of the demand over the lead time and the review period
+             */
+            deviation: number | null;
+            /**
+             * Period Correlation
+             * @description Between periods, of the errors of the run's backtest
+             */
+            period_correlation: number;
+            /**
+             * Period Correlation Basis
+             * @description What it was measured on: `demand_class`, `all` series, or `none`, for periods taken as independent
+             */
+            period_correlation_basis: string;
+            /**
+             * Series Correlation
+             * @description Between the series of an item-location, of the same errors
+             */
+            series_correlation: number;
+            /**
+             * Series Correlation Basis
+             * @description As `period_correlation_basis`
+             */
+            series_correlation_basis: string;
+            /**
+             * Method
+             * @description How demand over the interval was made: `gamma` or `simulation`; null without levels
+             */
+            method: string | null;
+            /**
+             * Order Up To
+             * @description The level an order brings the stock position to
+             */
+            order_up_to: number | null;
+            /**
+             * Safety Stock
+             * @description `order_up_to` less `expected_demand`
+             */
+            safety_stock: number | null;
+            /**
+             * Reorder Point
+             * @description `lead_time_demand` plus `safety_stock`
+             */
+            reorder_point: number | null;
+            /**
+             * Uncomputed
+             * @description Why there are no levels, such as `no_lead_time`, `horizon_too_short` or `no_forecast`
+             */
+            uncomputed: string | null;
         };
         /** RunReviewOut */
         RunReviewOut: {
@@ -13467,6 +13624,152 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "unknown_grouping" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_run_policies_v1_forecast_runs__run_id__inventory_policies_get: {
+        parameters: {
+            query?: {
+                item_code?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_RunPolicyOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description Forecast run is not projected; Forecast run has no inventory policies */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_projected" | "run_without_inventory_policies";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
                     };
                 };
             };

@@ -1,7 +1,7 @@
 """The serving projections of a forecast run (issue #18, 02-data-platform §4): its forecast, the errors of its backtest
-(#401) and the demand history of its snapshot, loaded into ClickHouse for interactive queries. PostgreSQL still decides
-what is published: the run's pointer moves only once `forecasting.run_projections` says its projections are loaded and
-checked.
+(#401), its inventory policies (#455) and the demand history of its snapshot, loaded into ClickHouse for interactive
+queries. PostgreSQL still decides what is published: the run's pointer moves only once `forecasting.run_projections`
+says its projections are loaded and checked.
 
 A load sends the lake's Parquet as it is, part by part (each part checked against its SHA-256 first, never decoded
 in Python), as the tenant's batch user, whose tenant ClickHouse takes from the user, never from the file or the
@@ -45,6 +45,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.domain.errors import ForecastingError
+from horizon.modules.forecasting.domain.run_policies import POLICY_KEYS, POLICY_VALUES
 from horizon.modules.forecasting.domain.runs import RunNotCompleted, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import projections_table, runs_table
 from horizon.modules.forecasting.infrastructure.projections_table import Loaded
@@ -52,6 +53,7 @@ from horizon.modules.ingestion import api as ingestion
 
 FORECAST_TABLE = "forecast"  # the run's tables in the lake (application.forecast.FORECAST and ERRORS), and those here
 ERRORS_TABLE = "forecast_errors"
+POLICIES_TABLE = "inventory_policies"  # written by the inventory module's step of the run
 _QUANTILE = re.compile(r"p(\d+(?:\.\d+)?)")
 
 
@@ -88,16 +90,19 @@ async def project_run(
     beat: Beat = lambda: None,
 ) -> Loaded:
     """Load the completed run's forecast and its snapshot's history into ClickHouse, check them there, record it.
-    A run already recorded is not loaded again. Raises `RunNotFound`, `RunNotCompleted`, `ProjectionPruned` or
+    A run already recorded is not loaded again, but for its inventory policies when they are missing: it may have been
+    loaded before they had a projection (#455). Raises `RunNotFound`, `RunNotCompleted`, `ProjectionPruned` or
     `ProjectionMismatch`."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         done = await projections_table.get_loaded(connection, run_id)
         pruned = await projections_table.is_pruned(connection, run_id)
     run = _loadable(run, pruned)
+    lake = TenantLake(storage, context)
+    if await lake.has_table(lake.layout.forecast_run_table(run.id, POLICIES_TABLE)):  # not in a run before #33
+        await _load(clickhouse, identities, lake, context.tenant_id, run, POLICIES_TABLE, beat)
     if done is not None:
         return done
-    lake = TenantLake(storage, context)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     if await lake.has_table(lake.layout.forecast_run_table(run.id, ERRORS_TABLE)):  # not in a run before #401
         await _load(clickhouse, identities, lake, context.tenant_id, run, ERRORS_TABLE, beat)
@@ -158,8 +163,8 @@ async def redrive_run(
     actor: audit.Actor,
     beat: Beat = lambda: None,
 ) -> Loaded:
-    """The run's load once more (`project_run`: what is there is not sent again), audited. A run whose load was
-    already recorded is not loaded again; the event says so."""
+    """The run's load once more (`project_run`: what is there is not sent again), audited. Of a run whose load was
+    already recorded, only missing inventory policies are sent; the event says that it was already loaded."""
     async with unit_of_work.transaction(context) as connection:
         before = await projections_table.get_loaded(connection, run_id)
     loaded = await project_run(unit_of_work, storage, clickhouse, identities, context, run_id, beat)
@@ -208,12 +213,17 @@ async def _load(
             into = "period_start, lag, model, forecast, quantile_levels, quantiles"
             values = "period_start, lag, model, forecast, {levels:Array(Float64)}, "
             values += "[" + ", ".join(f"`{name}`" for name in quantiles) + "]::Array(Float64)"
-        else:
+        elif table == ERRORS_TABLE:
             into = values = "errors"
+        else:
+            into = values = ", ".join(POLICY_VALUES)
+        if table == POLICIES_TABLE:  # by item-location, so not by series
+            keys, key_values = ", ".join(POLICY_KEYS), ", ".join(f"ifNull(`{key}`, '')" for key in POLICY_KEYS)
+        else:
+            keys, key_values = f"series_id, {COLUMNS}", f"{SERIES_ID}, {KEY_VALUES}"
         sql = (
-            f"INSERT INTO {table} (tenant_id, run_id, run_date, source, series_id, {COLUMNS}, {into}) "  # noqa: S608 - names checked
-            f"SELECT {TENANT}, {{run:UUID}}, {{run_date:Date}}, {{source:String}}, {SERIES_ID}, {KEY_VALUES}, "
-            f"{values} "
+            f"INSERT INTO {table} (tenant_id, run_id, run_date, source, {keys}, {into}) "  # noqa: S608 - names checked
+            f"SELECT {TENANT}, {{run:UUID}}, {{run_date:Date}}, {{source:String}}, {key_values}, {values} "
             f"FROM input('{structure(schema)}') FORMAT Parquet"
         )
         token = f"{tenant}:{run.id}:{part.sha256}"
