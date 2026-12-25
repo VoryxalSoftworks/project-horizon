@@ -187,7 +187,7 @@ def test_pins_are_kept_by_the_next_run_until_removed(
 ) -> None:
     asked: list[RunRequest] = []
 
-    async def start(*args: Any, run_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN401
+    async def start(*args: Any, run_id: uuid.UUID, **_: Any) -> uuid.UUID:  # noqa: ANN401
         asked.append(args[-1])
         return run_id
 
