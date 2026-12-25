@@ -235,7 +235,7 @@ s3://horizon-lake-{env}-{region}/
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
         items_not_sold/part-*.parquet # with an inventory snapshot: items no longer sold, last day sold (04 §4.2)
-        item_launches/part-*.parquet # with an inventory snapshot: items launched in the window, launch date (04 §4.2)
+        item_launches/part-*.parquet # with an inventory snapshot: items launched after the window's first day, launch date (04 §4.2)
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
     exports/{export_id}/...

@@ -28,8 +28,8 @@ async def with_balances(
     inventory_snapshot_id: UUID,
     as_of: date,
 ) -> tuple[Panel, pa.Table, pa.Table]:
-    """`panel` with the balances of the snapshot, the run's items that are no longer sold, and those launched in
-    its history. The caller says from which history an end of sales without a date is deduced
+    """`panel` with the balances of the snapshot, the run's items that are no longer sold, and those launched
+    after the start of its history. The caller says from which history an end of sales without a date is deduced
     (`horizon.ml.stockouts.not_sold`)."""
     inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inventory_snapshot_id)
     stock = StockBuilder(panel)
