@@ -396,6 +396,37 @@ describe("the list", () => {
     expect(reads(NEW)).toBe(before);
   });
 
+  it.each([
+    ["history_too_short", "Envie mais histórico", false],
+    ["run_timed_out", "Inicie outra", true],
+    ["run_lost", "Inicie outra", true],
+  ] as const)("says why a run failed, and what to do: %s", async (code, todo, forSupport) => {
+    runs = [{ ...started, status: "failed", error_code: code }];
+    open(`/forecast-runs?started=${NEW}`);
+    const reason = ptBR[`forecast.reason.${code}`];
+    await waitFor(() => {
+      expect(screen.getAllByRole("status").map((line) => line.textContent)).toContainEqual(
+        expect.stringContaining(reason),
+      );
+    });
+    expect(rowOf(NEW)).toHaveTextContent(reason);
+    fireEvent.click(within(rowOf(NEW) as HTMLElement).getByRole("link"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(todo);
+    expect(alert.textContent.includes(NEW)).toBe(forSupport);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each([null, "a_code_of_a_later_version"])("shows a general failure for %j", async (code) => {
+    runs = [{ ...started, status: "failed", error_code: code }];
+    open(`/forecast-runs/${NEW}`);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ptBR["forecast.failed"]);
+    expect(alert).toHaveTextContent(NEW);
+    expect(document.body).not.toHaveTextContent("a_code_of");
+  });
+
   it("ignores an address that names no run", async () => {
     open("/forecast-runs?started=whatever");
     expect(await screen.findByText(ptBR["review.runs.empty"])).toBeInTheDocument();
@@ -406,9 +437,12 @@ describe("the list", () => {
     runs = [started];
     open(`/forecast-runs/${NEW}`);
     expect(await screen.findByText(ptBR["forecast.state.running"])).toBeInTheDocument();
-    runs = [{ ...started, status: "failed" }];
+    runs = [{ ...started, status: "failed", error_code: "run_inputs_changed" }];
     await pass(OFTEN_MS);
-    expect(await screen.findByRole("alert")).toHaveTextContent(NEW);
+    // A reason that only support can use: the general text, with the id to give them and not the code.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(NEW);
+    expect(alert).not.toHaveTextContent("run_inputs_changed");
     expect(screen.getByText(ptBR["forecast.state.failed"])).toBeInTheDocument();
   });
 });

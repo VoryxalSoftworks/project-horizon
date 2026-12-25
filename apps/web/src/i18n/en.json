@@ -675,7 +675,7 @@
   "forecast.asked": "Forecast requested. It appears here in a moment.",
   "forecast.askedLongAgo": "The forecast was requested and has not started yet. You can leave this page and come back later.",
   "forecast.started": "{state, select, running {The forecast from {day} is under way. It can take from a minute to a few hours; you can leave this page.} publishing {The forecast from {day} is done and is being published.} published {The forecast from {day} is published.} replaced {The forecast from {day} was published, and another has replaced it.} unpublished {The forecast from {day} is done and was not published.} failed {The forecast from {day} failed. The one everyone sees has not changed.} other {The forecast from {day} was cancelled.}}",
-  "forecast.failed": "This forecast failed, and the one everyone sees has not changed. You can start another. If it fails again, give this code to Horizon support: {id}",
+  "forecast.failed": "This forecast failed, and the one everyone sees has not changed.",
   "forecast.state.running": "Under way",
   "forecast.state.publishing": "Being published",
   "forecast.state.published": "Published",
@@ -687,5 +687,11 @@
   "forecast.new.justLoaded": "A file that was just loaded takes a moment to appear here.",
   "forecast.new.partial": "The data already has a part of this period. It is left out, since an incomplete period would look like a drop.",
   "forecast.new.moved": "The forecast everyone sees changed while this page was open. Check the notice above and click again to start.",
-  "forecast.state.replaced": "Replaced"
+  "forecast.state.replaced": "Replaced",
+  "forecast.reason.history_too_short": "There is not enough history before the first period to forecast.",
+  "forecast.reason.run_timed_out": "It did not finish in the time it has to run.",
+  "forecast.reason.run_lost": "It stopped before the end.",
+  "forecast.todo.history_too_short": "Upload more history, or start the forecast later.",
+  "forecast.todo.again": "Start another. If it happens again, give this code to Horizon support: {id}",
+  "forecast.error.invalid_run_request": "That data does not have enough history for a forecast from that period."
 }

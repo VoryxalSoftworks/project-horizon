@@ -27,7 +27,7 @@ COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
 # The projection load (issue #18), on its own queue (horizon.core.workflows.projection_queue): workflows/projection.py.
 PROJECT = "forecasting.project"
-# 7 h 40 min: the grant's TTL.
+# 7 h 40 min: the grant's TTL. `domain.runs.RUN_LIFETIME` says the same, for who reads a run; a test keeps them equal.
 RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 
 

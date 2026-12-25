@@ -7,11 +7,25 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Column, Date, DateTime, Integer, MetaData, RowMapping, Table, Text, Uuid, func, select, update
+from sqlalchemy import (
+    Column,
+    Date,
+    DateTime,
+    Integer,
+    MetaData,
+    RowMapping,
+    Table,
+    Text,
+    Uuid,
+    case,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.modules.forecasting.domain.runs import RunRecord, RunStatus
+from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure.pins_table import lock_pins, run_pins
 from horizon.modules.forecasting.infrastructure.projections_table import pruned_projections
 
@@ -34,6 +48,7 @@ runs = Table(
     Column("finished_at", DateTime(timezone=True)),
     Column("inventory_snapshot_id", Uuid),  # null for a run without one
     Column("published_at", DateTime(timezone=True)),  # first published; it stays when superseded
+    Column("error_code", Text),  # of a failed run (domain/runs.py, `RunFailure`)
 )
 published_runs = Table(
     "published_runs",
@@ -42,6 +57,13 @@ published_runs = Table(
     Column("scope", Text, primary_key=True),
     Column("run_id", Uuid, nullable=False),
     Column("published_at", DateTime(timezone=True)),
+)
+
+
+# A run's status as `RunRecord.seen_at` has it: one that still runs after its lifetime has failed.
+current_status = case(
+    ((runs.c.status == RunStatus.RUNNING.value) & (runs.c.created_at < func.now() - RUN_LIFETIME), "failed"),
+    else_=runs.c.status,
 )
 
 
@@ -59,12 +81,21 @@ async def get_run(connection: AsyncConnection, run_id: UUID, *, lock: bool = Fal
 
 
 async def finish_run(
-    connection: AsyncConnection, run_id: UUID, status: RunStatus, output_manifest_sha256: str | None = None
+    connection: AsyncConnection,
+    run_id: UUID,
+    status: RunStatus,
+    output_manifest_sha256: str | None = None,
+    error_code: str | None = None,
 ) -> None:
     await connection.execute(
         update(runs)
         .where(runs.c.id == run_id)
-        .values(status=status.value, output_manifest_sha256=output_manifest_sha256, finished_at=func.now())
+        .values(
+            status=status.value,
+            output_manifest_sha256=output_manifest_sha256,
+            error_code=error_code,
+            finished_at=func.now(),
+        )
     )
 
 
@@ -77,8 +108,7 @@ async def same_run(connection: AsyncConnection, values: dict[str, Any]) -> UUID 
         runs.c.as_of == values["as_of"],
         runs.c.horizon == values["horizon"],
         runs.c.configuration_sha256 == values["configuration_sha256"],
-        runs.c.status != "failed",
-        runs.c.status != "cancelled",
+        current_status.not_in(["failed", "cancelled"]),
     )
     found: UUID | None = (await connection.execute(query.limit(1))).scalar()
     return found
@@ -124,7 +154,7 @@ async def runs_for_retention(connection: AsyncConnection) -> list[RetentionView]
     query = select(
         runs.c.id,
         runs.c.snapshot_id,
-        runs.c.status,
+        current_status.label("status"),
         runs.c.finished_at,
         published.label("p"),
         pruned.label("x"),
@@ -185,4 +215,5 @@ def record(row: RowMapping) -> RunRecord:
         created_at=created,
         finished_at=row["finished_at"],
         inventory_snapshot_id=row["inventory_snapshot_id"],
+        error_code=row["error_code"],
     )

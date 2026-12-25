@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.8.0
+  version: 0.9.0
 paths:
   /v1/agents:
     post:
@@ -7243,7 +7243,7 @@ paths:
 
         `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
 
-        `failed`).'
+        `failed`, with its `error_code`). A request that can never make a run of its data is refused.'
       operationId: start_run_v1_forecast_runs_post
       requestBody:
         required: true
@@ -7338,7 +7338,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Idempotency-Key reused with another request; Request validation failed
+          description: Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -7350,6 +7350,7 @@ paths:
                       type: string
                       enum:
                       - idempotency_key_reused
+                      - invalid_run_request
                       - validation_failed
         '429':
           description: Too many requests
@@ -16496,6 +16497,12 @@ components:
             format: date-time
           - type: 'null'
           title: Finished At
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept'
         published_at:
           anyOf:
           - type: string
@@ -16516,6 +16523,7 @@ components:
       - configuration_sha256
       - created_at
       - finished_at
+      - error_code
       - published_at
       title: RunOut
     RunReviewOut:
@@ -16563,6 +16571,12 @@ components:
             format: date-time
           - type: 'null'
           title: Finished At
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept'
         published_at:
           anyOf:
           - type: string
@@ -16592,6 +16606,7 @@ components:
       - configuration_sha256
       - created_at
       - finished_at
+      - error_code
       - published_at
       - accuracy
       - projected

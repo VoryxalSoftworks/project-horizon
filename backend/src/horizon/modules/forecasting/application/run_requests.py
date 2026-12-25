@@ -18,10 +18,12 @@ StartRun = Callable[[TenantContext, RunRequest, UUID], Awaitable[UUID]]
 
 
 async def check_snapshot(unit_of_work: UnitOfWork, context: TenantContext, request: RunRequest) -> None:
-    """Raise for a snapshot the tenant does not have (`demand_snapshot_not_found`, `inventory_snapshot_not_found`).
+    """Raise for a snapshot the tenant does not have (`demand_snapshot_not_found`, `inventory_snapshot_not_found`), and
+    `InvalidRunRequest` for settings that can never make a run of its data: accepted, the run would fail, or end empty.
     In its own short transactions, before the request's: a request never holds two of the pool's connections at
     once."""
-    await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
+    snapshot = await ingestion.get_snapshot(unit_of_work, context, request.snapshot_id)
+    request.check_history(snapshot.grain.bucket, ((file.periods.first, file.periods.last) for file in snapshot.files))
     if request.inventory_snapshot_id is not None:
         await ingestion.get_inventory_snapshot(unit_of_work, context, request.inventory_snapshot_id)
 

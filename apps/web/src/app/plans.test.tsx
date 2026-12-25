@@ -47,6 +47,7 @@ const run: Run = {
   configuration_sha256: "0".repeat(64),
   created_at: "2026-12-23T10:00:00Z",
   finished_at: "2026-12-23T11:00:00Z",
+  error_code: null,
   published_at: "2026-12-23T11:00:00Z",
 };
 

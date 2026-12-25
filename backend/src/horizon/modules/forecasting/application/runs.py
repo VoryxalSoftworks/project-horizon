@@ -42,12 +42,18 @@ from horizon.modules.forecasting.application.calendar import CalendarInputs, cal
 from horizon.modules.forecasting.application.forecast import ForecastInputs, forecast_series
 from horizon.modules.forecasting.application.pretrained import run_models
 from horizon.modules.forecasting.application.profiling import ProfilingInputs, profile_series
-from horizon.modules.forecasting.domain.errors import ForecastingError, InvalidRunRequest, RunInputsChanged
+from horizon.modules.forecasting.domain.errors import (
+    ForecastingError,
+    HistoryTooShort,
+    InvalidRunRequest,
+    RunInputsChanged,
+)
 from horizon.modules.forecasting.domain.runs import (
     RUN,
     Json,
     OutputsInvalid,
     RunAccuracy,
+    RunFailure,
     RunManifest,
     RunNotCompleted,
     RunNotFound,
@@ -328,12 +334,17 @@ async def compute_run(
     model_cache: Path | None = None,
 ) -> list[str]:
     """Profile, backtest and forecast the run; returns the names of its tables. Raises `RunNotRunning` for a run
-    that failed or was cancelled, and `ModelWeightsUnavailable` for a pretrained model without its weights."""
+    that failed or was cancelled, `HistoryTooShort` for a history that cannot make a run, and `ModelWeightsUnavailable`
+    for a pretrained model without its weights."""
     run = await _running(unit_of_work, context, run_id)
     manifest = RunManifest(
         run.scope, run.snapshot_id, run.as_of, run.horizon, run.configuration, run.inventory_snapshot_id
     )
     settings = RunSettings.from_configuration(run.configuration)
+    try:
+        settings.backtest.rolling_cuts(settings.window)  # before any work: trying again cannot change it
+    except ValueError as error:
+        raise HistoryTooShort(str(error)) from None
     models = await run_models(storage, settings.challengers, model_cache)
     calendar_inputs = CalendarInputs(
         run.snapshot_id, run.as_of, settings.window, run.horizon, known_by(run.as_of, run.created_at)
@@ -461,21 +472,31 @@ async def publish_run(
 
 
 async def end_run(
-    unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, status: RunStatus, *, actor: audit.Actor
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    run_id: UUID,
+    status: RunStatus,
+    *,
+    actor: audit.Actor,
+    failure: RunFailure | None = None,
 ) -> RunStatus:
-    """Mark a running run `failed` or `cancelled`, and return its status: a completed one stays completed."""
+    """Mark a running run `failed`, with why, or `cancelled`, and return its status: a completed one stays completed."""
     if status not in (RunStatus.FAILED, RunStatus.CANCELLED):
         raise ValueError("a run ends failed or cancelled")
+    if failure is not None and status is not RunStatus.FAILED:
+        raise ValueError("only a failed run has a failure")
+    code = None if failure is None else failure.value
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id, lock=True)
         if run is None:
             raise RunNotFound("no such forecast run")
         if run.status is not RunStatus.RUNNING:
             return run.status
-        await runs_table.finish_run(connection, run_id, status)
+        await runs_table.finish_run(connection, run_id, status, error_code=code)
         action = "forecast_run.cancelled" if status is RunStatus.CANCELLED else "forecast_run.failed"
-        await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id))
-    logger.info("forecast run ended", extra={"run_id": str(run_id), "status": status.value})
+        details: dict[str, str | int | None] = {} if code is None else {"error_code": code}
+        await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id), details=details)
+    logger.info("forecast run ended", extra={"run_id": str(run_id), "status": status.value, "error_code": code})
     return status
 
 

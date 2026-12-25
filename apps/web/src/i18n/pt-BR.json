@@ -675,7 +675,7 @@
   "forecast.asked": "Previsão pedida. Ela aparece aqui em instantes.",
   "forecast.askedLongAgo": "A previsão foi pedida e ainda não começou. Você pode sair desta página e voltar depois.",
   "forecast.started": "{state, select, running {A previsão a partir de {day} está em andamento. Pode levar de um minuto a algumas horas; você pode sair desta página.} publishing {A previsão a partir de {day} terminou e está sendo publicada.} published {A previsão a partir de {day} foi publicada.} replaced {A previsão a partir de {day} foi publicada e já foi substituída por outra.} unpublished {A previsão a partir de {day} terminou e não foi publicada.} failed {A previsão a partir de {day} falhou. A que todos veem não mudou.} other {A previsão a partir de {day} foi cancelada.}}",
-  "forecast.failed": "Esta previsão falhou, e a que todos veem não mudou. Você pode iniciar outra. Se falhar de novo, informe este código ao suporte do Horizon: {id}",
+  "forecast.failed": "Esta previsão falhou, e a que todos veem não mudou.",
   "forecast.state.running": "Em andamento",
   "forecast.state.publishing": "Publicando",
   "forecast.state.published": "Publicada",
@@ -687,5 +687,11 @@
   "forecast.new.justLoaded": "Um arquivo recém-carregado leva alguns instantes para aparecer aqui.",
   "forecast.new.partial": "Os dados já têm uma parte deste período. Ela não entra na conta, porque um período incompleto pareceria uma queda.",
   "forecast.new.moved": "A previsão que todos veem mudou enquanto esta página estava aberta. Confira o aviso acima e clique de novo para iniciar.",
-  "forecast.state.replaced": "Substituída"
+  "forecast.state.replaced": "Substituída",
+  "forecast.reason.history_too_short": "Não há histórico suficiente antes do primeiro período previsto.",
+  "forecast.reason.run_timed_out": "Ela não terminou no tempo que tem para rodar.",
+  "forecast.reason.run_lost": "Ela parou antes do fim.",
+  "forecast.todo.history_too_short": "Envie mais histórico ou comece a previsão mais tarde.",
+  "forecast.todo.again": "Inicie outra. Se acontecer de novo, informe este código ao suporte do Horizon: {id}",
+  "forecast.error.invalid_run_request": "Esses dados não têm histórico suficiente para uma previsão a partir desse período."
 }

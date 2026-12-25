@@ -42,6 +42,7 @@ from horizon.modules.forecasting.application.run_tables import (
     read_inventory,
     read_run_table,
 )
+from horizon.modules.forecasting.domain.errors import HistoryTooShort
 from horizon.modules.ingestion import api as ingestion
 
 PROFILES, CORRECTIONS = "profiles", "corrections"
@@ -106,7 +107,7 @@ async def profile_series(
 ) -> list[str]:
     """Write the run's `profiles` and `corrections`, and return their names. Repeating it for the same run changes
     nothing; a retry writes only what an attempt before it did not finish. Raises `RunInputsChanged` for other
-    inputs."""
+    inputs, and `HistoryTooShort` when no series has a recorded period."""
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json())
     missing = [name for name in (CORRECTIONS, PROFILES) if await tables.finished(name) is None]
     names = [*([] if inputs.inventory_snapshot_id is None else [ITEMS_NOT_SOLD]), CORRECTIONS, PROFILES]
@@ -116,6 +117,9 @@ async def profile_series(
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
     panel = await asyncio.to_thread(builder.build)
+    if not np.isfinite(panel.quantity).any():
+        # Without this the run would end well, empty, and take the place of the published one.
+        raise HistoryTooShort("the data has no recorded period in the run's window")
     events = None
     if inputs.cleansing.respect_events:
         events = await explained_periods(storage, context, run_id, panel)

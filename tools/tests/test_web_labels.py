@@ -124,3 +124,20 @@ def test_the_audit_log_screen_has_words_for_every_action_and_kind_of_actor() -> 
     )
     assert kinds
     assert unlabelled({f"admin.actor.{kind}" for kind in re.findall(r'= "(\w+)"', kinds[1])}) == set()
+
+
+# Reasons of a failed run that only support can use: the web app shows the general text and the run's id for them.
+FOR_SUPPORT = {"run_inputs_changed", "run_outputs_invalid", "model_weights_unavailable", "run_failed"}
+
+
+def test_the_web_app_has_words_for_why_a_forecast_run_failed() -> None:
+    """For each reason that is not for support alone: a new one is given words, or is put there (issue #434)."""
+    domain = "modules/forecasting/domain"
+    raised = dict(re.findall(r'^class (\w+)\(ForecastingError\):\n(?:    .*\n|\n)*?    code = "(\w+)"',
+                             source(f"{domain}/errors.py") + source(f"{domain}/runs.py"), re.MULTILINE))
+    body = re.search(r"^class RunFailure\(StrEnum\):\n((?:    .*\n|\n)+)", source(f"{domain}/runs.py"), re.MULTILINE)
+    assert body
+    reasons = {raised[name] for name in re.findall(r"^    [A-Z_]+ = (\w+)\.code", body[1], re.MULTILINE)}
+    reasons |= set(re.findall(r'^    [A-Z_]+ = "(\w+)"', body[1], re.MULTILINE))
+    assert {"history_too_short", "run_lost"} <= reasons and FOR_SUPPORT <= reasons
+    assert unlabelled({f"forecast.reason.{code}" for code in reasons - FOR_SUPPORT}) == set()

@@ -17,6 +17,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from temporalio import activity
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.worker import Worker
@@ -29,6 +30,7 @@ from test_master_data_commit import committed as committed_master_data
 from test_series_profiles import EMPTY, history_until, master_data
 
 from horizon.core.db_roles import API, WORKER
+from horizon.core.http.pagination import PageParams
 from horizon.core.lake import TenantLake
 from horizon.core.model_weights import Weights
 from horizon.core.platform.object_storage import ObjectStorage
@@ -42,9 +44,11 @@ from horizon.core.workflows.runs import GrantRuns, StartedRuns
 from horizon.ml.calibration import Calibration
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
-from horizon.modules.forecasting.application import runs
+from horizon.modules.forecasting.application import review, runs
 from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
-from horizon.modules.forecasting.infrastructure import accuracy_table
+from horizon.modules.forecasting.domain.errors import HistoryTooShort
+from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, RunFailure
+from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
 from horizon.modules.ingestion import api as ingestion
@@ -448,6 +452,72 @@ def test_a_failed_or_cancelled_run_never_completes_or_publishes(migrated: str, t
     scenario_with(tenants, scenario)
 
 
+def test_a_failed_run_keeps_why(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        run_id, failed = uuid.uuid4(), forecasting.RunStatus.FAILED
+        await runs.register_run(work, acme, run_id, manifest(snapshot.id), code_version="x", actor=ACTOR)
+        assert await runs.end_run(work, acme, run_id, failed, actor=ACTOR, failure=RunFailure.TIMED_OUT) == "failed"
+        # A repeated end changes nothing, as the first one was committed.
+        assert await runs.end_run(work, acme, run_id, failed, actor=ACTOR, failure=RunFailure.FAILED) == "failed"
+        assert (await runs.get_run(work, acme, run_id)).error_code == "run_timed_out"
+        async with runtime(API) as (reader, _):
+            wanted = audit.EventFilter(action="forecast_run.failed")
+            found, _ = await audit.list_events(reader, acme, wanted, PageParams(10, None))
+        assert [(event.target_id, event.details) for event in found] == [(str(run_id), {"error_code": "run_timed_out"})]
+        # Only a failed run has a reason, and only a code is one.
+        for change in ("status = 'cancelled'", "error_code = 'Traceback: /srv/lake'"):
+            with pytest.raises(IntegrityError):
+                async with work.transaction(acme) as connection:
+                    await connection.execute(text(f"UPDATE forecasting.runs SET {change}"))  # noqa: S608 - constants
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_without_a_recorded_period_fails_instead_of_ending_empty(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        run_id = uuid.uuid4()
+        plan = manifest(snapshot.id, as_of=week(0))  # the window ends where the data starts
+        await runs.register_run(work, acme, run_id, plan, code_version="x", actor=ACTOR)
+        with pytest.raises(HistoryTooShort):
+            await runs.compute_run(work, storage, acme, run_id)
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_whose_end_nobody_marked_is_read_as_failed(migrated: str, tenants: list[TenantContext]) -> None:
+    """In the list, its filter, the run itself, and what a schedule and retention ask."""
+
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        run_id, plan = uuid.uuid4(), manifest(snapshot.id)
+        run = await runs.register_run(work, acme, run_id, plan, code_version="x", actor=ACTOR)
+        values = {name: getattr(run, name) for name in ("scope", "snapshot_id", "inventory_snapshot_id", "as_of")}
+        values |= {"horizon": run.horizon, "configuration_sha256": run.configuration_sha256}
+
+        async def seen() -> tuple[Any, ...]:
+            page = PageParams(10, None)
+            listed = {
+                status: [one.run.id for one in (await review.list_runs(work, acme, page, status=status))[0]]
+                for status in (forecasting.RunStatus.RUNNING, forecasting.RunStatus.FAILED)
+            }
+            one = (await review.get_review(work, acme, run_id)).summary.run
+            [same_one] = [found.run for found in (await review.list_runs(work, acme, page))[0]]
+            assert (one.status, one.error_code) == (same_one.status, same_one.error_code)
+            async with work.transaction(acme) as connection:
+                same = await runs_table.same_run(connection, values)
+                [kept] = await runs_table.runs_for_retention(connection)
+            return one.status, one.error_code, listed["running"], listed["failed"], same, kept.status
+
+        assert await seen() == ("running", None, [run_id], [], run_id, "running")
+        async with work.transaction(acme) as connection:
+            old = {"at": datetime.now(UTC) - RUN_LIFETIME - timedelta(minutes=1)}
+            await connection.execute(text("UPDATE forecasting.runs SET created_at = CAST(:at AS timestamptz)"), old)
+        assert await seen() == ("failed", "run_lost", [], [run_id], None, "failed")
+
+    scenario_with(tenants, scenario)
+
+
 def test_another_tenant_sees_no_run_pointer_or_event(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
         run_id = await released(work, storage, acme, manifest(snapshot.id))
@@ -636,6 +706,30 @@ def test_a_run_that_cannot_register_fails_with_its_own_cause(migrated: str, tena
         assert failed.value.cause.cause.type == "demand_snapshot_not_found"  # type: ignore[union-attr]
         with pytest.raises(forecasting.RunNotFound):
             await forecasting.get_run(work, acme, run_id)
+
+    with_worker(tenants, ForecastActivities, scenario)
+
+
+def test_a_run_that_fails_keeps_the_modules_code_at_the_first_attempt(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(
+        client: Client, queue: str, made: ForecastActivities, work: UnitOfWork, acme: TenantContext, snapshot: Any
+    ) -> None:
+        short = replace(RUN_SETTINGS, window=2 * SETTINGS.horizon)  # the API refuses it; a schedule could repeat it
+        run_id = await forecasting.start_forecast_run(
+            client,
+            grants(),
+            StartedRuns.in_postgres(work),
+            acme,
+            manifest(snapshot.id, settings=short),
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
+        )
+        with pytest.raises(WorkflowFailureError):
+            await asyncio.wait_for(handle_of(client, acme, run_id).result(), 30)
+        run = await forecasting.get_run(work, acme, run_id)
+        assert (run.status, run.error_code) == ("failed", "history_too_short")
 
     with_worker(tenants, ForecastActivities, scenario)
 

@@ -148,6 +148,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_lake_path` | 500 | Invalid lake path | `core.lake` |
 | `invalid_mapping` | 422 | Invalid mapping | `modules.ingestion.domain.errors` |
 | `invalid_plan` | 422 | Invalid plan | `modules.billing.domain.usage` |
+| `history_too_short` | 422 | Not enough history for a forecast run | `modules.forecasting.domain.errors` |
 | `invalid_run_request` | 422 | Invalid forecast run request | `modules.forecasting.domain.errors` |
 | `invalid_slug` | 422 | Invalid slug | `modules.tenancy.domain.errors` |
 | `invalid_tenant_name` | 422 | Invalid tenant name | `modules.tenancy.domain.errors` |

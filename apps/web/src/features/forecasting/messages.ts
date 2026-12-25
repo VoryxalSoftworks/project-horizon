@@ -19,6 +19,8 @@ export function errorMessage(code: string): MessageId {
       return "review.error.export_too_large";
     case "export_timeout":
       return "review.error.export_timeout";
+    case "invalid_run_request":
+      return "forecast.error.invalid_run_request";
     case "demand_snapshot_not_found":
       return "forecast.error.demand_snapshot_not_found";
     case "workflows_unavailable":
@@ -29,6 +31,20 @@ export function errorMessage(code: string): MessageId {
       return "review.error.unreachable";
     default:
       return "review.error.generic";
+  }
+}
+
+/** Why a run failed, for the person who can do something about it; any other reason is for support to look into. */
+export function reasonMessage(code: string | null): MessageId | undefined {
+  switch (code) {
+    case "history_too_short":
+      return "forecast.reason.history_too_short";
+    case "run_timed_out":
+      return "forecast.reason.run_timed_out";
+    case "run_lost":
+      return "forecast.reason.run_lost";
+    default:
+      return undefined;
   }
 }
 

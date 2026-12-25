@@ -113,13 +113,18 @@ def test_a_run_of_a_snapshot_the_tenant_lacks_or_bad_settings_never_starts(
                 headers=api.caller(acme),
             ),
             await post("/v1/forecast-runs", json=body(snapshot, sd2, scope="Not A Scope"), headers=api.caller(acme)),
+            # Each value is good alone; together they can never make a run (#434).
+            await post("/v1/forecast-runs", json=body(snapshot, sd2, window=16), headers=api.caller(acme)),
+            await post("/v1/forecast-runs", json=body(snapshot, sd2, as_of="2001-01-01"), headers=api.caller(acme)),
         ]
 
-    other_tenant, missing, lags, scope = with_api(scenario)
+    other_tenant, missing, lags, scope, window, before = with_api(scenario)
 
     assert (other_tenant.status_code, other_tenant.json()["code"]) == (404, "demand_snapshot_not_found")
     assert missing.status_code == 404
     assert lags.status_code == 422 and scope.status_code == 422
+    for refused in (window, before):
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_run_request"), refused.text
 
 
 def test_a_run_may_name_an_inventory_snapshot_of_its_own_tenant(

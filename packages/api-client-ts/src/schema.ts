@@ -727,7 +727,7 @@ export interface paths {
          * Start Run
          * @description Start a forecast run of a committed snapshot. The run computes in the background: poll
          *     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-         *     `failed`).
+         *     `failed`, with its `error_code`). A request that can never make a run of its data is refused.
          */
         post: operations["start_run_v1_forecast_runs_post"];
         delete?: never;
@@ -3601,6 +3601,11 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
             /**
+             * Error Code
+             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             */
+            error_code: string | null;
+            /**
              * Published At
              * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
@@ -3647,6 +3652,11 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Error Code
+             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             */
+            error_code: string | null;
             /**
              * Published At
              * @description When it first became its scope's published run; kept when a newer run supersedes it
@@ -10341,7 +10351,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Idempotency-Key reused with another request; Request validation failed */
+            /** @description Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10349,7 +10359,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "idempotency_key_reused" | "validation_failed";
+                        code?: "idempotency_key_reused" | "invalid_run_request" | "validation_failed";
                     };
                 };
             };

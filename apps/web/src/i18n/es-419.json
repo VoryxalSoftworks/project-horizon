@@ -675,7 +675,7 @@
   "forecast.asked": "Pronóstico solicitado. Aparecerá aquí en unos instantes.",
   "forecast.askedLongAgo": "El pronóstico se solicitó y todavía no empieza. Puedes salir de esta página y volver después.",
   "forecast.started": "{state, select, running {El pronóstico a partir del {day} está en curso. Puede tardar de un minuto a algunas horas; puedes salir de esta página.} publishing {El pronóstico a partir del {day} terminó y se está publicando.} published {El pronóstico a partir del {day} fue publicado.} replaced {El pronóstico a partir del {day} fue publicado y ya fue reemplazado por otro.} unpublished {El pronóstico a partir del {day} terminó y no se publicó.} failed {El pronóstico a partir del {day} falló. El que todos ven no cambió.} other {El pronóstico a partir del {day} fue cancelado.}}",
-  "forecast.failed": "Este pronóstico falló, y el que todos ven no cambió. Puedes iniciar otro. Si vuelve a fallar, informa este código al soporte de Horizon: {id}",
+  "forecast.failed": "Este pronóstico falló, y el que todos ven no cambió.",
   "forecast.state.running": "En curso",
   "forecast.state.publishing": "Publicando",
   "forecast.state.published": "Publicado",
@@ -687,5 +687,11 @@
   "forecast.new.justLoaded": "Un archivo recién cargado tarda unos instantes en aparecer aquí.",
   "forecast.new.partial": "Los datos ya tienen una parte de este período. No se usa, porque un período incompleto parecería una caída.",
   "forecast.new.moved": "El pronóstico que todos ven cambió mientras esta página estaba abierta. Revisa el aviso de arriba y haz clic de nuevo para iniciar.",
-  "forecast.state.replaced": "Reemplazado"
+  "forecast.state.replaced": "Reemplazado",
+  "forecast.reason.history_too_short": "No hay historial suficiente antes del primer período del pronóstico.",
+  "forecast.reason.run_timed_out": "No terminó en el tiempo que tiene para ejecutarse.",
+  "forecast.reason.run_lost": "Se detuvo antes de terminar.",
+  "forecast.todo.history_too_short": "Envía más historial o empieza el pronóstico más tarde.",
+  "forecast.todo.again": "Inicia otro. Si vuelve a pasar, informa este código al soporte de Horizon: {id}",
+  "forecast.error.invalid_run_request": "Esos datos no tienen historial suficiente para un pronóstico desde ese período."
 }
