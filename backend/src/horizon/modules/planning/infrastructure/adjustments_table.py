@@ -1,4 +1,5 @@
-"""`planning.adjustments` (migration 9b2d5f7a1c38). Every function runs inside a tenant transaction."""
+"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38 and 4e8a1c6d9f27). Every function
+runs inside a tenant transaction."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
@@ -53,6 +55,15 @@ adjustments = Table(
     Column("delta", Float),
     Column("error_code", Text),
     Column("ended_at", DateTime(timezone=True)),
+    Column("undoes", Integer),
+)
+folds = Table(
+    "adjustment_folds",
+    MetaData(schema="planning"),
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("plan_version_id", Uuid, primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("series", Integer, nullable=False),
 )
 _PENDING = adjustments.c.status == EditStatus.PENDING.value
 
@@ -64,7 +75,7 @@ def _edit(row: RowMapping) -> Edit:
         Operation(row["operation"]), row["value"], scope, row["first_period"], row["last_period"], demand_type
     )
     kept = ("id", "plan_version_id", "seq", "base_seq", "reason", "created_by", "created_at")
-    ended = ("series", "delta", "error_code", "ended_at")
+    ended = ("series", "delta", "error_code", "ended_at", "undoes")
     return Edit(change=change, status=EditStatus(row["status"]), **{name: row[name] for name in (*kept, *ended)})
 
 
@@ -75,9 +86,15 @@ async def progress(connection: AsyncConnection, plan_version_id: UUID) -> Progre
         func.coalesce(func.max(adjustments.c.seq), 0).label("last"),
         func.min(adjustments.c.seq).filter(_PENDING).label("waiting"),
         func.array_agg(adjustments.c.seq).filter(failed).label("failed"),
+        select(func.coalesce(func.max(folds.c.seq), 0))
+        .where(folds.c.plan_version_id == plan_version_id)
+        .scalar_subquery()
+        .label("folded"),
+        func.coalesce(func.max(func.abs(adjustments.c.delta)), 0.0).label("largest"),
     ).where(of_version)
     row = (await connection.execute(query)).one()
-    return Progress(row.last if row.waiting is None else row.waiting - 1, tuple(sorted(row.failed or ())), row.last)
+    seq = row.last if row.waiting is None else row.waiting - 1
+    return Progress(seq, tuple(sorted(row.failed or ())), row.last, row.folded, row.largest)
 
 
 async def insert_edit(
@@ -91,6 +108,7 @@ async def insert_edit(
     base_seq: int,
     reason: str,
     by: str,
+    undoes: int | None = None,
 ) -> Edit:
     """The version's next edit. Under `versions_table.lock_version`."""
     scope: list[Mapping[str, Any]] = [
@@ -109,6 +127,7 @@ async def insert_edit(
         "demand_type": change.demand_type,
         "reason": reason,
         "created_by": by,
+        "undoes": undoes,
     }
     await connection.execute(insert(adjustments).values(tenant_id=tenant_id, **values))
     row = (await connection.execute(select(adjustments).where(adjustments.c.id == id_))).mappings().one()
@@ -127,6 +146,50 @@ async def edits_after(
         adjustments.c.last_period >= first,
     )
     return [_edit(row) for row in (await connection.execute(query.order_by(adjustments.c.seq))).mappings()]
+
+
+async def get_edit(
+    connection: AsyncConnection, plan_version_id: UUID, *, id_: UUID | None = None, seq: int | None = None
+) -> Edit | None:
+    """The version's edit with this id or this `seq`."""
+    which = adjustments.c.seq == seq if id_ is None else adjustments.c.id == id_
+    query = select(adjustments).where(adjustments.c.plan_version_id == plan_version_id, which)
+    row = (await connection.execute(query)).mappings().one_or_none()
+    return None if row is None else _edit(row)
+
+
+async def applied_edits(connection: AsyncConnection, plan_version_id: UUID) -> list[Edit]:
+    """In order."""
+    query = select(adjustments).where(
+        adjustments.c.plan_version_id == plan_version_id, adjustments.c.status == EditStatus.APPLIED.value
+    )
+    return [_edit(row) for row in (await connection.execute(query.order_by(adjustments.c.seq))).mappings()]
+
+
+async def largest_before(connection: AsyncConnection, plan_version_id: UUID, seq: int) -> float:
+    """`Progress.largest` of the edits before `seq`, for one that is applied again."""
+    query = select(func.coalesce(func.max(func.abs(adjustments.c.delta)), 0.0)).where(
+        adjustments.c.plan_version_id == plan_version_id, adjustments.c.seq < seq
+    )
+    return float((await connection.execute(query)).scalar_one())
+
+
+async def rows_to_fold(connection: AsyncConnection, plan_version_id: UUID, done: Progress) -> int:
+    """How many rows the applied edits after the last fold have, one per edit and series it changed."""
+    query = select(func.coalesce(func.sum(adjustments.c.series), 0)).where(
+        adjustments.c.plan_version_id == plan_version_id,
+        adjustments.c.seq > done.folded,
+        adjustments.c.seq <= done.seq,
+    )
+    return int((await connection.execute(query)).scalar_one())
+
+
+async def record_fold(
+    connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, seq: int, series: int
+) -> None:
+    """Once: the serving store has the version's edits up to `seq` added up."""
+    values = {"tenant_id": tenant_id, "plan_version_id": plan_version_id, "seq": seq, "series": series}
+    await connection.execute(upsert(folds).values(values).on_conflict_do_nothing())
 
 
 async def next_pending(connection: AsyncConnection, plan_version_id: UUID, up_to: int) -> Edit | None:

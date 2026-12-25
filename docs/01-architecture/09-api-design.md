@@ -55,11 +55,12 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
-├── /inventory/segmentation-settings
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
-├── /webhooks, /webhook-deliveries
+├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
+├── /webhook-deliveries              (GET list)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
@@ -166,6 +167,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
 | `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
 | `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
+| `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
+| `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
+| `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
+| `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
@@ -181,6 +187,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `adjustment_built_on` | 409 | Later edits stand on this one | `modules.planning.domain.errors` |
+| `adjustment_not_found` | 404 | Edit not found | `modules.planning.domain.errors` |
 | `adjustment_stale` | 409 | The plan changed since | `modules.planning.domain.errors` |
 | `adjustments_pending` | 409 | Edits are still being applied | `modules.planning.domain.errors` |
 | `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
@@ -229,10 +237,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
 | `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
+| `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
 | `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
+| `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
@@ -350,12 +360,13 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
-The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431) need `consensus.edit` and a draft; any role lists them:
+The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
 
 1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, how many series change and how many stay at zero, the other edits of the same scope, and the `seq` that these numbers have.
 2. `POST …/adjustments` makes it: `operation` (`set_total`, `delta` or `scale`), `value`, `scope` (levels and codes, as the grid's filters; empty for the whole plan), `first` and `last`, `reason`, and `base_seq`, the `seq` its author saw. Send an `Idempotency-Key`. It answers `202` with the edit, `pending`, and `unseen`, the later edits of the same scope that it applies on top of.
 3. A `set_total` over such edits is `409 adjustment_stale`. The problem adds `current`, the scope's total after the edits up to `seq`, and `adjustments`, the later edits.
-4. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
+4. `POST …/adjustments/{adjustment_id}:undo`, with a `reason`, takes an edit back: `202` with a new edit, `undo`, that names it in `undoes`. While later edits of the same scope stand on it, it is `409 adjustment_built_on`, whose problem adds them as `adjustments`; undo those first. While one is being applied, `409 adjustments_pending`.
+5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
@@ -371,7 +382,30 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 | `sop_stage.overdue` | cycle, stage, owners |
 
 - **WebSocket** (`wss://…/v1/events`): authenticated with the access token; clients subscribe to topics they can read (permissions checked at subscription time and per message).
-- **Webhooks**: HTTPS endpoints registered per tenant; payloads signed with HMAC-SHA256 (`Horizon-Signature: t=…, v1=…`); at-least-once delivery with exponential backoff for 24 h; delivery log and manual redelivery in the UI. Webhook targets are validated against SSRF (no private IP ranges, DNS re-resolution check).
+- **Webhooks** ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133)): HTTPS endpoints registered per tenant, for `forecast_run.completed`, `forecast_run.failed` and `plan_version.published`. The other events of the table come with the features that write them.
+
+### 5.1 Webhooks
+
+A tenant admin registers a URL with `POST /v1/webhooks` (`url`, `events`). The URL is `https://` in lower case, on port 443, with a public DNS name. The answer carries the signing secret, only there. `GET /v1/webhooks` lists the endpoints, `DELETE /v1/webhooks/{id}` removes one with its log, `POST /v1/webhooks/{id}:rotate-secret` replaces the secret, and `POST /v1/webhooks/{id}:enable` switches on again an endpoint that was switched off because it kept failing. An endpoint is not edited: delete it and make another. An API key can do none of this.
+
+```http
+POST /in HTTP/1.1
+Content-Type: application/json
+Horizon-Signature: t=1798200000,v1=5257a869e7ec…
+
+{"id":"0197f2f4-…","type":"plan_version.published","created_at":"2026-12-25T12:00:00Z","data":{"plan_version_id":"…","run_id":"…","scope":"default","version":3}}
+```
+
+`data` has `run_id` and `scope` for a run, and `plan_version_id`, `version`, `run_id` and `scope` for a plan: ids only, and less than the payloads of the table above. The receiver reads the rest through the API. `forecast_run.completed` comes when the run's results are written, which can be moments before the run is its scope's published one.
+
+A receiver must:
+
+1. **Check the signature.** Take `t` and every `v1` of `Horizon-Signature`. Compute the HMAC-SHA256 of `<t>.<body>`, over the raw bytes of the body, with the whole secret (`whsec_…`) as the key, in lowercase hex. Accept the request if it equals one of the `v1`, compared in constant time. For 24 hours after a rotation there are two.
+2. **Refuse an old request.** Refuse a `t` more than 5 minutes from its own clock. Every attempt is signed with its own time, so a retry passes and a request that somebody recorded does not.
+3. **Handle an event once.** Keep the `id` of the events it handled. The `id` stays the same in every attempt, and an event may come twice.
+4. **Answer 2xx within 10 seconds,** and do slow work afterwards. Anything else is a failure, redirects included.
+
+Delivery is at least once, and events may come out of order. After a failure the next attempts come 1, 5 and 15 minutes, then 1, 3, 6 and 12 hours later: eight in about 22 hours. `GET /v1/webhook-deliveries` (`?webhook_id=`) is the log of the last 90 days: the attempts, the last status and error code, and when the next one is due. How requests are kept from internal addresses, and when an endpoint is switched off: [security §9.2](08-multi-tenancy-and-security.md#92-webhooks). Sending a delivery again by hand is not there yet.
 
 ## 6. Versioning and deprecation
 

@@ -1,6 +1,6 @@
-"""The edits of a plan version (issue #431, ADR-0025), through the API, in PostgreSQL and in ClickHouse: the plan of
-`test_plan_grid.py`, whose every number is known, edited here and in Python side by side. Run `make up` first, then
-`pytest -m integration`."""
+"""The edits of a plan version (issues #431 and #31, ADR-0025), through the API, in PostgreSQL and in ClickHouse: the
+plan of `test_plan_grid.py`, whose every number is known, edited here and in Python side by side. Run `make up` first,
+then `pytest -m integration`."""
 
 from __future__ import annotations
 
@@ -22,14 +22,16 @@ from conftest import connect_as
 from test_forecast_runs import HORIZON
 from test_plan_grid import KEYS, LEVELS, UNPLACED, WEEKS, Grid, build, node, series
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError
+from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError
 from horizon.core.db_roles import API, WORKER
-from horizon.modules.planning.application.apply_edits import apply_edits
+from horizon.modules.planning.application.apply_edits import apply_edits, replay_edits
+from horizon.modules.planning.domain import edits as rules
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
 PLANNER, APPROVER = "demand-planner", "approver"
 Numbers = list[list[float]]  # by series, by week
+Shown = list[dict[str | None, list[float]]]  # by level asked for, by code, by week
 
 
 @dataclass
@@ -39,6 +41,7 @@ class Plan:
     grid: Grid
     id: str
     numbers: Numbers = field(default_factory=list)
+    added: dict[int, Numbers] = field(default_factory=dict)  # by edit, what it adds
 
     @classmethod
     async def new(cls, grid: Grid) -> Plan:
@@ -78,10 +81,53 @@ class Plan:
         made = await self.post(operation, value, *scope, **body)
         assert made.status_code == 202, made.text
         await self.apply()
+        before = [list(row) for row in self.numbers]
         self.expect(operation, value, *scope, first=body.get("first"), last=body.get("last"))
+        self.added[made.json()["seq"]] = minus(self.numbers, before)
         (edit,) = (await self.ask("GET", "/adjustments", params={"limit": 1})).json()["items"]
         assert edit["status"] == "applied", edit
         return edit  # type: ignore[no-any-return]
+
+    async def ask_undo(self, edit: dict[str, Any], *roles: str, key: str = "") -> httpx.Response:
+        path, headers = f"/adjustments/{edit['id']}:undo", self.grid.api.caller(self.grid.acme, roles or (PLANNER,))
+        headers |= {"Idempotency-Key": key} if key else {}
+        url = f"/v1/plan-versions/{self.id}{path}"
+        return await self.grid.api.http.post(url, headers=headers, json={"reason": "A mistake"})
+
+    async def undo(self, edit: dict[str, Any]) -> dict[str, Any]:
+        """Undo an edit, apply that, and take the same from `numbers`."""
+        made = await self.ask_undo(edit)
+        assert made.status_code == 202, made.text
+        return await self.undone(edit, made.json())
+
+    async def undone(self, edit: dict[str, Any], made: dict[str, Any]) -> dict[str, Any]:
+        await self.apply()
+        seq = made["seq"]
+        self.added[seq] = minus([[0.0] * HORIZON for _ in self.numbers], self.added[edit["seq"]])
+        self.numbers = minus(self.numbers, self.added[edit["seq"]])
+        (undo,) = (await self.ask("GET", "/adjustments", params={"limit": 1})).json()["items"]
+        assert (undo["seq"], undo["status"], undo["undoes"]) == (seq, "applied", edit["seq"]), undo
+        return undo  # type: ignore[no-any-return]
+
+    async def everything(self) -> Shown:
+        return [await self.consensus(name, level) for name in KEYS for level in (1, 3, 8)]
+
+    async def folds(self) -> list[int]:
+        query = "SELECT seq FROM planning.adjustment_folds WHERE plan_version_id = $1 ORDER BY seq"
+        return [row["seq"] for row in await self.grid.admin.fetch(query, uuid.UUID(self.id))]
+
+    async def lose(self, table: str, where: str = "1") -> None:
+        s = self.grid.serving
+        await s.clickhouse.execute(
+            s.admin,
+            f"DELETE FROM {table} WHERE plan_version_id = {{version:UUID}} AND {where}",  # noqa: S608
+            {"version": uuid.UUID(self.id)},
+        )
+
+    async def replay(self) -> None:
+        g = self.grid
+        s = g.serving
+        await replay_edits(g.work, s.clickhouse, s.identities, g.acme, uuid.UUID(self.id))
 
     def cells(self, *scope: Any, first: str | None = None, last: str | None = None) -> list[tuple[int, int]]:  # noqa: ANN401
         weeks = [
@@ -104,6 +150,18 @@ class Plan:
         for row, week in cells:
             self.numbers[row][week] *= after / total
 
+    async def from_forecast(self, value: float, *scope: Any) -> dict[str, Any]:  # noqa: ANN401
+        """Set the total of a scope that is at zero."""
+        before = [list(row) for row in self.numbers]
+        for row, week in self.cells(*scope):
+            self.numbers[row][week] = float(row * 10 + week + 1)
+        self.expect("set_total", value, *scope)
+        made = await self.post("set_total", value, *scope)
+        assert made.status_code == 202, made.text
+        await self.apply()
+        self.added[made.json()["seq"]] = minus(self.numbers, before)
+        return made.json()  # type: ignore[no-any-return]
+
     def sums(self, hierarchy: str, level: int) -> dict[str | None, list[float]]:
         found: dict[str | None, list[float]] = defaultdict(lambda: [0.0] * HORIZON)
         for keys, values in zip(series(), self.numbers, strict=True):
@@ -124,6 +182,18 @@ class Plan:
             for code, values in found.items():
                 assert values == pytest.approx(expected[code], rel=1e-9, abs=1e-5), (hierarchy, level, code)
                 assert min(values) >= 0
+
+
+def minus(numbers: Numbers, taken: Numbers) -> Numbers:
+    return [[one - other for one, other in zip(*rows, strict=True)] for rows in zip(numbers, taken, strict=True)]
+
+
+def same(found: Shown, wanted: Shown) -> bool:
+    """To the last digits of a float: ClickHouse adds in any order, so two reads of the same rows may differ there."""
+    return all(
+        set(one) == set(other) and all(one[code] == pytest.approx(other[code], rel=1e-12, abs=1.1e-6) for code in one)
+        for one, other in zip(found, wanted, strict=True)
+    )
 
 
 def levels(*scope: tuple[str, int, list[str | None]]) -> list[dict[str, Any]]:
@@ -452,6 +522,216 @@ def test_the_database_keeps_the_log_as_it_was_written(grid: Run, file_stack: Any
             await g.admin.execute(update.format("status = 'failed', error_code = 'x'"))
         audited = "SELECT count(*) FROM audit.events WHERE action = 'plan_version.adjusted' AND target_id = $1"
         assert await g.admin.fetchval(audited, plan.id) == 1
+
+    grid(scenario)
+
+
+def test_an_undo_gives_back_what_was_there(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan, item = await Plan.new(g), ("product", 1, ["I2"])
+        await plan.edit("scale", 1.37, ("location", 2, ["LO2-0"]))
+        for operation, value, where, periods in (
+            ("scale", 0.1, ("product", 3, ["PR3-0"]), {}),
+            ("delta", 123.4, ("channel", 1, ["H1"]), {"first": WEEKS[2].isoformat()}),
+            ("set_total", 0, item, {}),
+            ("set_total", 1e9, ("customer", 1, ["C0"]), {}),
+        ):
+            before = await plan.everything()
+            edit = await plan.edit(operation, value, where, **periods)
+            after = await plan.everything()
+            assert not same(after, before)
+            undo = await plan.undo(edit)
+            assert same(await plan.everything(), before)
+            assert (undo["operation"], undo["series"], undo["delta"]) == ("undo", edit["series"], -edit["delta"])
+            assert [undo[name] for name in ("scope", "first", "last")] == [edit[n] for n in ("scope", "first", "last")]
+            # An undo can be undone, and that too.
+            again = await plan.undo(undo)
+            assert same(await plan.everything(), after)
+            await plan.undo(again)
+            assert same(await plan.everything(), before)
+        # What an undo leaves behind is zero to the next edit, and not proportions to spread by.
+        await plan.edit("set_total", 0, item)
+        await plan.undo(await plan.from_forecast(1e13, item))
+        found = (await plan.preview("set_total", 100, item)).json()
+        assert (found["before"], found["basis"]) == (0, "statistical")
+        audited = (
+            "SELECT details->>'undoes' FROM audit.events WHERE action = 'plan_version.adjusted' AND target_id = $1"
+        )
+        assert "2" in [row[0] for row in await g.admin.fetch(audited, plan.id)]
+
+    grid(scenario)
+
+
+def test_an_edit_with_later_ones_on_it_is_not_undone(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan, inside = await Plan.new(g), ("product", 1, ["I0"])
+        start = await plan.everything()
+        first = await plan.edit("scale", 2, inside)
+        above = await plan.edit("scale", 0.1, ("product", 4, [node("product", "I0", 4)]))
+        await plan.edit("scale", 3, ("product", 1, ["I7"]), first=WEEKS[1].isoformat())
+        aside = await plan.edit("scale", 5, inside, first=WEEKS[1].isoformat())
+        found = refused(await plan.ask_undo(first), 409, "adjustment_built_on")
+        assert [one["seq"] for one in found["adjustments"]] == [4, 2]  # the newest first, and not the one elsewhere
+        assert found["adjustments"][1]["created_by"] and await plan.seq() == 4
+        assert [one["seq"] for one in refused(await plan.ask_undo(above), 409, "adjustment_built_on")["adjustments"]]
+
+        await plan.undo(aside)
+        assert (await plan.ask_undo(above)).status_code == 409  # the third, on one item under it
+        elsewhere = (await plan.ask("GET", "/adjustments")).json()["items"][-3]
+        await plan.undo(elsewhere)
+        made = await plan.ask_undo(above, key="once")
+        assert made.status_code == 202 and (await plan.ask_undo(above, key="once")).json() == made.json()
+        waiting = await plan.ask_undo(first)
+        refused(waiting, 409, "adjustments_pending")
+        assert waiting.headers["retry-after"] == "3"
+        await plan.apply()
+        plan.numbers = minus(plan.numbers, plan.added[2])
+        last = await plan.undo(first)
+        assert same(await plan.everything(), start)
+        await plan.check()
+
+        # Undone once; and an undo is not undone over what came after it.
+        assert [
+            one["seq"] for one in refused(await plan.ask_undo(first), 409, "adjustment_built_on")["adjustments"]
+        ] == [last["seq"]]
+        found = refused(await plan.ask_undo(made.json()), 409, "adjustment_built_on")
+        assert [one["seq"] for one in found["adjustments"]] == [last["seq"]]
+
+    grid(scenario)
+
+
+def test_what_cannot_be_undone(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan, where = await Plan.new(g), ("product", 1, ["I1"])
+        zeroed = await plan.edit("set_total", 0, where)
+        assert (await plan.post("set_total", 5, ("product", 1, ["I2"]))).status_code == 202
+        refused(
+            await plan.ask_undo((await plan.ask("GET", "/adjustments")).json()["items"][0]), 409, "adjustments_pending"
+        )
+        await plan.apply()
+        # One that failed changed nothing.
+        assert (await plan.post("set_total", 0, ("product", 1, ["I3"]))).status_code == 202
+        assert (await plan.post("scale", 2, ("product", 1, ["I3"]))).status_code == 202
+        await plan.apply()
+        failed = (await plan.ask("GET", "/adjustments")).json()["items"][0]
+        assert failed["status"] == "failed"
+        refused(await plan.ask_undo(failed), 422, "invalid_adjustment")
+        refused(await plan.ask_undo({"id": uuid.uuid4()}), 404, "adjustment_not_found")
+        other = await Plan.new(g)
+        refused(await other.ask_undo(zeroed), 404, "adjustment_not_found")
+        for role in ("viewer", APPROVER, "contributor"):
+            assert (await plan.ask_undo(zeroed, role)).status_code == 403
+        path = f"/plan-versions/{plan.id}/adjustments/{zeroed['id']}:undo"
+        gone = await g.ask("POST", path, PLANNER, tenant=g.other, json={"reason": "Not mine"})
+        refused(gone, 404, "plan_version_not_found")
+        # `undo` is asked for by its own route.
+        assert (await plan.post("undo", 1, where)).status_code == 422
+        headers = g.api.caller(g.acme, (PLANNER,)) | {"If-Match": "*"}
+        assert (await g.api.http.post(f"/v1/plan-versions/{plan.id}:submit", headers=headers)).status_code == 200
+        refused(await plan.ask_undo(zeroed), 409, "plan_version_wrong_state")
+
+    grid(scenario)
+
+
+@pytest.mark.parametrize("folded", [False, True])
+def test_replaying_the_events_gives_the_same_plan(grid: Run, monkeypatch: pytest.MonkeyPatch, folded: bool) -> None:
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1 if folded else 10**9)
+
+    async def scenario(g: Grid) -> None:
+        plan, chance = await Plan.new(g), random.Random(31 + folded)  # noqa: S311 - a repeatable test
+        made: list[dict[str, Any]] = []
+        undone = kept = 0
+        for _ in range(24):
+            if made and chance.random() < 0.4:
+                edit = made[-1] if chance.random() < 0.6 else chance.choice(made)
+                later = (await plan.ask_undo(edit)).json()
+                if later.get("code") != "adjustment_built_on":
+                    made.append(await plan.undone(edit, later))
+                    undone += 1
+                else:
+                    kept += 1
+                continue
+            hierarchy, level = chance.choice(sorted(KEYS)), chance.choice([1, 2, 5])
+            code = chance.choice(sorted(code for code in plan.sums(hierarchy, level) if code is not None))
+            operation = chance.choice(["set_total", "delta", "scale"])
+            value = {"set_total": 4000.0, "delta": 250.5, "scale": 0.6}[operation]
+            first = chance.randrange(HORIZON)
+            made.append(await plan.edit(operation, value, (hierarchy, level, [code]), first=WEEKS[first].isoformat()))
+        await plan.check()
+        assert undone >= 3 and kept and bool(await plan.folds()) == folded
+
+        before = await plan.everything()
+        for some in ("seq % 3 = 0", "1"):
+            await plan.lose("plan_edits", some)
+            await plan.lose("plan_folds")
+            assert not same(await plan.everything(), before)
+            await plan.replay()
+            assert same(await plan.everything(), before)
+        await plan.replay()  # nothing was lost
+        assert same(await plan.everything(), before)
+        await plan.undo(made[-1])
+        await plan.check()
+
+    grid(scenario)
+
+
+def test_many_edits_are_folded(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rules, "FOLD_ROWS", len(series()))
+
+    async def scenario(g: Grid) -> None:
+        plan, item = await Plan.new(g), ("product", 1, ["I0"])
+        small = await plan.edit("scale", 2, item)
+        assert await plan.folds() == []
+        assert (await plan.post("scale", 2, ("product", 1, ["NO"]))).status_code == 422
+        await plan.edit("scale", 1.5)
+        assert await plan.folds() == [2]
+        # A read takes the fold and not the rows that are in it.
+        kept = await plan.everything()
+        await plan.lose("plan_edits")
+        assert same(await plan.everything(), kept)
+        await plan.replay()
+        await plan.edit("delta", 70, item)
+        assert await plan.folds() == [2]
+        refused(await plan.ask_undo(small), 409, "adjustment_built_on")
+        await plan.check()
+
+        # A fold that fails is no fault of the edits; one that may be had later is asked for again.
+        real = ClickHouse.insert
+
+        def failing(code: int) -> Callable[..., Awaitable[None]]:
+            async def insert(self: ClickHouse, who: Any, sql: str, *args: Any, **options: Any) -> None:  # noqa: ANN401
+                if "plan_folds" in sql:
+                    raise ClickHouseError(code, "TEST")
+                await real(self, who, sql, *args, **options)
+
+            return insert
+
+        monkeypatch.setattr(ClickHouse, "insert", failing(241))
+        whole = await plan.edit("scale", 1.1)
+        assert await plan.folds() == [2]
+        await plan.check()
+        monkeypatch.setattr(ClickHouse, "insert", failing(202))
+        with pytest.raises(ClickHouseError):
+            await plan.apply()
+        monkeypatch.setattr(ClickHouse, "insert", real)
+        await plan.apply()
+        assert await plan.folds() == [2, 4]
+        await plan.check()
+        # What is in a fold is undone as anything else, and the next fold starts from the last one.
+        await plan.undo(whole)
+        await plan.edit("scale", 0.9, item)
+        assert await plan.folds() == [2, 4, 6]
+        await plan.check()
+
+        # Two workers at once, with an edit to apply and a fold to make.
+        for value in (1.2, 1.3):
+            assert (await plan.post("scale", value)).status_code == 202
+            plan.expect("scale", value)
+        for ended in await asyncio.gather(plan.apply(), plan.apply(), return_exceptions=True):
+            assert ended is None or (isinstance(ended, ClickHouseError) and ended.code in RETRYABLE), ended
+        await plan.apply()
+        assert (await plan.folds())[-1] == 8
+        await plan.check()
 
     grid(scenario)
 

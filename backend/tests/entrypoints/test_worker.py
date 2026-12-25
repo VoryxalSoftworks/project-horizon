@@ -17,6 +17,7 @@ from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main,
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.webhooks import api as webhooks
 
 
 def test_the_default_task_queue_runs_the_sample() -> None:
@@ -43,6 +44,16 @@ def test_only_the_notifications_queue_sends_mail() -> None:
     assert [queue for queue in queues if registration_of(queue).sends_mail] == [notifications.NOTIFICATIONS_TASK_QUEUE]
     with pytest.raises(RuntimeError, match="mail server"):
         REGISTRY[notifications.NOTIFICATIONS_TASK_QUEUE].activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
+
+
+def test_only_the_webhooks_queue_calls_customers_and_it_holds_nothing_else() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+
+    assert [queue for queue in queues if registration_of(queue).sends_webhooks] == [webhooks.WEBHOOKS_TASK_QUEUE]
+    registration = REGISTRY[webhooks.WEBHOOKS_TASK_QUEUE]
+    assert (registration.uses_lake, registration.sends_mail, registration.manages_members) == (False, False, False)
+    with pytest.raises(RuntimeError, match="tenants' keys"):
+        registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
 
 
 def test_the_default_task_queue_runs_the_purge_of_expired_grant_records() -> None:

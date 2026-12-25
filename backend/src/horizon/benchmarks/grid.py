@@ -2,6 +2,9 @@
 series, one request at a time. And how long the ranges of the same rows take (`grid:ranges`, #418), which are asked for
 after the numbers and have no target.
 
+The same queries also go to a second plan on the same run that has many edits (#31), as slow as the worker leaves one to
+read: edits of the whole plan that are folded, and after the fold as many rows of small edits as do not fold yet.
+
 It runs on the local stack (`make up`), in databases of its own that it drops at the end. The rows are made by the
 databases from numbers, in the tables' own shape, so it measures reading and not loading. The requests go through the
 whole API in this process: identity, rate limits, validation, PostgreSQL, ClickHouse and the answer's JSON.
@@ -47,6 +50,9 @@ from horizon.entrypoints.api import create_app
 ITEMS, LOCATIONS, CHANNELS, CUSTOMERS = 4_000, 25, 2, 500
 SERIES = ITEMS * LOCATIONS * CHANNELS
 PERIODS = 52
+EDITED = 300  # series, by each of the small edits
+EDITS = SERIES // 2 // EDITED  # of them: as many as the worker leaves unfolded (planning, `needs_fold`)
+FOLDED = 5  # edits of the whole plan, in the fold
 ERRORS = 52  # per series: four test origins of 13 weeks
 # Members under one node of each level above them, level 2 first.
 FANOUT = {
@@ -119,11 +125,12 @@ def busy(seconds: float = 1.0) -> float | None:
 
 
 def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[float | None], str]:
-    """`repeats` requests of each kind, taken in turns, after one of each that is not counted, for the numbers and for
-    the ranges. Also how busy the machine was before, between and after them, and what it is."""
+    """`repeats` requests of each kind, taken in turns, after one of each that is not counted, for the numbers, of the
+    plan without edits and of the one with many, and for the ranges. Also how busy the machine was before, between and
+    after them, and what it is."""
     logging.getLogger("opentelemetry").setLevel(logging.CRITICAL)  # the collector need not run
     name = f"horizon_grid_{uuid.uuid4().hex[:8]}"
-    tenant, version = uuid.uuid4(), uuid.uuid4()
+    tenant, version, edited = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     changed = {
         "HORIZON_ENVIRONMENT": "local",
         "HORIZON_PG_DATABASE": name,
@@ -141,9 +148,9 @@ def run(repeats: int, backend: Path) -> tuple[list[Timed], list[Timed], list[flo
         config = Config(toml_file=str(backend / "pyproject.toml"), stdout=io.StringIO())
         config.attributes["configure_logging"] = False
         command.upgrade(config, "head")
-        asyncio.run(_prepare(name, tenant, version))
+        asyncio.run(_prepare(name, tenant, version, edited))
         load = [busy()]
-        timed, ranges = asyncio.run(_time(version, repeats, load))
+        timed, ranges = asyncio.run(_time(version, edited, repeats, load))
         return timed, ranges, [*load, busy()], asyncio.run(_machine())
     finally:
         asyncio.run(_drop(name, tenant))
@@ -175,15 +182,23 @@ async def _with_clickhouse(work: Callable[[ClickHouse], Awaitable[None]]) -> Non
         await clickhouse.aclose()
 
 
-async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
-    """The plan version, its trees and what the grid reads, as the loads leave them. The benchmark's own database, so
-    the keys to tables it does not read (runs, snapshots) are not checked."""
+async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID, edited: uuid.UUID) -> None:
+    """The two plan versions, their trees and what the grid reads, as the loads and the edits leave them. The
+    benchmark's own database, so the keys to tables it does not read (runs, snapshots) are not checked."""
     run_id = uuid.uuid4()
     trees = {hierarchy: uuid.uuid4() for hierarchy in FANOUT}
     statements = [
         "SET session_replication_role = replica",
         "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by) "  # noqa: S608
-        f"VALUES ('{tenant}', '{version}', 'default', 1, 'Benchmark', '{run_id}', 'benchmark')",
+        f"VALUES ('{tenant}', '{version}', 'default', 1, 'Benchmark', '{run_id}', 'benchmark'), "
+        f"('{tenant}', '{edited}', 'default', 2, 'With edits', '{run_id}', 'benchmark')",
+        "INSERT INTO planning.adjustments (tenant_id, id, plan_version_id, seq, base_seq, operation, value, scope, "  # noqa: S608
+        "first_period, last_period, reason, created_by, status, series, delta, ended_at) "
+        f"SELECT '{tenant}', gen_random_uuid(), '{edited}', n, n - 1, 'scale', 1.01, '[]', '2026-01-05', '2026-12-28', "
+        f"'Benchmark', 'benchmark', 'applied', CASE WHEN n > {FOLDED} THEN {EDITED} ELSE {SERIES} END, 0, now() "
+        f"FROM generate_series(1, {FOLDED + EDITS}) n",
+        "INSERT INTO planning.adjustment_folds (tenant_id, plan_version_id, seq, series) "  # noqa: S608
+        f"VALUES ('{tenant}', '{edited}', {FOLDED}, {SERIES})",
         "INSERT INTO planning.grid_loads "  # noqa: S608
         "(tenant_id, kind, target_id, rows, first_period, periods, bucket, demand_types) "
         f"VALUES ('{tenant}', 'run', '{run_id}', {SERIES}, '2026-01-05', {PERIODS}, 'week', '{{order,shipment}}')",
@@ -195,7 +210,8 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
         levels = [(1, 1), *enumerate(FANOUT[hierarchy], start=2)]
         statements += [
             "INSERT INTO planning.plan_version_hierarchies "  # noqa: S608
-            f"VALUES ('{tenant}', '{version}', '{hierarchy}', 1, '{tree}')",
+            f"VALUES ('{tenant}', '{version}', '{hierarchy}', 1, '{tree}'), "
+            f"('{tenant}', '{edited}', '{hierarchy}', 1, '{tree}')",
             f"INSERT INTO planning.grid_loads (tenant_id, kind, target_id, rows) "  # noqa: S608
             f"VALUES ('{tenant}', 'hierarchy', '{tree}', {MEMBERS[hierarchy]})",
         ]
@@ -225,13 +241,16 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
         def code(hierarchy: str, place: str) -> str:
             return f"concat('{PREFIX[hierarchy]}1-', leftPad(toString({place}), 5, '0'))"
 
-        keys = (
-            "toUUID(getSetting('SQL_tenant_id')), {run:UUID}, toDate('2026-01-01'), 'benchmark', cityHash64(number), "
+        own = "toUUID(getSetting('SQL_tenant_id'))"
+        series = (
+            "cityHash64(number), "
             f"{code('product', f'number % {ITEMS}')}, {code('location', f'intDiv(number, {ITEMS}) % {LOCATIONS}')}, "
             f"{code('customer', f'cityHash64(number, 7) % {CUSTOMERS}')}, "
             f"{code('channel', f'intDiv(number, {ITEMS * LOCATIONS})')}, "
             "if(cityHash64(number, 9) % 10 = 0, 'shipment', 'order')"  # a query reads both and answers one
         )
+        keys = f"{own}, {{run:UUID}}, toDate('2026-01-01'), 'benchmark', {series}"
+        added = f"arrayMap(lag -> (cityHash64(number, lag, seq) % 10000) / 10000, range({PERIODS}))"
         for rows in (
             f"forecast_series SELECT {keys}, 1, toDate('2026-01-05'), {PERIODS}, "
             f"arrayMap(lag -> 50 + (cityHash64(number, lag) % 10000) / 100, range({PERIODS}))",
@@ -239,6 +258,19 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
             f"arrayMap(one -> toFloat32((cityHash64(number, one, 3) % 10000) / 100 - 50), range({ERRORS}))",
         ):
             await clickhouse.execute(batch, f"INSERT INTO {rows} FROM numbers({SERIES})", {"run": run_id})
+        # Each small edit is of consecutive series: of that many items, in one place.
+        whole, small = f"numbers({SERIES})", f"numbers({EDITS * EDITED})"
+        for table, seq, rows in (
+            *(("plan_edits", f"{seq}", whole) for seq in range(1, FOLDED + 1)),
+            ("plan_folds", f"{FOLDED}", whole),
+            ("plan_edits", f"{FOLDED + 1} + intDiv(number, {EDITED})", small),
+        ):
+            await clickhouse.execute(
+                batch,
+                f"INSERT INTO {table} SELECT {own}, {{version:UUID}}, toUInt32({seq}) AS seq, {series}, {added} "  # noqa: S608
+                f"FROM {rows}",
+                {"version": edited},
+            )
         for hierarchy, tree in trees.items():
             nodes = ", ".join(
                 f"concat('{PREFIX[hierarchy]}{level}-', leftPad(toString(intDiv(number, {under})), 5, '0'))"
@@ -254,10 +286,15 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
     await _with_clickhouse(fill)
 
 
-async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> tuple[list[Timed], list[Timed]]:
+async def _time(
+    version: uuid.UUID, edited: uuid.UUID, repeats: int, load: list[float | None]
+) -> tuple[list[Timed], list[Timed]]:
     app = create_app(load_settings().model_copy(update={"otlp_endpoint": None}))
     asked = queries(random.Random(42))  # noqa: S311 - which nodes to ask for
-    timed = {route: {name: Timed(name, []) for name in asked} for route in ("query", "ranges")}
+    timed = {
+        (plan, route): {name: Timed(name + more, []) for name in asked}
+        for plan, route, more in ((version, "query", ""), (edited, "query", ", edited"), (version, "ranges", ""))
+    }
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://benchmark") as http,
@@ -267,15 +304,18 @@ async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> t
                 load.append(busy(0.5))
             for name, body in asked.items():
                 request = {"demand_type": "order", **body()}
-                for route, times in timed.items():
+                for (plan, route), times in timed.items():
                     started = time.perf_counter()
-                    answer = await http.post(f"/v1/plan-versions/{version}/grid:{route}", json=request)
+                    answer = await http.post(f"/v1/plan-versions/{plan}/grid:{route}", json=request)
                     milliseconds = (time.perf_counter() - started) * 1000
                     if answer.status_code != 200 or not answer.json()["rows"]:
                         raise ValueError(f"{route}, {name}: the API answered {answer.status_code}: {answer.text[:300]}")
+                    if plan == edited and route == "query" and answer.json()["seq"] != FOLDED + EDITS:
+                        raise ValueError("the edited plan does not have its edits")
                     if turn:
                         times[name].milliseconds.append(milliseconds)
-    return list(timed["query"].values()), list(timed["ranges"].values())
+    numbers = [*timed[version, "query"].values(), *timed[edited, "query"].values()]
+    return numbers, list(timed[version, "ranges"].values())
 
 
 async def _drop(name: str, tenant: uuid.UUID) -> None:
@@ -331,22 +371,23 @@ async def _machine() -> str:
 def report(timed: list[Timed], ranges: list[Timed], load: list[float | None], machine: str) -> tuple[str, bool]:
     """The report, and whether every kind of query was within the target."""
     lines = [
-        f"grid:query on {SERIES:,} series x {PERIODS} weeks, one request at a time",
+        f"grid:query on {SERIES:,} series x {PERIODS} weeks, one request at a time; edited: {FOLDED} edits of every "
+        f"series, folded, and {EDITS} of {EDITED} since",
         machine,
     ]
     for one in timed:
         p50, p95 = statistics.median(one.milliseconds), one.quantile(0.95)
         flag = "" if p95 < TARGET_MS else f"  <- over {TARGET_MS:.0f} ms"
         lines.append(
-            f"  {one.name:<32} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms "
+            f"  {one.name:<40} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms "
             f"({len(one.milliseconds)}){flag}"
         )
     whole = Timed("every query", [value for one in timed for value in one.milliseconds])
-    lines.append(f"  {whole.name:<32} p50 {whole.quantile(0.5):6.0f}  p95 {whole.quantile(0.95):6.0f} ms")
+    lines.append(f"  {whole.name:<40} p50 {whole.quantile(0.5):6.0f}  p95 {whole.quantile(0.95):6.0f} ms")
     lines.append("grid:ranges, the ranges of the same rows, asked for after them (no target)")
     for one in ranges:
         p50, p95 = statistics.median(one.milliseconds), one.quantile(0.95)
-        lines.append(f"  {one.name:<32} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms")
+        lines.append(f"  {one.name:<40} p50 {p50:6.0f}  p95 {p95:6.0f}  max {max(one.milliseconds):6.0f} ms")
     known = [value for value in load if value is not None]
     use = f"{statistics.median(known):.0f} % (median), {max(known):.0f} % at most" if known else "unknown"
     lines.append(f"machine in use by everything else: {use}")

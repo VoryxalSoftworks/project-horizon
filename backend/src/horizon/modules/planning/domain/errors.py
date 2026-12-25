@@ -99,8 +99,28 @@ class AdjustmentStale(PlanningError):
         self.edits = tuple(edits)
 
 
+class AdjustmentNotFound(PlanningError):
+    """No such edit of the plan version."""
+
+    code = "adjustment_not_found"
+    status = 404
+    title = "Edit not found"
+
+
+class AdjustmentBuiltOn(PlanningError):
+    """Later edits changed the same scope and stand on this one: they are undone first, the newest first."""
+
+    code = "adjustment_built_on"
+    status = 409
+    title = "Later edits stand on this one"
+
+    def __init__(self, message: str, *, edits: Sequence[Edit]) -> None:
+        super().__init__(message)
+        self.edits = tuple(edits)
+
+
 class AdjustmentsPending(RetryLater, PlanningError):
-    """Edits of the version are still being applied: nobody reviews half of one."""
+    """Edits of the version are still being applied: nobody reviews half of one, or undoes it."""
 
     code = "adjustments_pending"
     status = 409
