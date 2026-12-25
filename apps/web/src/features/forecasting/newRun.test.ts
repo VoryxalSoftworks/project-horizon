@@ -125,4 +125,13 @@ describe("the stock balances offered", () => {
     expect(offered(both, of("edge", both, "2024-01-01", "2024-12-02"))).toBe("edge");
     expect(offered(both, of("last day", both, "2026-12-20", "2027-01-10"))).toBe("last day");
   });
+
+  it("are not from before the five years of a longer history", () => {
+    const long = { bucket: "week", first: "2019-12-30", last: "2026-12-14" } as const;
+    const start = later("2026-12-21", -260, "week");
+    const from = (day: string) =>
+      balancesFor({ keys: both, bucket: "week" }, long, "2026-12-21", [of("one", both, day)])?.id;
+    expect(from(later(start, -1, "day"))).toBeUndefined();
+    expect(from(start)).toBe("one");
+  });
 });

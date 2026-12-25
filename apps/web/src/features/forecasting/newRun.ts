@@ -107,23 +107,25 @@ export type Balances = Inventory & { first_day: string; last_day: string };
 
 /**
  * The newest stock balances that a run of this data can use, of `inventory` with the newest first. A run finds the
- * balance of a series by its item and, when the data has locations, its location. It reads the balances of its own
- * history only, so some must be from it. Their kind of period may be another (04-forecasting-engine.md §4).
+ * balance of a series by its item and, when the data has locations, its location. It reads the balances of the
+ * history it uses only, so some must be from it. Their kind of period may be another (04-forecasting-engine.md §4).
  */
 export function balancesFor(
   { keys }: Grain,
-  { first }: History,
+  { bucket, first }: History,
   asOf: string,
   inventory: Inventory[],
 ): Balances | undefined {
   const needed = ["item_code", ...(keys.includes("location_code") ? ["location_code"] : [])];
+  const longest = later(asOf, -RULES[bucket].most, bucket);
+  const start = first > longest ? first : longest;
   const fitting = inventory.filter(
     (one): one is Balances =>
       needed.every((key) => one.grain.keys.includes(key)) &&
       one.first_day !== null &&
       one.last_day !== null &&
       one.first_day < asOf &&
-      one.last_day >= first,
+      one.last_day >= start,
   );
   const [newest] = fitting;
   if (newest === undefined) return undefined;
