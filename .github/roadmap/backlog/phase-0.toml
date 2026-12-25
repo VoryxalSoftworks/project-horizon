@@ -2019,3 +2019,15 @@ acceptance = [
   "A test fails when one of these places no longer refers to the section",
 ]
 prereqs = []
+
+[[issue]]
+key = "p0-integration-three-parts"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the integration tests end inside their time limit"
+outcome = "The integration tests of a pull request end inside their job's 10 minutes again. The suite runs in two jobs, and part 1 has grown to between 7 and 10 minutes: it was cancelled at the limit once on #479 and twice on #482, whose tests were not at fault, and every pull request that adds database tests will meet it."
+acceptance = [
+  "The suite runs in three jobs, and every test file runs in exactly one of them",
+  "The longest of the three has at least 2 minutes to spare, reported on the pull request",
+]
+prereqs = []

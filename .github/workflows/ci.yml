@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]  # the suite in two jobs, each under 10 minutes (testing-strategy §2)
+        part: [1, 2, 3]  # the suite in three jobs, each under 10 minutes (testing-strategy §2)
     services:
       postgres:
         image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -199,7 +199,7 @@ jobs:
           cache-dependency-path: apps/bridge-agent/go.sum
       - run: uv sync --locked
       # As many processes as in `backend`, whole files at a time: every test has its own databases and tenants.
-      - run: uv run --no-sync pytest -m integration -n logical --maxprocesses 4 --dist loadfile --cov --cov-report= --part ${{ matrix.part }}/2
+      - run: uv run --no-sync pytest -m integration -n logical --maxprocesses 4 --dist loadfile --cov --cov-report= --part ${{ matrix.part }}/3
         env:
           COVERAGE_FILE: .coverage.${{ matrix.part }}
       - uses: actions/upload-artifact@v4
@@ -212,7 +212,7 @@ jobs:
           retention-days: 1
 
   coverage:
-    # One report of the unit tests and the two integration parts, in the job summary and in one comment on the PR.
+    # One report of the unit tests and the three integration parts, in the job summary and in one comment on the PR.
     needs: [changes, backend, integration]
     if: ${{ !cancelled() && needs.changes.outputs.coverage != 'false' }}
     runs-on: ${{ github.event.repository.private && (vars.HORIZON_PR_RUNNERS != 'shared' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.event.sender.login == github.event.pull_request.user.login && format('horizon-ci-{0}', github.event.pull_request.user.login) || vars.HORIZON_RUNNER) || 'ubuntu-latest' }}
@@ -236,7 +236,7 @@ jobs:
           merge-multiple: true
       - name: Coverage report
         run: |
-          for part in unit 1 2; do
+          for part in unit 1 2 3; do
             [ -f ".coverage.$part" ] || printf '**Partial:** the job of the tests `%s` left no coverage data.\n\n' "$part"
           done > coverage.md
           # The version of backend/uv.lock, without installing the backend.
