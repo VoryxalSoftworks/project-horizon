@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 from horizon.core.clickhouse import Row, Serving, Value
@@ -12,6 +13,7 @@ from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.forecasting.domain.ranges import GroupKey
 from horizon.modules.forecasting.domain.review import ForecastPoint, SeriesKeys
+from horizon.modules.forecasting.domain.run_policies import POLICY_KEYS, POLICY_VALUES, RunPolicy
 
 _SEARCH = (
     " AND (positionCaseInsensitiveUTF8(item_code, {search:String}) > 0"
@@ -152,6 +154,40 @@ async def group_forecasts(
             )
         )
     return found
+
+
+_POLICY_KEY = "(item_code, location_code, toString(demand_type))"  # the table's order after the run
+
+
+async def list_policies(
+    serving: Serving,
+    context: TenantContext,
+    run_id: UUID,
+    item_code: str | None,
+    after: tuple[str, str, str] | None,
+    limit: int,
+) -> list[RunPolicy]:
+    """Up to `limit` inventory policies of the run after `after` (`POLICY_KEYS`), of one item when it is given."""
+    sql = f"SELECT {', '.join((*POLICY_KEYS, *POLICY_VALUES))} FROM inventory_policies WHERE run_id = {{run:UUID}}"  # noqa: S608 - constants
+    params: dict[str, Value] = {"run": run_id, "limit": limit}
+    if item_code is not None:
+        sql += " AND item_code = {only:String}"
+        params["only"] = item_code
+    if after is not None:
+        sql += f" AND {_POLICY_KEY} > ({{item:String}}, {{location:String}}, {{type:String}})"
+        params |= {"item": after[0], "location": after[1], "type": after[2]}
+    sql += f" ORDER BY {_POLICY_KEY} LIMIT {{limit:UInt32}}"
+    return [_policy(row) for row in await query_serving(serving, context, sql, params)]
+
+
+async def has_policies(serving: Serving, context: TenantContext, run_id: UUID) -> bool:
+    sql = "SELECT 1 AS found FROM inventory_policies WHERE run_id = {run:UUID} LIMIT 1"
+    return bool(await query_serving(serving, context, sql, {"run": run_id}))
+
+
+def _policy(row: Row) -> RunPolicy:
+    keys: dict[str, Any] = {key: row[key] or None for key in POLICY_KEYS}
+    return RunPolicy(**(keys | {name: row[name] for name in POLICY_VALUES} | {"item_code": row["item_code"]}))
 
 
 def _sums(value: object) -> list[float | None]:

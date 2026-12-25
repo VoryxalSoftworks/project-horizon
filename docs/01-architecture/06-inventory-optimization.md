@@ -49,7 +49,7 @@ The protection interval is P = L + R (lead time + review period). Instead of the
 
 This handles skewed, intermittent demand and variable lead times correctly. Those are exactly the cases where rule-of-thumb policies over-stock the long tail and under-stock volatile movers.
 
-**Implemented: safety stock and reorder points** (`horizon.ml.safety_stock`, `inventory.api`, #33). After its segments, every forecast run stores the table `inventory_policies`: a row per item-location with its order-up-to level, safety stock and reorder point, and every number they came from. The run's output manifest covers it.
+**Implemented: safety stock and reorder points** (`horizon.ml.safety_stock`, `inventory.api`, #33). After its segments, every forecast run stores the table `inventory_policies`: a row per item-location with its order-up-to level, safety stock and reorder point, and every number they came from. The run's output manifest covers it. It is loaded into ClickHouse with the run's other projections, and `GET /v1/forecast-runs/{run_id}/inventory-policies` answers from there ([API design](09-api-design.md); #455).
 
 - **What a tenant sets.** `PUT /v1/inventory/policies` gives item-locations their own lead time, its standard deviation, review period and service level, and `PUT /v1/inventory/policy-defaults` the first three for the ones without. Each save is audited, is kept as new rows of `inventory.policies`, and counts from the next run registered. A row says where each value came from (`*_basis`).
 - **Without a value.** A service level is the segment's (§5), a review period is 7 days, and a lead time without a deviation is constant. Without a lead time there are no levels, and `uncomputed` is `no_lead_time`: none is assumed. It is `horizon_too_short` when P is longer than the forecast, and `no_forecast` for a series that has none.
@@ -59,7 +59,7 @@ This handles skewed, intermittent demand and variable lead times correctly. Thos
 - **Simulated lead times** are drawn from a gamma until there is a receipt history. `horizon_too_short` looks at the mean lead time only: a draw longer than the forecast goes on at the forecast's average demand, so a very variable lead time needs a longer horizon to be exact.
 - **Correlation** is measured on the errors of the backtest, between the periods of a forecast and between the series of an item-location, over all the series of a demand class. A class with fewer than 200 pairs of errors takes the value of all, and a negative correlation counts as zero. With too few pairs in all, and in a run that does not average models, there is none and they count as independent. Each has its `*_correlation_basis`, which says which it was. The class of an item-location is that of the series with most of its demand.
 - **Levels.** The target is the cycle service level. Safety stock can be below zero, for very skewed demand at a low level. The reorder point is the expected demand over the lead time plus the safety stock; with a review period of 0 it is the `s` of (s, Q).
-- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes. The API does not answer with the results yet: its identity reads only exports in the lake, so they need a projection ([#455](https://github.com/VoryxalSoftworks/project-horizon/issues/455)).
+- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes.
 
 ## 5. Service-level optimization
 

@@ -213,6 +213,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
+| `run_without_inventory_policies` | 409 | Forecast run has no inventory policies | `modules.forecasting.domain.run_policies` |
 | `run_without_ranges` | 409 | Forecast run has no ranges for groups | `modules.forecasting.domain.ranges` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
@@ -341,8 +342,9 @@ The forecast review reads a run without a file ([forecasting §12.1](04-forecast
 3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
 4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
 5. `GET /v1/forecast-runs/{run_id}/ranges?by=total|item|location|customer|channel` returns, for each group of series that share a key, the sum of their forecasts and its range by period, paginated by code ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). A group is of one demand type. Ranges cannot be added: ask for the group. `422 unknown_grouping` for a key the series do not have; `409 run_without_ranges` for a run made before #401 or with the choice rule before #28.
+6. `GET /v1/forecast-runs/{run_id}/inventory-policies` lists the safety stock, reorder point and order-up-to level of each item-location, paginated by item and location, or of one item with `item_code` (exact). Each has the numbers it came from, and a `*_basis` that says where a value was set ([inventory §4](06-inventory-optimization.md)). Clients must accept a basis they do not know: more may be added. `uncomputed` says why there are no levels. `409 run_without_inventory_policies` for a run made before #33, or loaded before #455 and not re-driven since, or whose projections retention deleted.
 
-Series reads answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
+Reads 3 to 6 answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
 
 The planning grid reads a plan version by levels ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Any role reads it, at 5 rate-limit tokens per call. `POST /v1/plan-versions/{plan_version_id}/grid:query` takes:
 

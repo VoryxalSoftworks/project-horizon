@@ -7,8 +7,8 @@ the tenant's events for the calendar features (#98).
 - Any role of the tenant reads forecasts, so any role exports and downloads them (08 §3, until the identity
   module's policy engine).
 - A tenant admin or a planning admin saves or deletes a scope's schedule; any role reads them.
-- A run's series and charts are read from its projections in ClickHouse, as the tenant's reader: `409
-  run_not_projected` until they are loaded, `503 serving_unavailable` where ClickHouse is not configured.
+- A run's series, charts and inventory policies are read from its projections in ClickHouse, as the tenant's reader:
+  `409 run_not_projected` until they are loaded, `503 serving_unavailable` where ClickHouse is not configured.
 - Starting a run needs `tenant-admin` or `planning-admin`. The run appears in the run's reads once the worker
   registers it, seconds later; `Idempotency-Key` makes a retried start return the same run.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
@@ -19,6 +19,7 @@ the tenant's events for the calendar features (#98).
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import uuid
@@ -68,6 +69,7 @@ from horizon.modules.forecasting.domain.exports import (
 )
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
+from horizon.modules.forecasting.domain.run_policies import RunPolicy, RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import (
     MODELS,
     SCOPE_PATTERN,
@@ -766,6 +768,53 @@ class GroupRangeOut(_Model):
         )
 
 
+class RunPolicyOut(_Model):
+    """An item-location's levels in this run, with every number they came from. A `*_basis` says where the value was
+    set; more of them may be added."""
+
+    item_code: str
+    location_code: str | None = Field(description="Null when the demand has no locations")
+    demand_type: str | None = Field(description="The one the levels were made from; null when the demand has none")
+    segment: str = Field(description="`AX` to `CZ`: value share, then how steady the demand is")
+    demand_class: str | None = Field(
+        description="Of the series with most of the demand, such as `smooth` or `intermittent`; null without one"
+    )
+    service_level: float = Field(description="Cycle service level, 0 to 1")
+    service_level_basis: str = Field(description="`segment`, or `item_location` when it has its own")
+    lead_time_days: float | None = Field(description="Null when none was set: then there are no levels")
+    lead_time_basis: str | None = Field(description="`item_location` or `default`; null without a lead time")
+    lead_time_deviation_days: float = Field(description="Standard deviation of the lead time")
+    lead_time_deviation_basis: str = Field(
+        description="`item_location`, `default`, or `constant`: none was set, so it is 0"
+    )
+    review_days: float = Field(description="Days between orders")
+    review_basis: str = Field(description="`item_location`, `default`, or `standard`: none was set, so it is weekly")
+    expected_demand: float | None = Field(description="Over the lead time and the review period")
+    lead_time_demand: float | None = Field(description="Expected over the lead time")
+    deviation: float | None = Field(
+        description="Standard deviation of the demand over the lead time and the review period"
+    )
+    period_correlation: float = Field(description="Between periods, of the errors of the run's backtest")
+    period_correlation_basis: str = Field(
+        description="What it was measured on: `demand_class`, `all` series, or `none`, for periods taken as independent"
+    )
+    series_correlation: float = Field(description="Between the series of an item-location, of the same errors")
+    series_correlation_basis: str = Field(description="As `period_correlation_basis`")
+    method: str | None = Field(
+        description="How demand over the interval was made: `gamma` or `simulation`; null without levels"
+    )
+    order_up_to: float | None = Field(description="The level an order brings the stock position to")
+    safety_stock: float | None = Field(description="`order_up_to` less `expected_demand`")
+    reorder_point: float | None = Field(description="`lead_time_demand` plus `safety_stock`")
+    uncomputed: str | None = Field(
+        description="Why there are no levels, such as `no_lead_time`, `horizon_too_short` or `no_forecast`"
+    )
+
+    @classmethod
+    def of(cls, policy: RunPolicy) -> RunPolicyOut:
+        return cls(**dataclasses.asdict(policy))
+
+
 @router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def list_runs(
@@ -834,3 +883,21 @@ async def list_run_ranges(
     or channel. The range of a group is not the sum of its series' ranges, and ranges of groups cannot be added."""
     found, cursor = await review.list_ranges(database, serving, identity.tenant, run_id, by, page)
     return CursorPage(items=[GroupRangeOut.of(group) for group in found], next_cursor=cursor)
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-policies", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, ServingBusy)
+async def list_run_policies(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    item_code: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+) -> CursorPage[RunPolicyOut]:
+    """The safety stock, reorder point and order-up-to level of each item-location of the run, by item and location,
+    with the numbers that explain them."""
+    found, cursor = await review.list_policies(database, serving, identity.tenant, run_id, page, item_code)
+    return CursorPage(items=[RunPolicyOut.of(policy) for policy in found], next_cursor=cursor)

@@ -27,6 +27,7 @@ from test_data_quality import SMALL
 from test_demand_snapshots import committed
 from test_forecast_runs import ACTOR, manifest
 from test_ingestion import grants, new_tenant, runtime
+from test_run_inventory_policies import COUNT, policy, store
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_retention, provision_tenant
@@ -145,10 +146,12 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
 ) -> None:
     async def scenario(x: Loading, api: UnitOfWork) -> None:
         old = await x.completed_run()
+        await store(x.storage, x.acme, old, policy("A"))
         await x.project(old)
         await published(x, old)
         later = await committed(x.acme, b"sku,week,qty\nA," + str(week(0)).encode() + b",99\n")  # rewrites a month
         new = await x.completed_run(later)
+        await store(x.storage, x.acme, new, policy("A"), policy("B"))
         await x.project(new)
         await published(x, new)
         now = datetime.now(UTC)
@@ -165,6 +168,7 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         assert await forecast_rows(x, new) == await lake_rows(x.storage, x.acme, new)
         assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": old}) == 0
         assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": new}) == 3
+        assert [await x.rows(COUNT, {"r": run_id}) for run_id in (old, new)] == [0, 2]
         assert (
             await x.rows("SELECT count() AS n FROM snapshot_files WHERE snapshot_id = {s:UUID}", {"s": x.snapshot.id})
             == 0
