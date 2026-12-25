@@ -1,0 +1,286 @@
+"""The routes of a plan version's edits (issue #431, 05-planning-engine §3 to §5, 09-api-design §4). Keep handlers
+thin."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from datetime import date, datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from horizon.core.auditing import audited, not_audited
+from horizon.core.http.contract import raises
+from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import ServingBusy, WorkflowsUnavailable
+from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
+from horizon.core.http.identity import Identity
+from horizon.core.http.pagination import CursorPage, PageParams, page_params
+from horizon.core.http.permissions import require_permission
+from horizon.core.http.problems import problem
+from horizon.core.http.rate_limits import cost
+from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
+from horizon.core.permissions import Permission
+from horizon.modules.audit.api import Caller
+from horizon.modules.planning.application import edits as service
+from horizon.modules.planning.application.edits import Asked, Preview
+from horizon.modules.planning.domain.demand_types import DemandType
+from horizon.modules.planning.domain.edits import Basis, Edit, EditStatus, Operation
+from horizon.modules.planning.domain.errors import (
+    AdjustmentStale,
+    DemandTypeRequired,
+    GridLoadFailed,
+    GridNotReady,
+    InvalidAdjustment,
+    InvalidGridQuery,
+    NothingToSpread,
+    PlanVersionNotFound,
+    PlanVersionWrongState,
+)
+from horizon.modules.planning.domain.grid import OUTSIDE, Filter, Hierarchy
+from horizon.modules.planning.http.grid import Code, LevelIn, starter
+from horizon.modules.planning.workflows.grid_load_starter import start_edits
+
+router = api_router(tags=["planning"])
+
+LISTED = 20  # the edits that an answer names, at most
+_EDIT = Depends(require_permission(Permission.CONSENSUS_EDIT))
+_REFUSALS = (
+    PlanVersionNotFound,
+    PlanVersionWrongState,
+    InvalidGridQuery,
+    InvalidAdjustment,
+    NothingToSpread,
+    DemandTypeRequired,
+    GridNotReady,
+    GridLoadFailed,
+    ServingBusy,
+    WorkflowsUnavailable,
+)
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScopeIn(LevelIn):
+    codes: list[Code | None] = Field(
+        min_length=1,
+        max_length=200,
+        description="Any of them; null, alone, for the series under no node. The codes of a scope have a limit of "
+        "about 30,000 characters",
+    )
+
+    def filter(self) -> Filter:
+        if None in self.codes and (len(self.codes) > 1 or self.level == 1):
+            raise InvalidAdjustment("null stands alone, at level 2 or above")
+        return Filter(self.level_of(), tuple(code or OUTSIDE for code in self.codes))
+
+
+class PreviewIn(_Model):
+    operation: Operation = Field(
+        description="`set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: "
+        "it is multiplied by `value`. The proportions between its series and periods stay"
+    )
+    value: float = Field(allow_inf_nan=False)
+    scope: list[ScopeIn] = Field(
+        max_length=32,
+        description="A series passes all of them: the levels and codes of a cell's row, and the grid's filters. Empty: "
+        "the whole plan",
+    )
+    first: date | None = Field(default=None, description="Only the plan's periods that start on this day or later")
+    last: date | None = Field(default=None, description="Only the plan's periods that start on this day or before")
+    demand_type: DemandType | None = Field(
+        default=None, description="Needed when the plan's series are of several demand types"
+    )
+
+    def asked(self) -> Asked:
+        scope = tuple(one.filter() for one in self.scope)
+        return Asked(self.operation, self.value, scope, self.first, self.last, self.demand_type)
+
+
+class AdjustmentIn(PreviewIn):
+    base_seq: int = Field(ge=0, description="The `seq` of the numbers that its author saw")
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$")
+    ]
+
+
+class ScopeOut(_Model):
+    hierarchy: Hierarchy
+    level: int
+    codes: list[str | None]
+
+
+class AdjustmentOut(_Model):
+    id: UUID
+    seq: int = Field(description="Its place among the version's edits, which are applied in this order")
+    base_seq: int
+    operation: Operation
+    value: float
+    scope: list[ScopeOut]
+    first: date = Field(description="The start of its first period")
+    last: date = Field(description="The start of its last period")
+    demand_type: DemandType | None
+    reason: str
+    created_by: str
+    created_at: datetime
+    status: EditStatus = Field(description="A failed edit changed nothing")
+    series: int | None = Field(description="How many series it changed, once applied")
+    delta: float | None = Field(description="What it added in all, once applied")
+    error_code: str | None = Field(
+        description="Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or "
+        "`not_applied` for a fault of the service"
+    )
+
+    @classmethod
+    def of(cls, edit: Edit) -> AdjustmentOut:
+        change = edit.change
+        scope = [
+            ScopeOut(hierarchy=one.at.hierarchy, level=one.at.level, codes=[code or None for code in one.codes])
+            for one in change.scope
+        ]
+        return cls(
+            id=edit.id,
+            seq=edit.seq,
+            base_seq=edit.base_seq,
+            operation=change.operation,
+            value=change.value,
+            scope=scope,
+            first=change.first,
+            last=change.last,
+            demand_type=change.demand_type,
+            reason=edit.reason,
+            created_by=edit.created_by,
+            created_at=edit.created_at,
+            status=edit.status,
+            series=edit.series,
+            delta=edit.delta,
+            error_code=edit.error_code,
+        )
+
+
+class CreatedAdjustmentOut(AdjustmentOut):
+    unseen: list[AdjustmentOut] = Field(
+        description=f"The edits after `base_seq` that changed the same scope, the newest {LISTED}: this one applies on "
+        "top of them"
+    )
+
+
+class PreviewOut(_Model):
+    seq: int = Field(description="The edits that these numbers include. Send it as the edit's `base_seq`")
+    before: float = Field(description="What the scope adds up to in these periods")
+    after: float
+    statistical: float = Field(description="What it adds up to in the forecast, without edits")
+    basis: Basis = Field(
+        description="The values whose proportions the edit keeps: the plan's own or, when they are all zero, the "
+        "statistical forecast's"
+    )
+    series: int = Field(description="In the scope")
+    series_changed: int
+    series_at_zero: int = Field(description="Those that stay at zero: there is nothing to be proportional to")
+    others: list[AdjustmentOut] = Field(description=f"The edits of the same scope, the newest {LISTED}")
+
+    @classmethod
+    def of(cls, found: Preview) -> PreviewOut:
+        totals, effect = found.measured.totals, found.effect
+        return cls(
+            seq=found.measured.seq,
+            before=effect.before,
+            after=effect.after,
+            statistical=totals.statistical,
+            basis=effect.basis,
+            series=totals.series,
+            series_changed=effect.changed,
+            series_at_zero=effect.at_zero,
+            others=[AdjustmentOut.of(edit) for edit in found.others[:LISTED]],
+        )
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/adjustments:preview",
+    dependencies=[_EDIT, Depends(not_idempotent("a read: it changes nothing"))],
+    openapi_extra=cost(5),
+)
+@not_audited("a read: it says what an edit would do")
+@raises(*_REFUSALS)
+async def preview_plan_adjustment(
+    plan_version_id: UUID,
+    body: PreviewIn,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    workflows: WorkflowsIfAny,
+) -> PreviewOut:
+    """What an edit would do now. It changes nothing."""
+    measured = await service.measure(
+        database, serving, identity.tenant, plan_version_id, body.asked(), start_load=starter(workflows)
+    )
+    return PreviewOut.of(await service.preview(database, identity.tenant, measured))
+
+
+@router.post(
+    "/plan-versions/{plan_version_id}/adjustments",
+    status_code=202,
+    response_model=CreatedAdjustmentOut,
+    dependencies=[_EDIT],
+    openapi_extra=cost(5),
+)
+@audited("plan_version.adjusted")
+@raises(*_REFUSALS, AdjustmentStale)
+async def create_plan_adjustment(
+    plan_version_id: UUID,
+    body: AdjustmentIn,
+    request: Request,
+    identity: Identity,
+    actor: Caller,
+    idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
+    database: Database,
+    serving: ServingStore,
+    workflows: WorkflowsIfAny,
+) -> Response:
+    """Edit a draft at any level of its hierarchies. The edit is applied in the background, in the order of `seq`:
+    `grid:query` says which `seq` its numbers include. A `set_total` over edits after `base_seq` in the same scope is
+    refused with `409 adjustment_stale`, which adds `current`, the scope's total after the edits up to `seq`, and
+    `adjustments`, those edits. Send an `Idempotency-Key`: the same edit is then made once."""
+    measured = await service.measure(
+        database, serving, identity.tenant, plan_version_id, body.asked(), start_load=starter(workflows)
+    )
+    try:
+        async with database.transaction(identity.tenant) as connection:
+
+            async def create() -> Response:
+                edit, unseen = await service.add_edit_in(
+                    connection, identity.tenant, measured, body.base_seq, body.reason, actor=actor
+                )
+                made = CreatedAdjustmentOut(**AdjustmentOut.of(edit).model_dump(), unseen=_newest(unseen))
+                return JSONResponse(made.model_dump(mode="json"), 202)
+
+            response = await idempotent.respond(connection, create)
+    except AdjustmentStale as stale:
+        found = [edit.model_dump(mode="json") for edit in _newest(stale.edits)]
+        extra = {"current": stale.current, "seq": stale.seq, "adjustments": found}
+        return problem(AdjustmentStale, detail=str(stale), instance=request.url.path, extra=extra)
+    if response.status_code == 202:  # after the commit: the worker finds the edit. A replay asks for it again.
+        await start_edits(workflows, identity.tenant, plan_version_id, json.loads(bytes(response.body))["seq"])
+    return response
+
+
+@router.get(
+    "/plan-versions/{plan_version_id}/adjustments", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+)
+@raises(PlanVersionNotFound)
+async def list_plan_adjustments(
+    plan_version_id: UUID, identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[AdjustmentOut]:
+    """The version's edits, the newest first."""
+    found, cursor = await service.list_edits(database, identity.tenant, plan_version_id, page)
+    return CursorPage(items=[AdjustmentOut.of(edit) for edit in found], next_cursor=cursor)
+
+
+def _newest(edits: Sequence[Edit]) -> list[AdjustmentOut]:
+    return [AdjustmentOut.of(edit) for edit in reversed(edits[-LISTED:])]

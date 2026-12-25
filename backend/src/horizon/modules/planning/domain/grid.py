@@ -117,7 +117,7 @@ def columns(query: GridQuery, first: date, periods: int, own: Bucket) -> Columns
     found: dict[date, list[int]] = {}
     skipped = 0
     for place in range(periods):
-        start = _step(first, place, own)
+        start = step(first, place, own)
         if (query.first is None or start >= query.first) and (query.last is None or start <= query.last):
             found.setdefault(start if bucket is own else _start_of(start, bucket), []).append(place - skipped)
         elif not found:
@@ -127,7 +127,7 @@ def columns(query: GridQuery, first: date, periods: int, own: Bucket) -> Columns
     return Columns(tuple(found), skipped, tuple(tuple(places) for places in found.values()))
 
 
-def _step(first: date, places: int, own: Bucket) -> date:
+def step(first: date, places: int, own: Bucket) -> date:
     if own is Bucket.MONTH:
         months = first.year * 12 + first.month - 1 + places
         return date(months // 12, months % 12 + 1, 1)
@@ -151,7 +151,8 @@ class GridRow:
     code: str  # OUTSIDE for the series under no node
     name: str | None
     series: int
-    values: tuple[float, ...]  # by column
+    values: tuple[float, ...]  # by column: the forecast
+    consensus: tuple[float, ...]  # the same with the plan's edits
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +161,8 @@ class GridPage:
     periods: tuple[date, ...]
     rows: tuple[GridRow, ...]
     next_cursor: str | None
+    seq: int  # the edits up to it are in `consensus`
+    pending: bool  # whether there are later ones, still to be applied
 
 
 class NoRanges(StrEnum):

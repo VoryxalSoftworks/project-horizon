@@ -618,6 +618,7 @@
   "admin.action.member.removal_requested": "Miembro: baja solicitada",
   "admin.action.member.removed": "Miembro: dado de baja",
   "admin.action.outbox.redriven": "Entregas internas: reenviadas",
+  "admin.action.plan_version.adjusted": "Versión del plan: editada",
   "admin.action.plan_version.created": "Versión del plan: creada",
   "admin.action.plan_version.submitted": "Versión del plan: enviada a revisión",
   "admin.action.plan_version.reopened": "Versión del plan: devuelta a borrador",

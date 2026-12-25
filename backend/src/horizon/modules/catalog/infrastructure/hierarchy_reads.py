@@ -6,7 +6,7 @@ from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
@@ -119,6 +119,30 @@ async def read_members(connection: AsyncConnection, version_id: UUID) -> list[tu
     found = select(leaves.c.member_code, leaves.c.node_id).where(leaves.c.version_id == version_id)
     rows = await connection.execute(found.order_by(leaves.c.member_code))
     return [(row.member_code, path(row.node_id)) for row in rows]
+
+
+async def read_lines(
+    connection: AsyncConnection, version_id: UUID, members: Collection[str], node_codes: Collection[str]
+) -> tuple[dict[str, dict[int, str]], dict[str, dict[int, str]]]:
+    """The nodes above these members, and those from these nodes up: level to code, by code. One that the version does
+    not have is left out."""
+    nodes, leaves = hierarchy_nodes, hierarchy_leaves
+    columns = (nodes.c.level, nodes.c.node_code, nodes.c.parent_id)
+    of_member = (leaves.c.tenant_id == nodes.c.tenant_id) & (leaves.c.node_id == nodes.c.id)
+    named = union_all(
+        select(literal(True).label("member"), leaves.c.member_code.label("start"), *columns)
+        .select_from(leaves.join(nodes, of_member))
+        .where(leaves.c.version_id == version_id, leaves.c.member_code.in_(members)),
+        select(literal(False), nodes.c.node_code, *columns).where(
+            nodes.c.version_id == version_id, nodes.c.node_code.in_(node_codes)
+        ),
+    )
+    line = select(named.subquery()).cte("line", recursive=True)
+    line = line.union_all(select(line.c.member, line.c.start, *columns).where(nodes.c.id == line.c.parent_id))
+    found: tuple[dict[str, dict[int, str]], dict[str, dict[int, str]]] = ({}, {})
+    for row in await connection.execute(select(line)):
+        found[0 if row.member else 1].setdefault(row.start, {})[row.level] = row.node_code
+    return found
 
 
 async def read_level_counts(connection: AsyncConnection, version_ids: Collection[UUID]) -> dict[UUID, int]:

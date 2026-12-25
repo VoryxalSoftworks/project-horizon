@@ -13,6 +13,7 @@ from uuid import UUID
 from horizon.core.clickhouse import Serving, Value
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
+from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy
 
 type Bounds = tuple[float, float]  # the low one and the high one
@@ -42,6 +43,14 @@ class Missed:
     sums: list[float | None]  # by origin and lag; None where none of the series was scored
 
 
+@dataclass(frozen=True, slots=True)
+class Applied:
+    """The edits that a plan version's numbers include."""
+
+    version_id: UUID
+    progress: Progress
+
+
 def compiled(
     query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
 ) -> tuple[str, dict[str, Value]]:
@@ -62,9 +71,11 @@ def _by_row(
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
+    applied: Applied | None = None,
 ) -> tuple[str, dict[str, Value]]:
-    """`values` of a table with a row per series, by the rows of the query: the same rows whatever the table."""
-    params: dict[str, Value] = {"run": run_id, "limit": limit}
+    """`values` of a table with a row per series, by the rows of the query: the same rows whatever the table. The table
+    is of the run or, with `applied`, of the plan version's edits."""
+    params: dict[str, Value] = {"limit": limit}
     member = _MEMBER[query.shown.hierarchy]
     code, joined = member, ""
     if query.shown.level > 1:
@@ -75,12 +86,18 @@ def _by_row(
             "WHERE hierarchy_version_id = {shown_version:UUID}) AS members ON members.member_code = " + member
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
-    where = ["run_id = {run:UUID}"]
+    if applied is None:
+        where = ["run_id = {run:UUID}"]
+        params["run"] = run_id
+    else:
+        where = ["plan_version_id = {version:UUID}", "seq <= {seq:UInt32}", "seq NOT IN {failed:Array(UInt32)}"]
+        progress = applied.progress
+        params |= {"version": applied.version_id, "seq": progress.seq, "failed": list(progress.failed)}
     if query.demand_type is not None:
         where.append("demand_type = {demand_type:String}")
         params["demand_type"] = query.demand_type.value
-    for place, condition in enumerate(query.conditions):
-        where.append(_condition(condition, versions, f"c{place}", params))
+    for place, one in enumerate(query.conditions):
+        where.append(condition(one, versions, f"c{place}", params))
     if after is not None:
         where.append(f"({code} = '', {code}) > ({{after_last:UInt8}}, {{after:String}})")
         params |= {"after_last": int(after == OUTSIDE), "after": after}
@@ -92,7 +109,7 @@ def _by_row(
     return sql, params
 
 
-def _condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
+def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
     member = _MEMBER[one.at.hierarchy]
     if one.at.level == 1:
         params[name] = one.codes
@@ -120,6 +137,27 @@ async def read_rows(
         Summed(str(row["code"]), int(str(row["series"])), _floats(row["total"]))
         for row in await query_serving(serving, context, sql, params)
     ]
+
+
+async def read_added(
+    serving: Serving,
+    context: TenantContext,
+    query: GridQuery,
+    run_id: UUID,
+    versions: Mapping[Hierarchy, UUID],
+    after: str | None,
+    limit: int,
+    shown: Columns,
+    applied: Applied,
+) -> dict[str, list[float]]:
+    """What the edits add to the rows that `read_rows` answers to the same arguments, by code; none for a row without
+    edits. Their codes are some of those of the rows, in the same order, so the first `limit` hold all of the page's."""
+    if not applied.progress.seq:
+        return {}
+    values = "sumForEach(arraySlice(added, {first:UInt32}, {length:UInt32})) AS total"
+    sql, params = _by_row(values, "plan_edits", query, run_id, versions, after, limit, applied)
+    params |= {"first": shown.skipped + 1, "length": shown.length}
+    return {str(row["code"]): _floats(row["total"]) for row in await query_serving(serving, context, sql, params)}
 
 
 async def read_errors(

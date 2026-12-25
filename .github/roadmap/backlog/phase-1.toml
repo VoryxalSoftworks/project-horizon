@@ -747,20 +747,67 @@ acceptance = [
 ]
 prereqs = ["p1-api-export", "p1-grid"]
 
+# #431, split from #31
+[[issue]]
+key = "p1-plan-edits"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: edit a plan through the API, at any level"
+outcome = "A planner changes the numbers of a draft at any level of its hierarchies, and every change is an append-only event (ADR-0009)."
+acceptance = [
+  "Adjustments at any hierarchy level: a total is hit, no value becomes negative, and every other level still adds up",
+  "Every edit carries the version sequence the planner saw; a stale absolute edit that overlaps a later one is rejected with the current values (05-planning-engine §5.3)",
+  "Relative edits (delta, scale) over later changes apply on top and are reported to the planner",
+  "A preview says what an edit would change, and changes nothing",
+  "Only a draft can be edited, and a version whose edits are still being applied cannot be submitted",
+  "The grid answers the edited numbers beside the statistical ones",
+]
+prereqs = ["p1-grid"]
+
 [[issue]]
 key = "p1-adjustments"
 milestone = "m1-planning"
 area = "planning"
-title = "planning: event-sourced adjustments"
-outcome = "Every change to a plan is an append-only event, and replaying the events reproduces the plan (ADR-0009)."
+title = "planning: undo and replay a plan's edits"
+outcome = "A planner can take an edit back, and a plan can always be rebuilt from its events (ADR-0009)."
 acceptance = [
   "Replaying events reproduces the plan",
-  "Adjustments at any hierarchy level",
-  "Undo by compensating event",
-  "Every edit carries the version sequence the planner saw; a stale absolute edit on an overlapping cell is rejected with the current values (05-planning-engine §5.3)",
-  "Relative edits (delta, scale) on changed cells apply on top and are reported to the planner",
+  "Undo by compensating event, which gives back exactly the numbers of before",
+  "An edit that later ones overlap is not undone before them, and the refusal lists them",
+  "With many edits, the grid's p95 stays under 300 ms on a 200 k-series tenant without load",
 ]
-prereqs = ["p1-grid"]
+prereqs = ["p1-grid", "p1-plan-edits"]
+
+# #432, split from #31
+[[issue]]
+key = "p1-plan-edits-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: edit a plan in the grid"
+outcome = "Planners type a new number in the planning grid, see what it does before they confirm it, and can take it back."
+acceptance = [
+  "A cell at any level is edited after a preview that says the totals before and after, how many series change and how many stay at zero",
+  "A stale edit shows the current values and the changes made meanwhile, and asks again; nothing is overwritten",
+  "The edits of a plan are listed with their dates, reasons and state, and can be undone",
+  "Editing shows only to those who may edit, and only on a draft",
+  "Works by keyboard, and says when an edit is pending, applied or refused",
+]
+prereqs = ["p1-adjustments", "p1-grid-demand-types"]
+
+# #433, split from #31
+[[issue]]
+key = "p1-plan-carry-forward"
+milestone = "m1-planning"
+area = "planning"
+title = "planning: a new version that keeps the edits"
+outcome = "A planner starts a new version from an earlier one, on the same forecast or on a newer one, without making its edits again (05-planning-engine §5.4)."
+acceptance = [
+  "A copy of a version has the same numbers at every level, and edits of its own from there on",
+  "On a newer run, totals keep the planner's target, and relative edits apply to the new forecast",
+  "A report lists the edits whose effect changed by more than a threshold, and those that could not be applied",
+  "The earlier version does not change",
+]
+prereqs = ["p1-adjustments", "p1-plan-edits-screen"]
 
 [[issue]]
 key = "p1-disaggregation"

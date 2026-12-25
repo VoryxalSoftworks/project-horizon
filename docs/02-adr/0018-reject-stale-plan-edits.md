@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0009](0009-event-sourced-adjustments.md) |
+| **Status** | Accepted. Amends [ADR-0009](0009-event-sourced-adjustments.md). Amended by [ADR-0025](0025-keep-plan-edits-per-series.md): overlap is judged by scope |
 | **Date** | 2026-12-10 |
 | **Deciders** | Maintainers |
 | **Related** | [Planning engine §5.3](../01-architecture/05-planning-engine.md#53-concurrency-and-conflicts) · [Overview §5.2](../01-architecture/00-overview.md#52-planner-adjustment-interactive) |

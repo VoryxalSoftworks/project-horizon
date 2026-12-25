@@ -235,7 +235,7 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         resources.identities,
         forecasting.load_grid_series,
     )
-    return (made.load,)
+    return (made.load, made.apply_edits)
 
 
 def _projection() -> Registration:
