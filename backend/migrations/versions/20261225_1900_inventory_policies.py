@@ -6,7 +6,7 @@ recorded before it was registered. The row without an item is the tenant's defau
 are by segment, in `inventory.segmentation_settings`.
 
 Revision ID: 9d3b7f1c5e28
-Revises: c7e1a4d92f56
+Revises: 2b9d7f4c81e6
 Create Date: 2026-12-25 19:00:00
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9d3b7f1c5e28"
-down_revision: str | Sequence[str] | None = "c7e1a4d92f56"
+down_revision: str | Sequence[str] | None = "2b9d7f4c81e6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

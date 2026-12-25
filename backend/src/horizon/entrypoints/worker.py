@@ -31,10 +31,11 @@ from horizon.core.logging import configure_logging
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
-from horizon.core.temporal import build_runtime, connect
+from horizon.core.temporal import build_runtime, connect, tenant_keys
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge
+from horizon.core.workflows.codec import TenantKeys
 from horizon.core.workflows.conventions import DEFAULT_TASK_QUEUE
 from horizon.core.workflows.idempotency_purge import IdempotencyPurgeWorkflow, purge_activities
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
@@ -47,11 +48,13 @@ from horizon.modules.ingestion import api as ingestion
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.worker")
 
 IDENTITY_TIMEOUT = 10.0  # seconds per call to the identity provider's admin API
 MAILS_AT_ONCE = 10  # per process, each of another tenant: a tenant sends one mail at a time
+WEBHOOKS_AT_ONCE = 50  # likewise: each request waits for a customer's server, for 10 seconds at most
 
 # Every activity verifies a signed tenant grant: without the key to check it, the worker runs nothing.
 _NO_GRANTS = "invalid configuration: the worker verifies tenant grants; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY"
@@ -76,6 +79,9 @@ class Resources:
     # The mail server and the web app its mail links to, on the notifications worker only.
     mailer: notifications.Mailer | None = None
     web_url: str | None = None
+    # The tenants' keys, which open the signing secrets, and what sends, on the webhooks worker only.
+    tenant_keys: TenantKeys | None = None
+    webhook_sender: webhooks.Sender | None = None
 
     @property
     def storage(self) -> ObjectStorage:
@@ -101,11 +107,15 @@ class Registration:
     manages_members: bool = False
     # Whether the queue's worker sends mail: only it may hold the mail server's password.
     sends_mail: bool = False
+    # Whether the queue's worker calls addresses that customers chose. Its deployment alone may reach all of the
+    # internet, and it gets nothing else to reach (08 §9.2).
+    sends_webhooks: bool = False
 
 
 def _outbox_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     """The dispatcher's, with every consumer of outbox events: modules add theirs here as they gain them."""
-    return dispatch_activities(resources.unit_of_work, notifications.consumers(resources.unit_of_work))
+    work = resources.unit_of_work
+    return dispatch_activities(work, [*notifications.consumers(work), *webhooks.consumers(work)])
 
 
 def _billing_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
@@ -140,6 +150,12 @@ def _mail_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
     if resources.mailer is None or resources.web_url is None:
         raise RuntimeError("the notifications worker needs the mail server (Registration.sends_mail)")
     return notifications.mail_activities(resources.unit_of_work, resources.mailer, resources.web_url)
+
+
+def _webhook_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
+    if resources.tenant_keys is None or resources.webhook_sender is None:
+        raise RuntimeError("the webhooks worker needs the tenants' keys (Registration.sends_webhooks)")
+    return webhooks.delivery_activities(resources.unit_of_work, resources.tenant_keys, resources.webhook_sender)
 
 
 # Task queue → what its workers run. Modules add their workflows here as they gain them.
@@ -178,6 +194,14 @@ REGISTRY: dict[str, Registration] = {
         max_concurrent_activities=MAILS_AT_ONCE,
         uses_lake=False,
         sends_mail=True,
+    ),
+    # The webhooks worker (08 §9.2): a process of its own, which calls addresses that customers chose.
+    webhooks.WEBHOOKS_TASK_QUEUE: Registration(
+        workflows=webhooks.WORKFLOWS,
+        activity_factories=[_webhook_activities],
+        max_concurrent_activities=WEBHOOKS_AT_ONCE,
+        uses_lake=False,
+        sends_webhooks=True,
     ),
     ingestion.INGEST_TASK_QUEUE: Registration(
         workflows=ingestion.WORKFLOWS,
@@ -351,6 +375,8 @@ async def run_worker(settings: Settings, task_queue: str) -> None:
             None if http is None else tenancy.KeycloakOrganizations.for_members(settings, http),
             notifications.SmtpMailer.from_settings(settings) if registration.sends_mail else None,
             settings.web_url if registration.sends_mail else None,
+            tenant_keys(settings) if registration.sends_webhooks else None,
+            webhooks.HttpsSender() if registration.sends_webhooks else None,
         )
         for factory in registration.activity_factories:
             activities.extend(factory(resources))

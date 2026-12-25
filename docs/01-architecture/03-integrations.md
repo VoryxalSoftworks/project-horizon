@@ -152,7 +152,7 @@ The agent converts query results to **Parquet** locally (columnar, compressed). 
 |---|---|---|
 | Plan and recommendation export to ERP | Files (CSV / XLSX) or API pull by the ERP; Bridge Agent **write-back** into a staging table the customer owns (opt-in, separate credential) | P2 |
 | BI | Scheduled exports to customer storage; ODBC-style read endpoint over the semantic layer (P3) | P1 / P3 |
-| Webhooks | `plan_version.published`, `forecast_run.completed`, `recommendation.created`, `dq_report.failed`… | P1 |
+| Webhooks | `forecast_run.completed`, `forecast_run.failed` and `plan_version.published` ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133), [API §5](09-api-design.md#5-events-websocket-and-webhooks)); later `recommendation.created`, `dq_report.failed`… | P2 |
 | Collaboration | Email, Microsoft Teams, WhatsApp Business ([copilot](07-ai-copilot.md)) | P1 email, P3 others |
 
 Write-back never writes to ERP transactional tables directly. Horizon writes **proposals** to a staging area; the ERP's own process imports them. This keeps responsibility for ERP data integrity with the customer and avoids certification issues with ERP vendors.
