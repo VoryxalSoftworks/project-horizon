@@ -6,7 +6,9 @@ import type { components } from "@horizon/api-client-ts";
 
 import { api } from "../../api/client";
 import { body, type Page } from "../../lib/apiError";
+import type { RunRequest } from "./newRun";
 
+export type Data = components["schemas"]["GrainReadinessOut"];
 export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
 export type Series = components["schemas"]["RunSeriesOut"];
@@ -16,6 +18,23 @@ export type ExportFormat = "csv" | "xlsx";
 
 export function listRuns(cursor?: string): Promise<Page<Run>> {
   return body(api.GET("/v1/forecast-runs", { params: { query: { limit: 50, cursor } } }));
+}
+
+/** The newest data of each kind, the one loaded last first. */
+export async function listData(): Promise<Data[]> {
+  return (await body(api.GET("/v1/data-readiness"))).grains;
+}
+
+/** The runs a new one is compared with: as many as one request reads, the newest first. */
+export async function runsBefore(): Promise<Run[]> {
+  const query = { scope: "default", limit: 1000 };
+  return (await body(api.GET("/v1/forecast-runs", { params: { query } }))).items;
+}
+
+/** Sent again with the same key, it starts one run. The API has the run only once a worker takes the request. */
+export async function startRun(request: RunRequest, key: string): Promise<string> {
+  const params = { header: { "Idempotency-Key": key } };
+  return (await body(api.POST("/v1/forecast-runs", { params, body: request }))).id;
 }
 
 export function getRun(runId: string): Promise<RunReview> {

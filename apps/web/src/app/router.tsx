@@ -20,6 +20,7 @@ import { NewUploadPage } from "../features/data/NewUploadPage";
 import { UploadPage } from "../features/data/UploadPage";
 import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
+import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
@@ -99,6 +100,14 @@ function Root() {
   );
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** The run that the address says was just started: the API may not have it yet. */
+function startedIn(search: Record<string, unknown>): { started?: string } {
+  const { started } = search;
+  return typeof started === "string" && UUID.test(started) ? { started } : {};
+}
+
 const rootRoute = createRootRoute({ component: Root, staticData: { openTo: "everyone" } });
 
 const homeRoute = createRoute({
@@ -112,7 +121,31 @@ const runsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forecast-runs",
   staticData: { openTo: "data.read" },
-  component: RunsPage,
+  validateSearch: startedIn,
+  component: function RunsRoute() {
+    return (
+      <RunsPage
+        {...startedIn(runsRoute.useSearch())} // the router keeps what the validation left out
+        canStart={useCan()("forecast_runs.start")}
+      />
+    );
+  },
+});
+
+const newRunRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/forecast-runs/new",
+  staticData: { openTo: "forecast_runs.start" },
+  component: function NewRunRoute() {
+    const navigate = newRunRoute.useNavigate();
+    return (
+      <NewRunPage
+        onStarted={(started) => {
+          void navigate({ to: "/forecast-runs", search: { started } });
+        }}
+      />
+    );
+  },
 });
 
 const runReviewRoute = createRoute({
@@ -249,6 +282,7 @@ const routeTree = rootRoute.addChildren([
   newUploadRoute,
   uploadRoute,
   runsRoute,
+  newRunRoute,
   runReviewRoute,
   plansRoute,
   planGridRoute,

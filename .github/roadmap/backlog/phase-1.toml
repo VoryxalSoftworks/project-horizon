@@ -1203,3 +1203,32 @@ acceptance = [
   "02 §3 and 08 §6 describe the result",
 ]
 prereqs = ["p0-tenant-kms-keys"]
+
+# #434, found in #425
+[[issue]]
+key = "p1-run-failure-reason"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: say why a forecast run failed"
+outcome = "Whoever starts a forecast run that fails learns why, in words they can act on, instead of only that it failed."
+acceptance = [
+  "A failed run keeps a stable code for its reason, and the API returns it with the run",
+  "A request whose settings cannot make a run is refused when it is made, not accepted and lost",
+  "The web app shows the reason in words, and a code it does not know as a general failure",
+  "The code holds no data of the tenant and no internal message",
+]
+prereqs = ["p0-forecast-ci"]
+
+# #435, found in #425
+[[issue]]
+key = "p1-inventory-snapshot-list"
+milestone = "m1-forecasting"
+area = "data"
+title = "data: list the tenant's inventory snapshots in the API"
+outcome = "A client can find the inventory snapshots a forecast run may use, without knowing their ids."
+acceptance = [
+  "The API lists the tenant's inventory snapshots, the newest first, with their grain, date and version",
+  "The screen that starts a forecast run offers the newest one that fits the demand data",
+  "A cross-tenant test covers the route",
+]
+prereqs = ["p0-start-run-screen"]
