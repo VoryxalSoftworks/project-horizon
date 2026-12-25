@@ -161,6 +161,7 @@ Modules follow the bounded contexts in the [domain model](01-domain-model.md). T
 | `scenarios` | scenarios, assumptions, comparisons | Fork a plan, compare scenarios |
 | `copilot` | conversations, tool-call logs, routines | Answer a question |
 | `notifications` | notices, deliveries, preferences | Mail that a forecast run ended |
+| `webhooks` | endpoints, deliveries | Tell a customer's system that a plan was published |
 | `billing` | usage meters, invoices pushed | Daily active-series snapshot |
 | `audit` | append-only audit log | Record every security-relevant action |
 
