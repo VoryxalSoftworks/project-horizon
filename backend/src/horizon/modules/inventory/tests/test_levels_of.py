@@ -40,7 +40,7 @@ def test_only_the_demand_type_of_the_segment_counts() -> None:
     (row,) = levels_of(stored(["invoice", "order"], [310.0, 620.0], ["order"]), policies).to_pylist()
 
     assert (row["demand_type"], row["expected_demand"]) == ("order", 620)  # January's 31 days
-    assert row["lead_time_demand"] == pytest.approx(480) and row["correlation_basis"] == "none"
+    assert row["lead_time_demand"] == pytest.approx(480) and row["period_correlation_basis"] == "none"
 
 
 def test_a_policy_without_a_location_is_of_demand_without_locations() -> None:

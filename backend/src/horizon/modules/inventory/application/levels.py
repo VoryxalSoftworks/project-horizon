@@ -65,8 +65,9 @@ _FIELDS: list[pa.Field[pa.DataType]] = [
     pa.field("lead_time_demand", pa.float64()),  # expected over the lead time
     pa.field("deviation", pa.float64()),  # of the demand over the lead time and the review period
     pa.field("period_correlation", pa.float64(), nullable=False),  # of the backtest's errors, between periods
+    pa.field("period_correlation_basis", pa.string(), nullable=False),  # demand_class, all, or none: independent
     pa.field("series_correlation", pa.float64(), nullable=False),  # and between the series of an item-location
-    pa.field("correlation_basis", pa.string(), nullable=False),  # demand_class, all, or none: taken as independent
+    pa.field("series_correlation_basis", pa.string(), nullable=False),
     pa.field("method", pa.string()),  # gamma or simulation; null without levels
     pa.field("order_up_to", pa.float64()),
     pa.field("safety_stock", pa.float64()),  # order_up_to - expected_demand
@@ -180,8 +181,9 @@ def _level_columns(found: Levels, tied: Correlation) -> dict[str, object]:
         "lead_time_demand": pa.array(found.lead_time_demand, from_pandas=True),
         "deviation": pa.array(found.deviation, from_pandas=True),
         "period_correlation": tied.periods,
+        "period_correlation_basis": pa.array(tied.periods_basis, pa.string()),
         "series_correlation": tied.series,
-        "correlation_basis": pa.array(tied.basis, pa.string()),
+        "series_correlation_basis": pa.array(tied.series_basis, pa.string()),
         "method": pa.array(found.method, pa.string()),
         "order_up_to": pa.array(found.order_up_to, from_pandas=True),
         "safety_stock": pa.array(found.safety_stock, from_pandas=True),

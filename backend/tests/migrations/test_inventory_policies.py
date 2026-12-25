@@ -115,7 +115,7 @@ def test_a_row_gives_the_same_level_again_from_its_own_numbers(migrated: str, te
         for row in found.values():
             assert row["safety_stock"] == pytest.approx(row["order_up_to"] - row["expected_demand"])
             assert row["reorder_point"] == pytest.approx(row["lead_time_demand"] + row["safety_stock"])
-            assert row["correlation_basis"] in ("demand_class", "all", "none")
+            assert row["period_correlation_basis"] in ("demand_class", "all", "none")
         steady = found["A"]
         mean, variance = steady["expected_demand"], steady["deviation"] ** 2
         level = gamma.ppf(steady["service_level"], mean**2 / variance, scale=variance / mean)

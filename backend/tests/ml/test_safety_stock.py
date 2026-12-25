@@ -44,7 +44,7 @@ def terms(lead: float, *, deviation: float = 0.0, review: float = 0.0, service: 
 
 
 def tied(periods: float = 0.0, series: float = 0.0, count: int = 1) -> Correlation:
-    return Correlation(np.full(count, periods), np.full(count, series), np.full(count, "all", dtype=object))
+    return Correlation(np.full(count, periods), np.full(count, series), *[np.full(count, "all", dtype=object)] * 2)
 
 
 def one(found: Levels) -> dict[str, float]:
@@ -100,19 +100,63 @@ def test_a_range_cut_at_zero_takes_its_spread_from_above_the_middle() -> None:
     assert one(levels(cut, tied(), terms(7)))["deviation"] == pytest.approx(20)
 
 
-def rare(periods: int) -> Demand:
-    """No demand in half the periods or more, and 9 or more in one of ten."""
-    nothing = np.zeros((1, periods))
-    ones = np.ones((1, periods))
-    return Demand(2 * ones, nothing, nothing, 9 * ones, np.zeros(1, dtype=int), np.array([True]), np.full(periods, 7.0))
+def rare(periods: int, point: float = 3.0, high: float = 9.0) -> Demand:
+    """No demand in half the periods or more, and `high` or more in one of ten."""
+    nothing, ones = np.zeros((1, periods)), np.ones((1, periods))
+    return Demand(
+        point * ones, nothing, nothing, high * ones, np.zeros(1, dtype=int), np.array([True]), np.full(periods, 7.0)
+    )
 
 
-def test_simulated_demand_has_the_quantiles_it_was_given_and_an_exponential_tail() -> None:
-    slope = 9 / math.log(5)  # the tail that goes from the p50 to the p90
-    for service, exact in ((0.9, 9.0), (0.98, 9 + slope * math.log(5)), (0.7, 4.5)):
-        found = one(levels(rare(1), tied(), terms(7, service=service)))
-        assert found["order_up_to"] == pytest.approx(exact, rel=0.06), service
-        assert found["safety_stock"] == pytest.approx(found["order_up_to"] - 2)
+def test_simulated_demand_keeps_its_quantiles_and_the_mean_is_the_point_forecast() -> None:
+    # The lines give a mean of 0.3 × 9 = 2.7, so an exponential tail of mean β above the p90 adds 0.1 × β.
+    for point, tail in ((3.0 + 0.9 / math.log(5) - 0.3, 9 / math.log(5)), (4.0, 13.0)):
+        for service, exact in ((0.9, 9.0), (0.98, 9 + tail * math.log(5))):
+            found = one(levels(rare(1, point), tied(), terms(7, service=service)))
+            assert found["order_up_to"] == pytest.approx(exact, rel=0.06), (point, service)
+            assert found["safety_stock"] == pytest.approx(found["order_up_to"] - point)
+
+
+def test_a_point_forecast_below_the_lines_lowers_the_curve_and_not_the_p90() -> None:
+    # 50 periods at a level of one half: the sum is near its mean, which is the forecast's and not the lines' 3.3.
+    found = one(levels(rare(50, 2.0), tied(), terms(350, service=0.5)))
+    assert found["order_up_to"] == pytest.approx(100, rel=0.05)
+    assert one(levels(rare(1, 2.0), tied(), terms(7, service=0.9)))["order_up_to"] == pytest.approx(9, rel=0.05)
+
+
+def test_demand_in_fewer_than_one_period_of_ten_still_needs_stock() -> None:
+    # A p90 of 0 and a mean of 0.5: one period of ten has an exponential of mean 5.
+    found = one(levels(rare(6, 0.5, high=0.0), tied(), terms(7)))
+    assert found["order_up_to"] == pytest.approx(5 * math.log(5), rel=0.08)
+    long = one(levels(rare(6, 0.5, high=0.0), tied(), terms(28, review=7)))
+    assert long["safety_stock"] > 0 and long["deviation"] == pytest.approx(math.sqrt(5 * (0.1 * 50 - 0.25)), rel=0.06)
+
+
+def test_the_variance_of_a_period_grows_with_the_share_of_it_inside() -> None:
+    # A month of deviation 100 has independent days: a week of it has 100 × √(7 / 28).
+    month = demand([[10_000.0] * 2], 100.0, days=28)
+    assert one(levels(month, tied(), terms(7)))["deviation"] == pytest.approx(50)
+    assert one(levels(month, tied(1.0), terms(35)))["deviation"] == pytest.approx(
+        math.sqrt(100**2 + 50**2 + 2 * 100 * 25)
+    )
+    # In the paths, the month's demand comes at one moment, in this week or not: p E[X²] - (p E[X])².
+    rarely = one(levels(replace(rare(2, 0.5, high=0.0), days=np.full(2, 28.0)), tied(), terms(7)))
+    assert rarely["expected"] == pytest.approx(0.125)
+    assert rarely["deviation"] == pytest.approx(math.sqrt(0.25 * 0.1 * 50 - 0.125**2), rel=0.1)
+
+
+def test_a_sum_of_many_series_is_a_gamma_with_their_simulated_deviation() -> None:
+    one_of = rare(1, 0.5, high=0.0)
+    many = Demand(
+        *(
+            np.repeat(getattr(one_of, name), 17, axis=0)
+            for name in ("point", "low", "middle", "high", "group", "simulated")
+        ),
+        one_of.days,
+    )
+    found = levels(many, tied(), terms(7))
+    assert found.method[0] == "gamma"
+    assert found.deviation[0] == pytest.approx(math.sqrt(17 * (0.1 * 50 - 0.25)))
 
 
 def test_simulated_periods_that_move_together_add_up_their_quantiles() -> None:
@@ -122,8 +166,8 @@ def test_simulated_periods_that_move_together_add_up_their_quantiles() -> None:
 
 
 def test_a_simulated_lead_time_varies_as_its_deviation_says() -> None:
-    # The same demand every day, so all the spread is the lead time's: 10 a day × 4 days.
-    steady = replace(demand([[70.0] * 8], 0.0), simulated=np.array([True]))
+    # 10 a day for 21 ± 4 days: all the spread is the lead time's, and that of the moment in a period of one day.
+    steady = replace(demand([[10.0] * 60], 0.0, days=1), simulated=np.array([True]))
     found = one(levels(steady, tied(), terms(21, deviation=4)))
     assert found["deviation"] == pytest.approx(40, rel=0.03)
     assert found["order_up_to"] > found["expected"] == pytest.approx(210)
@@ -164,7 +208,8 @@ def test_the_correlation_between_periods_is_measured_on_the_backtest() -> None:
     errors[::7, 1, 2:4] = np.nan  # not scored
     alone = correlation(errors, scale, np.arange(600), np.zeros(600, dtype=int), np.arange(600))
     assert alone.periods == pytest.approx(np.full(600, 0.5), abs=0.06)
-    assert set(alone.series) == {0.0} and set(alone.basis) == {"demand_class"}
+    assert set(alone.series) == {0.0} and set(alone.periods_basis) == {"demand_class"}
+    assert set(alone.series_basis) == {"none"}  # each item-location has one series
 
 
 def test_the_correlation_between_customers_is_measured_within_an_item_location() -> None:
@@ -181,7 +226,9 @@ def test_a_class_with_few_errors_takes_the_correlation_of_all_and_no_errors_say_
     errors = noise(301, 4, 6, 0.5)
     classes = np.array([0] * 300 + [1])
     found = correlation(errors, np.ones(301), np.arange(301), classes, np.arange(301))
-    assert found.basis[0] == "demand_class" and found.basis[300] == "all"
+    assert found.periods_basis[0] == "demand_class" and found.periods_basis[300] == "all"
     assert found.periods[300] == pytest.approx(0.5, abs=0.08)
     none = correlation(None, np.ones(2), np.arange(2), np.zeros(2, dtype=int), np.arange(2))
-    assert none.periods.tolist() == none.series.tolist() == [0, 0] and set(none.basis) == {"none"}
+    assert none.periods.tolist() == none.series.tolist() == [0, 0] and set(none.periods_basis) == set(
+        none.series_basis
+    ) == {"none"}

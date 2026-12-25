@@ -5,9 +5,14 @@ order-up-to level is the quantile, at the service level, of the distribution of 
 
 - **Smooth and erratic demand, and series without a class:** a gamma with the mean and the variance of the sum. A
   period's deviation comes from its p10 to p90. A variable lead time adds (demand per day)² × its variance.
-- **Intermittent and lumpy demand:** `PATHS` paths drawn from each period's quantiles, joined by lines, flat below the
-  p10 and with an exponential tail above the p90, over a lead time drawn from a gamma. The draws are the same for every
-  item-location and run, so the same inputs give the same levels.
+- **Intermittent and lumpy demand:** `PATHS` paths over a lead time drawn from a gamma. Each period keeps its p10, p50
+  and p90, joined by lines, flat below the p10 and with an exponential tail above the p90. The length of the tail, and
+  if need be a lower curve between the p50 and the p90, make its mean the point forecast (`_shape`): demand in fewer
+  than one period of ten has a p90 of zero, and all of it is in the tail. The draws are the same for every item-location
+  and run, so the same inputs give the same levels. A sum of more than `MAX_SERIES` series is a gamma too.
+
+A period partly inside the interval has its share of the mean and of the variance, as if its days were independent. In
+the paths its demand comes at one moment of the period, which is inside or not.
 
 Quantiles are never added up. What the errors of the backtest have in common, between the periods of a forecast and
 between the series (customers, channels) of an item-location, sets how much of the spread cancels. It is measured over
@@ -22,7 +27,7 @@ from functools import lru_cache
 
 import numpy as np
 import numpy.typing as npt
-from scipy.special import gammaincinv, ndtr
+from scipy.special import gammaincinv
 
 from horizon.ml.metrics import Matrix
 
@@ -30,6 +35,7 @@ METHOD = "safety-stock-1"  # changes with any change to the levels this module g
 GAMMA, SIMULATION = "gamma", "simulation"
 NO_FORECAST, NO_LEAD_TIME, HORIZON_TOO_SHORT = "no_forecast", "no_lead_time", "horizon_too_short"
 PATHS = 10_000
+MAX_SERIES = 16  # of an item-location, to simulate it: a sum of more is smooth, and each needs draws of its own
 MIN_PAIRS = 200  # of errors, to measure a correlation on
 _SEED = 33
 _OUTLIER = 10.0  # deviations: one series the forecast missed by far does not decide for its class
@@ -70,7 +76,8 @@ class Correlation:
 
     periods: Vector  # between the periods of a series
     series: Vector  # between its series in one period
-    basis: Names  # measured on its demand_class, on all, or none
+    periods_basis: Names  # each measured on its demand_class, on all, or none: taken as independent
+    series_basis: Names
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,9 +95,35 @@ class Levels:
 
 
 def spread(demand: Demand) -> Matrix:
-    """The deviation of each period (series, periods). A p10 cut at zero is too near the p50: the wider half counts."""
+    """The deviation of each period (series, periods). A p10 cut at zero is too near the p50: the wider half counts. Of
+    a series to simulate, it is the deviation of what is drawn."""
     found: Matrix = np.maximum((demand.high - demand.low) / 2, demand.high - demand.middle) / _Z90
+    rows = np.flatnonzero(demand.simulated)
+    if len(rows):
+        low, middle, high = demand.low[rows], demand.middle[rows], demand.high[rows]
+        drop, tail = _shape(demand.point[rows], low, middle, high)
+        rise = high - middle - drop
+        mean = 0.3 * low + 0.4 * middle + 0.3 * high - 0.2 * drop + 0.1 * tail
+        square = (
+            0.1 * low**2
+            + 0.4 * (low**2 + low * middle + middle**2) / 3
+            + 0.4 * (middle**2 + middle * rise + rise**2 / 3)
+            + 0.1 * (high**2 + 2 * high * tail + 2 * tail**2)
+        )
+        found[rows] = np.sqrt(np.maximum(square - mean**2, 0.0))
     return found
+
+
+def _shape(point: Matrix, low: Matrix, middle: Matrix, high: Matrix) -> tuple[Matrix, Matrix]:
+    """How far the curve between the p50 and the p90 falls below their line at its end, and the mean of the tail above
+    the p90, so that the quantiles stay and the mean is `point`. The tail starts as the exponential that goes from
+    the p50 to the p90. A mean below what the quantiles allow is not reached."""
+    rise = high - middle
+    tail = rise / _TAIL
+    gap = point - (0.3 * low + 0.4 * middle + 0.3 * high + 0.1 * tail)
+    drop = np.clip(-gap / 0.2, 0.0, rise)
+    left = np.maximum(-gap - 0.2 * drop, 0.0)
+    return drop, np.maximum(tail + 10 * (np.maximum(gap, 0.0) - left), 0.0)
 
 
 def leading(demand: Demand, groups: int) -> Indices:
@@ -109,9 +142,9 @@ def correlation(
     `classes` (series,) are codes from 0, and an item-location has the class of its leader (`leading`). A class with too
     few pairs takes the value of all."""
     groups = len(leaders)
-    basis = np.full(groups, "none", dtype=object)
     if errors is None or not errors.size:
-        return Correlation(np.zeros(groups), np.zeros(groups), basis)
+        none = np.full(groups, "none", dtype=object)
+        return Correlation(np.zeros(groups), np.zeros(groups), none, none)
     known = np.isfinite(errors) & (scale > 0)[:, None, None]
     error = np.where(known, errors, 0.0) / np.where(scale > 0, scale, 1.0)[:, None, None]
     error = np.clip(error, -_OUTLIER, _OUTLIER)
@@ -133,9 +166,10 @@ def correlation(
     np.add.at(count, into, known[rows])
     members = _shared(total, squares, count, of_group[several], number)
 
-    (periods, enough), (between, _) = lags, members
-    basis[:] = np.where(enough[of_group], "demand_class", "all" if enough[-1] else "none")
-    return Correlation(periods[of_group], between[of_group], basis)
+    def basis(enough: npt.NDArray[np.bool_]) -> Names:
+        return np.where(enough[of_group], "demand_class", "all" if enough[-1] else "none").astype(object)
+
+    return Correlation(lags[0][of_group], members[0][of_group], basis(lags[1]), basis(members[1]))
 
 
 def _shared(
@@ -187,9 +221,10 @@ def levels(demand: Demand, tied: Correlation, terms: Terms) -> Levels:
     simulated = np.zeros(groups, dtype=bool)
     simulated[there] = demand.simulated[leaders[there]]
     simulated &= there & (interval <= horizon) & ~np.isnan(terms.lead_time)
-    for number, rows in _members(demand.group, simulated):
+    simulated &= np.bincount(demand.group, minlength=groups) <= MAX_SERIES
+    for number, rows in _members(demand.group, simulated, tied):
         paths = _paths(demand, rows, terms, number, tied)
-        order_up_to[number] = np.quantile(paths, terms.service_level[number])
+        order_up_to[number] = np.quantile(paths, terms.service_level[number], method="higher")
         deviation[number] = paths.std()
 
     out = np.array([reason is not None for reason in uncomputed], dtype=bool)
@@ -213,21 +248,29 @@ def _by_group(values: Vector, group: Indices, groups: int) -> Vector:
 
 
 def _variance(demand: Demand, inside: Matrix, tied: Correlation, groups: int) -> Vector:
-    """Of each item-location's demand in the shares `inside` of the periods. Two series in two periods share the
-    product of both correlations."""
-    part = spread(demand) * inside[demand.group]
-    by_period = np.zeros((groups, part.shape[1]))
-    np.add.at(by_period, demand.group, part)
-    alone = _by_group((part**2).sum(axis=1), demand.group, groups)
-    by_series = _by_group(part.sum(axis=1) ** 2, demand.group, groups)
-    periods, series = tied.periods, tied.series
+    """Of each item-location's demand in the shares `inside` of the periods. The variance of a period grows with its
+    share, and what it has in common with another period with both shares. Two series in two periods share the product
+    of both correlations."""
+    whole, share = spread(demand), inside[demand.group]
+    part = whole * share
+
+    def total(values: Matrix) -> Matrix:
+        found = np.zeros((groups, values.shape[1]))
+        np.add.at(found, demand.group, values)
+        return found
+
+    squares = total(part**2)
+    across_periods = _by_group(part.sum(axis=1) ** 2, demand.group, groups) - squares.sum(axis=1)
+    across_series = inside * (total(whole) ** 2 - total(whole**2))
+    by_period = total(part)
+    across_both = by_period.sum(axis=1) ** 2 - (by_period**2).sum(axis=1) - across_periods
     variance: Vector = (
-        (1 - series) * (1 - periods) * alone
-        + (1 - series) * periods * by_series
-        + series * (1 - periods) * (by_period**2).sum(axis=1)
-        + series * periods * by_period.sum(axis=1) ** 2
+        total(whole**2 * share).sum(axis=1)
+        + tied.periods * across_periods
+        + tied.series * across_series.sum(axis=1)
+        + tied.periods * tied.series * across_both
     )
-    return variance
+    return np.maximum(variance, 0.0)
 
 
 def _gamma(mean: Vector, variance: Vector, level: Vector) -> Vector:
@@ -237,73 +280,85 @@ def _gamma(mean: Vector, variance: Vector, level: Vector) -> Vector:
     return np.where(varies, gammaincinv(shape, level) * mean / shape, np.maximum(mean, 0.0))
 
 
-def _members(group: Indices, wanted: npt.NDArray[np.bool_]) -> Iterator[tuple[int, Indices]]:
-    """Each wanted item-location and the rows of its series."""
+def _members(group: Indices, wanted: npt.NDArray[np.bool_], tied: Correlation) -> Iterator[tuple[int, Indices]]:
+    """Each wanted item-location and the rows of its series, those with the same correlations together: they share
+    their draws."""
     order = np.argsort(group, kind="stable")
     starts = np.searchsorted(group[order], np.arange(len(wanted) + 1))
-    for number in np.flatnonzero(wanted):
+    numbers = np.flatnonzero(wanted)
+    for number in numbers[np.lexsort((tied.series[numbers], tied.periods[numbers]))]:
         yield int(number), order[starts[number] : starts[number + 1]]
 
 
 def _paths(demand: Demand, rows: Indices, terms: Terms, number: int, tied: Correlation) -> Vector:
     """Demand over the protection interval in each path."""
-    weight = _weights(
+    share, beyond = _interval(
         float(terms.lead_time[number]),
         float(terms.lead_time_deviation[number]),
         float(terms.review[number]),
         tuple(demand.days.tolist()),
     )
-    used, horizon = len(weight), demand.point.shape[1]
+    used = len(share)
     periods, series = round(float(tied.periods[number]), 2), round(float(tied.series[number]), 2)
     total = np.zeros(PATHS)
     for slot, row in enumerate(rows):
-        quantiles = np.stack([demand.low[row, :used], demand.middle[row, :used], demand.high[row, :used]])
-        draws = _draws(slot, horizon, periods, series)[:, :used]
-        if weight.shape[1] == 1:  # the same interval in every path: one product
-            total += np.einsum("kt,ktn->n", (quantiles * weight[:, 0]).astype(np.float32), draws)
-        else:
-            total += np.einsum("tn,tn->n", np.einsum("kt,ktn->tn", quantiles.astype(np.float32), draws), weight)
+        low, middle, high = demand.low[row, :used], demand.middle[row, :used], demand.high[row, :used]
+        drop, tail = _shape(demand.point[row, :used], low, middle, high)
+        weights, moment = _draws(slot, used, periods, series)
+        drawn = np.einsum("kt,ktn->tn", np.stack([low, middle, high, -drop, tail]).astype(np.float32), weights)
+        total += np.einsum("tn,tn->n", drawn, (moment < share) + beyond)
     return total
 
 
 @lru_cache(maxsize=64)
-def _weights(lead: float, deviation: float, review: float, days: tuple[float, ...]) -> npt.NDArray[np.float32]:
-    """(periods, paths): the share of each period inside the interval, up to the last with any. One path when the lead
-    time does not vary. Demand past the horizon goes on at the horizon's average."""
+def _interval(
+    lead: float, deviation: float, review: float, days: tuple[float, ...]
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """The share of each period inside the interval, (periods, paths), up to the last with any, and what each period
+    counts for besides: demand past the horizon goes on at the horizon's average. One path when nothing varies."""
     length, ends = np.array(days), np.cumsum(days)
     interval = (_lead_times(lead, deviation) if deviation > 0 and lead > 0 else np.array([lead])) + review
-    share = _inside(interval, length, ends) + (np.maximum(interval - ends[-1], 0.0) / ends[-1])[:, None]
+    share = _inside(interval, length, ends)
     used = max(int(np.count_nonzero(share.any(axis=0))), 1)  # those with a share come first
-    return np.ascontiguousarray(share.T[:used], dtype=np.float32)
+    beyond = np.maximum(interval - ends[-1], 0.0) / ends[-1]
+    return np.ascontiguousarray(share.T[:used], dtype=np.float32), beyond.astype(np.float32)
+
+
+def _even(drawn: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """The rank of each path as a level, 0 to 1. Every item-location has the same draws, so what chance does to one
+    period would be an error in all of them: ranks leave none, and keep which paths are high together."""
+    order = np.argsort(np.argsort(drawn, axis=-1), axis=-1)
+    return np.asarray((order + 0.5) / PATHS, dtype=np.float64)
 
 
 def _lead_times(mean: float, deviation: float) -> Vector:
     """A lead time for each path, in days: a gamma, so that none is negative."""
-    uniform = ndtr(np.random.default_rng([_SEED, 0]).normal(size=PATHS))
+    uniform = _even(np.random.default_rng([_SEED, 0]).random(size=PATHS))
     shape = (mean / deviation) ** 2
     return np.asarray(gammaincinv(shape, uniform) * mean / shape, dtype=np.float64)
 
 
-@lru_cache(maxsize=16)
-def _draws(slot: int, horizon: int, periods: float, series: float) -> npt.NDArray[np.float32]:
-    """(3, horizon, paths): how much of its p10, p50 and p90 the demand of the item-location's series `slot` is, in
-    each path and period. A quantile function made of lines is a weighted sum of its points, so one draw serves every
-    item-location. The normals behind it have the two correlations."""
+@lru_cache(maxsize=2 * MAX_SERIES)
+def _draws(
+    slot: int, count: int, periods: float, series: float
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """The draws of the first `count` periods for the item-location's series `slot`, in each path: how much of its p10,
+    p50, p90, drop and tail (`_shape`) its demand is, (5, periods, paths), and the moment of the period it comes at,
+    0 to 1. A quantile function made of lines is a weighted sum of its points, so one draw serves every item-location.
+    The normals behind it have the two correlations. The draws of a period do not depend on `count`."""
     common = np.random.default_rng([_SEED, 1])
-    everything, same_period = common.normal(size=(PATHS, 1)), common.normal(size=(PATHS, horizon))
+    everything, same_period = common.normal(size=PATHS), common.normal(size=(count, PATHS))
     own = np.random.default_rng([_SEED, 2, slot])
-    same_series, rest = own.normal(size=(PATHS, 1)), own.normal(size=(PATHS, horizon))
+    same_series, rest = own.normal(size=PATHS), own.normal(size=(count, PATHS))
     normal = (
         np.sqrt(series * periods) * everything
         + np.sqrt(series * (1 - periods)) * same_period
         + np.sqrt((1 - series) * periods) * same_series
         + np.sqrt((1 - series) * (1 - periods)) * rest
     )
-    level = ndtr(normal)
-    tail = np.log(0.1 / np.maximum(1 - level, 1e-12)) / _TAIL  # of p90 - p50, above the p90
-    low = np.where(level < 0.1, 1.0, np.where(level < 0.5, (0.5 - level) / 0.4, 0.0))
-    middle = np.select(
-        [level < 0.1, level < 0.5, level < 0.9], [0.0, (level - 0.1) / 0.4, (0.9 - level) / 0.4], default=-tail
-    )
-    high = np.select([level < 0.5, level < 0.9], [0.0, (level - 0.5) / 0.4], default=1 + tail)
-    return np.stack([low.T, middle.T, high.T]).astype(np.float32)
+    level = _even(normal)
+    first, second = np.clip((level - 0.1) / 0.4, 0.0, 1.0), np.clip((level - 0.5) / 0.4, 0.0, 1.0)  # along each line
+    tail = np.where(level > 0.9, np.log(0.1 / (1 - level)), 0.0)  # an exponential of mean 1
+    weights = np.stack([1 - first, first - second, second, np.where(level < 0.9, second, 0.0), tail])
+    moment = _even(np.random.default_rng([_SEED, 3, slot]).random(size=(count, PATHS)))
+    return weights.astype(np.float32), moment.astype(np.float32)
