@@ -1,31 +1,78 @@
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 
-import { Badge, Button, Card } from "../../design-system";
+import { Badge, Card } from "../../design-system";
+import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
-import { listRuns } from "./api";
-import { errorMessage, statusMessage } from "./messages";
+import { MoreButton } from "../../lib/MoreButton";
 import { usePages } from "../../lib/usePages";
+import { listRuns } from "./api";
+import { errorMessage, stateMessage, stateTone } from "./messages";
+import { stateOf } from "./state";
+import { useFollowedRuns } from "./useFollowedRuns";
 
-/** The tenant's forecast runs, newest first; each opens its review. */
-export function RunsPage() {
+/** After this long without a run that was asked for, the page says that it has not started. */
+export const LATE_MS = 2 * 60_000;
+
+export interface RunsPageProps {
+  /** The run the user has just started, which the API may not have yet. */
+  started?: string;
+  startedAt?: number;
+  canStart: boolean;
+}
+
+/** The tenant's forecast runs, newest first; each opens its review. Those under way update by themselves. */
+export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
   const intl = useIntl();
-  const { date } = useFormat();
-  const runs = usePages((cursor) => listRuns(cursor), "runs");
+  const { day, date } = useFormat();
+  const [attempt, setAttempt] = useState(0);
+  const pages = usePages((cursor) => listRuns(cursor), String(attempt));
+  const { runs, asked, now, waited } = useFollowedRuns(pages.items, {
+    askedId: started,
+    askedAt: startedAt,
+  });
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{intl.formatMessage({ id: "review.runs.title" })}</h1>
-      {runs.state === "loading" && (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">
+          {intl.formatMessage({ id: "review.runs.title" })}
+        </h1>
+        {canStart && (
+          <Link to="/forecast-runs/new" className="text-accent underline">
+            {intl.formatMessage({ id: "forecast.new.title" })}
+          </Link>
+        )}
+      </div>
+      {started !== undefined && pages.state !== "loading" && (
+        <p role="status">
+          {asked !== undefined
+            ? intl.formatMessage(
+                { id: "forecast.started" },
+                { state: stateOf(asked, runs, now), day: day(asked.as_of) },
+              )
+            : intl.formatMessage({
+                id: waited < LATE_MS ? "forecast.asked" : "forecast.askedLongAgo",
+              })}
+        </p>
+      )}
+      {pages.state === "loading" && (
         <p role="status">{intl.formatMessage({ id: "review.loading" })}</p>
       )}
-      {runs.state === "failed" && (
-        <p role="alert">{intl.formatMessage({ id: errorMessage(runs.code ?? "unexpected") })}</p>
+      {pages.state === "failed" && (
+        <Failure
+          code={pages.code ?? "unexpected"}
+          message={errorMessage}
+          onRetry={() => {
+            setAttempt((before) => before + 1);
+          }}
+        />
       )}
-      {runs.state === "ready" && runs.items.length === 0 && (
+      {pages.state === "ready" && runs.length === 0 && started === undefined && (
         <p>{intl.formatMessage({ id: "review.runs.empty" })}</p>
       )}
-      {runs.state === "ready" && runs.items.length > 0 && (
+      {runs.length > 0 && (
         <Card>
           <table className="w-full text-sm">
             <thead className="text-left text-fg-muted">
@@ -37,42 +84,32 @@ export function RunsPage() {
               </tr>
             </thead>
             <tbody>
-              {runs.items.map((run) => (
-                <tr key={run.id} className="border-t border-line-subtle">
-                  <th scope="row" className="py-2 text-left font-normal">
-                    <Link
-                      to="/forecast-runs/$runId"
-                      params={{ runId: run.id }}
-                      className="text-accent underline"
-                    >
-                      {run.scope}
-                    </Link>
-                  </th>
-                  <td>{date(new Date(`${run.as_of}T00:00:00`))}</td>
-                  <td>
-                    <Badge tone={run.published_at === null ? "neutral" : "success"}>
-                      {intl.formatMessage({
-                        id:
-                          run.published_at === null
-                            ? "review.runs.notPublished"
-                            : "review.runs.published",
-                      })}
-                    </Badge>{" "}
-                    {intl.formatMessage({ id: statusMessage(run.status) })}
-                  </td>
-                  <td>{date(new Date(run.created_at))}</td>
-                </tr>
-              ))}
+              {runs.map((run) => {
+                const state = stateOf(run, runs, now);
+                return (
+                  <tr key={run.id} className="border-t border-line-subtle">
+                    <th scope="row" className="py-2 text-left font-normal">
+                      <Link
+                        to="/forecast-runs/$runId"
+                        params={{ runId: run.id }}
+                        className="text-accent underline"
+                      >
+                        {run.scope}
+                      </Link>
+                    </th>
+                    <td>{day(run.as_of)}</td>
+                    <td>
+                      <Badge tone={stateTone(state)}>
+                        {intl.formatMessage({ id: stateMessage(state) })}
+                      </Badge>
+                    </td>
+                    <td>{date(new Date(run.created_at))}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-          {runs.more !== undefined && (
-            <Button size="sm" variant="secondary" className="mt-3" onClick={runs.more}>
-              {intl.formatMessage({ id: "review.more" })}
-            </Button>
-          )}
-          {runs.code !== undefined && (
-            <p role="alert">{intl.formatMessage({ id: errorMessage(runs.code) })}</p>
-          )}
+          <MoreButton pages={{ ...pages, items: runs }} message={errorMessage} />
         </Card>
       )}
     </div>

@@ -24,9 +24,8 @@ const COLUMNS = {
   value: "D2_TOTAL",
 } as const;
 
-/** As small as the API's own check (backend/tests/migrations/workflow.py), so the run takes seconds. */
-const HORIZON = 4;
-const BACKTEST = { horizon: 4, step: 4, decision_lag: [2, 3], origins: 3 };
+/** What the screen offers least: three months, in weeks. */
+const HORIZON = 13;
 
 const DAY = 86_400_000;
 
@@ -57,21 +56,6 @@ function seriesIn(extract: string): number {
   return new Set(rowsOf(extract).map((row) => keys.map((key) => row[key]).join("|"))).size;
 }
 
-/** The API as the signed-in user calls it: with the token of the app's latest request. */
-function apiOf(page: Page) {
-  let authorization = "";
-  page.on("request", (request) => {
-    const sent = request.headers().authorization;
-    if (sent !== undefined && new URL(request.url()).pathname.startsWith("/api/"))
-      authorization = sent;
-  });
-  return {
-    get: (path: string) => page.request.get(`/api/v1${path}`, { headers: { authorization } }),
-    post: (path: string, data: object) =>
-      page.request.post(`/api/v1${path}`, { headers: { authorization }, data }),
-  };
-}
-
 /** Types a credential. Playwright's own error would quote it, and the log of a public repository is public. */
 async function type(page: Page, field: "username" | "password" | "otp", value: string) {
   const input = page.locator(`#${field}`);
@@ -85,9 +69,7 @@ test("a planner loads sales, forecasts them and downloads the forecast", async (
   const { user, password, otpSecret } = account();
   const file = required("HORIZON_E2E_EXTRACT");
   const extract = await readFile(file, "utf8");
-  const api = apiOf(page);
   const menu = page.getByRole("navigation", { name: texts["shell.mainNavigation"] });
-  let uploadId = "";
   let snapshotId = "";
   let runId = "";
 
@@ -109,7 +91,6 @@ test("a planner loads sales, forecasts them and downloads the forecast", async (
     await page.getByLabel(texts["data.new.file"]).setInputFiles(file);
     await page.getByRole("button", { name: texts["data.new.action"] }).click();
     await expect(page.getByRole("heading", { name: basename(file) })).toBeVisible();
-    uploadId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
   });
 
   await test.step("say what each column is, and load the data", async () => {
@@ -137,7 +118,8 @@ test("a planner loads sales, forecasts them and downloads the forecast", async (
   await test.step("see the loaded data", async () => {
     const seen = page.getByRole("link", { name: texts["data.report.browse"] });
     const address = (await seen.getAttribute("href")) ?? ""; // of this upload's data, not of an earlier one's
-    expect(address).toContain("snapshot=");
+    snapshotId = new URL(address, page.url()).searchParams.get("snapshot") ?? "";
+    expect(snapshotId).not.toBe("");
     const rows = page.getByRole("group", { name: texts["data.browser.rows"] }).getByRole("row");
     await expect(async () => {
       await page.goto(address); // the data is prepared for this screen in the background
@@ -146,40 +128,26 @@ test("a planner loads sales, forecasts them and downloads the forecast", async (
     }).toPass({ timeout: 90_000 });
   });
 
-  await test.step("forecast it (through the API until #425 gives it a screen)", async () => {
-    const upload = (await (await api.get(`/uploads/${uploadId}`)).json()) as {
-      batch: { id: string };
-    };
-    const batch = (await (await api.get(`/batches/${upload.batch.id}`)).json()) as {
-      snapshot_id: string;
-    };
-    snapshotId = batch.snapshot_id;
-    const started = await api.post("/forecast-runs", {
-      snapshot_id: snapshotId,
-      scope: "default",
-      as_of: firstPeriod(extract),
-      horizon: HORIZON,
-      window: 104,
-      backtest: BACKTEST,
-    });
-    expect(started.status(), await started.text()).toBe(202);
-    runId = ((await started.json()) as { id: string }).id;
-    await expect
-      .poll(
-        async () => {
-          const answer = await api.get(`/forecast-runs/${runId}`);
-          if (answer.status() === 404) return "not registered yet";
-          const run = (await answer.json()) as { status: string; projected: boolean };
-          if (run.status === "failed") throw new Error(`run ${runId} failed`);
-          return run.status === "completed" && !run.projected ? "being loaded" : run.status;
-        },
-        { timeout: 180_000, intervals: [1_000], message: `run ${runId}` },
-      )
-      .toBe("completed");
+  await test.step("forecast it, and follow it until it is published", async () => {
+    await menu.getByRole("link", { name: texts["review.navLabel"] }).click();
+    await page.getByRole("link", { name: texts["forecast.new.title"] }).click();
+    // The rest is filled in: the data loaded last, and the first period after it.
+    await page.getByLabel(texts["forecast.new.ahead"]).selectOption("3");
+    await page.getByRole("button", { name: texts["forecast.new.start"] }).click();
+    await page.waitForURL(/started=/);
+    runId = new URL(page.url()).searchParams.get("started") ?? "";
+    const row = page
+      .getByRole("row")
+      .filter({ has: page.locator(`a[href="/forecast-runs/${runId}"]`) });
+    // The list updates by itself. A run that fails ends the wait at once.
+    const ended = new RegExp(
+      `${texts["forecast.state.published"]}|${texts["forecast.state.failed"]}`,
+    );
+    await expect(row).toContainText(ended, { timeout: 240_000 });
+    await expect(row).toContainText(texts["forecast.state.published"]);
   });
 
   await test.step("review the run", async () => {
-    await menu.getByRole("link", { name: texts["review.navLabel"] }).click();
     await page.locator(`a[href="/forecast-runs/${runId}"]`).click();
     await expect(page.getByText(snapshotId)).toBeVisible();
     await expect(
