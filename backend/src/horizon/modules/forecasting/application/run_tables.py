@@ -7,10 +7,11 @@ that finds its table finished checks the inputs and goes on.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import aclosing
 from dataclasses import dataclass, replace
-from typing import cast
+from datetime import date
+from typing import Any, cast
 from uuid import UUID
 
 import pyarrow as pa
@@ -60,6 +61,51 @@ async def read_run_table(storage: ObjectStorage, context: TenantContext, run_id:
     return await lake.read_table(lake.layout.forecast_run_table(run_id, name))
 
 
+class RunRows:
+    """The rows of a table of a run, a few at a time and in order, for a thread other than the event loop's, which
+    reads the parts from the lake as they are asked for. Memory holds about two parts."""
+
+    def __init__(self, parts: AsyncGenerator[pa.Table], first: pa.Table, loop: asyncio.AbstractEventLoop) -> None:
+        self._parts, self._part, self._loop = parts, first, loop
+        self.schema = first.schema
+
+    @classmethod
+    async def open(cls, storage: ObjectStorage, context: TenantContext, run_id: UUID, name: str) -> RunRows:
+        lake = TenantLake(storage, context)
+        parts = lake.read_parts(lake.layout.forecast_run_table(run_id, name))
+        return cls(parts, await anext(parts), asyncio.get_running_loop())  # a table without rows has a part too
+
+    def take(self, count: int) -> pa.Table:
+        """The next `count` rows; fewer where the table ends."""
+        pieces = [self._part.slice(0, count)]
+        missing = count - pieces[0].num_rows
+        self._part = self._part.slice(count)
+        while missing > 0 and (part := self._wait(self._next())) is not None:
+            pieces.append(part.slice(0, missing))
+            self._part = part.slice(missing)
+            missing -= pieces[-1].num_rows
+        return pa.concat_tables(pieces)
+
+    def close(self) -> None:
+        self._wait(self._parts.aclose())
+
+    async def _next(self) -> pa.Table | None:
+        return await anext(self._parts, None)
+
+    def _wait[T](self, asked: Coroutine[Any, Any, T]) -> T:
+        return asyncio.run_coroutine_threadsafe(asked, self._loop).result()
+
+
+async def history_files(
+    storage: ObjectStorage, context: TenantContext, snapshot: ingestion.DemandSnapshot, first: date, last: date
+) -> AsyncGenerator[pa.Table]:
+    """The rows of the snapshot, a file at a time: only files that have periods from `first` to `last`."""
+    wanted = tuple(f for f in snapshot.files if f.periods.last >= first and f.periods.first <= last)
+    async with aclosing(ingestion.read_snapshot(storage, context, replace(snapshot, files=wanted))) as files:
+        async for rows in files:
+            yield rows
+
+
 async def read_history(
     storage: ObjectStorage,
     context: TenantContext,
@@ -69,9 +115,8 @@ async def read_history(
 ) -> None:
     """Add the rows of the snapshot to `builder`, reading only files that have periods of its window. `also` gets
     each of those files too."""
-    first, last = builder.first_period, builder.last_period
-    wanted = tuple(f for f in snapshot.files if f.periods.last >= first and f.periods.first <= last)
-    async with aclosing(ingestion.read_snapshot(storage, context, replace(snapshot, files=wanted))) as files:
+    found = history_files(storage, context, snapshot, builder.first_period, builder.last_period)
+    async with aclosing(found) as files:
         async for rows in files:
             await asyncio.to_thread(builder.add, rows)
             if also is not None:
