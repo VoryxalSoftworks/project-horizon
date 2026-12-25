@@ -95,9 +95,15 @@ Starter = Annotated[service.StartExport, Depends(_starter)]
 
 
 def _run_starter(workflows: Workflows) -> run_requests.StartRun:
-    async def start(context: TenantContext, request: RunRequest, run_id: UUID) -> UUID:
+    async def start(context: TenantContext, request: RunRequest, run_id: UUID, requested_by: str | None) -> UUID:
         return await start_forecast_run(
-            workflows.client, workflows.grants, workflows.runs, context, request, run_id=run_id
+            workflows.client,
+            workflows.grants,
+            workflows.runs,
+            context,
+            request,
+            run_id=run_id,
+            requested_by=requested_by,
         )
 
     return start

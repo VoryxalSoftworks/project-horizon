@@ -72,6 +72,9 @@ _LOCAL_DEFAULTS: dict[str, str] = {
     "keycloak_provisioner_secret": "horizon-provisioner-local-not-a-secret",
     "keycloak_members_secret": "horizon-members-local-not-a-secret",  # the identity worker's client, set the same way
     "web_url": "http://localhost:5173/",  # the web app's dev server
+    "smtp_host": "127.0.0.1",  # the Compose Mailpit: nothing leaves the machine
+    "smtp_port": "1025",
+    "smtp_from": "no-reply@horizon.localhost",
     "ch_url": "http://127.0.0.1:8123",  # the Compose ClickHouse
     "ch_key": "local-clickhouse-passwords",  # a name only: the local key service derives its MAC key itself
     "audit_lock_days": "1",  # a laptop's audit digests stay locked a day, not five years: a volume reset clears them
@@ -175,8 +178,17 @@ class Settings(BaseSettings):
     keycloak_members_client_id: str = "horizon-members"
     keycloak_members_secret: SecretStr | None = None
     # Where an invitation's link leads once the password is set: a redirect URI of the realm's `horizon-web`.
-    # None: Keycloak's own page ends it.
+    # None: Keycloak's own page ends it. The links of notification mail start with it too.
     web_url: str | None = None
+    # The mail server of the notifications worker, the only runtime that sends mail or holds the password. Keycloak
+    # reads variables of the same names for its own mail. None: not configured.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_from: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$")
+    smtp_user: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_starttls: bool = False
+    smtp_ssl: bool = False  # TLS from the first byte (port 465)
     # The development identity (horizon.core.http.dev_identity): the caller of every request without a token,
     # for the local web app until Keycloak. Only with `HORIZON_ENVIRONMENT=local`; anywhere else, no start.
     dev_tenant: UUID | None = None
@@ -316,6 +328,18 @@ class Settings(BaseSettings):
                 raise ValueError(f"{ENV_PREFIX}{name.upper()} must be https:// outside the local environments")
         return self
 
+    @model_validator(mode="after")
+    def _smtp_complete(self) -> Settings:
+        if (self.smtp_user is None) != (self.smtp_password is None):
+            raise ValueError(f"set both {ENV_PREFIX}SMTP_USER and {ENV_PREFIX}SMTP_PASSWORD, or neither")
+        if self.smtp_ssl and self.smtp_starttls:
+            raise ValueError(f"set {ENV_PREFIX}SMTP_SSL or {ENV_PREFIX}SMTP_STARTTLS, not both")
+        if self.smtp_host is not None and not self.is_local and not (self.smtp_ssl or self.smtp_starttls):
+            raise ValueError(
+                f"outside the local environments mail goes over TLS; set {ENV_PREFIX}SMTP_STARTTLS or _SSL"
+            )
+        return self
+
     @field_validator("tenant_key_pattern")
     @classmethod
     def _pattern_names_the_tenant(cls, value: str | None) -> str | None:
@@ -448,6 +472,11 @@ class Settings(BaseSettings):
         return self.ch_url is not None and self.ch_key is not None and self.key_service is not None
 
     @property
+    def mail_configured(self) -> bool:
+        """The mail server, the sender and the web app that the mail links to."""
+        return self.smtp_host is not None and self.smtp_from is not None and self.web_url is not None
+
+    @property
     def temporal_configured(self) -> bool:
         return self.temporal_address is not None
 
@@ -503,18 +532,21 @@ def _load() -> Settings:
         raise SettingsError(f"invalid configuration: {problems}") from None
 
 
-def refuse_job_credentials(settings: Settings, *, manages_members: bool = False) -> None:
-    """Refuse a runtime (api, gateway, worker) that holds a Keycloak admin secret that is not its own, outside the
-    local environments. Tenant provisioning's service account manages every organization, and an organization's
+def refuse_job_credentials(settings: Settings, *, manages_members: bool = False, sends_mail: bool = False) -> None:
+    """Refuse a runtime (api, gateway, worker) that holds a secret that is not its own, outside the local
+    environments. Tenant provisioning's service account manages every organization, and an organization's
     `tenant_id` is what the API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it
     (08 §2). The members client's reaches every user, so only the identity worker holds it (`manages_members`,
-    ADR-0023). The policy of tenant keys is only for what creates them (08 §6)."""
+    ADR-0023). The mail server's password is the notifications worker's (`sends_mail`). The policy of tenant keys is
+    only for what creates them (08 §6)."""
     if settings.is_local:
         return
     if settings.keycloak_members_secret is not None and not manages_members:
         raise SettingsError(
             "the members client's secret (HORIZON_KEYCLOAK_MEMBERS_SECRET) is for the identity worker only"
         )
+    if settings.smtp_password is not None and not sends_mail:
+        raise SettingsError("the mail server's password (HORIZON_SMTP_PASSWORD) is for the notifications worker only")
     if settings.keycloak_provisioner_secret is not None:
         raise SettingsError(
             "tenant provisioning's secret (HORIZON_KEYCLOAK_PROVISIONER_SECRET) is for jobs, never a runtime"

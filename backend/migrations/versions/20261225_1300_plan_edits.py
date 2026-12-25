@@ -4,8 +4,8 @@
 the next `seq`; the worker that applies one records how it ended, once. Triggers refuse the rest, whoever asks.
 
 Revision ID: 9b2d5f7a1c38
-Revises: 3f9c1d7a5e28
-Create Date: 2026-12-25 02:00:00
+Revises: 8d1f6b3a9c47
+Create Date: 2026-12-25 13:00:00
 """
 
 from collections.abc import Sequence
@@ -15,7 +15,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9b2d5f7a1c38"
-down_revision: str | Sequence[str] | None = "3f9c1d7a5e28"
+down_revision: str | Sequence[str] | None = "8d1f6b3a9c47"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

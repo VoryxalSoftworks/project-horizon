@@ -27,8 +27,15 @@ COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
 # The projection load (issue #18), on its own queue (horizon.core.workflows.projection_queue): workflows/projection.py.
 PROJECT = "forecasting.project"
-# 7 h 40 min: the grant's TTL.
-RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
+# The segments of the run's item-locations (issue #111): the inventory module's step, on the compute queue.
+SEGMENT = "inventory.segment"
+SEGMENT_ATTEMPT = timedelta(minutes=30)
+SEGMENT_WINDOW = COMPUTE_WINDOW  # it waits for a compute worker too
+# More attempts than other steps, about half an hour of them: during a deploy, a compute worker of the version before
+# may take the step and does not have it.
+SEGMENT_ATTEMPTS = 30
+# 12 h 40 min: the grant's TTL.
+RUN_BUDGET = COMPUTE_WINDOW + SEGMENT_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -39,6 +46,10 @@ class RunInput(TenantScoped):
     # RunRequest as JSON (`request_json`): a run started through the API, whose settings the worker resolves into
     # the manifest's configuration when it registers the run.
     request: str = ""
+    requested_by: str = ""  # the user who asked for the run, or saved its schedule; empty for an API key
+    # Whether the run has the step of the segments. A run started before the step existed has a grant for the time
+    # without it, so it goes on without.
+    segments: bool = False
 
 
 def _inventory(snapshot_id: UUID | None) -> dict[str, str]:

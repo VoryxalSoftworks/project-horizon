@@ -13,6 +13,7 @@ import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { ApiKeysPage } from "../features/admin/ApiKeysPage";
 import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
@@ -26,12 +27,12 @@ import { RunsPage } from "../features/forecasting/RunsPage";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
 import { searchOf } from "../features/planning/view";
-import { useLocale } from "../i18n/I18nProvider";
 import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
 import { HomePage } from "./HomePage";
 import { useTheme } from "./theme";
+import { useProfileLocale } from "./useProfileLocale";
 
 /** Who may open a route: the holders of a permission, or everyone who is signed in. */
 type OpenTo = Permission | "everyone";
@@ -54,6 +55,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
 
@@ -67,7 +69,7 @@ function screenOf(fullPath: string): string {
 
 function Root() {
   const { choice, setChoice } = useTheme();
-  const { locale, setLocale } = useLocale();
+  const { locale, changeLocale } = useProfileLocale();
   const intl = useIntl();
   const { me, signOut, switchOrganization } = useAccount();
   const can = useCan();
@@ -89,7 +91,7 @@ function Root() {
       themeChoice={choice}
       onThemeChange={setChoice}
       locale={locale}
-      onLocaleChange={setLocale}
+      onLocaleChange={changeLocale}
       userName={me.display_name}
       organization={me.tenant.name}
       onSignOut={signOut}
@@ -263,6 +265,15 @@ const membersRoute = createRoute({
   component: MembersPage,
 });
 
+const apiKeysRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/api-keys",
+  staticData: { openTo: "api_keys.manage" },
+  component: function ApiKeysRoute() {
+    return <ApiKeysPage canReadMembers={useCan()("users.manage")} />;
+  },
+});
+
 const auditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/audit",
@@ -294,6 +305,7 @@ const routeTree = rootRoute.addChildren([
   plansRoute,
   planGridRoute,
   membersRoute,
+  apiKeysRoute,
   auditRoute,
 ]);
 

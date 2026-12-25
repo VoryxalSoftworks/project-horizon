@@ -160,7 +160,7 @@ Modules follow the bounded contexts in the [domain model](01-domain-model.md). T
 | `inventory` | policies, parameters, recommendations | Compute safety stock, propose orders |
 | `scenarios` | scenarios, assumptions, comparisons | Fork a plan, compare scenarios |
 | `copilot` | conversations, tool-call logs, routines | Answer a question |
-| `notifications` | channels, subscriptions, deliveries | Email a stage reminder |
+| `notifications` | notices, deliveries, preferences | Mail that a forecast run ended |
 | `billing` | usage meters, invoices pushed | Daily active-series snapshot |
 | `audit` | append-only audit log | Record every security-relevant action |
 

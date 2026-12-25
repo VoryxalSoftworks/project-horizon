@@ -42,8 +42,6 @@ from horizon.modules.planning.domain.grid import OUTSIDE, Filter, GridQuery, Hie
 from horizon.modules.planning.domain.versions import PlanStatus
 from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, versions_table
 
-ADJUSTED = "plan_version.adjusted"
-
 
 @dataclass(frozen=True, slots=True)
 class Asked:
@@ -148,7 +146,14 @@ async def add_edit_in(
         "seq": edit.seq,
         "operation": change.operation.value,
     }
-    await record(connection, context.tenant_id, actor, ADJUSTED, target=("plan_version", version.id), details=details)
+    await record(
+        connection,
+        context.tenant_id,
+        actor,
+        "plan_version.adjusted",
+        target=("plan_version", version.id),
+        details=details,
+    )
     return edit, unseen
 
 

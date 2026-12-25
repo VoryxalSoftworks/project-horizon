@@ -981,6 +981,19 @@ acceptance = [
 ]
 prereqs = ["p0-users-invites"]
 
+[[issue]]
+key = "p1-notifications-web"
+milestone = "m1-customer-platform"
+area = "frontend"
+title = "web: notification list and preferences"
+outcome = "Users read their notifications and choose which ones they get in the web app."
+acceptance = [
+  "The app shell shows how many notifications are unread, and a list opens each one's forecast run and marks it read",
+  "A preferences page turns each kind of notification on or off, in the app and by mail",
+  "Every text is in pt-BR, en and es-419, and the screens pass the accessibility checks",
+]
+prereqs = ["p1-notifications"]
+
 
 # =========================================================================== M1.6 Production foundation
 

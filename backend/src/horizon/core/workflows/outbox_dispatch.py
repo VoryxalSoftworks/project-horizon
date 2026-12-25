@@ -52,9 +52,8 @@ with workflow.unsafe.imports_passed_through():
     from opentelemetry.metrics import Counter, Histogram
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import AsyncConnection
-    from temporalio.client import Client, WorkflowExecutionStatus
+    from temporalio.client import Client
     from temporalio.exceptions import WorkflowAlreadyStartedError
-    from temporalio.service import RPCError, RPCStatusCode
 
     from horizon.core.auditing import not_audited
     from horizon.core.grants import TenantGrants
@@ -66,6 +65,7 @@ with workflow.unsafe.imports_passed_through():
         DEFAULT_TASK_QUEUE,
         RETRY_POLICY,
         TenantScoped,
+        is_running,
         start_tenant_workflow,
         workflow_id,
     )
@@ -443,7 +443,7 @@ def dispatch_starter(unit_of_work: UnitOfWork, client: Client, grants: TenantGra
 
 
 async def _start(client: Client, grants: TenantGrants, runs: StartedRuns, context: TenantContext) -> None:
-    if await _running(client, context):
+    if await is_running(client, workflow_id(str(context.tenant_id), KIND, ITEM)):
         return  # no grant for a start Temporal would refuse: a look a minute would cost a key-service call each
     try:
         await start_tenant_workflow(
@@ -462,14 +462,3 @@ async def _start(client: Client, grants: TenantGrants, runs: StartedRuns, contex
         )
     except WorkflowAlreadyStartedError:
         pass  # the tenant's dispatcher is running: the next look starts it again if events are left
-
-
-async def _running(client: Client, context: TenantContext) -> bool:
-    handle = client.get_workflow_handle(workflow_id(str(context.tenant_id), KIND, ITEM))
-    try:
-        described = await handle.describe()
-    except RPCError as error:
-        if error.status == RPCStatusCode.NOT_FOUND:
-            return False  # never ran
-        raise
-    return described.status == WorkflowExecutionStatus.RUNNING

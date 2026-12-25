@@ -230,7 +230,7 @@ async def preview_plan_adjustment(
     dependencies=[_EDIT],
     openapi_extra=cost(5),
 )
-@audited(service.ADJUSTED)
+@audited("plan_version.adjusted")
 @raises(*_REFUSALS, AdjustmentStale)
 async def create_plan_adjustment(
     plan_version_id: UUID,

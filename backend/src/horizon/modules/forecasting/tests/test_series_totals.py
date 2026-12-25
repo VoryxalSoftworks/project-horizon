@@ -7,15 +7,15 @@ import pyarrow as pa
 from horizon.core.canonical.contracts import DEMAND_HISTORY
 from horizon.core.canonical.validation import arrow_schema
 from horizon.ml.panel import complete_periods
-from horizon.modules.forecasting.application.backtesting import _SeriesTotals
+from horizon.modules.forecasting.application.series_totals import SeriesTotals
 
 PERIODS = complete_periods("month", date(2026, 4, 1), 2)  # February and March
 SERIES = pa.table({"item_code": ["A", "B", "C"], "location_code": ["1", "1", "1"]})
 
 
-def totals(rows: list[tuple[str, date, float | None, float | None]]) -> _SeriesTotals:
+def totals(rows: list[tuple[str, date, float | None, float | None]]) -> SeriesTotals:
     """Each row as a file of its own."""
-    result = _SeriesTotals(["item_code", "location_code"], PERIODS)
+    result = SeriesTotals(["item_code", "location_code"], PERIODS)
     for item, day, quantity, value in rows:
         row = {"item_code": item, "location_code": "1", "period_start": day, "quantity": quantity, "value": value}
         result.add(pa.Table.from_pylist([row], schema=arrow_schema(DEMAND_HISTORY)))

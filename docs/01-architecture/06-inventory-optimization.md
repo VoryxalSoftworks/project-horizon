@@ -57,6 +57,19 @@ Choosing a target service level per item is itself a decision. Horizon proposes 
 - **Optimized (P2):** for a tenant-level budget of inventory investment, maximise expected fill rate (or minimise expected lost margin) across items. This is a separable concave problem solved greedily by marginal value per unit of investment.
 - **Efficient frontier chart:** inventory investment versus expected service for the whole portfolio, with the current position and the recommended position. This is the chart that convinces CFOs.
 
+**Implemented: segments and default levels** (`horizon.ml.segmentation`, `inventory.api`, #111). Every forecast run segments the item-locations of its history and stores one row for each in its table `segments`: the classes, what they were computed from, and the segment's service level. The run's output manifest covers the table, so the segments of a run never change. No policy reads the levels yet: safety stock and reorder points (#33) will.
+
+- **ABC** is by the recorded value of the last season before the as-of date, or by quantity when no row used of that season has a value, as for class A in [forecasting §6](04-forecasting-engine.md#6-backtesting). Largest first, A goes up to 80 % of the total and B up to 95 %; the item-location that crosses a cut is in the class before it. Master data's price and cost are not used: they are optional, and do not compare with recorded values. An item-location without a value, in a history that has values, is C, and its `worth` is null.
+- **XYZ** is by the coefficient of variation of the de-seasonalised demand over the run's window: X up to 0.5, Y up to 1.0. Only observed periods count, without the stockouts the run found. The season (the mean of each of its positions) is removed from two seasons of history on, and the deviation counts the degrees of freedom that takes. Without demand, or with fewer than 4 observed periods, the class is Z and `unmeasured` says why.
+- **Grain.** Customers and channels are added up. Demand types record the same demand, so an item-location uses only the first it has of order, shipment, invoice and pos. Without locations in the grain, the segment is the item's.
+- **Settings.** `GET` / `PUT /v1/inventory/segmentation-settings` hold the four limits and the matrix, per tenant. Each save is a new row of `inventory.segmentation_settings`, and a run uses the last one saved before it was registered, so a retry gives the same segments.
+
+| Default service level | X | Y | Z |
+|---|---|---|---|
+| **A** | 98 % | 97 % | 95 % |
+| **B** | 96 % | 95 % | 92 % |
+| **C** | 92 % | 90 % | 85 % |
+
 ## 6. Replenishment suggestions (P2)
 
 The `ReplenishmentWorkflow` runs after each plan publication and each inventory sync:
