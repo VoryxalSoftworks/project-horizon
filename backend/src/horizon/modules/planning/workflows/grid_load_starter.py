@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -22,6 +23,8 @@ from horizon.modules.planning.workflows.grid_load import (
     GridLoadInput,
     PlanGridLoadWorkflow,
 )
+
+logger = logging.getLogger(__name__)
 
 START_SECONDS = 2  # the most a request waits for Temporal
 _UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED, RPCStatusCode.RESOURCE_EXHAUSTED)
@@ -49,6 +52,17 @@ async def start_edits(workflows: TenantWorkflows | None, context: TenantContext,
         kind=PLAN_EDITS_KIND,
         key=f"{version_id}.{seq}",
     )
+
+
+async def try_start_edits(
+    workflows: TenantWorkflows | None, context: TenantContext, version_id: UUID, seq: int
+) -> None:
+    """The same for a request that has its answer without it, which nothing here may turn into an error."""
+    try:
+        await start_edits(workflows, context, version_id, seq)
+    except Exception as error:  # noqa: BLE001 - as said above
+        extra = {"plan_version_id": str(version_id), "error": type(error).__name__}
+        logger.warning("the applying of edits was not started", extra=extra)
 
 
 async def _start[Input: TenantScoped](

@@ -1,10 +1,11 @@
-"""Plan versions: made from the published forecast run, and moved along their lifecycle (issue #29,
-05-planning-engine §2). Every change and its audit event are one transaction."""
+"""Plan versions: made from the published forecast run, or from an earlier version with its edits, and moved along
+their lifecycle (issues #29 and #433, 05-planning-engine §2 and §5.4). Every change and its audit event are one
+transaction."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -17,7 +18,8 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import read_latest_hierarchy_versions_in
-from horizon.modules.planning.domain.errors import AdjustmentsPending, PlanVersionNotFound
+from horizon.modules.planning.domain.edits import to_carry
+from horizon.modules.planning.domain.errors import AdjustmentsPending, PlanVersionNotFound, RunOfAnotherScope
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion, after
 from horizon.modules.planning.infrastructure import adjustments_table, versions_table
 
@@ -43,6 +45,57 @@ async def create_version_in(
     """A new draft on the run, with the latest version of each hierarchy, in the caller's transaction."""
     scope = await pin_run(connection, context, run_id)
     await versions_table.lock_scope(connection, context.tenant_id, scope)
+    latest = await read_latest_hierarchy_versions_in(connection)
+    return await _create(connection, context, scope, run_id, name, latest, actor=actor)
+
+
+async def copy_version_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    version_id: UUID,
+    run_id: UUID | None,
+    name: str,
+    *,
+    pin_run: PinRun,
+    actor: Actor,
+) -> PlanVersion:
+    """A new draft with the edits of this version, which does not change, in the caller's transaction. On the same run
+    it has the same hierarchy versions, and so the same numbers; on another, which must be the published one of the
+    scope, the latest. The worker applies the edits. Raises PlanVersionNotFound, AdjustmentsPending while the version
+    has edits to apply, RunOfAnotherScope, or what `pin_run` raises."""
+    earlier = await _existing(connection, version_id)
+    run_id = run_id or earlier.run_id
+    if run_id != earlier.run_id and await pin_run(connection, context, run_id) != earlier.scope:
+        raise RunOfAnotherScope(f"the version is of the scope {earlier.scope}, and the run is not")
+    await versions_table.lock_scope(connection, context.tenant_id, earlier.scope)
+    await versions_table.lock_version(connection, version_id)
+    if (await adjustments_table.progress(connection, version_id)).pending:
+        raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
+    if run_id == earlier.run_id:
+        hierarchies = await versions_table.made_with(connection, version_id)
+    else:
+        hierarchies = await read_latest_hierarchy_versions_in(connection)
+    edits = to_carry(await adjustments_table.applied_edits(connection, version_id), earlier.demand_types or ())
+    made = await _create(
+        connection, context, earlier.scope, run_id, name, hierarchies, actor=actor, based_on=earlier, edits=len(edits)
+    )
+    await adjustments_table.carry_edits(connection, context.tenant_id, made.id, edits)
+    return made
+
+
+async def _create(
+    connection: AsyncConnection,
+    context: TenantContext,
+    scope: str,
+    run_id: UUID,
+    name: str,
+    hierarchies: Mapping[str, tuple[UUID, int]],
+    *,
+    actor: Actor,
+    based_on: PlanVersion | None = None,
+    edits: int = 0,
+) -> PlanVersion:
+    """Under `lock_scope`."""
     version_id, number = uuid7(), await versions_table.next_number(connection, scope)
     values = {
         "id": version_id,
@@ -50,12 +103,14 @@ async def create_version_in(
         "version": number,
         "name": name,
         "run_id": run_id,
+        "based_on": None if based_on is None else based_on.id,
         "created_by": actor.id,
     }
     await versions_table.insert_version(connection, context.tenant_id, values)
-    latest = await read_latest_hierarchy_versions_in(connection)
-    await versions_table.insert_hierarchies(connection, context.tenant_id, version_id, latest)
+    await versions_table.insert_hierarchies(connection, context.tenant_id, version_id, hierarchies)
     details: dict[str, str | int | None] = {"scope": scope, "version": number, "run_id": str(run_id)}
+    if based_on is not None:
+        details |= {"based_on": str(based_on.id), "edits": edits}
     await record(
         connection,
         context.tenant_id,

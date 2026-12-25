@@ -5,19 +5,22 @@ multiply the values of the scope by one factor, so proportions stay, every level
 zero. Where the scope's values add up to zero, they start again from the statistical forecast.
 
 An undo is an edit too (issue #31): it takes away what an earlier one added, and only while nothing is built on that.
+
+A version made from an earlier one has that one's edits (issue #433): `to_carry` says which, and `check_periods` whether
+the new run has the periods of one.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread
+from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread, PeriodsGone
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, step
 
 # Less than this is zero: a value multiplied by 0 and added to again leaves the last bits of a sum behind.
@@ -76,6 +79,7 @@ class Edit:
     error_code: str | None
     ended_at: datetime | None
     undoes: int | None = None  # the `seq` of the edit that an undo takes back
+    carried_from: int | None = None  # its `seq` in the version that this one was made from
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,3 +228,31 @@ def built_on(later: Sequence[Edit]) -> list[Edit]:
         if edit.seq in left and edit.undoes in left:
             del left[edit.seq], left[edit.undoes]
     return list(left.values())
+
+
+# ---- edits of an earlier version ------------------------------------------------------------------------------ #
+
+
+def to_carry(edits: Sequence[Edit], types: Sequence[DemandType]) -> list[Edit]:
+    """Of all the edits of a version, in order, those that its numbers have: not one that failed, nor an edit and its
+    undo. `types` are the demand types of its run: an edit made where there was only one names it from here on, so it
+    is never spread over others that a newer run has."""
+    kept = built_on([edit for edit in edits if edit.status is EditStatus.APPLIED])
+    if len(types) != 1:
+        return kept
+    return [
+        replace(edit, change=replace(edit.change, demand_type=edit.change.demand_type or types[0])) for edit in kept
+    ]
+
+
+def check_periods(change: Change, made_in: Bucket, run_first: date, periods: int, own: Bucket) -> None:
+    """Whether an edit of a version whose run has `made_in` buckets can be applied to a run of `periods` buckets of
+    `own` from `run_first`. A factor holds for those of its periods that are left; an amount needs them all. Raises
+    PeriodsGone."""
+    starts = [step(run_first, place, own) for place in range(periods)]
+    if own is made_in:
+        if change.first in starts and change.last in starts:
+            return
+        if change.operation is Operation.SCALE and any(change.first <= start <= change.last for start in starts):
+            return
+    raise PeriodsGone("the plan's run does not have the periods of this edit")

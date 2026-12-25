@@ -809,6 +809,21 @@ acceptance = [
 ]
 prereqs = ["p1-adjustments", "p1-plan-edits-screen"]
 
+# #474, split from #433
+[[issue]]
+key = "p1-plan-carry-forward-screen"
+milestone = "m1-planning"
+area = "frontend"
+title = "frontend: make a plan version from an earlier one"
+outcome = "On the page of a plan version, a planner makes a new one that keeps its edits, and sees which of them to look at again."
+acceptance = [
+  "A new version is made from the page of any version, on the same forecast or on the scope's published one, by those who may edit",
+  "The new version says which one it was made from, and that its edits are still being applied",
+  "The edits whose effect changed, and those that could not be applied, are listed with what they added before and add now, and with the reason in words",
+  "Works by keyboard",
+]
+prereqs = ["p1-plan-carry-forward"]
+
 [[issue]]
 key = "p1-disaggregation"
 milestone = "m1-planning"

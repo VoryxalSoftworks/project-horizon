@@ -35,7 +35,7 @@ stateDiagram-v2
     Superseded --> Archived
 ```
 
-- Creating a version **does not copy cells eagerly**. The new version starts with the base run's `statistical` measure and, if configured, *carries forward* the previous cycle's adjustments that are still in the horizon (re-applied as events, see §5.4).
+- Creating a version **does not copy cells eagerly**. The new version starts with the base run's `statistical` measure. One made from an earlier version also gets that one's edits, applied again as events (§5.4).
 - **Published versions are immutable.** That is what makes them auditable and what makes accuracy-at-lag meaningful.
 
 **Implemented** (`horizon.modules.planning`, #29): the versions and their lifecycle, without plan values yet.
@@ -43,12 +43,13 @@ stateDiagram-v2
 | Move | From → to | Permission |
 |---|---|---|
 | `POST /v1/plan-versions` | → draft | `consensus.edit` |
+| `:copy` (#433, §5.4) | any state; makes another version, a draft | `consensus.edit` |
 | `:submit` | draft → in review | `consensus.edit` |
 | `:reopen` | in review → draft | `plans.publish` |
 | `:publish` | in review → published | `plans.publish` |
 | `:freeze` | published → frozen | `plans.publish` |
 
-- **What it is made from.** A version is built on its scope's published forecast run (`409 run_not_published` for another), which it pins for good ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), and records the latest version of each hierarchy. It has a number within its scope. None of this ever changes.
+- **What it is made from.** A version is built on its scope's published forecast run (`409 run_not_published` for another; a copy may stay on the run of the version it is made from), which it pins for good ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), and records the latest version of each hierarchy. It has a number within its scope. None of this ever changes.
 - **One published version per scope.** Publishing another makes it superseded, in the same transaction. A frozen version stays frozen.
 - **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw; `If-Match: *` asks for any revision. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and triggers check the move and that nothing recorded before it changes.
 - **In the web app** (#415), at `/plans`: making a version, and every move after a confirmation ([frontend §2](10-frontend.md#2-application-structure)).
@@ -56,7 +57,7 @@ stateDiagram-v2
 - **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). It has two measures: `statistical`, the point forecast of the run, and `consensus`, the same with the version's edits (#431, §3). The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
-- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), copying a version and carrying edits forward (#433), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), copying a version in the web app (#474), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments
 
@@ -95,7 +96,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 | Full audit trail for free | "Who changed March for Category X, and why?" is a query, not a forensic exercise |
 | **Forecast Value Added** | Every event has an author, a stage and a measure, so accuracy can be attributed per stage and per person ([forecasting §10](04-forecasting-engine.md#10-accuracy-measurement-in-production)) |
 | Undo / redo | Compensating events, while no later edit overlaps ([§5.5](#55-undo)) |
-| Replay on a new base | When a new statistical run arrives mid-cycle, adjustments can be replayed on the new base instead of being lost |
+| Replay on a new base | When a new statistical run arrives mid-cycle, a new version takes the adjustments of the earlier one, applied to the new base (§5.4) |
 | Scenarios | A scenario is a fork: shared events up to a point, then its own events |
 
 ## 4. Operations
@@ -140,7 +141,7 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 - **Consistency for readers:** a grid read includes the `seq` that its numbers have, and whether later edits are still being applied. The targets stay those of [frontend §3](10-frontend.md#3-the-planning-grid): under 1 s for small scopes, and under 3 s for 50,000 series.
 - **Idempotency:** a request carries an `Idempotency-Key`; retries cannot apply twice.
 - **Submission** waits for the edits: `409 adjustments_pending`.
-- **Many edits** are folded into one row per series, so reads stay fast, and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
+- **Many edits** are folded into one row per series, so reads stay fast, also between edits that are applied one after the other, as those of a copy (§5.4), and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
 - **Later:** `plan_version.updated` over WebSocket (#109).
 
 ### 5.3 Concurrency and conflicts
@@ -152,11 +153,18 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 
 ### 5.4 Replay on a new base
 
-If a new statistical run is attached to a draft version mid-cycle:
+**Implemented** (#433): `POST /v1/plan-versions/{id}:copy` makes a new draft from an earlier version, on the same run or on the newer one that its scope has published. A version never changes its run (§2), so the edits go to a new version and the earlier one stays as it is, whatever its state.
 
-1. The engine re-materialises `statistical` from the new run.
-2. It replays the version's events in order. `set_total` and `set_each` events keep their meaning (the planner's target stands). `delta` and `scale` events re-apply to the new base.
-3. A **replay report** lists events whose effect changed by more than a threshold, so planners can review them.
+- **What is copied.** The edits that the version's numbers have, in their order, into the log of the new one: each has its own `seq` there and names the one it came from (`carried_from`). An edit that failed is left out, and so are an edit and its undo, both. The scope, periods, value, reason and author stay. From there on they are edits of the new version: they can be undone, and nothing of that reaches the earlier one.
+- **Whole and once.** The version (`based_on`) and its edits are one transaction, with the earlier version locked. While that one has edits to apply, the answer is `409 adjustments_pending`. The database refuses an edit carried twice into one version.
+- **They are applied as any edit is** (§5.2), after the version's run and hierarchies are loaded. Until then the grid says `pending`. A grid query asks again for edits that have waited over 30 s, since what applies them may have been lost.
+- **On the same run** the new version has the same hierarchy versions, and so the same numbers at every level.
+- **On a newer run** it has the latest hierarchy versions. `set_total` keeps the planner's target. `scale` multiplies the new forecast and `delta` adds its amount to it. A scope is its codes: an item that has moved to another category is in the edits of that one.
+- **Periods that the newer run does not have.** `scale` applies to those that are left. A total or a delta needs all of its periods: put on fewer, it would raise them more than its author asked, so it fails with `periods_gone`. So does an edit with no period left, and every edit when the runs have different buckets.
+- **One demand type.** An edit made where the run had one type names it in the copy, so it is not spread over the types that a newer run adds. Where the run had none, and the newer one has several, the edit fails with `demand_type_required`.
+- **The report:** `GET …/carried-adjustments` lists the copied edits that failed, with the reason, and those whose effect, what they add in all, changed by more than `threshold`, 10 % of what they added in the earlier version unless asked otherwise. It waits for all of them (`409 adjustments_pending`).
+
+The screen for this is #474.
 
 ### 5.5 Undo
 

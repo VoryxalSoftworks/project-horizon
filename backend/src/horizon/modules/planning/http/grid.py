@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -23,6 +23,7 @@ from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.modules.planning.application.edits import lost_edits
 from horizon.modules.planning.application.grid import LEVELS, StartLoad, TestedPeriods, query_grid, query_ranges
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import (
@@ -43,7 +44,9 @@ from horizon.modules.planning.domain.grid import (
     NoRanges,
     RangePage,
 )
-from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+from horizon.modules.planning.workflows.grid_load_starter import start_grid_load, try_start_edits
+
+LOST_AFTER = timedelta(seconds=30)  # edits that wait longer are asked for again, in case they were lost
 
 router = api_router(tags=["planning"])
 
@@ -240,11 +243,14 @@ async def query_plan_grid(
     the same rows."""
 
     page = PageParams(body.limit, body.cursor)
-    return GridOut.of(
-        await query_grid(
-            database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=starter(workflows)
-        )
+    found = await query_grid(
+        database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=starter(workflows)
     )
+    if found.pending:
+        lost = await lost_edits(database, identity.tenant, plan_version_id, after=LOST_AFTER)
+        if lost is not None:
+            await try_start_edits(workflows, identity.tenant, plan_version_id, lost)
+    return GridOut.of(found)
 
 
 def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:

@@ -1,10 +1,10 @@
-"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38 and 4e8a1c6d9f27). Every function
-runs inside a tenant transaction."""
+"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38, 4e8a1c6d9f27 and
+a4f8d2c6b173). Every function runs inside a tenant transaction."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import date
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -14,14 +14,18 @@ from sqlalchemy import (
     DateTime,
     Float,
     Integer,
+    Interval,
     MetaData,
     RowMapping,
     Table,
     Text,
     Uuid,
+    and_,
     func,
     insert,
+    or_,
     select,
+    type_coerce,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -29,8 +33,9 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.core.ids import uuid7
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.edits import Change, Edit, EditStatus, Operation, Progress
+from horizon.modules.planning.domain.edits import ZERO, Change, Edit, EditStatus, Operation, Progress
 from horizon.modules.planning.domain.grid import Filter, Hierarchy, Level
 
 adjustments = Table(
@@ -56,6 +61,7 @@ adjustments = Table(
     Column("error_code", Text),
     Column("ended_at", DateTime(timezone=True)),
     Column("undoes", Integer),
+    Column("carried_from", Integer),
 )
 folds = Table(
     "adjustment_folds",
@@ -75,7 +81,7 @@ def _edit(row: RowMapping) -> Edit:
         Operation(row["operation"]), row["value"], scope, row["first_period"], row["last_period"], demand_type
     )
     kept = ("id", "plan_version_id", "seq", "base_seq", "reason", "created_by", "created_at")
-    ended = ("series", "delta", "error_code", "ended_at", "undoes")
+    ended = ("series", "delta", "error_code", "ended_at", "undoes", "carried_from")
     return Edit(change=change, status=EditStatus(row["status"]), **{name: row[name] for name in (*kept, *ended)})
 
 
@@ -111,20 +117,11 @@ async def insert_edit(
     undoes: int | None = None,
 ) -> Edit:
     """The version's next edit. Under `versions_table.lock_version`."""
-    scope: list[Mapping[str, Any]] = [
-        {"hierarchy": one.at.hierarchy.value, "level": one.at.level, "codes": list(one.codes)} for one in change.scope
-    ]
-    values = {
+    values = _asked(change) | {
         "id": id_,
         "plan_version_id": plan_version_id,
         "seq": seq,
         "base_seq": base_seq,
-        "operation": change.operation.value,
-        "value": change.value,
-        "scope": scope,
-        "first_period": change.first,
-        "last_period": change.last,
-        "demand_type": change.demand_type,
         "reason": reason,
         "created_by": by,
         "undoes": undoes,
@@ -132,6 +129,91 @@ async def insert_edit(
     await connection.execute(insert(adjustments).values(tenant_id=tenant_id, **values))
     row = (await connection.execute(select(adjustments).where(adjustments.c.id == id_))).mappings().one()
     return _edit(row)
+
+
+def _asked(change: Change) -> dict[str, Any]:
+    scope: list[Mapping[str, Any]] = [
+        {"hierarchy": one.at.hierarchy.value, "level": one.at.level, "codes": list(one.codes)} for one in change.scope
+    ]
+    return {
+        "operation": change.operation.value,
+        "value": change.value,
+        "scope": scope,
+        "first_period": change.first,
+        "last_period": change.last,
+        "demand_type": change.demand_type,
+    }
+
+
+async def carry_edits(
+    connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, edits: Sequence[Edit]
+) -> None:
+    """The first edits of a new version: these of the one it was made from, in their order, one row each, which the
+    trigger that keeps the log without gaps needs."""
+    rows = [
+        _asked(edit.change)
+        | {
+            "tenant_id": tenant_id,
+            "id": uuid7(),
+            "plan_version_id": plan_version_id,
+            "seq": seq,
+            "base_seq": seq - 1,
+            "reason": edit.reason,
+            "created_by": edit.created_by,
+            "carried_from": edit.seq,
+        }
+        for seq, edit in enumerate(edits, start=1)
+    ]
+    if rows:
+        await connection.execute(insert(adjustments), rows)
+
+
+async def oldest_pending(connection: AsyncConnection, plan_version_id: UUID) -> timedelta | None:
+    """How long the version's oldest pending edit has waited, by the database's clock; None when there is none."""
+    query = select(type_coerce(func.now() - func.min(adjustments.c.created_at), Interval)).where(
+        adjustments.c.plan_version_id == plan_version_id, _PENDING
+    )
+    age: timedelta | None = (await connection.execute(query)).scalar()
+    return age
+
+
+async def carried_pending(connection: AsyncConnection, plan_version_id: UUID) -> bool:
+    query = select(adjustments.c.id).where(
+        adjustments.c.plan_version_id == plan_version_id, _PENDING, adjustments.c.carried_from.is_not(None)
+    )
+    return (await connection.execute(query.limit(1))).first() is not None
+
+
+async def read_carried(
+    connection: AsyncConnection, plan_version_id: UUID, based_on: UUID, threshold: float, page: PageParams
+) -> tuple[list[tuple[Edit, float]], str | None]:
+    """One page of the edits that came from `based_on` and failed, or add an amount that differs from the one there by
+    more than `threshold` of it; each with that one. In order."""
+    earlier = adjustments.alias("earlier")
+    before = func.abs(earlier.c.delta)
+    # What is left of a sum of floats is no change.
+    allowed = threshold * before + ZERO * func.greatest(1, before, func.abs(adjustments.c.value))
+    query = (
+        select(adjustments, earlier.c.delta.label("delta_before"))
+        .join(
+            earlier,
+            and_(
+                earlier.c.tenant_id == adjustments.c.tenant_id,
+                earlier.c.plan_version_id == based_on,
+                earlier.c.seq == adjustments.c.carried_from,
+            ),
+        )
+        .where(
+            adjustments.c.plan_version_id == plan_version_id,
+            or_(
+                adjustments.c.status == EditStatus.FAILED.value,
+                func.abs(adjustments.c.delta - earlier.c.delta) > allowed,
+            ),
+        )
+    )
+    digest = query_digest("planning.carried-adjustments", str(plan_version_id), repr(threshold))
+    rows, cursor = await paginate(connection, query, [adjustments.c.seq], page, query_id=digest)
+    return [(_edit(row._mapping), row.delta_before) for row in rows], cursor
 
 
 async def edits_after(

@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.17.0
+  version: 0.18.0
 paths:
   /v1/agents:
     post:
@@ -10959,6 +10959,187 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/plan-versions/{plan_version_id}:copy:
+    post:
+      tags:
+      - planning
+      summary: Copy Plan Version
+      description: 'Make a draft from a version in any state, which does not change. The draft gets that version''s edits, without
+
+        those that failed or were undone, as edits of its own (`carried_from`), applied in the background: until then
+
+        the grid says `pending`. On another run, totals keep their target and relative edits apply to the new
+
+        forecast; `carried-adjustments` reports what changed. `409 adjustments_pending` while the earlier version''s own
+
+        edits are being applied. Send an `Idempotency-Key`: the same request then makes one draft.'
+      operationId: copy_plan_version_v1_plan_versions__plan_version_id__copy_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanVersionCopyIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanVersionOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found; Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+                      - run_not_found
+        '409':
+          description: Edits are still being applied; Idempotency-Key in use; Forecast run is not the published one
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustments_pending
+                      - idempotency_key_in_use
+                      - run_not_published
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Idempotency-Key reused with another request; The forecast run is of another scope; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotency_key_reused
+                      - run_of_another_scope
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
   /v1/plan-versions/{plan_version_id}:
     get:
       tags:
@@ -12693,6 +12874,196 @@ paths:
       security:
       - bearerAuth: []
       x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}/carried-adjustments:
+    get:
+      tags:
+      - planning
+      summary: List Carried Adjustments
+      description: 'Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
+
+        not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
+
+        that was not made from another. `409 adjustments_pending` until all of them are applied.'
+      operationId: list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: threshold
+        in: query
+        required: false
+        schema:
+          type: number
+          maximum: 1000
+          minimum: 0
+          description: 'A share of `delta_before`: 0.1 is 10 %'
+          default: 0.1
+          title: Threshold
+        description: 'A share of `delta_before`: 0.1 is 10 %'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_CarriedAdjustmentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Edits are still being applied
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustments_pending
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/plan-versions/{plan_version_id}/grid:ranges:
     post:
       tags:
@@ -16665,6 +17036,12 @@ components:
           - type: 'null'
           title: Undoes
           description: The `seq` of the edit that an undo takes back; null for the others
+        carried_from:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Carried From
+          description: The `seq` that it has in the version this one was made from (`based_on`); null when made here
         scope:
           items:
             $ref: '#/components/schemas/ScopeOut'
@@ -16714,7 +17091,7 @@ components:
           - type: string
           - type: 'null'
           title: Error Code
-          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service'
+          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service'
       additionalProperties: false
       type: object
       required:
@@ -16724,6 +17101,7 @@ components:
       - operation
       - value
       - undoes
+      - carried_from
       - scope
       - first
       - last
@@ -17036,6 +17414,115 @@ components:
       - quarter
       title: Bucket
       description: The length of a period, the shortest first.
+    CarriedAdjustmentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        seq:
+          type: integer
+          title: Seq
+          description: Its place among the version's edits, which are applied in this order
+        base_seq:
+          type: integer
+          title: Base Seq
+        operation:
+          $ref: '#/components/schemas/Operation'
+          description: '`undo` takes back what an earlier edit added'
+        value:
+          type: number
+          title: Value
+          description: 'Of an undo: what it adds in all'
+        undoes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Undoes
+          description: The `seq` of the edit that an undo takes back; null for the others
+        carried_from:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Carried From
+          description: The `seq` that it has in the version this one was made from (`based_on`); null when made here
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeOut'
+          type: array
+          title: Scope
+        first:
+          type: string
+          format: date
+          title: First
+          description: The start of its first period
+        last:
+          type: string
+          format: date
+          title: Last
+          description: The start of its last period
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+        reason:
+          type: string
+          title: Reason
+        created_by:
+          type: string
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        status:
+          $ref: '#/components/schemas/EditStatus'
+          description: A failed edit changed nothing
+        series:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Series
+          description: How many series it changed, once applied
+        delta:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Delta
+          description: What it added in all, once applied
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service'
+        delta_before:
+          type: number
+          title: Delta Before
+          description: What it added in all in the earlier version; `delta` is what it adds here
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - seq
+      - base_seq
+      - operation
+      - value
+      - undoes
+      - carried_from
+      - scope
+      - first
+      - last
+      - demand_type
+      - reason
+      - created_by
+      - created_at
+      - status
+      - series
+      - delta
+      - error_code
+      - delta_before
+      title: CarriedAdjustmentOut
     ChannelIn:
       properties:
         attributes:
@@ -17234,6 +17721,12 @@ components:
           - type: 'null'
           title: Undoes
           description: The `seq` of the edit that an undo takes back; null for the others
+        carried_from:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Carried From
+          description: The `seq` that it has in the version this one was made from (`based_on`); null when made here
         scope:
           items:
             $ref: '#/components/schemas/ScopeOut'
@@ -17283,7 +17776,7 @@ components:
           - type: string
           - type: 'null'
           title: Error Code
-          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service'
+          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service'
         unseen:
           items:
             $ref: '#/components/schemas/AdjustmentOut'
@@ -17299,6 +17792,7 @@ components:
       - operation
       - value
       - undoes
+      - carried_from
       - scope
       - first
       - last
@@ -17374,6 +17868,23 @@ components:
       - items
       - next_cursor
       title: CursorPage[AuditEventOut]
+    CursorPage_CarriedAdjustmentOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CarriedAdjustmentOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[CarriedAdjustmentOut]
     CursorPage_ChannelOut_:
       properties:
         items:
@@ -20474,6 +20985,26 @@ components:
       - superseded
       - frozen
       title: PlanStatus
+    PlanVersionCopyIn:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Name
+        run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Run Id
+          description: The published forecast run of the same scope, to apply the edits to it. Without it, the copy stays on the earlier version's run
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: PlanVersionCopyIn
     PlanVersionIn:
       properties:
         run_id:
@@ -20514,6 +21045,13 @@ components:
           type: string
           format: uuid
           title: Run Id
+        based_on:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Based On
+          description: The earlier version whose edits it was made with, if any
         hierarchies:
           additionalProperties:
             type: integer
@@ -20587,6 +21125,7 @@ components:
       - version
       - name
       - run_id
+      - based_on
       - hierarchies
       - demand_types
       - status
