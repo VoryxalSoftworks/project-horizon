@@ -39,6 +39,7 @@ plan_versions = Table(
     Column("version", Integer, nullable=False),
     Column("name", Text, nullable=False),
     Column("run_id", Uuid, nullable=False),
+    Column("based_on", Uuid),
     Column("created_by", Text, nullable=False),
     Column("created_at", DateTime(timezone=True)),
     Column("status", Text),
@@ -146,6 +147,15 @@ async def hierarchy_version_ids(connection: AsyncConnection, plan_version_id: UU
         made_with.c.plan_version_id == plan_version_id
     )
     return {row.hierarchy: row.hierarchy_version_id for row in await connection.execute(query)}
+
+
+async def made_with(connection: AsyncConnection, plan_version_id: UUID) -> dict[str, tuple[UUID, int]]:
+    """The hierarchy versions the plan version was made with, as `insert_hierarchies` takes them."""
+    table = plan_version_hierarchies
+    query = select(table.c.hierarchy, table.c.hierarchy_version_id, table.c.version).where(
+        table.c.plan_version_id == plan_version_id
+    )
+    return {row.hierarchy: (row.hierarchy_version_id, row.version) for row in await connection.execute(query)}
 
 
 async def published_version(connection: AsyncConnection, scope: str) -> PlanVersion | None:

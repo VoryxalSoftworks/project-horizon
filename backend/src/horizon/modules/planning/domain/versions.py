@@ -1,8 +1,9 @@
 """A plan version and its lifecycle (05-planning-engine §2).
 
-What a version was made from never changes: its scope, number, name, forecast run and hierarchy versions. Its state
-moves only as `MOVES` says. `published`, `superseded` and `frozen` accept no edit; a change to a published plan is a
-new version. The database refuses any other move too (migration 5a1c8e3d7b46).
+What a version was made from never changes: its scope, number, name, forecast run, hierarchy versions and, when it was
+made from an earlier version, that one. Its state moves only as `MOVES` says. `published`, `superseded` and `frozen`
+accept no edit; a change to a published plan is a new version. The database refuses any other move too (migration
+5a1c8e3d7b46).
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ class PlanVersion:
     version: int  # 1, 2, 3… within the tenant and scope
     name: str
     run_id: UUID
+    based_on: UUID | None  # the earlier version whose edits it was made with
     hierarchies: Mapping[str, int]  # the version of each hierarchy, by its name
     demand_types: tuple[DemandType, ...] | None  # of its run's series; None while they are not recorded
     status: PlanStatus

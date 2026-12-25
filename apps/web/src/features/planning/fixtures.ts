@@ -12,6 +12,7 @@ export const plan: Plan = {
   version: 3,
   name: "Janeiro",
   run_id: "01a2a8bc-0000-7000-8000-000000000002",
+  based_on: null,
   hierarchies: { product: 4, location: 1 },
   demand_types: [],
   status: "draft",

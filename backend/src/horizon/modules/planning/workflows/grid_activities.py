@@ -47,7 +47,9 @@ class GridActivities:
     @activity.defn(name=GRID_LOAD)
     @not_audited("copies a run's results and hierarchy versions, which their own events record, into the serving store")
     async def load(self, arg: GridLoadInput) -> None:
-        context = _tenant()
+        await self._load(_tenant(), UUID(arg.plan_version_id))
+
+    async def _load(self, context: TenantContext, version_id: UUID) -> None:
         try:
             async with heartbeats():
                 await load_grid(
@@ -56,7 +58,7 @@ class GridActivities:
                     self._clickhouse,
                     self._identities,
                     context,
-                    UUID(arg.plan_version_id),
+                    version_id,
                     load_run=self._load_run,
                     beat=activity.heartbeat,
                 )
@@ -67,13 +69,15 @@ class GridActivities:
             code = "clickhouse" if isinstance(error, ClickHouseError) else str(error.code)
             if not isinstance(error, PlanVersionNotFound):  # there is no version to say it of
                 async with self._unit_of_work.transaction(context) as connection:
-                    await record_failure(connection, context.tenant_id, UUID(arg.plan_version_id), code)
+                    await record_failure(connection, context.tenant_id, version_id, code)
             raise ApplicationError(str(error), type=code, non_retryable=True) from None
 
     @activity.defn(name=PLAN_EDITS)
     @not_audited("applies edits, each of which its own event recorded")
     async def apply_edits(self, arg: PlanEditsInput) -> None:
         context = _tenant()
+        # The edits of a version made from an earlier one may come before its load, and would find no numbers.
+        await self._load(context, UUID(arg.plan_version_id))
         try:
             async with heartbeats():
                 await apply_edits(

@@ -58,6 +58,7 @@ function add(change: Partial<Edit> = {}): Edit {
     operation: "set_total",
     value: 1000,
     undoes: null,
+    carried_from: null,
     scope: [{ hierarchy: "product", level: 3, codes: ["BEB"] }],
     first: "2027-01-04",
     last: "2027-01-04",

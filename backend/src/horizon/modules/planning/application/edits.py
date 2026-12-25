@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from functools import partial
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import read_hierarchy_lines_in
+from horizon.modules.planning.application import grid
 from horizon.modules.planning.application.grid import StartLoad, ready
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
@@ -45,7 +46,7 @@ from horizon.modules.planning.domain.errors import (
 )
 from horizon.modules.planning.domain.grid import OUTSIDE, Filter, GridQuery, Hierarchy, Level, step
 from horizon.modules.planning.domain.versions import PlanStatus, PlanVersion
-from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, versions_table
+from horizon.modules.planning.infrastructure import adjustments_table, edit_reads, grid_loads_table, versions_table
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +215,40 @@ async def list_edits(
         if await versions_table.get_version(connection, version_id) is None:
             raise PlanVersionNotFound("no such plan version")
         return await adjustments_table.read_page(connection, version_id, page)
+
+
+async def list_carried(
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, threshold: float, page: PageParams
+) -> tuple[list[tuple[Edit, float]], str | None]:
+    """One page of the report on the edits that the version took from the one it was made from: those that failed, and
+    those that add an amount that differs by more than `threshold` of what they added there, each with that amount.
+    Raises AdjustmentsPending while one of them is being applied."""
+    async with unit_of_work.transaction(context) as connection:
+        version = await versions_table.get_version(connection, version_id)
+        if version is None:
+            raise PlanVersionNotFound("no such plan version")
+        if version.based_on is None:
+            return [], None
+        if await adjustments_table.carried_pending(connection, version_id):
+            raise AdjustmentsPending("edits of the earlier version are still being applied", retry_after=3)
+        return await adjustments_table.read_carried(connection, version_id, version.based_on, threshold, page)
+
+
+async def lost_edits(
+    unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID, *, after: timedelta = timedelta()
+) -> int | None:
+    """The version's last edit, when one of its edits has waited longer than `after`: its workflow may have been lost,
+    or its load may have failed. None when none has, or while a load that failed is not to be tried again."""
+    async with unit_of_work.transaction(context) as connection:
+        waited = await adjustments_table.oldest_pending(connection, version_id)
+        version = await versions_table.get_version(connection, version_id)
+        if waited is None or waited < after or version is None:
+            return None
+        if await grid_loads_table.get_run_periods(connection, version.run_id) is None:
+            since = await grid_loads_table.since_failure(connection, version_id)
+            if since is not None and since < grid.FAILED_FOR:
+                return None
+        return (await adjustments_table.progress(connection, version_id)).last
 
 
 async def last_edit(unit_of_work: UnitOfWork, context: TenantContext, version_id: UUID) -> int:
