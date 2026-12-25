@@ -278,6 +278,38 @@ describe("the grid", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["shipment", /^Demanda mostrada: Expedição\. Não foi possível/],
+    [undefined, undefined], // a plan without types: nothing to say
+  ])(
+    "says the demand of its numbers when the plan's list cannot be read: %s",
+    async (type, text) => {
+      // Never opened, then an API of the version before, which does not have the list.
+      const older: Partial<Plan> = { ...plan };
+      delete older.demand_types;
+      made = older as Plan;
+      open(type === undefined ? PAGE : `${PAGE}?type=${type}`);
+      expect(await row(/Bebidas/)).toBeInTheDocument();
+      if (text !== undefined) expect(await screen.findByText(text)).toBeInTheDocument();
+      else expect(screen.queryByText(/^Demanda mostrada/)).not.toBeInTheDocument();
+      expect(queries[0]?.demand_type).toBe(type);
+    },
+  );
+
+  it("says that the kinds of demand could not be read, and asks again", async () => {
+    made = { ...plan, demand_types: null };
+    refusals = ["demand_type_required"];
+    open();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ptBR["planning.error.demand_type_required"],
+    );
+    made = { ...plan, demand_types: ["order", "shipment"] };
+    refusals = ["demand_type_required"];
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
+    expect(await screen.findByText(/^Demanda mostrada: Pedido\./)).toBeInTheDocument();
+    expect(await row(/Bebidas/)).toBeInTheDocument();
+  });
+
   it("loads the next page inside a row", async () => {
     pageSize = 2;
     open();

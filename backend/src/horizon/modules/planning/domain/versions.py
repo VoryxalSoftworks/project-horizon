@@ -61,7 +61,7 @@ class PlanVersion:
     name: str
     run_id: UUID
     hierarchies: Mapping[str, int]  # the version of each hierarchy, by its name
-    demand_types: tuple[DemandType, ...] | None  # of its run's series; None while the grid never loaded the run
+    demand_types: tuple[DemandType, ...] | None  # of its run's series; None while they are not recorded
     status: PlanStatus
     revision: int  # grows with each move, so a state the version comes back to is another revision
     created_at: datetime

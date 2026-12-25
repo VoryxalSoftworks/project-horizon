@@ -651,5 +651,6 @@
   "planning.error.outcome_unknown": "No se pudo confirmar si el paso se realizó. Intente de nuevo: si ya se realizó, no se repetirá.",
   "planning.demand": "Demanda",
   "planning.demand.shown": "Demanda mostrada: {type}. El plan tiene más de un tipo, y nunca se suman.",
-  "planning.error.demand_type_required": "Este plan tiene más de un tipo de demanda, y no se pudo leer cuáles. Inténtalo de nuevo."
+  "planning.error.demand_type_required": "Este plan tiene más de un tipo de demanda, y no se pudo leer cuáles. Inténtalo de nuevo.",
+  "planning.demand.alone": "Demanda mostrada: {type}. No se pudo leer si el plan tiene otros tipos."
 }

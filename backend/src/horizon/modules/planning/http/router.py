@@ -74,7 +74,7 @@ class PlanVersionOut(_Model):
     )
     demand_types: list[DemandType] | None = Field(
         description="The demand types of the run's series: with several, the grid needs one named. Empty when they "
-        "have none; null while the run was never loaded for the grid"
+        "have none; null while they are not recorded, before the plan's first grid query"
     )
     status: str = Field(description="draft, in_review, published, superseded or frozen")
     created_at: datetime

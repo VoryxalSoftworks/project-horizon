@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useIntl } from "react-intl";
+import { useIntl, type IntlShape } from "react-intl";
 
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
-import { getPlan, readDemandTypes, type Plan } from "./api";
+import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { GridTable } from "./GridTable";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
@@ -14,6 +14,7 @@ import {
   fitsAddress,
   toggled,
   viewOf,
+  type DemandType,
   type Levels,
   type View,
   type ViewSearch,
@@ -67,31 +68,32 @@ interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
 
 function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
   const intl = useIntl();
-  const [types, setTypes] = useState(plan.demand_types);
+  const [types, setTypes] = useState(() => typesOf(plan));
   const view = viewOf(search, levels, types);
   const grid = useGrid(plan.id, view);
   /** A plan says its demand types only once it was opened: the first answer, or a refusal, means that it was. */
   const canAskTypes =
     types === null && (grid.state === "ready" || UNTYPED.has(grid.code ?? "")) ? grid.state : "no";
-  const [typesFailed, setTypesFailed] = useState(false);
+  const shown = JSON.stringify(view);
+  /** The view that the types could not be read at: another one asks for them again. */
+  const [untypedAt, setUntypedAt] = useState<string>();
   useEffect(() => {
     if (canAskTypes === "no") return;
     let current = true;
-    readDemandTypes(plan.id).then(
-      (found) => {
-        if (!current) return;
-        setTypes(found);
-        setTypesFailed(found === null);
-      },
-      () => {
-        if (current) setTypesFailed(true);
-      },
-    );
+    const settle = (found: DemandType[] | null) => {
+      if (!current) return;
+      setTypes(found);
+      setUntypedAt(found === null ? shown : undefined);
+    };
+    readDemandTypes(plan.id).then(settle, () => {
+      settle(null);
+    });
     return () => {
       current = false;
     };
-  }, [canAskTypes, plan.id]);
-  const asking = canAskTypes === "failed" && !typesFailed;
+  }, [canAskTypes, plan.id, shown]);
+  const asking = canAskTypes === "failed" && untypedAt !== shown;
+  const demand = demandShown(intl, view, types, untypedAt === shown ? grid.demand : null);
   /** The address that a change was refused at, for being too long: the message goes with it. */
   const [refusedAt, setRefusedAt] = useState<string>();
   const here = JSON.stringify(addressOf(view, levels, types));
@@ -121,14 +123,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
         view={view}
         onView={show}
       />
-      {types !== null && view.type !== undefined && (
-        <p className="text-sm">
-          {intl.formatMessage(
-            { id: "planning.demand.shown" },
-            { type: intl.formatMessage({ id: `data.value.${view.type}` }) },
-          )}
-        </p>
-      )}
+      {demand !== undefined && <p className="text-sm">{demand}</p>}
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
@@ -142,7 +137,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
           message={errorMessage}
           code={grid.code ?? "unexpected"}
           onRetry={() => {
-            setTypesFailed(false);
+            setUntypedAt(undefined);
             grid.read([]);
           }}
         />
@@ -168,5 +163,21 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
           />
         ))}
     </>
+  );
+}
+
+/** Which demand the numbers are of, in words, for a plan of several kinds. `answered`: what the API says of its numbers
+ * when the plan's own list could not be read. */
+function demandShown(
+  intl: IntlShape,
+  view: View,
+  types: DemandType[] | null,
+  answered: DemandType | null,
+): string | undefined {
+  const type = types === null ? answered : view.type;
+  if (type === null || type === undefined) return undefined;
+  return intl.formatMessage(
+    { id: types === null ? "planning.demand.alone" : "planning.demand.shown" },
+    { type: intl.formatMessage({ id: `data.value.${type}` }) },
   );
 }

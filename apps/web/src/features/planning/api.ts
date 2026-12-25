@@ -27,14 +27,20 @@ export function listPlans(cursor?: string): Promise<Page<Plan>> {
   return body(api.GET("/v1/plan-versions", { params: { query: { limit: PAGE, cursor } } }));
 }
 
-/** The demand types of a plan, once it was opened; null before. */
+/** The demand types that a plan says it has; null before it was opened, and from an API that does not say them yet,
+ * while a new version is deployed. */
+export function typesOf(plan: Partial<Pick<Plan, "demand_types">>): DemandType[] | null {
+  return plan.demand_types ?? null;
+}
+
+/** The demand types of a plan, read again. */
 export async function readDemandTypes(planId: string): Promise<DemandType[] | null> {
   const plan = await body(
     api.GET("/v1/plan-versions/{plan_version_id}", {
       params: { path: { plan_version_id: planId } },
     }),
   );
-  return plan.demand_types;
+  return typesOf(plan);
 }
 
 /** A plan version, and the levels of the hierarchies it was made with. */

@@ -558,14 +558,28 @@ def test_a_run_of_one_type_or_none_needs_no_name(grid: Run) -> None:
 
 
 def test_a_run_loaded_before_the_types_is_loaded_again_once(grid: Run) -> None:
+    """By the workflow, which a query starts again for a plan version whose load ended well long ago."""
+
     async def scenario(g: Grid) -> None:
-        count = "SELECT count() AS n FROM forecast_series"
-        before = await g.serving.count(g.acme.tenant_id, count)
-        await g.admin.execute("UPDATE planning.grid_loads SET demand_types = NULL")
-        waiting = await g.query([("product", 8)])
-        assert (waiting.status_code, waiting.json()["code"]) == (409, "grid_not_ready")
-        await g.load(g.version)
-        assert shown(await g.query([("product", 8)])) == g.expected("product", 8)
+        async def prepared(version: str) -> httpx.Response:
+            async with asyncio.timeout(60):
+                while (answer := await g.query([("product", 8)], version)).status_code == 409:
+                    await asyncio.sleep(1)
+            return answer
+
+        version = await g.plan(await g.run(demand_types=TYPES))
+        async with g.worker():
+            await prepared(version)
+            count = "SELECT count() AS n FROM forecast_series"
+            before = await g.serving.count(g.acme.tenant_id, count)
+            await g.admin.execute("UPDATE planning.grid_loads SET demand_types = NULL")
+            waiting = await g.query([("product", 8)], version)
+            assert (waiting.status_code, waiting.json()["code"]) == (409, "grid_not_ready")
+            unnamed = await prepared(version)
+        assert (unnamed.status_code, unnamed.json()["code"]) == (422, "demand_type_required")
+        assert (await g.ask("GET", f"/plan-versions/{version}")).json()["demand_types"] == list(TYPES)
+        orders = await g.query([("product", 8)], version, demand_type="order")
+        assert shown(orders) == of_type("order")["product.8"]
         assert await g.serving.count(g.acme.tenant_id, count) == before
 
     grid(scenario)
