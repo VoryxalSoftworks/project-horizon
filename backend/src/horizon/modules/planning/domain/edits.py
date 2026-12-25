@@ -3,12 +3,14 @@
 An edit is an append-only event: a scope, its periods, an operation and the `base_seq` its author saw. All operations
 multiply the values of the scope by one factor, so proportions stay, every level still adds up and nothing goes below
 zero. Where the scope's values add up to zero, they start again from the statistical forecast.
+
+An undo is an edit too (issue #31): it takes away what an earlier one added, and only while nothing is built on that.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -20,7 +22,9 @@ from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierar
 
 # Less than this is zero: a value multiplied by 0 and added to again leaves the last bits of a sum behind.
 ZERO = 1e-9
+NOISE = 1e-15  # and so is less than this share of the largest edit: what is left of it once it is undone
 MAX_SERIES = 1_000_000  # that one edit changes: the most rows that a tenant's reader answers
+FOLD_ROWS = 10_000  # fewer cost a read nothing
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
 
 
@@ -28,6 +32,7 @@ class Operation(StrEnum):
     SET_TOTAL = "set_total"
     DELTA = "delta"
     SCALE = "scale"
+    UNDO = "undo"  # of an earlier edit, with its scope; the value is what it adds in all
 
 
 class EditStatus(StrEnum):
@@ -48,9 +53,10 @@ class Change:
     demand_type: DemandType | None  # None: the run's series have one at most
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.value) or abs(self.value) > LARGEST:
+        largest = math.inf if self.operation is Operation.UNDO else LARGEST  # an edit may have added more than it asked
+        if not math.isfinite(self.value) or abs(self.value) > largest:
             raise InvalidAdjustment("the value is out of range")
-        if self.operation is not Operation.DELTA and self.value < 0:
+        if self.operation in (Operation.SET_TOTAL, Operation.SCALE) and self.value < 0:
             raise InvalidAdjustment("a total and a factor are not below zero")
 
 
@@ -69,6 +75,7 @@ class Edit:
     delta: float | None  # what it added in all
     error_code: str | None
     ended_at: datetime | None
+    undoes: int | None = None  # the `seq` of the edit that an undo takes back
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,10 +85,17 @@ class Progress:
     seq: int = 0  # every edit up to it has ended
     failed: tuple[int, ...] = ()  # those that changed nothing
     last: int = 0  # the version's newest edit
+    folded: int = 0  # the edits up to it are also added up, one row per series; 0: none are
+    largest: float = 0.0  # what one of them added or took away at most, in all
 
     @property
     def pending(self) -> bool:
         return self.last > self.seq
+
+    @property
+    def zero(self) -> float:
+        """A series that adds up to no more is at zero: the sums of floats leave as much behind."""
+        return max(ZERO, NOISE * self.largest)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +158,8 @@ def effect(change: Change, totals: Totals) -> Effect:
             after = before + change.value
         case Operation.SCALE:
             after = before * change.value
+        case Operation.UNDO:
+            raise InvalidAdjustment("an undo takes back what an edit added: it is not spread")
     if after < 0:
         raise InvalidAdjustment("the edit takes away more than there is")
     if source <= ZERO or (from_zero and after == 0):
@@ -191,3 +207,20 @@ def overlap(one: Change, other: Change, lines: Mapping[Hierarchy, Lines]) -> boo
 def _meet(one: Filter, other: Filter, lines: Lines) -> bool:
     lower, upper = sorted((one, other), key=lambda each: each.at.level)
     return any(lines.at(lower, code, upper.at.level) in upper.codes for code in lower.codes)
+
+
+def needs_fold(rows: int, series: int) -> bool:
+    """Whether the edits since the last fold have so many rows, one per edit and series, that reads feel them: more
+    than half of the run's `series`. A read then sums at most two and a half rows per series, however many edits there
+    are, and the folds of a plan have at most twice the rows of its edits."""
+    return rows > max(FOLD_ROWS, series // 2)
+
+
+def built_on(later: Sequence[Edit]) -> list[Edit]:
+    """Of the edits after one that changed the same numbers, in order, those that stand on it. An edit and its undo,
+    both later, leave what was there before them; an undo of something earlier changes it as any edit does."""
+    left = {edit.seq: edit for edit in later}
+    for edit in reversed(later):
+        if edit.seq in left and edit.undoes in left:
+            del left[edit.seq], left[edit.undoes]
+    return list(left.values())

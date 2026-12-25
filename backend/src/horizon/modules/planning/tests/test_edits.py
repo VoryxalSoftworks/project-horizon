@@ -1,18 +1,26 @@
 """What an edit does to numbers, and which edits meet, without a database (issue #431)."""
 
-from datetime import date
+from datetime import UTC, date, datetime
+from uuid import UUID
 
 import pytest
 
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
+    FOLD_ROWS,
+    ZERO,
     Basis,
     Change,
+    Edit,
+    EditStatus,
     Lines,
     Operation,
+    Progress,
     Span,
     Totals,
+    built_on,
     effect,
+    needs_fold,
     overlap,
     span,
 )
@@ -113,3 +121,53 @@ def test_a_span_is_the_periods_that_start_in_it() -> None:
     assert span(FEB, None, date(2027, 1, 1), 3, Bucket.MONTH) == Span(1, 2)
     with pytest.raises(InvalidAdjustment):
         span(date(2027, 1, 5), date(2027, 1, 6), JAN, 8, Bucket.WEEK)
+
+
+def test_an_undo_takes_back_more_than_an_edit_may_ask() -> None:
+    assert change(operation=Operation.UNDO, value=-1e17).value == -1e17
+    with pytest.raises(InvalidAdjustment):
+        change(operation=Operation.DELTA, value=-1e17)
+
+
+def test_zero_grows_with_the_largest_edit() -> None:
+    assert Progress().zero == ZERO and Progress(largest=1e13).zero == pytest.approx(0.01)
+
+
+def test_an_undo_is_not_spread() -> None:
+    undo = change(operation=Operation.UNDO, value=-5)
+    with pytest.raises(InvalidAdjustment):
+        effect(undo, Totals(1, 10, 10, 1, 1))
+
+
+def later(*undoes: int | None) -> list[Edit]:
+    """The edits 2, 3 and so on, each an undo of the edit named or none."""
+    none = (EditStatus.APPLIED, 1, 1.0, None, None)
+    made = datetime(2027, 1, 4, tzinfo=UTC)
+    return [
+        Edit(UUID(int=seq), UUID(int=0), seq, seq - 1, change(), "A test", "ana", made, *none, one)
+        for seq, one in enumerate(undoes, start=2)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("undoes", "standing"),
+    [
+        ((), []),
+        ((None, None), [2, 3]),
+        ((None, 2), []),
+        ((None, 2, 3), [2]),  # the undo of the undo: the edit is back
+        ((None, 2, 3, 4), []),
+        ((None, 2, 3, 2, 5), [2]),
+        ((None, None, 3, 2), []),
+        ((None, None, 3), [2]),
+        ((1,), [2]),  # an undo of the edit itself, or of one before it, changed what was there
+        ((None, 1), [2, 3]),
+    ],
+)
+def test_an_edit_and_its_undo_leave_nothing_to_stand_on(undoes: tuple[int | None, ...], standing: list[int]) -> None:
+    assert [edit.seq for edit in built_on(later(*undoes))] == standing
+
+
+def test_edits_are_folded_when_reads_feel_them() -> None:
+    assert not needs_fold(FOLD_ROWS, 10) and needs_fold(FOLD_ROWS + 1, 10)
+    assert not needs_fold(100_000, 200_000) and needs_fold(100_001, 200_000)
