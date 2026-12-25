@@ -107,6 +107,14 @@
   <div class="summary"><span class="big" id="overall-pct"></span><span id="overall-text"></span></div>
   <div id="overall-bar"></div>
   <ul class="legend" id="legend"></ul>
+  <div id="phases"></div>
+  <section class="phase" id="leaderboard" aria-labelledby="leaderboard-title">
+    <div class="phase-head"><h2 id="leaderboard-title">Contributor leaderboard</h2></div>
+    <p class="muted">Score: work items a person owned that closed with <code>evidence:verified</code>, weighted by
+      tier (Tier 1 = 1, Tier 2 = 2, Tier 3 = 3). Merged PRs and PRs reviewed are shown for context only.
+      Bots are left out.</p>
+    <div class="boards" id="boards"></div>
+  </section>
   <section class="phase" id="activity" aria-labelledby="activity-title">
     <div class="phase-head"><h2 id="activity-title"></h2></div>
     <div class="who" id="who" role="group" aria-label="Show the activity of"></div>
@@ -116,14 +124,6 @@
     <p class="muted cal-note">A square counts commits, pull requests opened and reviews. Days are in Brasília time,
       and the last one is partial.</p>
     <div class="tip" id="tip" aria-hidden="true" hidden></div>
-  </section>
-  <div id="phases"></div>
-  <section class="phase" id="leaderboard" aria-labelledby="leaderboard-title">
-    <div class="phase-head"><h2 id="leaderboard-title">Contributor leaderboard</h2></div>
-    <p class="muted">Score: work items a person owned that closed with <code>evidence:verified</code>, weighted by
-      tier (Tier 1 = 1, Tier 2 = 2, Tier 3 = 3). Merged PRs and PRs reviewed are shown for context only.
-      Bots are left out.</p>
-    <div class="boards" id="boards"></div>
   </section>
   <footer class="muted">
     A work item is done when it is closed with <code>evidence:verified</code>. Items closed as not planned are
