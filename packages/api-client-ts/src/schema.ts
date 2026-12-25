@@ -1540,11 +1540,8 @@ export interface components {
              * @description Only the plan's periods that start on this day or before
              */
             last?: string | null;
-            /**
-             * Demand Type
-             * @description Needed when the plan's series are of several demand types
-             */
-            demand_type?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
             /**
              * Base Seq
              * @description The `seq` of the numbers that its author saw
@@ -1584,8 +1581,7 @@ export interface components {
              * @description The start of its last period
              */
             last: string;
-            /** Demand Type */
-            demand_type: string | null;
+            demand_type: components["schemas"]["DemandType"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -1962,8 +1958,7 @@ export interface components {
              * @description The start of its last period
              */
             last: string;
-            /** Demand Type */
-            demand_type: string | null;
+            demand_type: components["schemas"]["DemandType"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2410,6 +2405,12 @@ export interface components {
              */
             observation_state: string;
         };
+        /**
+         * DemandType
+         * @description As in the canonical demand history (`horizon.core.canonical`).
+         * @enum {string}
+         */
+        DemandType: "order" | "shipment" | "invoice" | "pos";
         /** DqReportOut */
         DqReportOut: {
             /**
@@ -2741,6 +2742,8 @@ export interface components {
              * @constant
              */
             measure: "statistical";
+            /** @description Of every number; null when the plan's series have none */
+            demand_type: components["schemas"]["DemandType"] | null;
             /**
              * Periods
              * @description The first day of each column's period
@@ -2795,6 +2798,8 @@ export interface components {
              * @description Only the forecast's periods that start on this day or before
              */
             last?: string | null;
+            /** @description Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types are never added */
+            demand_type?: components["schemas"]["DemandType"] | null;
             /**
              * Limit
              * @default 100
@@ -2808,6 +2813,8 @@ export interface components {
         };
         /** GridRangesOut */
         GridRangesOut: {
+            /** @description As in the grid */
+            demand_type: components["schemas"]["DemandType"] | null;
             /** @description Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, and for a run that is not weekly; `run_without_errors` for a run that did not keep what its backtest missed. The numbers of `grid:query` stand */
             unavailable: components["schemas"]["NoRanges"] | null;
             /**
@@ -3656,6 +3663,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Demand Types
+             * @description The demand types of the run's series: with several, the grid needs one named. Empty when they have none; null while they are not recorded, before the plan's first grid query
+             */
+            demand_types: components["schemas"]["DemandType"][] | null;
+            /**
              * Status
              * @description draft, in_review, published, superseded or frozen
              */
@@ -3706,11 +3718,8 @@ export interface components {
              * @description Only the plan's periods that start on this day or before
              */
             last?: string | null;
-            /**
-             * Demand Type
-             * @description Needed when the plan's series are of several demand types
-             */
-            demand_type?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -13613,7 +13622,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid grid query; Request validation failed */
+            /** @description Demand type required; Invalid grid query; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13621,7 +13630,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "invalid_grid_query" | "validation_failed";
+                        code?: "demand_type_required" | "invalid_grid_query" | "validation_failed";
                     };
                 };
             };
@@ -13747,7 +13756,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Name a demand type; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
+            /** @description Demand type required; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14029,7 +14038,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Name a demand type; Idempotency-Key reused with another request; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
+            /** @description Demand type required; Idempotency-Key reused with another request; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14175,7 +14184,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid grid query; Request validation failed */
+            /** @description Demand type required; Invalid grid query; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14183,7 +14192,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "invalid_grid_query" | "validation_failed";
+                        code?: "demand_type_required" | "invalid_grid_query" | "validation_failed";
                     };
                 };
             };

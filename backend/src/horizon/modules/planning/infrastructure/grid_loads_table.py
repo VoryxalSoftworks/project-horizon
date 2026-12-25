@@ -1,5 +1,6 @@
-"""`planning.grid_loads` (migration 8d3f6b2e9a71): the runs and hierarchy versions the grid has in ClickHouse; and
-`planning.grid_load_failures`: the loads that failed for good. Every function runs inside a tenant transaction."""
+"""`planning.grid_loads` (migrations 8d3f6b2e9a71 and 3f9c1d7a5e28): the runs and hierarchy versions the grid has in
+ClickHouse; and `planning.grid_load_failures`: the loads that failed for good. Every function runs inside a tenant
+transaction."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from datetime import date, timedelta
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     Column,
     Date,
@@ -26,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.grid import Bucket
 
 grid_loads = Table(
@@ -38,6 +41,7 @@ grid_loads = Table(
     Column("first_period", Date),
     Column("periods", Integer),
     Column("bucket", Text),
+    Column("demand_types", ARRAY(Text)),  # null: loaded before they were recorded
     Column("loaded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 grid_load_failures = Table(
@@ -56,15 +60,23 @@ class RunPeriods:
     first: date
     periods: int
     bucket: Bucket
+    demand_types: tuple[DemandType, ...]
 
 
 async def get_run_periods(connection: AsyncConnection, run_id: UUID) -> RunPeriods | None:
-    """The periods of a loaded run; None when it is not loaded."""
-    query = select(grid_loads.c.first_period, grid_loads.c.periods, grid_loads.c.bucket).where(
-        grid_loads.c.kind == RUN, grid_loads.c.target_id == run_id
+    """The periods and the demand types of a loaded run; None when it is not loaded, or was before its types were
+    recorded: loading it again records them, and sends no row that is there."""
+    query = select(grid_loads).where(
+        grid_loads.c.kind == RUN, grid_loads.c.target_id == run_id, grid_loads.c.demand_types.is_not(None)
     )
     row = (await connection.execute(query)).one_or_none()
-    return None if row is None else RunPeriods(row.first_period, row.periods, Bucket(row.bucket))
+    if row is None:
+        return None
+    return RunPeriods(row.first_period, row.periods, Bucket(row.bucket), demand_types(row.demand_types) or ())
+
+
+def demand_types(stored: list[str] | None) -> tuple[DemandType, ...] | None:
+    return None if stored is None else tuple(DemandType(one) for one in stored)
 
 
 async def loaded_hierarchies(connection: AsyncConnection, version_ids: Collection[UUID]) -> set[UUID]:
@@ -94,17 +106,28 @@ async def record_failure(connection: AsyncConnection, tenant_id: UUID, plan_vers
 async def record_run(
     connection: AsyncConnection, tenant_id: UUID, run_id: UUID, series: int, periods: RunPeriods
 ) -> None:
-    values = {"first_period": periods.first, "periods": periods.periods, "bucket": periods.bucket.value}
-    await _record(connection, tenant_id, RUN, run_id, series, **values)
+    """Once per run; one loaded before its demand types were recorded gets them."""
+    types = [one.value for one in periods.demand_types]
+    statement = insert(grid_loads).values(
+        tenant_id=tenant_id,
+        kind=RUN,
+        target_id=run_id,
+        rows=series,
+        first_period=periods.first,
+        periods=periods.periods,
+        bucket=periods.bucket.value,
+        demand_types=types,
+    )
+    await connection.execute(
+        statement.on_conflict_do_update(
+            index_elements=["tenant_id", "kind", "target_id"],
+            set_={"demand_types": types},
+            where=grid_loads.c.demand_types.is_(None),
+        )
+    )
 
 
 async def record_hierarchy(connection: AsyncConnection, tenant_id: UUID, version_id: UUID, members: int) -> None:
-    await _record(connection, tenant_id, HIERARCHY, version_id, members)
-
-
-async def _record(
-    connection: AsyncConnection, tenant_id: UUID, kind: str, target_id: UUID, rows: int, **values: object
-) -> None:
-    """Once per target: a repeated load records nothing more."""
-    statement = insert(grid_loads).values(tenant_id=tenant_id, kind=kind, target_id=target_id, rows=rows, **values)
+    """Once per version: a repeated load records nothing more."""
+    statement = insert(grid_loads).values(tenant_id=tenant_id, kind=HIERARCHY, target_id=version_id, rows=members)
     await connection.execute(statement.on_conflict_do_nothing())

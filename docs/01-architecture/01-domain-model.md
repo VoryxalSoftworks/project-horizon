@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-15 |
+| **Last reviewed** | 2026-12-25 |
 | **Related** | [Data platform](02-data-platform.md) · [Planning engine](05-planning-engine.md) · [Glossary](../glossary.md) |
 
 ---
@@ -66,7 +66,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 
 | Fact | Grain | Measures | Notes |
 |---|---|---|---|
-| `DemandHistory` | date × item × location × [customer] × [channel] × demand_type | quantity, value, cost | `demand_type` ∈ {order, shipment, invoice, POS}. The tenant chooses which one is "demand". Orders are preferred because they are less censored by stockouts. |
+| `DemandHistory` | date × item × location × [customer] × [channel] × demand_type | quantity, value, cost | `demand_type` ∈ {order, shipment, invoice, POS}. The tenant chooses which one is "demand". Orders are preferred because they are less censored by stockouts. Two types are never added: a request to a plan with several names one ([#427](https://github.com/VoryxalSoftworks/project-horizon/issues/427)). No setting holds the tenant's choice yet. |
 | `InventorySnapshot` | date × item × location | on hand, in transit, allocated, blocked | Used for stockout detection and inventory policies |
 | `OpenSupply` | item × location × due date × document | quantity, type (PO, transfer, production order) | Replenishment input |
 | `OpenOrders` | item × location × customer × due date | quantity | Order book for short-term sensing |

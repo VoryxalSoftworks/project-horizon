@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -13,7 +13,7 @@ import httpx
 import pyarrow as pa
 import pytest
 from test_forecast_runs import HORIZON, RUN_SETTINGS
-from test_plan_grid import KEYS, UNPLACED, WEEKS, Grid, at, build, node, series
+from test_plan_grid import KEYS, TYPES, UNPLACED, WEEKS, Grid, at, build, node, series
 
 from horizon.modules.forecasting.application.backtesting import ERRORS_SCHEMA
 
@@ -33,9 +33,11 @@ def missed(place: int, keys: dict[str, str]) -> list[float | None]:
     return [None if place % 11 == 1 and k < 5 else float((place * 7 + k * k) % 23 - 11) for k in range(ERRORS)]
 
 
-def errors_table() -> pa.Table:
+def errors_table(demand_types: Sequence[str | None] = (None,)) -> pa.Table:
+    """Those of the second type are of the next series, so the two differ."""
     rows = [
-        {**{KEYS[name]: code for name, code in keys.items()}, "errors": missed(place, keys)}
+        {**{KEYS[name]: code for name, code in keys.items()}, "demand_type": of, "errors": missed(place + kind, keys)}
+        for kind, of in enumerate(demand_types)
         for place, keys in enumerate(series())
     ]
     return pa.Table.from_pylist(rows, schema=ERRORS_SCHEMA)
@@ -172,6 +174,25 @@ def test_a_row_of_new_items_has_no_range(grid: Run) -> None:
         rows = {row["code"]: row for row in (await ranges(g, [("product", 1)])).json()["rows"]}
         assert (rows[NEW]["low"], rows[NEW]["high"], rows[NEW]["measured_series"]) == (None, None, 0)
         assert rows[NEW]["series"] > 1 and rows["I6"]["low"] is not None
+
+    grid(scenario)
+
+
+def test_a_range_is_of_one_demand_type(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        version = await g.plan(await g.run(errors_table(TYPES), TYPES))
+        await g.load(version)
+        orders = await ranges(g, [("product", 8)], version, demand_type="order")
+        assert orders.json()["demand_type"] == "order"
+        assert bounds(orders) == expected(g, "product", 8)  # as the run that has no type and the same series
+        shipments = await ranges(g, [("product", 8)], version, demand_type="shipment")
+        points = (await g.query([("product", 8)], version, demand_type="shipment")).json()["rows"]
+        for row, numbers, other in zip(shipments.json()["rows"], points, orders.json()["rows"], strict=True):
+            assert all(low < v < high for low, v, high in zip(row["low"], numbers["values"], row["high"], strict=True))
+            assert row["series"] == other["series"] and row["low"][0] > other["high"][0]
+        for bucket in (None, "month"):
+            unnamed = await ranges(g, [("product", 8)], version, bucket=bucket)
+            assert (unnamed.status_code, unnamed.json()["code"]) == (422, "demand_type_required")
 
     grid(scenario)
 

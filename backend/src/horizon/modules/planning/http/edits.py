@@ -28,6 +28,7 @@ from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import edits as service
 from horizon.modules.planning.application.edits import Asked, Preview
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import Basis, Edit, EditStatus, Operation
 from horizon.modules.planning.domain.errors import (
     AdjustmentStale,
@@ -93,7 +94,7 @@ class PreviewIn(_Model):
     )
     first: date | None = Field(default=None, description="Only the plan's periods that start on this day or later")
     last: date | None = Field(default=None, description="Only the plan's periods that start on this day or before")
-    demand_type: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = Field(
+    demand_type: DemandType | None = Field(
         default=None, description="Needed when the plan's series are of several demand types"
     )
 
@@ -124,7 +125,7 @@ class AdjustmentOut(_Model):
     scope: list[ScopeOut]
     first: date = Field(description="The start of its first period")
     last: date = Field(description="The start of its last period")
-    demand_type: str | None
+    demand_type: DemandType | None
     reason: str
     created_by: str
     created_at: datetime

@@ -12,6 +12,7 @@ import {
   withFilter,
   withoutFilter,
   type Levels,
+  type ViewSearch,
 } from "./view";
 
 const upTo = (top: number) => Array.from({ length: top }, (_, place) => ({ level: place + 1 }));
@@ -21,7 +22,7 @@ const levels: Levels = {
   customer: upTo(1),
   channel: upTo(1),
 };
-const rowNames = (rows: string) => viewOf({ rows }, levels).rows.map(levelName);
+const rowNames = (rows: string) => viewOf({ rows }, levels, []).rows.map(levelName);
 
 describe("the view in the address", () => {
   it("is read back as it was written, for levels of the four hierarchies", () => {
@@ -34,14 +35,31 @@ describe("the view in the address", () => {
       last: "2027-06-30",
     };
     expect(searchOf(search)).toEqual(search);
-    expect(addressOf(viewOf(search, levels), levels)).toEqual(search);
+    expect(addressOf(viewOf(search, levels, []), levels, [])).toEqual(search);
   });
 
   it("says nothing of the default view: the products from the top down", () => {
-    const view = viewOf({}, levels);
+    const view = viewOf({}, levels, []);
     expect(view.rows).toEqual(defaultRows(levels));
     expect(view.rows.map((row) => row.level)).toEqual([8, 7, 6, 5, 4, 3, 2, 1]);
-    expect(Object.values(addressOf(view, levels)).filter((one) => one !== undefined)).toEqual([]);
+    expect(Object.values(addressOf(view, levels, [])).filter((one) => one !== undefined)).toEqual(
+      [],
+    );
+  });
+
+  it("shows one demand of a plan with several: the chosen one, or orders first", () => {
+    const several = ["invoice", "order"] as const;
+    const type = (search: ViewSearch) => viewOf(search, levels, several).type;
+    expect(type({})).toBe("order");
+    expect(type({ type: "invoice" })).toBe("invoice");
+    expect(type({ type: "pos" })).toBe("order"); // the plan has none
+    expect(addressOf(viewOf({ type: "invoice" }, levels, several), levels, several).type).toBe(
+      "invoice",
+    );
+    expect(addressOf(viewOf({}, levels, several), levels, several).type).toBeUndefined();
+    expect(viewOf({ type: "order" }, levels, ["order"]).type).toBeUndefined();
+    expect(viewOf({ type: "pos" }, levels, null).type).toBe("pos"); // not known yet: the API says
+    expect(searchOf({ type: "sales" })).toEqual({});
   });
 
   it("keeps out what is no view", () => {
@@ -70,7 +88,7 @@ describe("the view in the address", () => {
     expect(rowNames("product.1,product.2")).toEqual(usual);
     expect(rowNames("product.2,product.2")).toEqual(usual);
     expect(rowNames("product.2,location.1,product.1")).toHaveLength(3);
-    expect(viewOf({ filters: { "customer.2": ["A"] } }, levels).filters).toEqual({});
+    expect(viewOf({ filters: { "customer.2": ["A"] } }, levels, []).filters).toEqual({});
   });
 
   it("knows when it is too long to be loaded again", () => {
@@ -85,7 +103,7 @@ describe("the view in the address", () => {
 
 describe("changing the view", () => {
   it("offers inside the rows only the levels that go down", () => {
-    const rows = viewOf({ rows: "product.3,location.1" }, levels).rows;
+    const rows = viewOf({ rows: "product.3,location.1" }, levels, []).rows;
     expect(levelsInside(rows, levels).map(levelName)).toEqual([
       "product.2",
       "product.1",
@@ -95,13 +113,13 @@ describe("changing the view", () => {
   });
 
   it("closes a row without closing those inside it", () => {
-    const view = viewOf({ open: [["A"], ["A", "B"]] }, levels);
+    const view = viewOf({ open: [["A"], ["A", "B"]] }, levels, []);
     expect(toggled(view, ["A"]).open).toEqual([["A", "B"]]);
     expect(toggled(toggled(view, ["A"]), ["A"]).open).toEqual([["A", "B"], ["A"]]);
   });
 
   it("adds a code to a level's filter once, and drops the filter with its last code", () => {
-    const one = withFilter(viewOf({}, levels), "product.2", "A");
+    const one = withFilter(viewOf({}, levels, []), "product.2", "A");
     expect(withFilter(one, "product.2", "A")).toEqual(one);
     const two = withFilter(one, "product.2", "B");
     expect(two.filters).toEqual({ "product.2": ["A", "B"] });

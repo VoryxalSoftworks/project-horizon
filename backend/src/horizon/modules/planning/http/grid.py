@@ -24,7 +24,14 @@ from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.planning.application.grid import LEVELS, StartLoad, TestedPeriods, query_grid, query_ranges
-from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, InvalidGridQuery, PlanVersionNotFound
+from horizon.modules.planning.domain.demand_types import DemandType
+from horizon.modules.planning.domain.errors import (
+    DemandTypeRequired,
+    GridLoadFailed,
+    GridNotReady,
+    InvalidGridQuery,
+    PlanVersionNotFound,
+)
 from horizon.modules.planning.domain.grid import (
     OUTSIDE,
     Bucket,
@@ -81,6 +88,11 @@ class GridQueryIn(_Model):
     )
     first: date | None = Field(default=None, description="Only the forecast's periods that start on this day or later")
     last: date | None = Field(default=None, description="Only the forecast's periods that start on this day or before")
+    demand_type: DemandType | None = Field(
+        default=None,
+        description="Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types "
+        "are never added",
+    )
     limit: int = Field(default=100, ge=1, le=200)
     cursor: str | None = Field(default=None, max_length=2048, description="The `next_cursor` of the page before")
 
@@ -92,6 +104,7 @@ class GridQueryIn(_Model):
             bucket=self.bucket,
             first=self.first,
             last=self.last,
+            demand_type=self.demand_type,
         )
 
 
@@ -107,6 +120,7 @@ class GridOut(_Model):
     measure: Literal["statistical"] = Field(
         description="What `values` are: the point forecast of the run the plan version is built on"
     )
+    demand_type: DemandType | None = Field(description="Of every number; null when the plan's series have none")
     periods: list[date] = Field(description="The first day of each column's period")
     rows: list[GridRowOut] = Field(description="By code, the row without a code last")
     next_cursor: str | None
@@ -127,6 +141,7 @@ class GridOut(_Model):
         ]
         return cls(
             measure="statistical",
+            demand_type=page.demand_type,
             periods=list(page.periods),
             rows=rows,
             next_cursor=page.next_cursor,
@@ -148,6 +163,7 @@ class RangeRowOut(_Model):
 
 
 class GridRangesOut(_Model):
+    demand_type: DemandType | None = Field(description="As in the grid")
     unavailable: NoRanges | None = Field(
         description="Why there are no ranges, and no rows: `weeks_only` for months, quarters and days, "
         "and for a run that is not weekly; "
@@ -165,6 +181,7 @@ class GridRangesOut(_Model):
     @classmethod
     def of(cls, page: RangePage) -> GridRangesOut:
         return cls(
+            demand_type=page.demand_type,
             unavailable=page.unavailable,
             levels=LEVELS,
             periods=list(page.periods),
@@ -202,6 +219,7 @@ def starter(workflows: TenantWorkflows | None) -> StartLoad:
 @raises(
     PlanVersionNotFound,
     InvalidGridQuery,
+    DemandTypeRequired,
     InvalidCursor,
     GridNotReady,
     GridLoadFailed,
@@ -245,6 +263,7 @@ def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:
     @raises(
         PlanVersionNotFound,
         InvalidGridQuery,
+        DemandTypeRequired,
         InvalidCursor,
         GridNotReady,
         GridLoadFailed,

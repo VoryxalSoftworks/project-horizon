@@ -40,12 +40,14 @@ from horizon.modules.ingestion import api as ingestion
 
 @dataclass(frozen=True, slots=True)
 class GridSeries:
-    """What the grid needs to know of a loaded run: how many series, and which periods the arrays hold."""
+    """What the grid needs to know of a loaded run: how many series, which periods the arrays hold, and
+    which kinds of demand they are of."""
 
     series: int
     first_period: date
     periods: int
     bucket: Bucket
+    demand_types: tuple[str, ...]  # of its series, by name; none for a grain without the type
 
 
 async def load_grid_series(
@@ -95,14 +97,17 @@ async def load_grid_series(
         raise ProjectionMismatch(f"run {run.id}: ClickHouse does not hold the lake's rows")
     (found,) = await clickhouse.query(
         reader,
-        "SELECT count() AS series, min(first_period) AS first, max(first_period) AS last FROM forecast_series "
+        "SELECT count() AS series, min(first_period) AS first, max(first_period) AS last, "
+        "arraySort(groupUniqArray(toString(demand_type))) AS types FROM forecast_series "
         "WHERE run_id = {run:UUID} AND first_lag = 1",
         {"run": run.id},
     )
     if not int(str(found["series"])) or found["first"] != found["last"]:
         raise ProjectionMismatch(f"run {run.id}: its series do not start at the same period")
     first = date.fromisoformat(str(found["first"]))
-    return GridSeries(int(str(found["series"])), first, run.horizon, snapshot.grain.bucket)
+    types = found["types"] if isinstance(found["types"], list) else []
+    named = tuple(str(one) for one in types if one)  # empty for a grain without the type
+    return GridSeries(int(str(found["series"])), first, run.horizon, snapshot.grain.bucket, named)
 
 
 async def _cells(clickhouse: ClickHouse, reader: Credentials, run_id: UUID) -> dict[str, int]:

@@ -41,7 +41,7 @@ def _by_series(numbers: Numbers, change: Change, span: Span) -> tuple[str, dict[
     where = [condition(one, numbers.hierarchies, f"c{place}", params) for place, one in enumerate(change.scope)]
     if change.demand_type is not None:
         where.append("demand_type = {demand_type:String}")
-        params["demand_type"] = change.demand_type
+        params["demand_type"] = change.demand_type.value
     scope = "".join(f" AND {one}" for one in where)
     part = "arraySlice({}, {{first:UInt32}}, {{length:UInt32}})"
     forecast, added = part.format("forecast"), part.format("added")
@@ -54,14 +54,6 @@ def _by_series(numbers: Numbers, change: Change, span: Span) -> tuple[str, dict[
         f"{scope}) GROUP BY series_id, {COLUMNS}"
     )
     return sql, params
-
-
-async def read_demand_types(ask: Ask, run_id: UUID) -> frozenset[str]:
-    """The demand types that the run's series name; the empty string for those that name none."""
-    rows = await ask(
-        "SELECT DISTINCT toString(demand_type) AS type FROM forecast_series WHERE run_id = {run:UUID}", {"run": run_id}
-    )
-    return frozenset(str(row["type"]) for row in rows)
 
 
 async def read_totals(ask: Ask, numbers: Numbers, change: Change, span: Span) -> Totals:

@@ -14,15 +14,13 @@ from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
-from horizon.modules.planning.domain.errors import (
-    DemandTypeRequired,
-    InvalidAdjustment,
-    NothingToSpread,
-)
+from horizon.modules.planning.domain.demand_types import DemandType
+from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, step
 
 # Less than this is zero: a value multiplied by 0 and added to again leaves the last bits of a sum behind.
 ZERO = 1e-9
+MAX_SERIES = 1_000_000  # that one edit changes: the most rows that a tenant's reader answers
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
 
 
@@ -47,7 +45,7 @@ class Change:
     scope: tuple[Filter, ...]  # a series passes all of them; none: the whole plan
     first: date  # the start of its first period, and of its last
     last: date
-    demand_type: str | None  # None: the run's series have one at most
+    demand_type: DemandType | None  # None: the run's series have one at most
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.value) or abs(self.value) > LARGEST:
@@ -151,20 +149,9 @@ def effect(change: Change, totals: Totals) -> Effect:
     if source <= ZERO or (from_zero and after == 0):
         raise NothingToSpread("the series of this scope are at zero in these periods, and so is their forecast")
     changed = totals.forecast if from_zero else totals.selling
+    if changed > MAX_SERIES:
+        raise InvalidAdjustment(f"an edit changes at most {MAX_SERIES} series: name a smaller scope")
     return Effect(basis, after / source, before, after, changed, totals.series - changed)
-
-
-def check_demand_type(types: frozenset[str], asked: str | None) -> str | None:
-    """The type that the numbers of a request are of: a number is of one demand type (#427). None when the run's
-    series name none or one, and so nothing has to be told apart. Raises DemandTypeRequired or InvalidAdjustment."""
-    named = sorted(types - {""})
-    if asked is not None and asked not in named:
-        raise InvalidAdjustment("the plan has no series of this demand type")
-    if len(types) < 2:
-        return None
-    if asked is None:
-        raise DemandTypeRequired(f"the plan has several demand types, name one: {', '.join(named)}")
-    return asked
 
 
 # ---- which edits meet ---------------------------------------------------------------------------------------- #

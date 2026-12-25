@@ -243,7 +243,7 @@ def test_a_cell_with_nothing_to_spread_is_refused(grid: Run) -> None:
 
         for body, code in (
             ({"first": "1999-01-01", "last": "1999-02-01"}, "invalid_adjustment"),
-            ({"demand_type": "shipment"}, "invalid_adjustment"),
+            ({"demand_type": "shipment"}, "invalid_grid_query"),
             ({"base_seq": 9}, "invalid_adjustment"),
             ({"scope": levels(("product", 8, ["PR8-0", None]))}, "invalid_adjustment"),
         ):
@@ -452,5 +452,33 @@ def test_the_database_keeps_the_log_as_it_was_written(grid: Run, file_stack: Any
             await g.admin.execute(update.format("status = 'failed', error_code = 'x'"))
         audited = "SELECT count(*) FROM audit.events WHERE action = 'plan_version.adjusted' AND target_id = $1"
         assert await g.admin.fetchval(audited, plan.id) == 1
+
+    grid(scenario)
+
+
+def test_an_edit_is_of_one_demand_type(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        # Its run replaces the published one, so this test is the last.
+        plan.id = await g.plan(await g.run(demand_types=("order", "shipment")))
+        await g.load(plan.id)
+
+        async def total(kind: str, measure: str) -> float:
+            answer = await g.query([("product", 8)], plan.id, demand_type=kind)
+            return sum(sum(row[measure]) for row in answer.json()["rows"])
+
+        refused(await plan.post("scale", 2), 422, "demand_type_required")
+        refused(await plan.preview("scale", 2), 422, "demand_type_required")
+        shipped = await total("shipment", "values")
+        assert (await plan.post("set_total", 5000, demand_type="order")).status_code == 202
+        # Not over an edit of the same type; an edit of the other is no obstacle.
+        stale = await plan.post("set_total", 1, demand_type="order", base_seq=0)
+        refused(stale, 409, "adjustment_stale")
+        made = await plan.post("set_total", 2 * shipped, demand_type="shipment", base_seq=0)
+        assert (made.status_code, made.json()["demand_type"]) == (202, "shipment")
+        await plan.apply()
+        assert await total("order", "consensus") == pytest.approx(5000)
+        assert await total("shipment", "consensus") == pytest.approx(2 * shipped)
+        assert await total("shipment", "values") == shipped
 
     grid(scenario)

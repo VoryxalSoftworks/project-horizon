@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-22 |
+| **Last reviewed** | 2026-12-25 |
 | **Related** | [Planning engine](05-planning-engine.md) · [API design](09-api-design.md) · [ADR-0003](../02-adr/0003-python-backend-typescript-frontend.md) |
 
 ---
@@ -100,7 +100,8 @@ The grid is the most important screen.
 **Implemented** (`features/planning`, #30): reading a plan version. It has one measure, the statistical forecast, and says that the plan has no edits yet.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
-- **The view is in the URL:** levels, open rows, filters, period length and dates. What the plan's hierarchies do not have is left out. A view whose address would be too long to load again (6,000 characters) is refused with a message.
+- **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
+- **The view is in the URL:** levels, open rows, filters, period length, dates and the kind of demand. What the plan's hierarchies do not have is left out. A view whose address would be too long to load again (6,000 characters) is refused with a message.
 - **First opening.** While the API answers `409 grid_not_ready`, the screen says that the plan is being prepared and asks again every 3 s, for 5 minutes at most.
 - **Only the visible cells are in the page.** The table is one stop of the Tab key (`role="treegrid"`), and `aria-activedescendant` names the current cell, which stays in the page when it scrolls away. Arrows, Home, End, Page Up and Page Down move it, with Ctrl to the first and last rows. Right opens a row, Left closes it or goes to the row it is in, and Enter does what the row's button does.
 

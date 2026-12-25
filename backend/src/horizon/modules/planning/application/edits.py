@@ -20,6 +20,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import read_hierarchy_lines_in
 from horizon.modules.planning.application.grid import StartLoad, ready
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
     Change,
     Edit,
@@ -27,7 +28,6 @@ from horizon.modules.planning.domain.edits import (
     Lines,
     Operation,
     Totals,
-    check_demand_type,
     effect,
     overlap,
     span,
@@ -54,7 +54,7 @@ class Asked:
     scope: tuple[Filter, ...]
     first: date | None  # None: from the plan's first period, or to its last
     last: date | None
-    demand_type: str | None
+    demand_type: DemandType | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,17 +84,16 @@ async def measure(
     *,
     start_load: StartLoad,
 ) -> Measured:
-    """Raises what a query of the grid raises, PlanVersionWrongState, InvalidAdjustment or DemandTypeRequired."""
-    query = GridQuery((Level(Hierarchy.PRODUCT, 1),), (), asked.scope, None, asked.first, asked.last)
+    """Raises what a query of the grid raises, PlanVersionWrongState or InvalidAdjustment."""
+    query = GridQuery((Level(Hierarchy.PRODUCT, 1),), (), asked.scope, None, asked.first, asked.last, asked.demand_type)
     plan = await ready(unit_of_work, context, version_id, query, start_load)
     _check_draft(plan.status)
     places = span(asked.first, asked.last, plan.run.first, plan.run.periods, plan.run.bucket)
     ask = partial(query_serving, serving, context)
-    demand_type = check_demand_type(await edit_reads.read_demand_types(ask, plan.run_id), asked.demand_type)
     first, last = (
         step(plan.run.first, place, plan.run.bucket) for place in (places.skipped, places.skipped + places.length - 1)
     )
-    change = Change(asked.operation, asked.value, asked.scope, first, last, demand_type)
+    change = Change(asked.operation, asked.value, asked.scope, first, last, plan.query.demand_type)
     numbers = edit_reads.Numbers(version_id, plan.run_id, plan.versions, plan.run.periods, plan.progress)
     totals = await edit_reads.read_totals(ask, numbers, change, places)
     return Measured(version_id, plan.versions, change, totals, plan.progress.seq)

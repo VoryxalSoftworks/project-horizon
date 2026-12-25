@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -24,6 +24,7 @@ from horizon.modules.catalog.api import (
     read_member_names_in,
     read_node_names_in,
 )
+from horizon.modules.planning.domain.demand_types import DemandType, demand_type_of
 from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import (
@@ -62,6 +63,8 @@ class Ready:
     versions: dict[Hierarchy, UUID]
     run: grid_loads_table.RunPeriods
     tested: int  # periods ahead; 0 when nobody asked
+    demand_type: DemandType | None  # of every number of the answer
+    query: GridQuery  # what to read: it names the type when the run has several
 
 
 async def query_grid(
@@ -74,14 +77,15 @@ async def query_grid(
     *,
     start_load: StartLoad,
 ) -> GridPage:
-    """One page of rows, by code. Raises PlanVersionNotFound, InvalidGridQuery, InvalidCursor, GridNotReady or
-    GridLoadFailed."""
+    """One page of rows, by code. Raises PlanVersionNotFound, InvalidGridQuery, DemandTypeRequired,
+    InvalidCursor, GridNotReady or GridLoadFailed."""
     plan = await ready(unit_of_work, context, version_id, query, start_load)
     shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
     digest, after = _place(version_id, query, page)
-    applied = grid_reads.Applied(version_id, plan.progress)
-    found = await grid_reads.read_rows(
-        serving, context, query, plan.run_id, plan.versions, after, page.limit + 1, shown, applied
+    asked = (serving, context, plan.query, plan.run_id, plan.versions, after, page.limit + 1, shown)
+    found, added = await asyncio.gather(
+        grid_reads.read_rows(*asked),
+        grid_reads.read_added(*asked, grid_reads.Applied(version_id, plan.progress)),
     )
     more, found = len(found) > page.limit, found[: page.limit]
     async with unit_of_work.transaction(context) as connection:
@@ -93,12 +97,16 @@ async def query_grid(
             names.get(row.code),
             row.series,
             tuple(shown.of(row.values)),
-            tuple(shown.of([round(value, DECIMALS) for value in row.consensus])),
+            tuple(shown.of(_edited(row.values, added.get(row.code)))),
         )
         for row in found
     )
     cursor = encode_cursor(digest, [found[-1].code]) if more else None
-    return GridPage(shown.starts, rows, cursor, plan.progress.seq, plan.progress.pending)
+    return GridPage(plan.demand_type, shown.starts, rows, cursor, plan.progress.seq, plan.progress.pending)
+
+
+def _edited(values: list[float], added: list[float] | None) -> list[float]:
+    return values if added is None else [round(one + more, DECIMALS) for one, more in zip(values, added, strict=True)]
 
 
 async def query_ranges(
@@ -118,11 +126,11 @@ async def query_ranges(
     shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
     digest, after = _place(version_id, query, page)
     if not has_ranges(query, plan.run.bucket):
-        return RangePage(NoRanges.WEEKS_ONLY)
-    asked = (serving, context, query, plan.run_id, plan.versions, after, page.limit + 1)
+        return RangePage(plan.demand_type, NoRanges.WEEKS_ONLY)
+    asked = (serving, context, plan.query, plan.run_id, plan.versions, after, page.limit + 1)
     found, missed = await asyncio.gather(grid_reads.read_rows(*asked, shown), grid_reads.read_errors(*asked))
     if found and not missed:
-        return RangePage(NoRanges.RUN_WITHOUT_ERRORS)
+        return RangePage(plan.demand_type, NoRanges.RUN_WITHOUT_ERRORS)
     more, found = len(found) > page.limit, found[: page.limit]
     errors = {one.code: one for one in missed}
     alone = [errors[row.code].one_series for row in found if row.series == 1 and row.code in errors]
@@ -130,7 +138,7 @@ async def query_ranges(
     rows = tuple(_range(row, errors.get(row.code), own) for row in found)
     cursor = encode_cursor(digest, [found[-1].code]) if more else None
     measured = min(max(plan.tested - shown.skipped, 0), shown.length)
-    return RangePage(None, shown.starts, measured, rows, cursor)
+    return RangePage(plan.demand_type, None, shown.starts, measured, rows, cursor)
 
 
 def _range(
@@ -159,7 +167,7 @@ async def ready(
     tested_periods: TestedPeriods | None = None,
 ) -> Ready:
     """The plan version, if it has the levels asked for and all of it is loaded. Raises PlanVersionNotFound,
-    InvalidGridQuery, GridNotReady, after starting the load, or GridLoadFailed."""
+    InvalidGridQuery, DemandTypeRequired, GridNotReady, after starting the load, or GridLoadFailed."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         if version is None:
@@ -179,7 +187,9 @@ async def ready(
             raise GridLoadFailed("the plan version could not be loaded for the grid", retry_after=seconds)
         await start_load(context, version_id)
         raise GridNotReady("the plan version is being loaded for the grid", retry_after=ASK_AGAIN_SECONDS)
-    return Ready(version.run_id, version.status, progress, versions, run, tested)
+    demand_type = demand_type_of(run.demand_types, query.demand_type)
+    query = replace(query, demand_type=demand_type if len(run.demand_types) > 1 else None)
+    return Ready(version.run_id, version.status, progress, versions, run, tested, demand_type, query)
 
 
 def _place(version_id: UUID, query: GridQuery, page: PageParams) -> tuple[str, str | None]:

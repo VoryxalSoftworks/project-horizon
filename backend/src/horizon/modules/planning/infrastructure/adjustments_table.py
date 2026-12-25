@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.http.pagination import PageParams, paginate, query_digest
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import Change, Edit, EditStatus, Operation, Progress
 from horizon.modules.planning.domain.grid import Filter, Hierarchy, Level
 
@@ -58,8 +59,9 @@ _PENDING = adjustments.c.status == EditStatus.PENDING.value
 
 def _edit(row: RowMapping) -> Edit:
     scope = tuple(Filter(Level(Hierarchy(one["hierarchy"]), one["level"]), tuple(one["codes"])) for one in row["scope"])
+    demand_type = None if row["demand_type"] is None else DemandType(row["demand_type"])
     change = Change(
-        Operation(row["operation"]), row["value"], scope, row["first_period"], row["last_period"], row["demand_type"]
+        Operation(row["operation"]), row["value"], scope, row["first_period"], row["last_period"], demand_type
     )
     kept = ("id", "plan_version_id", "seq", "base_seq", "reason", "created_by", "created_at")
     ended = ("series", "delta", "error_code", "ended_at")

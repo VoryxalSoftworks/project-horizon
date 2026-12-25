@@ -4,8 +4,8 @@
 the next `seq`; the worker that applies one records how it ended, once. Triggers refuse the rest, whoever asks.
 
 Revision ID: 9b2d5f7a1c38
-Revises: 8d3f6b2e9a71
-Create Date: 2026-12-25 01:00:00
+Revises: 3f9c1d7a5e28
+Create Date: 2026-12-25 02:00:00
 """
 
 from collections.abc import Sequence
@@ -15,7 +15,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9b2d5f7a1c38"
-down_revision: str | Sequence[str] | None = "8d3f6b2e9a71"
+down_revision: str | Sequence[str] | None = "3f9c1d7a5e28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -40,7 +40,7 @@ def upgrade() -> None:
             scope jsonb NOT NULL CHECK (jsonb_typeof(scope) = 'array'),
             first_period date NOT NULL,
             last_period date NOT NULL CHECK (last_period >= first_period),
-            demand_type text,
+            demand_type text CHECK (demand_type IN ('order', 'shipment', 'invoice', 'pos')),
             reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
             created_by text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),

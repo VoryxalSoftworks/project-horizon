@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.edits import (
     Basis,
     Change,
@@ -11,12 +12,11 @@ from horizon.modules.planning.domain.edits import (
     Operation,
     Span,
     Totals,
-    check_demand_type,
     effect,
     overlap,
     span,
 )
-from horizon.modules.planning.domain.errors import DemandTypeRequired, InvalidAdjustment, NothingToSpread
+from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, Level
 
 JAN, FEB = date(2027, 1, 4), date(2027, 2, 1)
@@ -29,7 +29,7 @@ def change(
     *scope: Filter,
     first: date = JAN,
     last: date = FEB,
-    kind: str | None = None,
+    kind: DemandType | None = None,
     operation: Operation = Operation.SCALE,
     value: float = 2,
 ) -> Change:
@@ -66,8 +66,8 @@ def test_scopes_meet_where_one_holds_the_other(one: Filter, other: Filter, meet:
 def test_edits_of_other_periods_or_types_do_not_meet() -> None:
     assert not overlap(change(last=JAN), change(first=FEB), LINES)
     assert overlap(change(last=FEB), change(first=FEB), LINES)
-    assert not overlap(change(kind="order"), change(kind="shipment"), LINES)
-    assert overlap(change(kind="order"), change(kind="order"), LINES)
+    assert not overlap(change(kind=DemandType.ORDER), change(kind=DemandType.SHIPMENT), LINES)
+    assert overlap(change(kind=DemandType.ORDER), change(kind=DemandType.ORDER), LINES)
 
 
 def test_an_edit_multiplies_what_is_there() -> None:
@@ -82,6 +82,12 @@ def test_an_edit_multiplies_what_is_there() -> None:
         assert (found.basis, found.changed, found.at_zero) == (Basis.CONSENSUS, 7, 3)
     with pytest.raises(InvalidAdjustment):
         effect(change(operation=Operation.DELTA, value=-201), totals)
+
+
+def test_an_edit_changes_a_million_series_at_most() -> None:
+    assert effect(change(), Totals(1_000_001, 1, 1, 1_000_000, 0)).changed == 1_000_000
+    with pytest.raises(InvalidAdjustment, match="1000000 series"):
+        effect(change(), Totals(1_000_001, 1, 1, 1_000_001, 0))
 
 
 def test_a_scope_at_zero_starts_from_the_forecast() -> None:
@@ -107,14 +113,3 @@ def test_a_span_is_the_periods_that_start_in_it() -> None:
     assert span(FEB, None, date(2027, 1, 1), 3, Bucket.MONTH) == Span(1, 2)
     with pytest.raises(InvalidAdjustment):
         span(date(2027, 1, 5), date(2027, 1, 6), JAN, 8, Bucket.WEEK)
-
-
-def test_several_demand_types_are_told_apart() -> None:
-    both = frozenset({"order", "shipment"})
-    assert check_demand_type(both, "order") == "order"
-    with pytest.raises(DemandTypeRequired, match="order, shipment"):
-        check_demand_type(both, None)
-    for types in (frozenset({""}), frozenset({"order"})):
-        assert check_demand_type(types, None) is None
-        with pytest.raises(InvalidAdjustment):
-            check_demand_type(types, "shipment")

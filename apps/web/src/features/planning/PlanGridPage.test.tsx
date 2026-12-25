@@ -9,7 +9,8 @@ import { axeViolations } from "../../test/axe";
 import { ptBR } from "../../test/intl";
 import { apiFor, meFixture } from "../../test/me";
 import { fakeProvider, type FakeProvider } from "../../test/provider";
-import { answer, planApi, PLAN_ID, STATUS, type GridQuery } from "./fixtures";
+import type { Plan } from "./api";
+import { answer, plan, planApi, PLAN_ID, STATUS, type GridQuery } from "./fixtures";
 import { PREPARING_MS } from "./useGrid";
 import { pathKey } from "./view";
 
@@ -20,6 +21,7 @@ let session: Session;
 let queries: GridQuery[];
 let refusals: string[]; // the codes of the next answers of the grid
 let pageSize: number;
+let made: Plan; // the plan, as the API answers it
 let page: Promise<void>; // what later pages and filtered views wait for
 
 function open(path = PAGE, me = meFixture()) {
@@ -34,7 +36,7 @@ function open(path = PAGE, me = meFixture()) {
         ? Response.json(answer(query, pageSize))
         : Response.json({ code }, { status: STATUS[code] ?? 409 });
     }
-    return planApi(pathname) ?? apiFor(me)(request);
+    return planApi(pathname, made) ?? apiFor(me)(request);
   };
   return openApp(path, session);
 }
@@ -60,6 +62,7 @@ beforeEach(() => {
   queries = [];
   refusals = [];
   pageSize = 200;
+  made = plan;
   page = Promise.resolve();
   // jsdom has no layout: without a size, nothing is on screen.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
@@ -219,6 +222,92 @@ describe("the grid", () => {
     await waitFor(() => {
       expect(queries.at(-1)?.filters).toEqual([]);
     });
+  });
+
+  it("shows one kind of demand at a time, orders first, and keeps the view when it changes", async () => {
+    made = { ...plan, demand_types: ["shipment", "order"] };
+    const router = open(`${PAGE}?open=${encodeURIComponent('[["BEB"]]')}`);
+    await row(/Refrigerantes/);
+    expect(queries.every((query) => query.demand_type === "order")).toBe(true);
+    expect(screen.getByText(/^Demanda mostrada: Pedido\./)).toBeInTheDocument();
+    await choose();
+    fireEvent.change(screen.getByLabelText(ptBR["planning.demand"]), {
+      target: { value: "shipment" },
+    });
+    expect(await screen.findByText(/^Demanda mostrada: Expedição\./)).toBeInTheDocument();
+    expect(await row(/Refrigerantes/)).toBeInTheDocument();
+    expect(queries.at(-1)).toMatchObject({ demand_type: "shipment", parents: ["BEB"] });
+    expect(router.state.location.search).toEqual({ open: [["BEB"]], type: "shipment" });
+    fireEvent.change(screen.getByLabelText(ptBR["planning.view.filterLevel"]), {
+      target: { value: "location.2" },
+    });
+    await waitFor(() => {
+      expect(queries.at(-1)).toMatchObject({ bucket: "quarter", demand_type: "shipment" });
+    });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("opens at the demand of its address", async () => {
+    made = { ...plan, demand_types: ["order", "invoice"] };
+    open(`${PAGE}?type=invoice`);
+    expect(await screen.findByText(/^Demanda mostrada: Faturamento\./)).toBeInTheDocument();
+    await table();
+    expect(queries.map((query) => query.demand_type)).toEqual(["invoice"]);
+  });
+
+  it.each([[[]], [["pos" as const]]])("says nothing of demand for %j", async (types) => {
+    made = { ...plan, demand_types: types };
+    open(`${PAGE}?type=order`);
+    await table();
+    await choose();
+    expect(screen.queryByText(/^Demanda mostrada/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(ptBR["planning.demand"])).not.toBeInTheDocument();
+    expect(queries.map((query) => query.demand_type)).toEqual([undefined]);
+  });
+
+  it("learns the demand of a plan that was never opened, and shows the first", async () => {
+    made = { ...plan, demand_types: null };
+    refusals = ["demand_type_required"];
+    open();
+    await waitFor(() => {
+      expect(queries).toHaveLength(1);
+      made = { ...plan, demand_types: ["order", "shipment"] };
+    });
+    expect(await row(/Bebidas/)).toBeInTheDocument();
+    expect(queries.map((query) => query.demand_type)).toEqual([undefined, "order"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["shipment", /^Demanda mostrada: Expedição\. Não foi possível/],
+    [undefined, undefined], // a plan without types: nothing to say
+  ])(
+    "says the demand of its numbers when the plan's list cannot be read: %s",
+    async (type, text) => {
+      // Never opened, then an API of the version before, which does not have the list.
+      const older: Partial<Plan> = { ...plan };
+      delete older.demand_types;
+      made = older as Plan;
+      open(type === undefined ? PAGE : `${PAGE}?type=${type}`);
+      expect(await row(/Bebidas/)).toBeInTheDocument();
+      if (text !== undefined) expect(await screen.findByText(text)).toBeInTheDocument();
+      else expect(screen.queryByText(/^Demanda mostrada/)).not.toBeInTheDocument();
+      expect(queries[0]?.demand_type).toBe(type);
+    },
+  );
+
+  it("says that the kinds of demand could not be read, and asks again", async () => {
+    made = { ...plan, demand_types: null };
+    refusals = ["demand_type_required"];
+    open();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ptBR["planning.error.demand_type_required"],
+    );
+    made = { ...plan, demand_types: ["order", "shipment"] };
+    refusals = ["demand_type_required"];
+    fireEvent.click(screen.getByRole("button", { name: ptBR["common.retry"] }));
+    expect(await screen.findByText(/^Demanda mostrada: Pedido\./)).toBeInTheDocument();
+    expect(await row(/Bebidas/)).toBeInTheDocument();
   });
 
   it("loads the next page inside a row", async () => {
