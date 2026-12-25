@@ -35,3 +35,26 @@ def test_a_realm_older_than_the_fine_grained_permissions_is_refused(
     with pytest.raises(ValueError, match="older than its file"):
         keycloak_local.bootstrap(load_settings())
     assert seen[1:] == [("GET", "/admin/realms/horizon")]
+
+
+def test_a_realm_that_lets_user_names_differ_from_e_mails_is_corrected(monkeypatch: pytest.MonkeyPatch) -> None:
+    changed: list[tuple[str, bytes]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "synthetic"})
+        if request.method == "PUT":
+            changed.append((request.url.path, request.content))
+            return httpx.Response(204)
+        if request.url.path.endswith("/clients"):
+            return httpx.Response(200, json=[{"id": "synthetic"}])
+        return httpx.Response(200, json={"realm": "horizon", "adminPermissionsEnabled": True})
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        keycloak_local.httpx,
+        "Client",
+        lambda **options: client(transport=httpx.MockTransport(answer), **options),
+    )
+    keycloak_local.bootstrap(load_settings())
+    assert changed[0] == ("/admin/realms/horizon", b'{"registrationEmailAsUsername":true}')

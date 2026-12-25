@@ -220,17 +220,20 @@ class Admin:
         tenant_id: uuid.UUID | None = None,
         second_factor: SecondFactor | None = "otp",
         email_verified: bool = True,
+        username: str | None = None,
     ) -> User:
         """A local account. It has the second factor named (none: it enrols at its first sign-in). The partial
-        import is the admin API's only way to give a user an OTP or WebAuthn credential."""
-        username = f"u-{secrets.token_hex(6)}"
+        import is the admin API's only way to give a user an OTP or WebAuthn credential, or a user name that is not
+        their address, as an account made before `registrationEmailAsUsername` has."""
+        name = f"u-{secrets.token_hex(6)}"
+        username = username or name
         password = secrets.token_urlsafe(18)
         otp_secret = secrets.token_hex(10) if second_factor == "otp" else None
         user_id = str(uuid.uuid4())
         credentials: list[dict[str, Any]] = [{"type": "password", "value": password, "temporary": False}]
         if second_factor is not None:
             credentials.append(_credential(second_factor, otp_secret or ""))
-        email = f"{username}@example.test"
+        email = f"{name}@example.test"
         self._http.post(
             "/partialImport",
             json={
