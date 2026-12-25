@@ -2,8 +2,9 @@ import { Link } from "@tanstack/react-router";
 import type { MouseEvent, ReactNode } from "react";
 import { useIntl } from "react-intl";
 
-import { Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
+import { Badge, Button, ThemeToggle, cx, focusRing, type ThemeChoice } from "../design-system";
 import type { Locale } from "../i18n/locales";
+import { useFormat } from "../lib/format";
 import { ApiVersion } from "./ApiVersion";
 import { LanguageSelect } from "./LanguageSelect";
 import { DEVELOPERS_PATH } from "./PublicPage";
@@ -24,6 +25,8 @@ export interface AppShellProps {
   userName: string | null;
   /** The organization the user works in. */
   organization: string;
+  /** How many notifications are unread; undefined while it is unknown. */
+  unread: number | undefined;
   /** Undefined when there is no session to end (the development identity). */
   onSignOut: (() => void) | undefined;
   /** Undefined for a user of one organization. */
@@ -48,11 +51,14 @@ export function AppShell({
   onLocaleChange,
   userName,
   organization,
+  unread = 0,
   onSignOut,
   onSwitchOrganization,
   children,
 }: AppShellProps) {
   const intl = useIntl();
+  const { number } = useFormat();
+  const notifications = intl.formatMessage({ id: "notifications.title" });
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <a
@@ -80,6 +86,21 @@ export function AppShell({
               </span>
             )}
           </p>
+          <Link
+            to="/notifications"
+            aria-label={
+              unread === 0
+                ? undefined
+                : `${notifications}, ${intl.formatMessage({ id: "notifications.count" }, { count: unread })}`
+            }
+            className={cx(
+              "flex items-center gap-1 rounded-control px-2 py-1 text-sm hover:bg-surface-raised",
+              focusRing,
+            )}
+          >
+            {notifications}
+            {unread > 0 && <Badge tone="accent">{number(unread)}</Badge>}
+          </Link>
           {onSwitchOrganization !== undefined && (
             <Button size="sm" variant="secondary" onClick={onSwitchOrganization}>
               {intl.formatMessage({ id: "shell.switchOrganization" })}
