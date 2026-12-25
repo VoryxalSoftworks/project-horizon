@@ -6,7 +6,9 @@ run or hierarchy versions are not loaded yet has its load started, and the calle
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.clickhouse import Serving
 from horizon.core.http.pagination import PageParams, decode_cursor, encode_cursor, query_digest
+from horizon.core.ranges import DECIMALS, group_range
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.catalog.api import (
@@ -22,13 +25,39 @@ from horizon.modules.catalog.api import (
     read_node_names_in,
 )
 from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, PlanVersionNotFound
-from horizon.modules.planning.domain.grid import OUTSIDE, GridPage, GridQuery, GridRow, Hierarchy, Level, columns
+from horizon.modules.planning.domain.grid import (
+    OUTSIDE,
+    GridPage,
+    GridQuery,
+    GridRow,
+    Hierarchy,
+    Level,
+    NoRanges,
+    RangePage,
+    RangeRow,
+    columns,
+    has_ranges,
+)
 from horizon.modules.planning.infrastructure import grid_loads_table, grid_reads, versions_table
 
 ASK_AGAIN_SECONDS = 3
+LEVELS = (0.1, 0.9)  # of the ranges: the 80 % one
 FAILED_FOR = timedelta(minutes=15)  # a load that failed for good is not started again before
 
 StartLoad = Callable[[TenantContext, UUID], Awaitable[None]]
+# How many periods ahead the backtest of a run went. The forecasting module has it, and the API's image cannot import
+# its `api.py`, so the entrypoint passes it in, as it does `PinRun`.
+TestedPeriods = Callable[[AsyncConnection, UUID], Awaitable[int]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Ready:
+    """What a plan version is made of, once all of it is loaded."""
+
+    run_id: UUID
+    versions: dict[Hierarchy, UUID]
+    run: grid_loads_table.RunPeriods
+    tested: int  # periods ahead; 0 when nobody asked
 
 
 async def query_grid(
@@ -43,6 +72,79 @@ async def query_grid(
 ) -> GridPage:
     """One page of rows, by code. Raises PlanVersionNotFound, InvalidGridQuery, InvalidCursor, GridNotReady or
     GridLoadFailed."""
+    plan = await _ready(unit_of_work, context, version_id, query, start_load)
+    shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
+    digest, after = _place(version_id, query, page)
+    found = await grid_reads.read_rows(
+        serving, context, query, plan.run_id, plan.versions, after, page.limit + 1, shown
+    )
+    more, found = len(found) > page.limit, found[: page.limit]
+    async with unit_of_work.transaction(context) as connection:
+        codes = [row.code for row in found if row.code != OUTSIDE]
+        names = await _names(connection, query.shown, plan.versions, codes)
+    rows = tuple(GridRow(row.code, names.get(row.code), row.series, tuple(shown.of(row.values))) for row in found)
+    return GridPage(shown.starts, rows, encode_cursor(digest, [found[-1].code]) if more else None)
+
+
+async def query_ranges(
+    unit_of_work: UnitOfWork,
+    serving: Serving,
+    context: TenantContext,
+    version_id: UUID,
+    query: GridQuery,
+    page: PageParams,
+    *,
+    start_load: StartLoad,
+    tested_periods: TestedPeriods,
+) -> RangePage:
+    """The ranges of the rows that `query_grid` answers to the same arguments (`horizon.core.ranges`): the numbers come
+    first, and these after them. Raises what `query_grid` raises."""
+    plan = await _ready(unit_of_work, context, version_id, query, start_load, tested_periods)
+    shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
+    digest, after = _place(version_id, query, page)
+    if not has_ranges(query, plan.run.bucket):
+        return RangePage(NoRanges.WEEKS_ONLY)
+    asked = (serving, context, query, plan.run_id, plan.versions, after, page.limit + 1)
+    found, missed = await asyncio.gather(grid_reads.read_rows(*asked, shown), grid_reads.read_errors(*asked))
+    if found and not missed:
+        return RangePage(NoRanges.RUN_WITHOUT_ERRORS)
+    more, found = len(found) > page.limit, found[: page.limit]
+    errors = {one.code: one for one in missed}
+    alone = [errors[row.code].one_series for row in found if row.series == 1 and row.code in errors]
+    own = await grid_reads.read_own_ranges(serving, context, plan.run_id, alone, shown, LEVELS) if alone else {}
+    rows = tuple(_range(row, errors.get(row.code), own) for row in found)
+    cursor = encode_cursor(digest, [found[-1].code]) if more else None
+    measured = min(max(plan.tested - shown.skipped, 0), shown.length)
+    return RangePage(None, shown.starts, measured, rows, cursor)
+
+
+def _range(
+    row: grid_reads.Summed, errors: grid_reads.Missed | None, own: dict[str, list[grid_reads.Bounds]]
+) -> RangeRow:
+    """A row of one series has the series' own calibrated range, as everywhere else."""
+    if errors is None:
+        return RangeRow(row.code, row.series, 0, None, None)
+    if row.series == 1:
+        bounds = own.get(errors.one_series)
+    else:
+        found = group_range([round(value, DECIMALS) for value in row.values], errors.sums, LEVELS)
+        bounds = None if found is None else [(one[0], one[1]) for one in found]
+    if bounds is None or len(bounds) != len(row.values):
+        return RangeRow(row.code, row.series, errors.measured, None, None)
+    low, high = tuple(one[0] for one in bounds), tuple(one[1] for one in bounds)
+    return RangeRow(row.code, row.series, errors.measured, low, high)
+
+
+async def _ready(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    version_id: UUID,
+    query: GridQuery,
+    start_load: StartLoad,
+    tested_periods: TestedPeriods | None = None,
+) -> _Ready:
+    """The plan version, if it has the levels asked for and all of it is loaded. Raises PlanVersionNotFound,
+    InvalidGridQuery, GridNotReady, after starting the load, or GridLoadFailed."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         if version is None:
@@ -53,6 +155,7 @@ async def query_grid(
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         loaded = await grid_loads_table.loaded_hierarchies(connection, versions.values())
         since_failure = await grid_loads_table.since_failure(connection, version_id)
+        tested = 0 if tested_periods is None else await tested_periods(connection, version.run_id)
     query.check_levels({name: counts[id_] for name, id_ in versions.items()})
     if run is None or loaded != set(versions.values()):
         if since_failure is not None and since_failure < FAILED_FOR:
@@ -60,15 +163,14 @@ async def query_grid(
             raise GridLoadFailed("the plan version could not be loaded for the grid", retry_after=seconds)
         await start_load(context, version_id)
         raise GridNotReady("the plan version is being loaded for the grid", retry_after=ASK_AGAIN_SECONDS)
-    shown = columns(query, run.first, run.periods, run.bucket)
+    return _Ready(version.run_id, versions, run, tested)
+
+
+def _place(version_id: UUID, query: GridQuery, page: PageParams) -> tuple[str, str | None]:
+    """The digest that the cursors of the query carry, and the code the page comes after. The numbers and the ranges
+    share both, so a cursor of either is good for the other."""
     digest = query_digest("planning.grid", str(version_id), repr(query))
-    after = None if page.cursor is None else str(decode_cursor(page.cursor, digest, [str])[0])
-    found = await grid_reads.read_rows(serving, context, query, version.run_id, versions, after, page.limit + 1, shown)
-    more, found = len(found) > page.limit, found[: page.limit]
-    async with unit_of_work.transaction(context) as connection:
-        names = await _names(connection, query.shown, versions, [row.code for row in found if row.code != OUTSIDE])
-    rows = tuple(GridRow(row.code, names.get(row.code), row.series, tuple(shown.of(row.values))) for row in found)
-    return GridPage(shown.starts, rows, encode_cursor(digest, [found[-1].code]) if more else None)
+    return digest, None if page.cursor is None else str(decode_cursor(page.cursor, digest, [str])[0])
 
 
 async def _names(

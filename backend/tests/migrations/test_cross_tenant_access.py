@@ -121,6 +121,7 @@ BODIES: dict[str, dict[str, Any]] = {
     },
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},

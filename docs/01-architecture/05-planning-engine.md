@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-10 |
+| **Last reviewed** | 2026-12-24 |
 | **Related** | [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) · [Domain model](01-domain-model.md) · [Frontend §3](10-frontend.md#3-the-planning-grid) |
 
 The planning engine turns a statistical forecast into an **agreed plan**. It is the part of the product planners use every day, so it must be fast, safe and fully traceable.
@@ -54,6 +54,7 @@ stateDiagram-v2
 - **In the web app** (#415), at `/plans`: making a version, and every move after a confirmation ([frontend §2](10-frontend.md#2-application-structure)).
 - **Audit.** Each move is a `plan_version.*` event: `created`, `submitted`, `reopened`, `published`, `superseded`, `frozen`.
 - **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Until versions have edits, there is one measure, `statistical`: the point forecast of the run. The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
+- **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
 - **Not yet:** the automatic freeze with its snapshots (#32), copying a version and carrying edits forward (#31), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments

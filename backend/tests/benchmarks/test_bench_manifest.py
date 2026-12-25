@@ -53,16 +53,17 @@ def test_checked_in_manifest_lists_the_public_subset() -> None:
 def test_the_ten_store_subset_names_the_levels_of_its_items() -> None:
     manifest = load_manifest(MANIFEST)
     ten, one = manifest.get("m5-weekly"), manifest.get("m5-ca1-weekly")
-    assert ten.item_levels == {"department": 2, "category": 1}
+    assert (ten.item_levels, ten.location_levels) == ({"department": 2, "category": 1}, {"state": 1})
     assert (ten.test_start, ten.horizon, ten.license) == (one.test_start, one.horizon, one.license)
     # An entry without levels keeps the hash that stored results were made with.
     assert one.item_levels is None and one.entry_sha256().startswith("4d076e7066117f0a")
 
 
 @pytest.mark.parametrize("wrong", ["{ department = 0 }", '{ department = "2" }', "2"])
-def test_item_levels_are_numbers_of_code_parts(tmp_path: Path, wrong: str) -> None:
-    with pytest.raises(ManifestError, match="item_levels"):
-        load_manifest(write(tmp_path, VALID.format(sha=SHA) + f"item_levels = {wrong}\n"))
+@pytest.mark.parametrize("key", ["item_levels", "location_levels"])
+def test_levels_are_numbers_of_code_parts(tmp_path: Path, key: str, wrong: str) -> None:
+    with pytest.raises(ManifestError, match=key):
+        load_manifest(write(tmp_path, VALID.format(sha=SHA) + f"{key} = {wrong}\n"))
 
 
 def test_valid_entry_loads(tmp_path: Path) -> None:
