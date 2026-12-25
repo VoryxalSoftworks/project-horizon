@@ -59,6 +59,7 @@ WAITS = (
     timedelta(hours=12),
 )
 MAX_ATTEMPTS = len(WAITS) + 1
+MAX_AGE = timedelta(days=2)  # after a long outage, older news is not mailed any more; the app still has it
 
 
 def wait_after(attempt: int) -> timedelta:

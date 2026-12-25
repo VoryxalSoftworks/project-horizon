@@ -33,7 +33,7 @@ from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.schedules import Starter, due_lag, run_due
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -147,6 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=API)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
+        refuse_job_credentials(settings)  # secrets of other runtimes
         check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
     except SettingsError as exc:
         print(exc, file=sys.stderr)

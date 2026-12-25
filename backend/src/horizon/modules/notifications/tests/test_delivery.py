@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from horizon.modules.notifications.application.delivery import Outcome
-from horizon.modules.notifications.domain.notices import MAX_ATTEMPTS, TOPICS, wait_after
+from horizon.modules.notifications.domain.notices import MAX_AGE, MAX_ATTEMPTS, TOPICS, wait_after
 from horizon.modules.notifications.workflows import mail
 
 
@@ -15,6 +15,7 @@ def test_eight_attempts_wait_longer_each_time_over_about_a_day() -> None:
     assert MAX_ATTEMPTS == 8
     assert waits == sorted(waits) and waits[0] == timedelta(minutes=1)
     assert timedelta(hours=20) < sum(waits, timedelta()) < timedelta(hours=26)
+    assert sum(waits, timedelta()) < MAX_AGE  # a mail is never too old for its own attempts
     assert wait_after(MAX_ATTEMPTS) > timedelta()  # due once more, to be ended if it was interrupted
 
 
@@ -27,6 +28,6 @@ def test_the_workflow_knows_the_outage_by_its_name() -> None:
 
 
 def test_the_events_are_the_ones_forecasting_writes() -> None:
-    from horizon.modules.forecasting.application import runs  # noqa: PLC0415 - needs the ml group
+    from horizon.modules.forecasting import api as forecasting  # noqa: PLC0415 - needs the ml group
 
-    assert set(TOPICS) == {runs.COMPLETED_TOPIC, runs.FAILED_TOPIC}
+    assert set(TOPICS) == {forecasting.COMPLETED_TOPIC, forecasting.FAILED_TOPIC}

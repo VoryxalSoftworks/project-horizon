@@ -92,7 +92,10 @@ class SmtpMailer:
 
     def send(self, mail: Mail) -> None:
         """Hand the mail to the server. Blocks: call it in a thread. Raises a `MailError`."""
-        message = self.message(mail)
+        try:
+            message = self.message(mail)
+        except ValueError:  # an address that no header can hold, such as one with two dots in a row
+            raise MailRefused("not_sendable") from None
         try:
             server = self._connect()
         except smtplib.SMTPResponseException as error:

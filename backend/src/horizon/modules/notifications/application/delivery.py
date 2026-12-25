@@ -17,7 +17,7 @@ from opentelemetry import metrics
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.identity import api as identity
-from horizon.modules.notifications.domain.notices import MAX_ATTEMPTS, RETENTION, DeliveryStatus, wait_after
+from horizon.modules.notifications.domain.notices import MAX_AGE, MAX_ATTEMPTS, RETENTION, DeliveryStatus, wait_after
 from horizon.modules.notifications.domain.templates import TEMPLATES, MailLanguage, mail_language
 from horizon.modules.notifications.infrastructure import tables
 from horizon.modules.notifications.infrastructure.mailer import Mail, MailError, MailRefused, MailServerDown
@@ -63,6 +63,9 @@ async def send_mail(
         if delivery.attempts >= MAX_ATTEMPTS:  # the last attempt never said how it went
             await tables.finish(connection, notice_id, DeliveryStatus.FAILED, "interrupted")
             return _log(notice_id, delivery.attempts, Outcome.FAILED, "interrupted")
+        if delivery.age > MAX_AGE:
+            await tables.finish(connection, notice_id, DeliveryStatus.FAILED, "expired")
+            return _log(notice_id, delivery.attempts, Outcome.FAILED, "expired")
         contact = await tenancy.mail_contact(connection, delivery.user_id)
         if contact is None:
             await tables.finish(connection, notice_id, DeliveryStatus.SKIPPED, "no_address")

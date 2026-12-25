@@ -299,6 +299,19 @@ def test_a_worker_that_dies_while_it_sends_leaves_the_mail_for_later_and_not_for
     in_world(tenants, scenario)
 
 
+def test_old_news_is_not_mailed_after_a_long_outage(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(w: World) -> None:
+        await w.member("ana")
+        await w.happen("ana")
+        await w.change("UPDATE notifications.notices SET created_at = now() - interval '49 hours'")
+        assert await w.send() == [Outcome.FAILED]
+        assert await w.log() == [("failed", 0, "expired")]
+        assert w.mailer.tried == []
+        assert len(await w.listed("ana")) == 1  # the app still has it
+
+    in_world(tenants, scenario)
+
+
 def test_two_senders_send_one_mail(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(w: World) -> None:
         await w.member("ana")

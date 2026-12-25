@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle
 from temporalio.common import (
     RetryPolicy,
     SearchAttributeKey,
@@ -32,6 +32,7 @@ from temporalio.common import (
     WorkflowIDConflictPolicy,
     WorkflowIDReusePolicy,
 )
+from temporalio.service import RPCError, RPCStatusCode
 
 from horizon.core.grants import DEFAULT_TTL, TenantGrant, TenantGrants
 from horizon.core.tenancy import TenantContext
@@ -94,6 +95,18 @@ def workflow_id(tenant_id: str, kind: str, key: str) -> str:
     if not _KEY.fullmatch(key):
         raise ValueError("key: letters, digits, '.', '_' and '-' only")
     return f"t-{tenant_id}:{kind}:{key}"
+
+
+async def is_running(client: Client, workflow: str) -> bool:
+    """Whether the workflow id has an open run. A starter that looks often under a fixed id asks first: a start that
+    Temporal refuses has already cost a grant, which is a call to the key service."""
+    try:
+        described = await client.get_workflow_handle(workflow).describe()
+    except RPCError as error:
+        if error.status == RPCStatusCode.NOT_FOUND:
+            return False  # never ran
+        raise
+    return described.status == WorkflowExecutionStatus.RUNNING
 
 
 async def start_tenant_workflow[Input: TenantScoped, Result](

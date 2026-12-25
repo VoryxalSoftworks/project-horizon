@@ -6,6 +6,7 @@ import socketserver
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
@@ -117,6 +118,13 @@ def test_what_the_server_answers_decides_whether_to_try_again(
 
     assert (type(raised.value), raised.value.code) == (error, code)
     assert "ana" not in str(raised.value)  # never the server's words
+
+
+def test_an_address_no_header_can_hold_is_refused_for_good() -> None:
+    with smtp() as (mailer, server):
+        with pytest.raises(MailRefused, match="not_sendable"):
+            mailer.send(replace(MAIL, to="ana..b@example.test"))
+        assert server.taken == []
 
 
 def test_no_server_is_an_outage() -> None:

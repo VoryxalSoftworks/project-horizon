@@ -11,7 +11,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
-from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.conventions import is_running, start_tenant_workflow, workflow_id
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.notifications.domain.notices import RETENTION
 from horizon.modules.notifications.infrastructure import tables
@@ -47,6 +47,8 @@ async def start_due_mail(
     due_at = oldest + RETENTION if mail_at is None else min(mail_at, oldest + RETENTION)
     if due_at > now:
         return due_at
+    if await is_running(client, workflow_id(str(context.tenant_id), MAIL_KIND, MAIL_ITEM)):
+        return now + LOOK
     try:
         await start_tenant_workflow(
             client,
@@ -63,5 +65,5 @@ async def start_due_mail(
             reuse_id=True,
         )
     except WorkflowAlreadyStartedError:
-        pass  # the tenant's mail is being sent: the next look starts it again if some is left
+        pass  # another scheduler started it meanwhile: the next look starts it again if some is left
     return now + LOOK

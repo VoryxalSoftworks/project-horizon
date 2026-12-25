@@ -193,6 +193,7 @@ class Delivery:
     kind: NoticeKind
     run_id: UUID
     scope: str
+    age: timedelta  # since the notice was made
 
 
 async def due_deliveries(connection: AsyncConnection, batch: int) -> list[UUID]:
@@ -209,7 +210,14 @@ async def due_deliveries(connection: AsyncConnection, batch: int) -> list[UUID]:
 async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | None:
     """The delivery, locked, when it is due; None when it is not, or not any more."""
     query = (
-        select(deliveries.c.attempts, notices.c.user_id, notices.c.kind, notices.c.run_id, notices.c.scope)
+        select(
+            deliveries.c.attempts,
+            notices.c.user_id,
+            notices.c.kind,
+            notices.c.run_id,
+            notices.c.scope,
+            (func.now() - notices.c.created_at).label("age"),
+        )
         .join(notices, (notices.c.tenant_id == deliveries.c.tenant_id) & (notices.c.id == deliveries.c.notice_id))
         .where(
             deliveries.c.notice_id == notice_id,
@@ -221,7 +229,7 @@ async def lock_due(connection: AsyncConnection, notice_id: UUID) -> Delivery | N
     row = (await connection.execute(query)).first()
     if row is None:
         return None
-    return Delivery(notice_id, row.attempts, row.user_id, NoticeKind(row.kind), row.run_id, row.scope)
+    return Delivery(notice_id, row.attempts, row.user_id, NoticeKind(row.kind), row.run_id, row.scope, row.age)
 
 
 async def count_attempt(connection: AsyncConnection, notice_id: UUID, attempt: int, wait: timedelta) -> None:
