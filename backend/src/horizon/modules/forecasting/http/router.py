@@ -265,7 +265,7 @@ async def start_run(
 ) -> Response:
     """Start a forecast run of a committed snapshot. The run computes in the background: poll
     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-    `failed`)."""
+    `failed`, with its `error_code`). A request that can never make a run of its data is refused."""
     request = RunRequest(
         scope=body.scope,
         snapshot_id=body.snapshot_id,
@@ -637,6 +637,11 @@ class RunOut(_Model):
     )
     created_at: datetime
     finished_at: datetime | None
+    error_code: str | None = Field(
+        description="Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and "
+        "nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` "
+        "for anything else. Null for a run that did not fail, or failed before reasons were kept"
+    )
     published_at: datetime | None = Field(
         description="When it first became its scope's published run; kept when a newer run supersedes it"
     )
@@ -657,6 +662,7 @@ class RunOut(_Model):
             pins=[PinOut.of(pin) for pin in run.pins],
             created_at=run.created_at,
             finished_at=run.finished_at,
+            error_code=run.error_code,
             published_at=summary.published_at,
         )
 

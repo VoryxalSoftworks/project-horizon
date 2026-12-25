@@ -1409,7 +1409,7 @@ acceptance = [
   "The web app shows the reason in words, and a code it does not know as a general failure",
   "The code holds no data of the tenant and no internal message",
 ]
-prereqs = ["p0-forecast-ci"]
+prereqs = ["p0-start-run-screen"]
 
 # #435, found in #425
 [[issue]]
@@ -1447,5 +1447,17 @@ title = "frontend: the data browser's focus test does not fail by chance"
 outcome = "The web tests do not fail by chance on the data browser. `DataBrowserPage.test.tsx` checks the focus right after the new rows are shown, but the focus moves just after them, so `web` failed on #442 and #450, which do not touch that screen."
 acceptance = [
   "The test waits for the focus to move, and still fails if it never does",
+]
+prereqs = []
+
+# #469, found in #460
+[[issue]]
+key = "p1-web-effects-tests"
+milestone = "m1-forecasting"
+area = "frontend"
+title = "frontend: the tests of the API keys and invitation screens do not fail by chance"
+outcome = "The web tests of the API keys and of an accepted invitation do not fail by chance. They check an effect of the screen (the focus, or the listener that clears a new key when the page is put away) as soon as its text is found, and the effect can run just after it. `web` failed this way on #460, which does not touch those screens."
+acceptance = [
+  "The tests wait for the effect, and still fail if it never runs",
 ]
 prereqs = []

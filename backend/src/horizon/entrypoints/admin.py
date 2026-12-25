@@ -60,7 +60,8 @@ due; a consumer that took an event before makes no second effect. It is audited 
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
 is Keycloak's user id, the `sub` of their tokens. `set-member-roles` gives a member of a tenant exactly the roles
-named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`). `remove-member` and
+named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`); it is the one command
+that runs as the client `horizon-members` (HORIZON_KEYCLOAK_MEMBERS_SECRET, ADR-0023). `remove-member` and
 `set-member-roles` refuse to take a tenant's last tenant admin (`last_tenant_admin`): make someone else one first.
 `deactivate-user` is never refused, and names the tenants it leaves without one.
 `members-sync` makes a tenant's list of members (`tenancy.members`, what `GET /v1/members` answers) the identity
@@ -300,7 +301,8 @@ async def _set_member_roles(settings: Settings, tenant_id: UUID, user_id: UUID, 
                 user_id=user_id,
                 roles=roles,
                 actor=Actor.operator("set-member-roles"),
-                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                # The provisioner may not map roles (08 §2)
+                directory=tenancy.KeycloakOrganizations.for_members(settings, http),
             )
     finally:
         await engine.dispose()

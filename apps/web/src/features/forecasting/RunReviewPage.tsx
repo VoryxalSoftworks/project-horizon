@@ -5,7 +5,7 @@ import { Button, Card, TextField } from "../../design-system";
 import { useFormat } from "../../lib/format";
 import { getChart, getRun, listSeries, runsOf, type RunReview, type Series } from "./api";
 import { ExportButton } from "./ExportButton";
-import { errorMessage, stateMessage } from "./messages";
+import { errorMessage, reasonMessage, stateMessage } from "./messages";
 import { stateOf, type RunState } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
 import { useLoad } from "../../lib/useLoad";
@@ -55,6 +55,21 @@ function Followed({ run }: { run: RunReview }) {
   return <Review run={latest} state={state} />;
 }
 
+/** Why the run failed and what to do about it. Only support can use most reasons, so those show the run's id. */
+function Failed({ run }: { run: RunReview }) {
+  const intl = useIntl();
+  const reason = reasonMessage(run.error_code);
+  return (
+    <p role="alert">
+      {intl.formatMessage({ id: "forecast.failed" })}{" "}
+      {reason !== undefined && <strong>{intl.formatMessage({ id: reason })}</strong>}{" "}
+      {run.error_code === "history_too_short"
+        ? intl.formatMessage({ id: "forecast.todo.history_too_short" })
+        : intl.formatMessage({ id: "forecast.todo.again" }, { id: run.id })}
+    </p>
+  );
+}
+
 /** The state is unknown until the scope's other runs are read. */
 interface ReviewProps {
   run: RunReview;
@@ -65,9 +80,7 @@ function Review({ run, state }: ReviewProps) {
   const intl = useIntl();
   return (
     <>
-      {run.status === "failed" && (
-        <p role="alert">{intl.formatMessage({ id: "forecast.failed" }, { id: run.id })}</p>
-      )}
+      {run.status === "failed" && <Failed run={run} />}
       <div className="grid gap-4 md:grid-cols-2">
         <Manifest run={run} state={state} />
         <Accuracy run={run} />

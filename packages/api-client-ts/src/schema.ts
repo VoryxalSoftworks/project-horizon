@@ -747,7 +747,7 @@ export interface paths {
          * Start Run
          * @description Start a forecast run of a committed snapshot. The run computes in the background: poll
          *     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-         *     `failed`).
+         *     `failed`, with its `error_code`). A request that can never make a run of its data is refused.
          */
         post: operations["start_run_v1_forecast_runs_post"];
         delete?: never;
@@ -4606,6 +4606,11 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
             /**
+             * Error Code
+             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             */
+            error_code: string | null;
+            /**
              * Published At
              * @description When it first became its scope's published run; kept when a newer run supersedes it
              */
@@ -4662,6 +4667,11 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Error Code
+             * @description Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` for anything else. Null for a run that did not fail, or failed before reasons were kept
+             */
+            error_code: string | null;
             /**
              * Published At
              * @description When it first became its scope's published run; kept when a newer run supersedes it
@@ -4827,7 +4837,7 @@ export interface components {
             level: number;
             /**
              * Codes
-             * @description Any of them; null, alone, for the series under no node. The codes of a scope have a limit of about 30,000 characters
+             * @description Any of them; null, alone, for the series with no code at this level. The codes of a scope have a limit of about 30,000 characters
              */
             codes: (string | null)[];
         };
