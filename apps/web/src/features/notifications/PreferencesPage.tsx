@@ -56,6 +56,7 @@ function PreferencesForm({ initial }: { initial: Preference[] }) {
   const save = async () => {
     setSending(true);
     setCode(undefined);
+    setSaved(undefined); // so that a second save is announced too
     try {
       await savePreferences(chosen);
       setSaved(chosen);

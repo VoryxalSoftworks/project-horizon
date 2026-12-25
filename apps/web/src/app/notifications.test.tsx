@@ -103,6 +103,8 @@ function setHidden(hidden: boolean) {
   Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
   document.dispatchEvent(new Event("visibilitychange"));
 }
+/** Lets the requests under way be answered, and the answers be shown. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
@@ -146,6 +148,7 @@ describe("the unread count in the shell", () => {
     await waitFor(() => {
       expect(counted).toBe(1);
     });
+    await settle();
     expect(await plainBell()).toHaveTextContent(/^Notificações$/);
 
     cleanup();
@@ -154,6 +157,7 @@ describe("the unread count in the shell", () => {
     await waitFor(() => {
       expect(counted).toBe(2);
     });
+    await settle();
     expect(await plainBell()).toHaveTextContent(/^Notificações$/);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -247,6 +251,7 @@ describe("the notification list", () => {
     open("/notifications");
     const link = await linkOf("demand-weekly");
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 2 })); // only its menu
+    await settle();
     expect(sent).toEqual([]);
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
     await waitFor(() => {
@@ -254,6 +259,7 @@ describe("the notification list", () => {
     });
     await bell(1);
     fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    await settle();
     expect(sent).toHaveLength(1); // it is read already
   });
 
@@ -264,7 +270,10 @@ describe("the notification list", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe(`/forecast-runs/${RUN}`);
     });
-    expect(sent).toHaveLength(1);
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    await settle();
     await bell(2);
   });
 
@@ -340,6 +349,11 @@ describe("the notification preferences", () => {
     expect(await screen.findByText(ptBR["notifications.preferences.saved"])).toBeInTheDocument();
     expect(preferences[0]).toEqual({ kind: "run_completed", in_app: true, mail: false });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    refused = "/notification-preferences"; // the same choices again: only the failure shows
+    save();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(ptBR["notifications.preferences.saved"])).not.toBeInTheDocument();
   });
 });
 

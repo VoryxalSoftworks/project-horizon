@@ -733,7 +733,7 @@
   "forecast.state.replaced": "Substituída",
   "notifications.title": "Notificações",
   "notifications.count": "{count, plural, one {# não lida} other {# não lidas}}",
-  "notifications.about": "As previsões que você iniciou ou agendou e que terminaram ou falharam, por 90 dias.",
+  "notifications.about": "As previsões que você iniciou ou agendou e que terminaram ou falharam. As notificações ficam guardadas por 90 dias.",
   "notifications.empty": "Nenhuma notificação.",
   "notifications.what": "O que aconteceu",
   "notifications.when": "Quando",

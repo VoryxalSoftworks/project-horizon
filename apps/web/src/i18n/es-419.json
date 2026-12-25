@@ -733,7 +733,7 @@
   "forecast.state.replaced": "Reemplazado",
   "notifications.title": "Notificaciones",
   "notifications.count": "{count, plural, one {# no leída} other {# no leídas}}",
-  "notifications.about": "Los pronósticos que usted inició o programó y que terminaron o fallaron, durante 90 días.",
+  "notifications.about": "Los pronósticos que usted inició o programó y que terminaron o fallaron. Las notificaciones se conservan 90 días.",
   "notifications.empty": "No hay notificaciones.",
   "notifications.what": "Qué ocurrió",
   "notifications.when": "Cuándo",
