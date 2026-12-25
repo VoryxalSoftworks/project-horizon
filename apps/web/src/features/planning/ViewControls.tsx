@@ -8,6 +8,7 @@ import { readChoices } from "./api";
 import { levelLabel } from "./messages";
 import {
   BUCKETS,
+  DEMAND_TYPES,
   HIERARCHIES,
   levelName,
   levelsInside,
@@ -15,6 +16,7 @@ import {
   withFilter,
   withoutFilter,
   type Bucket,
+  type DemandType,
   type Level,
   type Levels,
   type View,
@@ -23,6 +25,8 @@ import {
 export interface ViewControlsProps {
   planId: string;
   levels: Levels;
+  /** The demand types of the plan. */
+  types: readonly DemandType[];
   view: View;
   /** Shows the view; false when it does not fit the address. `replace`: not a step to go back to. */
   onView: (view: View, replace?: boolean) => boolean;
@@ -30,7 +34,7 @@ export interface ViewControlsProps {
 
 /** What the grid shows: the levels of the rows, the filters and the periods. Closed at first, so that the grid has the
  * screen; its line says what is chosen. */
-export function ViewControls({ planId, levels, view, onView }: ViewControlsProps) {
+export function ViewControls({ planId, levels, types, view, onView }: ViewControlsProps) {
   const intl = useIntl();
   return (
     <details className="rounded-card border border-line-subtle bg-surface-raised">
@@ -49,6 +53,7 @@ export function ViewControls({ planId, levels, view, onView }: ViewControlsProps
         </span>
       </summary>
       <div className="flex flex-col gap-4 px-4 pb-4">
+        {types.length > 1 && <Demand types={types} view={view} onView={onView} />}
         <Rows levels={levels} view={view} onView={onView} />
         <Filters planId={planId} levels={levels} view={view} onView={onView} />
         <Periods view={view} onView={onView} />
@@ -57,7 +62,28 @@ export function ViewControls({ planId, levels, view, onView }: ViewControlsProps
   );
 }
 
-type PartProps = Omit<ViewControlsProps, "planId">;
+type PartProps = Omit<ViewControlsProps, "planId" | "types">;
+
+function Demand({ types, view, onView }: Omit<ViewControlsProps, "planId" | "levels">) {
+  const intl = useIntl();
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      <SelectField
+        label={intl.formatMessage({ id: "planning.demand" })}
+        value={view.type ?? ""}
+        onChange={(value) => {
+          onView({ ...view, type: DEMAND_TYPES.find((one) => one === value) }, true); // as the periods
+        }}
+      >
+        {DEMAND_TYPES.filter((one) => types.includes(one)).map((one) => (
+          <option key={one} value={one}>
+            {intl.formatMessage({ id: `data.value.${one}` })}
+          </option>
+        ))}
+      </SelectField>
+    </div>
+  );
+}
 
 function Rows({ levels, view, onView }: PartProps) {
   const intl = useIntl();
@@ -116,7 +142,7 @@ function Rows({ levels, view, onView }: PartProps) {
   );
 }
 
-function Filters({ planId, levels, view, onView }: ViewControlsProps) {
+function Filters({ planId, levels, view, onView }: Omit<ViewControlsProps, "types">) {
   const intl = useIntl();
   const list = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -124,8 +150,8 @@ function Filters({ planId, levels, view, onView }: ViewControlsProps) {
   const [level, setLevel] = useState("");
   const [typed, setTyped] = useState("");
   const choices = useLoad(
-    () => (level === "" ? Promise.resolve([]) : readChoices(planId, level)),
-    JSON.stringify([planId, level]),
+    () => (level === "" ? Promise.resolve([]) : readChoices(planId, level, view.type)),
+    JSON.stringify([planId, level, view.type]),
   );
   const code = typed.trim();
   const chips = Object.entries(view.filters).flatMap(([name, codes]) =>

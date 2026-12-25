@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-24 |
+| **Last reviewed** | 2026-12-25 |
 | **Related** | [Integrations](03-integrations.md) · [Security](08-multi-tenancy-and-security.md) · [Coding standards](../03-engineering/coding-standards.md) |
 
 One API serves our own web app, customer integrations and partners. **The web app uses no private endpoints that the public API could not expose**, apart from a few UI-only endpoints (such as presence), which are marked internal. This keeps the public API honest and complete.
@@ -113,6 +113,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `catalog_error` | 400 | Catalog request rejected | `modules.catalog.domain.errors` |
 | `conform_failed` | 422 | File does not fit the dataset | `modules.ingestion.domain.errors` |
 | `demand_snapshot_not_found` | 404 | Demand snapshot not found | `modules.ingestion.domain.errors` |
+| `demand_type_required` | 422 | Demand type required | `modules.planning.domain.errors` |
 | `dq_report_not_found` | 404 | Data quality report not found | `modules.ingestion.domain.errors` |
 | `federated_user` | 409 | Federated user | `modules.tenancy.domain.errors` |
 | `flag_not_found` | 404 | Feature flag not found | `modules.tenancy.domain.errors` |
@@ -319,6 +320,7 @@ The planning grid reads a plan version by levels ([data platform §4.3](02-data-
 - `parents`: the codes of the open rows, for the first levels of `rows`. The answer has the rows of the next level inside them, by code, at most 200 a page. `null` stands for the series under no node, which have a row of their own.
 - `filters`: nodes of any level of any hierarchy. A series passes all of them.
 - `bucket` (`day`, `week`, `month`, `quarter`), `first` and `last`: the columns, at most 104. Without `bucket` they are the forecast's own periods.
+- `demand_type` (`order`, `shipment`, `invoice`, `pos`): which demand the numbers are of. Needed when the run's series have several (`demand_types` of the plan version): two types are never added, so without it the answer is `422 demand_type_required`, which names them. A type the run does not have is `422 invalid_grid_query`. The answer says the type of its numbers.
 
 It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded for its first query, `409 grid_load_failed` for 15 minutes after a load that failed for good, and `422 invalid_grid_query` for a level the version does not have, or for filters with too many codes (about 30,000 characters in all). Rows hold points only: a sum of quantiles is not a quantile.
 

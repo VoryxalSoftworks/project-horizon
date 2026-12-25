@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.7.0
+  version: 0.8.0
 paths:
   /v1/agents:
     post:
@@ -10923,7 +10923,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Invalid grid query; Request validation failed
+          description: Demand type required; Invalid grid query; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -10934,6 +10934,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - demand_type_required
                       - invalid_grid_query
                       - validation_failed
         '429':
@@ -11094,7 +11095,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Invalid grid query; Request validation failed
+          description: Demand type required; Invalid grid query; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -11105,6 +11106,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - demand_type_required
                       - invalid_grid_query
                       - validation_failed
         '429':
@@ -14242,6 +14244,15 @@ components:
       - observation_state
       title: DemandRowOut
       description: One period of one series, as the tenant sent it and the checks accepted it.
+    DemandType:
+      type: string
+      enum:
+      - order
+      - shipment
+      - invoice
+      - pos
+      title: DemandType
+      description: As in the canonical demand history (`horizon.core.canonical`).
     DqReportOut:
       properties:
         batch_id:
@@ -14750,6 +14761,11 @@ components:
           const: statistical
           title: Measure
           description: The point forecast of the run the plan version is built on
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: Of every number; null when the plan's series have none
         periods:
           items:
             type: string
@@ -14772,6 +14788,7 @@ components:
       type: object
       required:
       - measure
+      - demand_type
       - periods
       - rows
       - next_cursor
@@ -14826,6 +14843,11 @@ components:
           - type: 'null'
           title: Last
           description: Only the forecast's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: 'Which demand the numbers are of. Needed when the plan has several (its `demand_types`): two types are never added'
         limit:
           type: integer
           maximum: 200.0
@@ -14846,6 +14868,11 @@ components:
       title: GridQueryIn
     GridRangesOut:
       properties:
+        demand_type:
+          anyOf:
+          - $ref: '#/components/schemas/DemandType'
+          - type: 'null'
+          description: As in the grid
         unavailable:
           anyOf:
           - $ref: '#/components/schemas/NoRanges'
@@ -14885,6 +14912,7 @@ components:
       additionalProperties: false
       type: object
       required:
+      - demand_type
       - unavailable
       - levels
       - periods
@@ -16161,6 +16189,14 @@ components:
           type: object
           title: Hierarchies
           description: The version of each hierarchy the plan was made with, by the hierarchy's name
+        demand_types:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/DemandType'
+            type: array
+          - type: 'null'
+          title: Demand Types
+          description: 'The demand types of the run''s series: with several, the grid needs one named. Empty when they have none; null while they are not recorded, before the plan''s first grid query'
         status:
           type: string
           title: Status
@@ -16221,6 +16257,7 @@ components:
       - name
       - run_id
       - hierarchies
+      - demand_types
       - status
       - created_at
       - created_by

@@ -184,8 +184,9 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
         "SET session_replication_role = replica",
         "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by) "  # noqa: S608
         f"VALUES ('{tenant}', '{version}', 'default', 1, 'Benchmark', '{run_id}', 'benchmark')",
-        "INSERT INTO planning.grid_loads (tenant_id, kind, target_id, rows, first_period, periods, bucket) "  # noqa: S608
-        f"VALUES ('{tenant}', 'run', '{run_id}', {SERIES}, '2026-01-05', {PERIODS}, 'week')",
+        "INSERT INTO planning.grid_loads "  # noqa: S608
+        "(tenant_id, kind, target_id, rows, first_period, periods, bucket, demand_types) "
+        f"VALUES ('{tenant}', 'run', '{run_id}', {SERIES}, '2026-01-05', {PERIODS}, 'week', '{{order,shipment}}')",
         "INSERT INTO catalog.items (tenant_id, id, item_code, description, uom, lifecycle_status) "  # noqa: S608
         f"SELECT '{tenant}', gen_random_uuid(), 'P1-' || lpad(n::text, 5, '0'), 'Item ' || n, 'UN', 'active' "
         f"FROM generate_series(0, {ITEMS - 1}) n",
@@ -228,7 +229,8 @@ async def _prepare(name: str, tenant: uuid.UUID, version: uuid.UUID) -> None:
             "toUUID(getSetting('SQL_tenant_id')), {run:UUID}, toDate('2026-01-01'), 'benchmark', cityHash64(number), "
             f"{code('product', f'number % {ITEMS}')}, {code('location', f'intDiv(number, {ITEMS}) % {LOCATIONS}')}, "
             f"{code('customer', f'cityHash64(number, 7) % {CUSTOMERS}')}, "
-            f"{code('channel', f'intDiv(number, {ITEMS * LOCATIONS})')}, ''"
+            f"{code('channel', f'intDiv(number, {ITEMS * LOCATIONS})')}, "
+            "if(cityHash64(number, 9) % 10 = 0, 'shipment', 'order')"  # a query reads both and answers one
         )
         for rows in (
             f"forecast_series SELECT {keys}, 1, toDate('2026-01-05'), {PERIODS}, "
@@ -264,7 +266,7 @@ async def _time(version: uuid.UUID, repeats: int, load: list[float | None]) -> t
             if turn % 20 == 0:  # by everything else, all along
                 load.append(busy(0.5))
             for name, body in asked.items():
-                request = body()
+                request = {"demand_type": "order", **body()}
                 for route, times in timed.items():
                     started = time.perf_counter()
                     answer = await http.post(f"/v1/plan-versions/{version}/grid:{route}", json=request)

@@ -43,6 +43,8 @@ export interface GridState {
   /** Why the first rows did not come. */
   code?: string;
   periods: string[];
+  /** The demand of every number here, as the API says it; null for a plan without types. */
+  demand: Grid["demand_type"];
   lines: Line[];
   /** Reads the next page inside a row, or again what failed. */
   read: (path: Path) => void;
@@ -51,6 +53,7 @@ export interface GridState {
 interface Read {
   key: string;
   periods: string[];
+  demand: Grid["demand_type"];
   preparing: boolean;
   inside: ReadonlyMap<string, Inside>;
 }
@@ -58,6 +61,7 @@ interface Read {
 const nothing = (key: string): Read => ({
   key,
   periods: [],
+  demand: null,
   preparing: false,
   inside: new Map(),
 });
@@ -80,13 +84,14 @@ export function useGrid(planId: string, view: View): GridState {
   const ask = (path: Path, cursor?: string) => {
     const mine = running.current;
     const name = pathKey(path);
-    const settle = (made: (before?: Inside) => Inside, periods?: string[]) => {
+    const settle = (made: (before?: Inside) => Inside, answer?: Grid) => {
       mine.inside.delete(name);
       if (running.current !== mine) return;
       change((before) => ({
         ...before,
         preparing: false,
-        periods: periods ?? before.periods,
+        periods: answer?.periods ?? before.periods,
+        demand: answer?.demand_type ?? before.demand,
         inside: new Map(before.inside).set(name, made(before.inside.get(name))),
       }));
     };
@@ -110,14 +115,15 @@ export function useGrid(planId: string, view: View): GridState {
     };
     mine.inside.add(name);
     attempt().then(
-      ({ rows, next_cursor, periods }) => {
+      (answer) => {
+        const { rows, next_cursor } = answer;
         settle(
           (before) => ({
             rows: cursor === undefined ? rows : [...(before?.rows ?? []), ...rows],
             next: next_cursor,
             loading: false,
           }),
-          periods,
+          answer,
         );
       },
       (error: unknown) => {
@@ -152,6 +158,7 @@ export function useGrid(planId: string, view: View): GridState {
     state: stateOf(first, read.preparing),
     code: first?.code,
     periods: read.periods,
+    demand: read.demand,
     lines,
     read: (path) => {
       const name = pathKey(path);
