@@ -9,8 +9,9 @@ import asyncio
 import io
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 import pyarrow as pa
@@ -23,7 +24,7 @@ from test_data_quality import staged
 from test_demand_snapshots import committed as committed_demand
 from test_ingestion import ACTOR, new_tenant, runtime
 from test_migrations import alembic_config
-from test_upload_routes import Api, ingested, uploaded, with_api
+from test_upload_routes import VIEWER, Api, ingested, uploaded, with_api
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.db_roles import ADMIN, API, WORKER
@@ -235,6 +236,63 @@ def test_inventory_and_demand_at_the_same_grain_never_share_a_line(migrated: str
         assert await balances(acme, stock) == {("A", "01", date(2026, 1, 5)): 1}
 
     asyncio.run(scenario())
+
+
+async def listed(api: Api, context: TenantContext, **query: str | int) -> dict[str, Any]:
+    response = await api.http.get("/v1/inventory-snapshots", params=query, headers=api.caller(context, VIEWER))
+    assert response.status_code == 200, response.text
+    found: dict[str, Any] = response.json()
+    return found
+
+
+def test_the_api_lists_the_inventory_snapshots_the_newest_first(migrated: str, tenants: list[TenantContext]) -> None:
+    daily = ingestion.ColumnMapping(
+        dataset="inventory_snapshot", columns=SMALL.columns, grain=Grain(SMALL.grain.keys, "day")
+    )
+
+    async def scenario(api: Api) -> None:
+        acme = await new_tenant(tenants, "acme")
+        assert await listed(api, acme) == {"items": [], "next_cursor": None}
+        first = await committed(acme, body(("A", "2026-01-05", 1), ("A", "2026-02-02", 2)))
+        batch = await staged(acme, body(("A", "2026-01-06", 7)), daily)
+        async with runtime(WORKER) as (work, storage):
+            await validate_batch(work, storage, acme, batch.id, actor=ACTOR)
+            other = (await commit_batch(work, storage, acme, batch.id, actor=ACTOR)).snapshot_id
+        second = await committed(acme, body(("A", "2026-03-02", 20)))  # keeps the balances before its own
+
+        page = await listed(api, acme)
+        assert page["next_cursor"] is None
+        keys = ["item_code", "location_code"]
+        assert [
+            (one["id"], one["grain"], one["version"], one["first_day"], one["last_day"]) for one in page["items"]
+        ] == [
+            (str(second.id), {"keys": keys, "bucket": "week"}, 2, "2026-01-05", "2026-03-02"),
+            (str(other), {"keys": keys, "bucket": "day"}, 1, "2026-01-06", "2026-01-06"),
+            (str(first.id), {"keys": keys, "bucket": "week"}, 1, "2026-01-05", "2026-02-02"),
+        ]
+        assert datetime.fromisoformat(page["items"][0]["created_at"]) == second.created_at
+
+        start = await listed(api, acme, limit=2)
+        rest = await listed(api, acme, limit=2, cursor=start["next_cursor"])
+        assert start["items"] + rest["items"] == page["items"] and rest["next_cursor"] is None
+
+    with_api(scenario)
+
+
+def test_a_tenant_lists_only_its_own_inventory_snapshots(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(api: Api) -> None:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        mine = await committed(acme, body(("A", "2026-01-05", 1), ("A", "2026-01-12", 1)))
+        assert (await listed(api, globex))["items"] == []
+        theirs = await committed(globex, body(("A", "2026-02-02", 2)))
+        latest = await committed(acme, body(("A", "2026-01-19", 1)))
+        assert [one["id"] for one in (await listed(api, acme))["items"]] == [str(latest.id), str(mine.id)]
+        assert [one["id"] for one in (await listed(api, globex))["items"]] == [str(theirs.id)]
+        # A cursor of acme's list, before all of these, only says where globex's own list starts.
+        cursor = (await listed(api, acme, limit=1))["next_cursor"]
+        assert [one["id"] for one in (await listed(api, globex, cursor=cursor))["items"]] == [str(theirs.id)]
+
+    with_api(scenario)
 
 
 def test_nobody_can_change_an_inventory_snapshot(migrated: str, tenants: list[TenantContext], connect: Connect) -> None:

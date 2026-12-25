@@ -8,9 +8,10 @@
   to seasonal naive's, from the run's `backtest_scores`.
 
 Everything comes from the run's tables and the demand snapshot it names, which never change, so an export made
-twice has the same rows. The run's panel and tables are read whole; the output is built and written in blocks of
-series, so it never is (one block of rows at a time, a few thousand rows at a time into a worksheet). The file is
-written to the worker's temporary disk, then sent to the lake.
+twice has the same rows, and a run made by older method versions is exported too. The run's panel and tables are
+read whole; the output is built and written in blocks of series, so it never is (one block of rows at a time, a
+few thousand rows at a time into a worksheet). The file is written to the worker's temporary disk, then sent to
+the lake.
 
 Cells are data, never formulas: XLSX cells are written as strings or numbers, and a CSV text cell that a
 spreadsheet would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a
@@ -129,7 +130,7 @@ async def _holdout(
     storage: ObjectStorage, context: TenantContext, run: RunRecord
 ) -> tuple[list[str], Iterator[pa.Table], int]:
     scores = await read_run_table(storage, context, run.id, SCORES)
-    table = holdout_report(scores, RunSettings.from_configuration(run.configuration).backtest.decision_lag)
+    table = holdout_report(scores, RunSettings.recorded(run.configuration).backtest.decision_lag)
     return table.column_names, iter([table]), table.num_rows
 
 
@@ -201,7 +202,7 @@ async def _forecast(
     run: RunRecord,
     fits: Callable[[int], None],
 ) -> tuple[list[str], Iterator[pa.Table], int]:
-    settings = RunSettings.from_configuration(run.configuration)
+    settings = RunSettings.recorded(run.configuration)
     selection = await read_run_table(storage, context, run.id, SELECTION)  # one row per series: small
     fits(selection.num_rows * (settings.window + run.horizon))  # before the history is read
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
