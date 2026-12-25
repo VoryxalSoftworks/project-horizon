@@ -44,11 +44,13 @@ from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND
+from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
-from horizon.modules.forecasting.workflows.retention_starter import start_due_retention
+from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.notifications import api as notifications
+from horizon.modules.planning import api as planning
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
@@ -75,6 +77,14 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one retention row
         return await start_due_retention(client, grants, runs, context, due_at, now)
 
+    async def run_retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await start_due_run_retention(client, grants, runs, context, due_at, now)
+
+    async def plan_retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await planning.start_due_plan_retention(client, grants, runs, context, due_at, now)
+
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
 
@@ -95,6 +105,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         billing.DAILY_KIND: daily_usage,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
+        RUN_RETENTION_KIND: run_retention,
+        planning.PLAN_RETENTION_KIND: plan_retention,
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),

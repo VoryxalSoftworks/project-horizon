@@ -33,6 +33,7 @@ subscriptions = Table(
     Column("tenant_id", Uuid, primary_key=True),
     Column("plan", Text, nullable=False),
     Column("active_series_limit", Integer),
+    Column("frozen_plan_years", SmallInteger),
     Column("since", DateTime(timezone=True)),
     Column("updated_at", DateTime(timezone=True)),
 )
@@ -62,18 +63,25 @@ async def get_subscription(connection: AsyncConnection) -> Subscription | None:
     row = (await connection.execute(select(subscriptions))).mappings().first()
     if row is None:
         return None
-    return Subscription(row["plan"], row["active_series_limit"], row["since"])
+    return Subscription(row["plan"], row["active_series_limit"], row["since"], row["frozen_plan_years"])
 
 
 async def put_subscription(
-    connection: AsyncConnection, tenant_id: UUID, plan: str, active_series_limit: int | None
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    plan: str,
+    active_series_limit: int | None,
+    frozen_plan_years: int | None,
 ) -> Subscription:
-    statement = insert(subscriptions).values(tenant_id=tenant_id, plan=plan, active_series_limit=active_series_limit)
+    statement = insert(subscriptions).values(
+        tenant_id=tenant_id, plan=plan, active_series_limit=active_series_limit, frozen_plan_years=frozen_plan_years
+    )
     statement = statement.on_conflict_do_update(
         index_elements=["tenant_id"],
         set_={
             "plan": plan,
             "active_series_limit": active_series_limit,
+            "frozen_plan_years": frozen_plan_years,
             "since": case(
                 (subscriptions.c.plan == plan, subscriptions.c.since), else_=func.now()
             ),  # on this plan since

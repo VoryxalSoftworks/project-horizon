@@ -22,7 +22,8 @@ Exports of a completed run (issue #151) and of a plan version (issue #314) are
 Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
 `PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
 `forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
-operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
+operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass, the re-drive of one run's load,
+and the weekly pass that deletes old runs (issue #463).
 
 The inventory module adds a step to every run between compute and verify (issue #111): `ForecastRunWorkflow` runs
 the activity `SEGMENT` on the compute queue. `run_history` and `RunTables` are what that step reads and writes with,
@@ -112,11 +113,16 @@ from horizon.modules.forecasting.workflows.run_input import (
     RUN_KIND,
     SEGMENT,
 )
+from horizon.modules.forecasting.workflows.run_retention import RunRetentionWorkflow
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
 from horizon.modules.ingestion.api import IngestionError
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
-PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
+PROJECTION_WORKFLOWS: Sequence[type] = (
+    ProjectionRetentionWorkflow,
+    ProjectionRedriveWorkflow,
+    RunRetentionWorkflow,
+)
 
 
 class WorkerResources(Protocol):
@@ -155,7 +161,7 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
     made = ProjectionActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
-    return (made.project, made.redrive, made.prune)
+    return (made.project, made.redrive, made.prune, made.expire)
 
 
 def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:

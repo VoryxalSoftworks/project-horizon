@@ -49,6 +49,10 @@ PLANS: Mapping[str, Plan] = {
 }
 
 
+# How long a contract may keep frozen plans; the database refuses anything else (migration c5a8e1f4d729).
+FROZEN_PLAN_YEARS = range(2, 101)
+
+
 class LimitState(StrEnum):
     OK = "ok"
     WARNING = "warning"  # at least 80 % of the limit
@@ -67,6 +71,7 @@ class Subscription:
     plan: str
     active_series_limit: int | None  # negotiated; None: the plan's
     since: datetime
+    frozen_plan_years: int | None = None  # what the contract says; None: the plan's period (02-data-platform §6)
 
     def limit(self, meter: Meter) -> int:
         if meter is Meter.ACTIVE_SERIES and self.active_series_limit is not None:
@@ -82,11 +87,13 @@ class UsageWarning:
     raised_at: datetime
 
 
-def check_plan(plan: str, active_series_limit: int | None) -> None:
+def check_plan(plan: str, active_series_limit: int | None, frozen_plan_years: int | None = None) -> None:
     if plan not in PLANS:
         raise InvalidPlan(f"a plan is one of {sorted(PLANS)}")
     if active_series_limit is not None and active_series_limit < 1:
         raise InvalidPlan("a negotiated active series limit is positive")
+    if frozen_plan_years is not None and frozen_plan_years not in FROZEN_PLAN_YEARS:
+        raise InvalidPlan("a contract keeps frozen plans for 2 to 100 years")
 
 
 def check_limit(meter: Meter, usage: int, limit: int | None) -> LimitState:
