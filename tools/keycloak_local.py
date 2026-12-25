@@ -3,8 +3,8 @@
 - The realm `horizon` of infra/keycloak/horizon-realm.json, imported when it is missing. Compose imports it on
   start; CI's service container starts before the checkout, so this imports it there, with its `${NAME:default}`
   placeholders (the SMTP settings) resolved from the environment as Keycloak's own import does.
-- What a realm imported before user invitations lacks (#77): the client `horizon-members`, the languages and the mail
-  texts of the realm file. Nothing else of an existing realm is brought up to date.
+  An existing realm is not brought up to date: one imported before the fine-grained admin permissions (#307) is
+  refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
 The realm file (infra/keycloak/horizon-realm.json) declares the clients without a secret, as every environment sets
@@ -49,8 +49,8 @@ def realm_file() -> dict[str, Any]:
 
 
 def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
-    """Import the realm when it is missing, add what an older one lacks, and make the clients' secrets the local
-    settings' ones. Raises `ValueError` for a remote Keycloak or unset settings, and `httpx.HTTPError` when Keycloak
+    """Import the realm when it is missing and make the clients' secrets the local settings' ones. Raises
+    `ValueError` for a remote Keycloak, unset settings or an outdated realm, and `httpx.HTTPError` when Keycloak
     refuses."""
     issuer = settings.oidc_issuer
     secrets = {
@@ -76,10 +76,14 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
         ).raise_for_status()
         http.headers["Authorization"] = f"Bearer {token.json()['access_token']}"
         admin = f"/admin/realms/{realm}"
-        if http.get(admin).status_code == 404:
+        found = http.get(admin)
+        if found.status_code == 404:
             http.post("/admin/realms", json=realm_file()).raise_for_status()
-        else:
-            _add_members_client(http, admin, settings.keycloak_members_client_id)
+        elif not found.raise_for_status().json().get("adminPermissionsEnabled"):
+            raise ValueError(
+                f"the local realm {realm} is older than its file: delete it in the admin console ({base}/admin, "
+                "Realm settings > Action > Delete) and run this again, or run `make reset`"
+            )
         for client_id, secret in secrets.items():
             assert secret is not None
             client = _client(http, admin, client_id)
@@ -99,46 +103,6 @@ def _client(http: httpx.Client, admin: str, client_id: str) -> dict[str, Any] | 
         .json()
     )
     return dict(found[0]) if found else None
-
-
-def _add_members_client(http: httpx.Client, admin: str, client_id: str) -> None:
-    """The realm file's languages, mail texts and members client, on a realm imported before them. Each part is
-    sent again every time and changes nothing when it is there, so a run that failed in between is completed."""
-    realm = realm_file()
-    languages = {
-        name: realm[name]
-        for name in ("internationalizationEnabled", "supportedLocales", "defaultLocale")
-    }
-    http.put(admin, json=languages).raise_for_status()
-    for locale, texts in realm["localizationTexts"].items():
-        http.post(f"{admin}/localization/{locale}", json=texts).raise_for_status()
-    account = next(
-        user
-        for user in realm["users"]
-        if user.get("serviceAccountClientId") == client_id
-    )
-    wanted = account["clientRoles"]["realm-management"]
-    management = _client(http, admin, "realm-management")
-    assert management is not None, "every realm has it"
-    known = (
-        http.get(f"{admin}/clients/{management['id']}/roles").raise_for_status().json()
-    )
-    roles = [role for role in known if role["name"] in wanted]
-    declared = next(
-        client for client in realm["clients"] if client["clientId"] == client_id
-    )
-    if _client(http, admin, client_id) is None:
-        http.post(f"{admin}/clients", json=declared).raise_for_status()
-    made = _client(http, admin, client_id)
-    assert made is not None
-    client = f"{admin}/clients/{made['id']}"
-    user = http.get(f"{client}/service-account-user").raise_for_status().json()["id"]
-    http.post(
-        f"{admin}/users/{user}/role-mappings/clients/{management['id']}", json=roles
-    ).raise_for_status()
-    http.post(
-        f"{client}/scope-mappings/clients/{management['id']}", json=roles
-    ).raise_for_status()
 
 
 def main() -> int:

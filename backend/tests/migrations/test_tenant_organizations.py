@@ -8,11 +8,11 @@ import importlib.util
 import secrets
 import sys
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -158,7 +158,7 @@ def test_an_organization_that_names_no_single_tenant_is_refused(
     assert organization(admin, name)["attributes"] == attributes  # type: ignore[index]  # left as it was
 
 
-def test_the_provisioner_holds_only_organization_and_user_roles(admin: Any) -> None:  # noqa: ANN401
+def test_the_provisioner_holds_only_organization_roles(admin: Any) -> None:  # noqa: ANN401
     client = admin.client("horizon-provisioner")
     assert (client["publicClient"], client["serviceAccountsEnabled"]) == (False, True)
     assert (client["standardFlowEnabled"], client["directAccessGrantsEnabled"], client["implicitFlowEnabled"]) == (
@@ -169,45 +169,123 @@ def test_the_provisioner_holds_only_organization_and_user_roles(admin: Any) -> N
     account = admin.get(f"/clients/{client['id']}/service-account-user")
     management = admin.client("realm-management")
     effective = admin.get(f"/users/{account['id']}/role-mappings/clients/{management['id']}/composite")
-    # view-organizations includes query-organizations; manage-users is for revoking access (#195)
+    # view-organizations includes query-organizations; query-users opens the list endpoints and grants no user. What it
+    # may do to users comes from the realm's fine-grained admin permissions (#307)
     assert {role["name"] for role in effective} == {
         "manage-organizations",
         "view-organizations",
         "query-organizations",
-        "manage-users",
+        "query-users",
     }
     realm_roles = admin.get(f"/users/{account['id']}/role-mappings/realm/composite")
     assert not {role["name"] for role in realm_roles} & {"admin", "realm-admin", "create-realm"}
 
 
-def test_the_provisioner_cannot_manage_the_realm_or_grant_admin_roles(admin: Any) -> None:  # noqa: ANN401
+@contextmanager
+def as_the_provisioner() -> Iterator[httpx.Client]:
+    """The realm's admin API with the provisioner's own token."""
     settings = load_settings()
     assert settings.keycloak_provisioner_secret is not None
-    base = support.KEYCLOAK + "/admin/realms/" + support.REALM
+    with httpx.Client(base_url=f"{support.KEYCLOAK}/admin/realms/{support.REALM}", timeout=10) as http:
+        answer = http.post(
+            f"{support.ISSUER}/protocol/openid-connect/token",
+            data={"grant_type": "client_credentials"},
+            auth=(settings.keycloak_provisioner_client_id, settings.keycloak_provisioner_secret.get_secret_value()),
+        ).raise_for_status()
+        http.headers["Authorization"] = f"Bearer {answer.json()['access_token']}"
+        yield http
+
+
+def test_the_provisioner_cannot_manage_the_realm_or_grant_admin_roles(admin: Any) -> None:  # noqa: ANN401
     management = admin.client("realm-management")
     realm_admin = admin.get(f"/clients/{management['id']}/roles/realm-admin")
     account = admin.get(f"/clients/{admin.client('horizon-provisioner')['id']}/service-account-user")
-    with httpx.Client(timeout=10) as http:
-        token = (
-            http.post(
-                f"{support.ISSUER}/protocol/openid-connect/token",
-                data={"grant_type": "client_credentials"},
-                auth=(settings.keycloak_provisioner_client_id, settings.keycloak_provisioner_secret.get_secret_value()),
-            )
-            .raise_for_status()
-            .json()["access_token"]
-        )
-        headers = {"Authorization": f"Bearer {token}"}
-        assert http.put(base, json={"registrationAllowed": True}, headers=headers).status_code == 403
-        assert http.get(f"{base}/clients", headers=headers).status_code == 403
-        granted = http.post(
-            f"{base}/users/{account['id']}/role-mappings/clients/{management['id']}",
-            json=[realm_admin],
-            headers=headers,
-        )
-        assert granted.status_code == 403  # manage-users cannot hand out the realm's admin roles
-        impersonated = http.post(f"{base}/users/{account['id']}/impersonation", headers=headers)
-        assert impersonated.status_code == 403  # nor act as another user
+    member = admin.tenant_user()
+    with as_the_provisioner() as http:
+        assert http.put("", json={"registrationAllowed": True}).status_code == 403
+        api = admin.client("horizon-api")
+        assert http.get("/clients").status_code == 403
+        assert http.put(f"/clients/{api['id']}", json={**api, "enabled": True}).status_code == 403
+        assert http.get(f"/clients/{admin.client('horizon-members')['id']}/client-secret").status_code == 403
+        for user_id in (account["id"], member.id):
+            granted = http.post(f"/users/{user_id}/role-mappings/clients/{management['id']}", json=[realm_admin])
+            assert granted.status_code == 403
+            assert http.post(f"/users/{user_id}/impersonation").status_code == 403
+
+
+def test_the_provisioner_can_disable_a_user_end_sessions_and_remove_a_membership(admin: Any) -> None:  # noqa: ANN401
+    member = admin.tenant_user()
+    (organization_of_member,) = admin.get(f"/organizations/members/{member.id}/organizations")
+    membership = f"/organizations/{organization_of_member['id']}/members/{member.id}"
+    with as_the_provisioner() as http:
+        assert http.get(membership).status_code == 200
+        assert http.post(f"/users/{member.id}/logout").status_code == 204
+        assert http.delete(membership).status_code == 204
+        assert http.put(f"/users/{member.id}", json={"enabled": False}).status_code == 204
+    assert admin.get(membership) is None
+    assert admin.get(f"/users/{member.id}")["enabled"] is False
+
+
+def test_the_provisioner_cannot_create_a_user(admin: Any) -> None:  # noqa: ANN401
+    name = slug()
+    (group,) = admin.get("/default-groups")
+    user = {"username": name, "email": f"{name}@example.test", "enabled": True}
+    with as_the_provisioner() as http:
+        assert http.post("/users", json=user).status_code == 403
+        assert http.post("/users", json={**user, "groups": [group["path"]]}).status_code == 403
+        imported = http.post("/partialImport", json={"ifResourceExists": "FAIL", "users": [user]})
+        assert imported.status_code == 403
+    assert admin.get("/users", username=name, exact="true") == []
+
+
+def test_the_provisioner_cannot_reset_a_password(admin: Any) -> None:  # noqa: ANN401
+    member = admin.tenant_user()
+    credentials = admin.get(f"/users/{member.id}/credentials")
+    (password,) = [each["id"] for each in credentials if each["type"] == "password"]
+    new = {"type": "password", "value": secrets.token_urlsafe(18), "temporary": False}
+    with as_the_provisioner() as http:
+        assert http.put(f"/users/{member.id}/reset-password", json=new).status_code == 403
+        assert http.put(f"/users/{member.id}", json={"credentials": [new]}).status_code == 403
+        assert http.delete(f"/users/{member.id}/credentials/{password}").status_code == 403
+    assert support.browser_login(member).tokens is not None  # the old password still signs in
+
+
+def test_the_provisioner_cannot_map_a_role_of_the_api(admin: Any) -> None:  # noqa: ANN401
+    member = admin.tenant_user(roles=("viewer",))
+    api = admin.client("horizon-api")["id"]
+    mapped = f"/users/{member.id}/role-mappings/clients/{api}"
+    held, wanted = admin.get(f"/clients/{api}/roles/viewer"), admin.get(f"/clients/{api}/roles/tenant-admin")
+    with as_the_provisioner() as http:
+        # It reads them: a list Keycloak filtered to nothing would read as "not the last tenant admin".
+        assert [role["name"] for role in http.get(mapped).json()] == ["viewer"]
+        assert http.post(mapped, json=[wanted]).status_code == 403
+        assert http.request("DELETE", mapped, json=[held]).status_code == 403
+        http.put(f"/users/{member.id}", json={"clientRoles": {"horizon-api": ["tenant-admin"]}})
+    assert [role["name"] for role in admin.get(mapped)] == ["viewer"]
+
+
+def test_the_provisioner_reaches_every_new_user_but_no_service_account(admin: Any) -> None:  # noqa: ANN401
+    """The group its permissions are for is a default group: users made through the admin API, as an invitation does,
+    and through a tenant's identity provider join it."""
+    name, tenant_id = slug(), uuid4()
+    admin.post("/users", {"username": name, "email": f"{name}@example.test", "enabled": True})
+    (invited,) = admin.get("/users", username=name, exact="true")
+    admin.track(f"/users/{invited['id']}")
+    made = admin.organization(tenant_id)
+    alias = admin.identity_provider(made)
+    customer = admin.customer_user(made, tenant_id)
+    with support.Browser() as browser:
+        assert browser.sign_in(customer, parameters={"kc_idp_hint": alias}).tokens is not None
+    federated = admin.broker_user(alias, customer)
+    accounts = [
+        admin.get(f"/clients/{admin.client(client)['id']}/service-account-user")["id"]
+        for client in ("horizon-provisioner", "horizon-members")
+    ]
+    with as_the_provisioner() as http:
+        for user_id in (invited["id"], federated):
+            assert http.put(f"/users/{user_id}", json={"enabled": False}).status_code == 204
+        for user_id in accounts:
+            assert http.put(f"/users/{user_id}", json={"enabled": False}).status_code == 403
 
 
 def test_a_member_of_a_new_tenant_signs_in_and_the_api_binds_the_tenant(migrated: str, admin: Any) -> None:  # noqa: ANN401

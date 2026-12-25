@@ -4,6 +4,7 @@
   "enabled": true,
   "sslRequired": "external",
   "organizationsEnabled": true,
+  "adminPermissionsEnabled": true,
   "registrationAllowed": false,
   "resetPasswordAllowed": true,
   "verifyEmail": true,
@@ -99,6 +100,15 @@
       ]
     }
   },
+  "groups": [
+    {
+      "id": "6c1d6f0e-2f3b-4a86-8f0a-7b1e5d9c3a21",
+      "name": "horizon-users"
+    }
+  ],
+  "defaultGroups": [
+    "/horizon-users"
+  ],
   "clients": [
     {
       "id": "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10",
@@ -199,7 +209,7 @@
     {
       "clientId": "horizon-provisioner",
       "name": "Horizon tenant provisioning",
-      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): creates organizations only. Its secret is set per environment.",
+      "description": "Service account of the operator's tenant provisioning (08-multi-tenancy-and-security \u00a72): manages organizations and the members of the group horizon-users (client admin-permissions). Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -223,7 +233,7 @@
     {
       "clientId": "horizon-members",
       "name": "Horizon tenant members",
-      "description": "Service account of the identity worker (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
+      "description": "Service account of the identity worker and of the operator's set-member-roles (ADR-0023): invites, changes and removes the members of tenants. Its secret is set per environment.",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -243,6 +253,100 @@
         "kc-admin-api"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "admin-permissions",
+      "description": "Fine-grained admin permissions (08-multi-tenancy-and-security §2): horizon-provisioner manages the members of the group horizon-users and views the client horizon-api, without which it reads no role of a member. Nobody resets a password through a permission.",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "authorizationServicesEnabled": true,
+      "protocol": "openid-connect",
+      "authorizationSettings": {
+        "policyEnforcementMode": "ENFORCING",
+        "decisionStrategy": "AFFIRMATIVE",
+        "resources": [
+          {
+            "name": "6c1d6f0e-2f3b-4a86-8f0a-7b1e5d9c3a21",
+            "scopes": [
+              {
+                "name": "view-members"
+              },
+              {
+                "name": "manage-members"
+              }
+            ]
+          },
+          {
+            "name": "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10",
+            "scopes": [
+              {
+                "name": "view"
+              }
+            ]
+          }
+        ],
+        "policies": [
+          {
+            "name": "the provisioner",
+            "type": "user",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "users": "[\"service-account-horizon-provisioner\"]"
+            }
+          },
+          {
+            "name": "nobody",
+            "type": "user",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "users": "[]"
+            }
+          },
+          {
+            "name": "the provisioner manages the members of horizon-users",
+            "type": "scope",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "defaultResourceType": "Groups",
+              "resources": "[\"6c1d6f0e-2f3b-4a86-8f0a-7b1e5d9c3a21\"]",
+              "scopes": "[\"view-members\", \"manage-members\"]",
+              "applyPolicies": "[\"the provisioner\"]"
+            }
+          },
+          {
+            "name": "the provisioner views horizon-api",
+            "type": "scope",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "defaultResourceType": "Clients",
+              "resources": "[\"5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10\"]",
+              "scopes": "[\"view\"]",
+              "applyPolicies": "[\"the provisioner\"]"
+            }
+          },
+          {
+            "name": "nobody resets passwords",
+            "type": "scope",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "defaultResourceType": "Users",
+              "resources": "[\"Users\"]",
+              "scopes": "[\"reset-password\"]",
+              "applyPolicies": "[\"nobody\"]"
+            }
+          }
+        ]
+      }
     }
   ],
   "users": [
@@ -254,7 +358,7 @@
         "realm-management": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "query-users"
         ]
       }
     },
@@ -293,7 +397,7 @@
         "roles": [
           "manage-organizations",
           "view-organizations",
-          "manage-users"
+          "query-users"
         ]
       },
       {
