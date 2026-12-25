@@ -11,6 +11,8 @@ Writes, in docs/status/:
     index.html              the dashboard; the same JSON is inlined between its data markers
     leaderboard.md          the contributor leaderboard, from the data's `contributors` (leaderboard.py)
 
+The data's `activity`, which only the dashboard shows, is the contribution calendar (activity.py).
+
 Counting (docs/03-engineering/work-management.md §10): each backlog item falls in one bucket.
     done          closed with `evidence:verified`
     in_review     `status:in-review`, or closed without `evidence:verified` (workbot reopens those)
@@ -21,8 +23,8 @@ Counting (docs/03-engineering/work-management.md §10): each backlog item falls 
     not_planned   closed as not planned: listed, but left out of every total
 % complete = done / total.
 
-The files are rewritten only when something besides `as_of` changed, so a daily run with no news
-changes nothing. Read-only on GitHub.
+The files are rewritten only when something besides `as_of` changed, so a second run on the same day with
+no news changes nothing. The calendar's window moves every day. Read-only on GitHub.
 
     py tools/governance/roadmap_progress.py [--repo OWNER/NAME] [--issues FILE [--contributions FILE]]
                                             [--roadmap DIR] [--out DIR] [--as-of TIME]
@@ -39,6 +41,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+import activity
 import leaderboard
 from _common import DEFAULT_REPO, ROOT, client, workbot
 from sync_roadmap import MARK_RE, ROADMAP_DIR, load, validate
@@ -47,7 +50,7 @@ OUT_DIR = ROOT / "docs" / "status"
 DATA_FILE = "roadmap-progress.json"
 REPORT_FILE = "roadmap-progress.md"
 PAGE_FILE = "index.html"
-SCHEMA = 2  # 2: adds `contributors` (the leaderboard)
+SCHEMA = 3  # 2: adds `contributors` (the leaderboard); 3: adds `activity` (the contribution calendar)
 
 BUCKETS = ("done", "in_review", "in_progress", "ready", "blocked", "untracked")
 NOT_PLANNED = "not_planned"
@@ -269,13 +272,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repo", help=f"OWNER/NAME (default: $GITHUB_REPOSITORY or {DEFAULT_REPO})")
     parser.add_argument("--issues", type=pathlib.Path, help="read issues from this JSON file instead of GitHub")
     parser.add_argument(
-        "--contributions", type=pathlib.Path, help="with --issues: leaderboard input (comments, PRs, reviews) as JSON"
+        "--contributions", type=pathlib.Path, help="with --issues: leaderboard and calendar input as JSON"
     )
     parser.add_argument("--roadmap", type=pathlib.Path, default=ROADMAP_DIR, help="roadmap directory")
     parser.add_argument("--out", type=pathlib.Path, default=OUT_DIR, help="output directory")
     parser.add_argument("--as-of", help="timestamp to record (default: now, UTC)")
     args = parser.parse_args(argv)
 
+    as_of = args.as_of or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     phases, milestones, items = load(args.roadmap)
     validate(phases, milestones, items)
     if args.issues:
@@ -284,16 +288,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.contributions:
             extra = leaderboard.load_contributions(args.contributions)
         else:
-            print("WARNING: --issues without --contributions: the leaderboard will be empty", file=sys.stderr)
-            extra = {"details": {}, "prs": []}
-        details, prs = extra["details"], extra["prs"]
+            print("WARNING: --issues without --contributions: the leaderboard and the calendar will be empty", file=sys.stderr)
+            extra = {"details": {}, "prs": [], "activity": {"prs": [], "main": []}}
+        details, prs, recent = extra["details"], extra["prs"], extra["activity"]
     else:
         gh = client(args.repo)
         issues, repository = collect(gh), gh.repo
         details, prs = leaderboard.collect(gh, issues)
-    as_of = args.as_of or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        recent = activity.collect(gh, as_of=as_of)
     data = build(phases, milestones, items, index_issues(issues), repository=repository, as_of=as_of)
-    data["contributors"] = leaderboard.contributors(issues, details, prs, workbot.Config.load(), as_of=as_of)
+    cfg = workbot.Config.load()
+    verified = leaderboard.verified_items(issues, details, cfg)
+    data["contributors"] = leaderboard.contributors(issues, details, prs, cfg, as_of=as_of, items=verified)
+    data["activity"] = activity.calendar(recent, verified, as_of=as_of)
     data = write(args.out, data)
     t = data["totals"]
     print(f"roadmap progress as of {data['as_of']}: {t['percent']:.1f} % ({t['done']} of {t['total']} done)")
