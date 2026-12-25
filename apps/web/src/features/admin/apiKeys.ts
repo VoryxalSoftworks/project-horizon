@@ -38,9 +38,13 @@ export async function revokeKey(keyId: string): Promise<void> {
   await body(call.then(({ response, error }) => ({ data: response.ok || undefined, error })));
 }
 
-/** Whether a failed `createKey` may have made a key all the same: no answer came, or one that is not the API's. */
+/** Whether a failed `createKey` may have made a key all the same: no answer came, or one that
+ * does not say what happened. */
 export function mayBeMade(error: unknown): boolean {
-  return !(error instanceof ApiError) || ["unreachable", "unexpected"].includes(error.code);
+  return (
+    !(error instanceof ApiError) ||
+    ["unreachable", "unexpected", "internal_error"].includes(error.code)
+  );
 }
 
 /** A key's state at `now`. */

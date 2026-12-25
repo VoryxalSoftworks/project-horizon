@@ -535,7 +535,7 @@
   "admin.apiKeys.revoked": "{name} fue revocada. Deja de funcionar en un máximo de 30 segundos.",
   "admin.apiKeys.refused": "La clave no fue aceptada. Revise el nombre, los permisos y los días e intente de nuevo.",
   "admin.apiKeys.limit": "Su organización llegó al límite de claves activas. Revoque una para crear otra.",
-  "admin.apiKeys.notFound": "Esta clave ya no existe. Actualice la página.",
+  "admin.apiKeys.notFound": "Esta clave ya no existe.",
   "admin.apiKeys.mayBeMade": "No hubo respuesta, y es posible que la clave se haya creado. Si está en la lista de abajo, revóquela antes de intentar de nuevo: no es posible ver su texto.",
   "admin.permission.data.read": "Leer datos y pronósticos",
   "admin.permission.data.ingest": "Enviar datos",

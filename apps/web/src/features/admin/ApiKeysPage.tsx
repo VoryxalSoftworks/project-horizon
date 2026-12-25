@@ -50,6 +50,7 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
   // The new key's text is in this state only, until the card that shows it is closed or the page is left.
   const [made, setMade] = useState<string>();
   const [revoked, setRevoked] = useState<string>();
+  const [sending, setSending] = useState(false); // one at a time: another form would lose the answer
   const [{ round, size }, setList] = useState({ round: 0, size: PAGE });
   const newButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
@@ -71,15 +72,28 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
     if (revoked !== undefined) said.current?.focus(); // the form that had the focus is gone
   }, [revoked]);
 
+  const count = useRef(0);
+  useEffect(() => {
+    count.current = listed.length;
+  }, [listed.length]);
+
   /** Reads the list again, as far as it was shown. */
   const reload = () => {
-    const shown = Math.min(MOST, Math.max(PAGE, listed.length));
+    const shown = Math.min(MOST, Math.max(PAGE, count.current));
     setList((before) => ({ round: before.round + 1, size: shown }));
   };
   const show = (next: typeof open, from: HTMLElement) => {
     opener.current = from;
     setRevoked(undefined);
     setOpen(next);
+  };
+  const send: Send = async (request) => {
+    setSending(true);
+    try {
+      return await request();
+    } finally {
+      setSending(false);
+    }
   };
   const close = () => {
     setOpen(undefined);
@@ -94,7 +108,7 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
         </h1>
         <Button
           ref={newButton}
-          disabled={made !== undefined} // another key would take the place of the one shown
+          disabled={sending || made !== undefined} // another key would take the place of the one shown
           aria-expanded={open === "new"}
           onClick={(event) => {
             show("new", event.currentTarget);
@@ -122,6 +136,7 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
       {open === "new" && (
         <Card title={intl.formatMessage({ id: "admin.apiKeys.new" })}>
           <NewKeyForm
+            send={send}
             onMade={(text) => {
               setOpen(undefined);
               setMade(text);
@@ -146,6 +161,8 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
           <Table
             keys={listed}
             makers={makers}
+            busy={sending}
+            send={send}
             revoking={typeof open === "object" ? open.revoke : undefined}
             onRevoke={(key, from) => {
               show({ revoke: key.id }, from);
@@ -164,6 +181,9 @@ export function ApiKeysPage({ canReadMembers }: ApiKeysPageProps) {
   );
 }
 
+/** Makes a request while the page offers no other. */
+type Send = <T>(request: () => Promise<T>) => Promise<T>;
+
 interface MadeKeyProps {
   text: string;
   onClose: () => void;
@@ -175,6 +195,7 @@ function MadeKey({ text, onClose }: MadeKeyProps) {
   const [copied, setCopied] = useState<"copied" | "notCopied">();
   const card = useRef<HTMLElement>(null);
   const label = useId();
+  const warning = useId();
   useEffect(() => {
     card.current?.focus();
   }, []);
@@ -189,11 +210,14 @@ function MadeKey({ text, onClose }: MadeKeyProps) {
     <Card
       ref={card}
       tabIndex={-1}
+      aria-describedby={warning}
       title={intl.formatMessage({ id: "admin.apiKeys.made" })}
       className="focus:outline-none"
     >
       <div className="flex flex-col gap-3">
-        <p className="font-medium">{intl.formatMessage({ id: "admin.apiKeys.once" })}</p>
+        <p id={warning} className="font-medium">
+          {intl.formatMessage({ id: "admin.apiKeys.once" })}
+        </p>
         <div>
           <p id={label} className="font-medium">
             {intl.formatMessage({ id: "admin.apiKeys.key" })}
@@ -236,13 +260,14 @@ async function copy(text: string): Promise<boolean> {
 }
 
 interface NewKeyFormProps {
+  send: Send;
   onMade: (text: string) => void;
   /** No answer came, so a key may be there that nobody saw. */
   onLost: () => void;
   onClose: () => void;
 }
 
-function NewKeyForm({ onMade, onLost, onClose }: NewKeyFormProps) {
+function NewKeyForm({ send, onMade, onLost, onClose }: NewKeyFormProps) {
   const intl = useIntl();
   const { me } = useAccount();
   const id = useId();
@@ -264,7 +289,8 @@ function NewKeyForm({ onMade, onLost, onClose }: NewKeyFormProps) {
     setCode(undefined);
     if (lacks.name || lacks.permissions || lacks.days) return;
     try {
-      onMade(await createKey({ name: name.trim(), permissions, expires_in_days: lasts }));
+      const key = { name: name.trim(), permissions, expires_in_days: lasts };
+      onMade(await send(() => createKey(key)));
     } catch (error) {
       if (mayBeMade(error)) {
         setCode("may_be_made");
@@ -347,6 +373,8 @@ interface TableProps {
   keys: ApiKey[];
   /** The address of each member, by id. */
   makers: ReadonlyMap<string, string>;
+  busy: boolean;
+  send: Send;
   /** The id of the key whose confirmation is open. */
   revoking: string | undefined;
   onRevoke: (key: ApiKey, from: HTMLElement) => void;
@@ -354,7 +382,7 @@ interface TableProps {
   onClose: () => void;
 }
 
-function Table({ keys, makers, revoking, onRevoke, onRevoked, onClose }: TableProps) {
+function Table({ keys, makers, busy, send, revoking, onRevoke, onRevoked, onClose }: TableProps) {
   const intl = useIntl();
   const { date } = useFormat();
   const [now] = useState(() => Date.now());
@@ -400,6 +428,7 @@ function Table({ keys, makers, revoking, onRevoke, onRevoked, onClose }: TablePr
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={busy}
                         aria-label={intl.formatMessage(
                           { id: "admin.apiKeys.revokeOne" },
                           { name: key.name },
@@ -418,6 +447,7 @@ function Table({ keys, makers, revoking, onRevoke, onRevoked, onClose }: TablePr
                     <td colSpan={COLUMNS.length} className="py-3">
                       <RevokeForm
                         apiKey={key}
+                        send={send}
                         onRevoked={() => {
                           onRevoked(key);
                         }}
@@ -437,11 +467,12 @@ function Table({ keys, makers, revoking, onRevoke, onRevoked, onClose }: TablePr
 
 interface RevokeFormProps {
   apiKey: ApiKey;
+  send: Send;
   onRevoked: () => void;
   onClose: () => void;
 }
 
-function RevokeForm({ apiKey, onRevoked, onClose }: RevokeFormProps) {
+function RevokeForm({ apiKey, send, onRevoked, onClose }: RevokeFormProps) {
   const intl = useIntl();
   const [code, setCode] = useState<string>();
   return (
@@ -454,7 +485,7 @@ function RevokeForm({ apiKey, onRevoked, onClose }: RevokeFormProps) {
       onSubmit={async () => {
         setCode(undefined);
         try {
-          await revokeKey(apiKey.id);
+          await send(() => revokeKey(apiKey.id));
         } catch (error) {
           setCode(error instanceof ApiError ? error.code : "unexpected");
           return;

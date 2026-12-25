@@ -38,6 +38,7 @@ let session: Session;
 let keys: ApiKey[];
 let sent: { method: string; path: string; body: unknown }[];
 let asked: string[];
+let held: Promise<void> | undefined; // what the answer to a change waits for
 let refusal: { code: string; status: number } | "lost" | undefined;
 
 function open(me = admin) {
@@ -62,6 +63,7 @@ function open(me = admin) {
     const text = await request.clone().text();
     const body = text === "" ? undefined : (JSON.parse(text) as Partial<ApiKey>);
     sent.push({ method: request.method, path, body });
+    await held;
     if (refusal !== undefined && refusal !== "lost")
       return Response.json({ code: refusal.code }, { status: refusal.status });
     if (request.method === "DELETE") {
@@ -102,6 +104,7 @@ beforeEach(() => {
   sent = [];
   asked = [];
   refusal = undefined;
+  held = undefined;
 });
 
 afterEach(() => {
@@ -120,6 +123,7 @@ describe("the API keys screen", () => {
     ];
     open();
     const working = await rowOf("ERP");
+    expect(screen.getByRole("link", { name: ptBR["admin.apiKeys.nav"] })).toBeInTheDocument();
     await waitFor(() => {
       expect(working).toHaveTextContent("ana@example.test");
     });
@@ -193,6 +197,7 @@ describe("the API keys screen", () => {
     await make();
     expect(await screen.findByText(SECRET)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: ptBR["admin.apiKeys.made"] })).toHaveFocus();
+    expect(document.activeElement).toHaveAccessibleDescription(ptBR["admin.apiKeys.once"]);
     expect(screen.getByText(ptBR["admin.apiKeys.once"])).toBeInTheDocument();
     expect(await rowOf("BI")).toBeInTheDocument(); // the list was read again
     expect(sent).toEqual([
@@ -230,7 +235,11 @@ describe("the API keys screen", () => {
         window.location.href,
         window.history.state,
         router.history.location,
-        said.map(({ mock }) => mock.calls.map((call) => call.map(String))),
+        said.map(({ mock }) =>
+          mock.calls.map((call) =>
+            call.map((one: unknown) => (one instanceof Error ? String(one) : one)),
+          ),
+        ),
       ]);
     expect(kept()).not.toContain(SECRET);
     for (const field of document.querySelectorAll("input"))
@@ -250,14 +259,48 @@ describe("the API keys screen", () => {
     expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
   });
 
-  it("says that a key may have been made when the answer is lost, and sends once", async () => {
-    refusal = "lost";
-    open();
-    await make();
-    expect(await screen.findByText(ptBR["admin.apiKeys.mayBeMade"])).toBeInTheDocument();
-    expect(await rowOf("BI")).toBeInTheDocument();
-    expect(sent).toHaveLength(1);
-  });
+  it.each(["lost", { code: "internal_error", status: 500 }] as const)(
+    "says that a key may have been made, and sends once, when the answer is %j",
+    async (answer) => {
+      refusal = answer;
+      open();
+      await make();
+      expect(await screen.findByText(ptBR["admin.apiKeys.mayBeMade"])).toBeInTheDocument();
+      if (answer === "lost") expect(await rowOf("BI")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(asked.filter((path) => path === "/api-keys")).toHaveLength(2); // read again
+      });
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  it.each(["make", "revoke"] as const)(
+    "lets nothing else be asked while it waits to %s a key",
+    async (change) => {
+      let answer: () => void = () => undefined;
+      held = new Promise((resolve) => {
+        answer = resolve;
+      });
+      keys = [apiKey({}), apiKey({ id: "k-2", name: "Other" })];
+      open();
+      if (change === "make") await make();
+      else {
+        await rowOf("ERP");
+        click(revokeOf("ERP"));
+        click(ptBR["admin.apiKeys.revoke"]);
+      }
+      click(ptBR[change === "make" ? "admin.apiKeys.make" : "admin.apiKeys.revoke"]); // again
+      await waitFor(() => {
+        expect(sent).toHaveLength(1);
+      });
+      for (const name of [ptBR["admin.apiKeys.new"], revokeOf("Other"), ptBR["common.close"]])
+        expect(screen.getByRole("button", { name })).toBeDisabled();
+      answer();
+      await screen.findByText(change === "make" ? SECRET : /^ERP foi revogada/);
+      expect(screen.getByRole("button", { name: revokeOf("Other") })).toBeEnabled();
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   it.each([
     ["api_key_limit_reached", 409, "admin.apiKeys.limit"],
