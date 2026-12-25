@@ -321,14 +321,18 @@ def test_a_pinned_model_is_used_recorded_and_scored(migrated: str, tenants: list
 STEPS = ("selection", "rolling_errors", "calibration", "model=chosen", "backtest_scores", "forecast_errors", "forecast")
 
 
-@pytest.mark.parametrize("table", STEPS)
+@pytest.mark.parametrize(("table", "held"), [*((step, False) for step in STEPS), *((step, True) for step in STEPS[:4])])
 def test_a_run_stopped_between_two_tables_gives_the_same(
-    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str, held: bool
 ) -> None:
     """The members' quantiles are stored shifted, and the average needs them as they were: a retry makes them again."""
 
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
         plan = manifest(snapshot.id)
+        if held:  # with a pinned model, and the models of the week before to keep
+            first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
+            pinned = replace(RUN_SETTINGS, pins=(Pin(model="seasonal_naive", item_code="A"),))
+            plan = compared(manifest(snapshot.id, settings=pinned), first)
         whole, _ = await produced(work, storage, acme, plan)
         write = RunTables.write
 

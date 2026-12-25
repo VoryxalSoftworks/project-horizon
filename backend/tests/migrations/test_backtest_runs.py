@@ -545,3 +545,29 @@ def test_the_kept_weights_are_those_the_average_is_judged_and_calibrated_with(
         assert shifts["chosen"] == shifts["mean"]
 
     run(tenants, scenario)
+
+
+def test_a_run_is_compared_with_one_of_the_rule_before_or_of_models_it_has_no_more(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        older, gone, one, two = [uuid.uuid4() for _ in range(4)]
+        first = inputs((await committed(acme, history())).id)
+        await forecasting.backtest_series(work, storage, acme, older, first, models={"mean": mean}, choose=lowest)
+        await forecasting.backtest_series(work, storage, acme, gone, first, models={"mean": mean}, weigh=all_mean)
+
+        # One model per series counts as all of its weight.
+        asked = replace(first, stability=Stability(older, 0.99))
+        rule = forecasting.choose_top_k
+        await forecasting.backtest_series(work, storage, acme, one, asked, models={"mean": mean}, weigh=rule)
+        before = await forecasting.read_selection(storage, acme, older)
+        kept = await forecasting.read_selection(storage, acme, one)
+        assert kept.column("model").equals(before.column("model"))
+        assert "kept" in kept.column("decided_by").to_pylist()
+
+        asked = replace(first, stability=Stability(gone, 0.99))
+        await forecasting.backtest_series(work, storage, acme, two, asked, weigh=rule)
+        free = (await forecasting.read_selection(storage, acme, two)).to_pylist()
+        assert {(row["model"], row["decided_by"]) for row in free} == {("seasonal_naive", "rule")}
+
+    run(tenants, scenario)

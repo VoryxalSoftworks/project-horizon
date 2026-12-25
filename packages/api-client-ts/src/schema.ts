@@ -3804,7 +3804,7 @@ export interface components {
             backtest: components["schemas"]["BacktestRequest"];
             /**
              * Pins
-             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
              */
             pins?: components["schemas"]["PinModel"][] | null;
         };
@@ -10434,7 +10434,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Idempotency-Key reused with another request; Request validation failed */
+            /** @description Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10442,7 +10442,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "idempotency_key_reused" | "validation_failed";
+                        code?: "idempotency_key_reused" | "invalid_run_request" | "validation_failed";
                     };
                 };
             };

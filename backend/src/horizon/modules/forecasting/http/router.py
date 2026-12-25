@@ -46,7 +46,13 @@ from horizon.modules.audit.api import Caller
 from horizon.modules.forecasting.application import comparison, review, run_requests, schedules
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
-from horizon.modules.forecasting.domain.errors import EventNotFound, InvalidEvent, TooManyEvents, UnknownLocations
+from horizon.modules.forecasting.domain.errors import (
+    EventNotFound,
+    InvalidEvent,
+    InvalidRunRequest,
+    TooManyEvents,
+    UnknownLocations,
+)
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
 from horizon.modules.forecasting.domain.exports import (
     ExportExpired,
@@ -208,7 +214,8 @@ class RunStartRequest(_Model):
         default=None,
         max_length=1000,
         description="Models chosen by hand. The pin with the most codes wins, then the first. Without this field the "
-        "run has the pins of its scope's published run; an empty list removes them",
+        "run has the pins of its scope's published run; an empty list removes them. A code "
+        "that no series has pins nothing",
     )
 
 
@@ -228,7 +235,7 @@ class RunStartedOut(_Model):
     dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
 )
 @audited("forecast_run.requested")
-@raises(SnapshotNotFound, InventorySnapshotNotFound)
+@raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest)
 async def start_run(
     body: RunStartRequest,
     identity: Identity,
@@ -260,7 +267,7 @@ async def start_run(
     digest = hashlib.sha256(request_json(request).encode()).hexdigest()
     run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
     await run_requests.check_snapshot(database, tenant, request)
-    resolved = await comparison.with_previous_run(database, tenant, request)
+    resolved = await comparison.with_previous_run(database, tenant, request, run_id)
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:

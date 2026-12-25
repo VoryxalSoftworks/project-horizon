@@ -7338,7 +7338,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Idempotency-Key reused with another request; Request validation failed
+          description: Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -7350,6 +7350,7 @@ paths:
                       type: string
                       enum:
                       - idempotency_key_reused
+                      - invalid_run_request
                       - validation_failed
         '429':
           description: Too many requests
@@ -16925,7 +16926,7 @@ components:
             maxItems: 1000
           - type: 'null'
           title: Pins
-          description: Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them
+          description: Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
       additionalProperties: false
       type: object
       required:
