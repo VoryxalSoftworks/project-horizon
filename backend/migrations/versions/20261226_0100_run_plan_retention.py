@@ -225,8 +225,7 @@ $$
 """  # noqa: S608
 
 # The lock is the one the passes take: the command that makes a hold, or changes a period, returns once a
-# pass that began
-# before it has ended.
+# pass that began before it has ended.
 LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('forecasting.run_pins:' || NEW.tenant_id::text, 0));"
 HOLD_WAITS = f"""
 CREATE FUNCTION tenancy.retention_hold_waits() RETURNS trigger LANGUAGE plpgsql
