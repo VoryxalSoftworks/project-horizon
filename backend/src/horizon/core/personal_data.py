@@ -175,6 +175,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "catalog.hierarchy_levels": ("name",),
     "catalog.hierarchy_nodes": ("node_code", "name"),
     "catalog.hierarchy_versions": ("content_sha256",),
+    "catalog.item_locations": ("item_code", "location_code"),
     "catalog.items": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.items_history": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
     "catalog.locations": (
@@ -270,6 +271,11 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "forecast_errors": ("source", *_SERIES),
     "forecast_series": ("source", *_SERIES),
     "hierarchy_members": ("member_code", "nodes"),
+    "inventory_policies": (
+        *("source", "item_code", "location_code", "demand_type", "segment", "demand_class", "method", "uncomputed"),
+        *("service_level_basis", "lead_time_basis", "lead_time_deviation_basis", "review_basis"),
+        *("period_correlation_basis", "series_correlation_basis"),
+    ),
     "plan_edits": _SERIES,
     "plan_folds": _SERIES,
     "schema_migrations": ("name", "sha256"),

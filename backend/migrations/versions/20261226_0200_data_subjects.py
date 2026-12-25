@@ -6,7 +6,7 @@ it reads the ids, the times and who made it: not a plan's name, an edit's reason
 adds to it. `horizon.core.personal_data` says what is done with each column.
 
 Revision ID: 2e7b4c9d6a15
-Revises: 5d0f8b2e7a13
+Revises: 7c1e9a5d3f46
 Create Date: 2026-12-26 02:00:00
 """
 
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "2e7b4c9d6a15"
-down_revision: str | Sequence[str] | None = "5d0f8b2e7a13"
+down_revision: str | Sequence[str] | None = "7c1e9a5d3f46"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
