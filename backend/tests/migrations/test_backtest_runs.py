@@ -17,8 +17,19 @@ from test_demand_snapshots import committed
 from test_ingestion import new_tenant
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import LAUNCHED
 from test_master_data_commit import committed as committed_master_data
-from test_series_profiles import EMPTY, history_until, master_data, run, same
+from test_series_profiles import (
+    EMPTY,
+    LAUNCH,
+    NOT_YET,
+    history_from,
+    history_until,
+    launch_data,
+    master_data,
+    run,
+    same,
+)
 
 from horizon.core.lake import InvalidLakePath, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
@@ -173,7 +184,9 @@ def test_a_retry_finishes_what_is_missing_with_the_choice_already_made(
         chosen_times, forecast_cuts = [], []
 
         async def fails_after(lake: TenantLake, prefix: object, table: pa.Table) -> list[str]:
-            if "last_day_sold" not in table.column_names:  # the items no longer sold come first, with inventory
+            if not {"last_day_sold", "launch_date"} & set(
+                table.column_names
+            ):  # with inventory, the sales dates come first
                 if len(done) == writes:
                     raise ConnectionError
                 done.append(prefix)
@@ -370,6 +383,27 @@ def test_a_discontinued_item_is_scored_on_its_recorded_demand(migrated: str, ten
         assert all(r["scored"] for rows in gone for r in rows)
         last = [next(r["forecast"] for r in rows if r["model"] == "mean") for rows in (active[3], gone[3])]
         assert last[1] < last[0]  # weeks 22 to 25 are trained on as the zeros they were
+
+    run(tenants, scenario)
+
+
+def test_the_backtest_leaves_the_time_before_a_launch_as_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext) -> None:
+        snapshot = await committed(acme, history_from())
+        inventory = await committed_inventory(acme, balances(*NOT_YET))
+        results = []
+        for launch, found in ((None, inventory.id), (week(LAUNCH), inventory.id), (None, None)):
+            await committed_master_data(acme, launch_data(launch), LAUNCHED)
+            run_id, asked = uuid.uuid4(), replace(inputs(snapshot.id), inventory_snapshot_id=found)
+            await forecasting.backtest_series(work, storage, acme, run_id, asked, models={"mean": mean}, choose=lowest)
+            results.append(await everything(storage, acme, run_id))
+        unknown, dated, without = results
+        assert all(same(one, two) for one, two in zip(dated, without, strict=True))  # no stockout anywhere
+        means = [
+            [r["forecast"] for r in table.to_pylist() if (r["item_code"], r["model"]) == ("A", "mean")]
+            for table in (unknown[0], dated[0])
+        ]
+        assert max(means[1]) < 10 <= min(means[0])  # trained on the zeros, and on the level of after the launch
 
     run(tenants, scenario)
 

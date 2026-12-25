@@ -13,7 +13,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.panel import Panel
 from horizon.ml.stockouts import StockBuilder
-from horizon.modules.forecasting.application.items_not_sold import items_not_sold
+from horizon.modules.forecasting.application.items_not_sold import item_launches, items_not_sold
 from horizon.modules.forecasting.application.run_tables import read_inventory
 from horizon.modules.ingestion import api as ingestion
 
@@ -27,11 +27,13 @@ async def with_balances(
     *,
     inventory_snapshot_id: UUID,
     as_of: date,
-) -> tuple[Panel, pa.Table]:
-    """`panel` with the balances of the snapshot, and the run's items that are no longer sold. The caller says from
-    which history an end of sales without a date is deduced (`horizon.ml.stockouts.not_sold`)."""
+) -> tuple[Panel, pa.Table, pa.Table]:
+    """`panel` with the balances of the snapshot, the run's items that are no longer sold, and those launched in
+    its history. The caller says from which history an end of sales without a date is deduced
+    (`horizon.ml.stockouts.not_sold`)."""
     inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inventory_snapshot_id)
     stock = StockBuilder(panel)
     await read_inventory(storage, context, inventory, stock)
     ended = await items_not_sold(unit_of_work, storage, context, run_id, as_of)
-    return panel.with_stock(await asyncio.to_thread(stock.build)), ended
+    launches = await item_launches(unit_of_work, storage, context, run_id, stock.first_day)
+    return panel.with_stock(await asyncio.to_thread(stock.build)), ended, launches

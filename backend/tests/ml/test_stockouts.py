@@ -380,3 +380,78 @@ def test_every_series_of_an_item_ends_with_it() -> None:
     demand = Panel(series, base.bucket, base.periods, np.repeat(base.quantity, 3, 0), np.repeat(base.state, 3, 0))
     mask = not_sold(demand.with_stock(np.repeat(stock, 3, 0)), ended())
     assert mask.sum(axis=1).tolist() == [26, 26, 0]
+
+
+# ---- items not launched yet (#388) ------------------------------------------------------------------------- #
+
+NONE_ENDED = pa.table({"item_code": pa.array([], pa.string()), "last_day_sold": pa.array([], pa.date32())})
+
+
+def launched(day: date, item: str = "S0") -> pa.Table:
+    return pa.table({"item_code": [item], "launch_date": pa.array([day], pa.date32())})
+
+
+def found_with(demand: Panel, stock: np.ndarray, launches: pa.Table, items: pa.Table = NONE_ENDED) -> list[int]:
+    known = demand.with_stock(stock)
+    marked, classes, found = mark_stockouts(known.with_not_sold(not_sold(known, items, launches)))
+    target = training_target(marked, cleanse(marked, classes))
+    kept = ~found & (demand.quantity == 0)
+    np.testing.assert_array_equal(target[kept], demand.quantity[kept])
+    return [int(period) for period in found.nonzero()[1]]
+
+
+def test_the_time_before_a_launch_is_not_a_stockout() -> None:
+    demand, stock = long_stockout(0, 26)
+    assert found_with(demand, stock, launched(week(demand, 26), "other")) == list(range(26))
+    assert found_with(demand, stock, launched(week(demand, 26))) == []
+
+
+@pytest.mark.parametrize(("days", "first"), [(-1, 9), (0, 10), (6, 10), (7, 11)])
+def test_the_period_with_the_launch_can_be_a_stockout(days: int, first: int) -> None:
+    demand, stock = long_stockout(0, 26)
+    launch = week(demand, 10) + timedelta(days=days)
+    assert found_with(demand, stock, launched(launch)) == list(range(first, 26))
+
+
+def test_a_stockout_after_the_launch_is_found_in_full() -> None:
+    demand, stock = long_stockout(0, 26)
+    demand.quantity[0, 60:90], stock[0, 60:90] = 0.0, OUT_OF_STOCK
+    assert found_with(demand, stock, launched(week(demand, 26))) == list(range(60, 90))
+
+
+def test_a_stockout_that_starts_the_window_is_found_in_full() -> None:
+    demand, stock = long_stockout(0, 26)
+    for launch in (week(demand, 0), week(demand, 0) - timedelta(days=400)):
+        assert found_with(demand, stock, launched(launch)) == list(range(26))
+
+
+def test_a_launch_and_an_end_of_sales_go_together() -> None:
+    demand, stock = long_stockout(0, 20)
+    for first, last in ((60, 70), (130, 156)):
+        demand.quantity[0, first:last], stock[0, first:last] = 0.0, OUT_OF_STOCK
+    for last_day in (week(demand, 129), None):
+        assert found_with(demand, stock, launched(week(demand, 20)), ended(last_day=last_day)) == list(range(60, 70))
+
+
+def test_an_item_launched_after_the_history_has_no_stockout() -> None:
+    demand, stock = long_stockout(130, 156)
+    after = week(demand, 155) + timedelta(days=7)
+    assert found_with(demand, stock, launched(after)) == []
+    assert found_with(demand, stock, launched(after - timedelta(days=1))) == [155]
+
+
+def test_a_month_ends_before_a_launch_on_the_first_day_of_the_next() -> None:
+    periods = np.array(["2026-01-01", "2026-02-01", "2026-03-01"], dtype="datetime64[D]")
+    series, zeros = pa.table({"item_code": ["S0"]}), np.zeros((1, 3))
+    demand = Panel(series, "month", periods, zeros, np.full((1, 3), OBSERVED, dtype=np.int8))
+    known = demand.with_stock(np.full((1, 3), OUT_OF_STOCK, dtype=np.int8))
+    for day, before in ((date(2026, 2, 28), 1), (date(2026, 3, 1), 2), (date(2026, 3, 31), 2), (date(2026, 4, 1), 3)):
+        assert not_sold(known, NONE_ENDED, launched(day)).sum() == before
+
+
+def test_every_series_of_an_item_starts_with_it() -> None:
+    base, stock = long_stockout(0, 26)
+    series = pa.table({"item_code": ["S0", "S0", "S1"], "location_code": ["01", "02", "01"]})
+    demand = Panel(series, base.bucket, base.periods, np.repeat(base.quantity, 3, 0), np.repeat(base.state, 3, 0))
+    mask = not_sold(demand.with_stock(np.repeat(stock, 3, 0)), NONE_ENDED, launched(week(base, 26)))
+    assert mask.sum(axis=1).tolist() == [26, 26, 0]

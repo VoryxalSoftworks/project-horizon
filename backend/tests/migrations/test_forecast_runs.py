@@ -25,8 +25,9 @@ from test_demand_snapshots import committed
 from test_ingestion import grants, new_tenant, runtime
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import LAUNCHED
 from test_master_data_commit import committed as committed_master_data
-from test_series_profiles import EMPTY, history_until, master_data
+from test_series_profiles import EMPTY, history_from, history_until, launch_data, master_data
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.lake import TenantLake
@@ -287,7 +288,7 @@ def test_a_run_records_its_inventory_snapshot_and_passes_it_to_every_step(
         await runs.verify_run(storage, acme, run_id, tables)
         run = await runs.get_run(work, acme, run_id)
         assert run.inventory_snapshot_id == inventory.id and run.has_manifest(plan)
-        assert tables.count("items_not_sold") == 1
+        assert tables.count("items_not_sold") == tables.count("item_launches") == 1
 
         corrections = (await forecasting.read_corrections(storage, acme, run_id)).to_pylist()
         assert {(c["item_code"], c["found_by"]) for c in corrections if c["reason"] == "stockout"} == {
@@ -305,13 +306,39 @@ def test_a_run_records_its_inventory_snapshot_and_passes_it_to_every_step(
     scenario_with(tenants, scenario)
 
 
+def test_the_forecast_leaves_the_time_before_a_launch_as_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
+        launch = 24  # after most of the window, so that the forecast depends on what came before
+        snapshot = await committed(acme, history_from(launch))
+        inventory = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in range(launch)]))
+        plan = with_inventory(snapshot.id, inventory.id)
+        found = []
+        for day, asked in ((None, plan), (week(launch), plan), (None, manifest(snapshot.id))):
+            await committed_master_data(acme, launch_data(day), LAUNCHED)
+            run_id, _digest = await produced(work, storage, acme, asked)
+            rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+            found.append([row for row in rows if row["item_code"] == "A"])  # with its quantiles
+        unknown, dated, without = found
+        assert dated == without != unknown
+
+    scenario_with(tenants, scenario)
+
+
 def test_the_same_manifest_with_inventory_gives_the_same_results(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
         snapshot = await committed(acme, history_until())
         inventory = await committed_inventory(acme, balances(*EMPTY))
         plan = with_inventory(snapshot.id, inventory.id)
         one, two = [(await produced(work, storage, acme, plan))[0] for _ in range(2)]
-        for name in ("items_not_sold", "profiles", "corrections", "selection", "backtest_scores", "forecast"):
+        for name in (
+            "items_not_sold",
+            "item_launches",
+            "profiles",
+            "corrections",
+            "selection",
+            "backtest_scores",
+            "forecast",
+        ):
             first, second = [await read_run_table(storage, acme, run_id, name) for run_id in (one, two)]
             assert first.equals(second), name
 

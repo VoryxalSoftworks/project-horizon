@@ -31,6 +31,7 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     read_ended_items,
     read_entities,
     read_hierarchy,
+    read_launched_items,
     read_places,
     unknown_location_codes,
     upsert_entities,
@@ -260,6 +261,12 @@ async def read_items_no_longer_sold(unit_of_work: UnitOfWork, context: TenantCon
     discontinued without a date. One that is discontinued from a later day on is still sold."""
     async with unit_of_work.transaction(context) as connection:
         return await read_ended_items(connection, as_of)
+
+
+async def read_items_launched_after(unit_of_work: UnitOfWork, context: TenantContext, day: date) -> pa.Table:
+    """The tenant's items with a `launch_date` after `day`: `item_code` and `launch_date`, inactive items included."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_launched_items(connection, day)
 
 
 async def read_known_codes(
