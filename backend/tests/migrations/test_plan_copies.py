@@ -20,12 +20,15 @@ from test_forecast_runs import ACTOR, AS_OF, HORIZON, manifest
 from test_plan_adjustments import APPROVER, PLANNER, Numbers, Plan, Run, grid, refused, same
 from test_plan_grid import PLANNING_ADMIN, WEEKS, Grid, series, tree
 
+from horizon.core.clickhouse import ClickHouse, ClickHouseError
 from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.db_roles import API
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.modules.forecasting.application import runs
 from horizon.modules.planning.application import grid as grid_rules
+from horizon.modules.planning.domain import edits as rules
 from horizon.modules.planning.http import grid as grid_routes
+from horizon.modules.planning.infrastructure import adjustments_table
 from horizon.modules.planning.workflows import grid_load_starter
 
 __all__ = ["grid"]  # the fixture: a stack of this file's own
@@ -419,6 +422,61 @@ def test_the_grid_asks_again_for_edits_that_were_lost(grid: Run, monkeypatch: py
         monkeypatch.setattr(grid_rules, "FAILED_FOR", timedelta())
         copy.expect("scale", 2, BRAND)
         await seen_applied(copy)
+
+    grid(scenario)
+
+
+def test_many_edits_are_folded_while_they_are_applied(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rules, "FOLD_ROWS", len(series()))
+
+    async def scenario(g: Grid) -> None:
+        plan = await planned(g)
+        for turn in range(7):
+            await plan.edit(*(("scale", 1.1) if turn % 2 else ("delta", 50.0)))
+        await plan.edit("scale", 2, I0)
+
+        # Every fold is of edits that have ended, while the others still wait.
+        waiting: list[int] = []
+        record = adjustments_table.record_fold
+
+        async def watched(connection: Any, tenant_id: uuid.UUID, id_: uuid.UUID, seq: int, count: int) -> None:  # noqa: ANN401
+            rows = await g.admin.fetch(
+                "SELECT seq FROM planning.adjustments WHERE plan_version_id = $1 AND status = 'pending'", id_
+            )
+            assert all(row["seq"] > seq for row in rows)
+            waiting.append(len(rows))
+            await record(connection, tenant_id, id_, seq, count)
+
+        monkeypatch.setattr(adjustments_table, "record_fold", watched)
+        copy = await copied(plan)
+        assert (await copy.folds(), waiting) == ([2, 4, 6, 8], [6, 4, 2, 0])
+        assert same(await copy.everything(), await plan.everything())
+        await copy.check()
+        # An undo takes back what its edit added, which a fold also has.
+        copy.added = dict(plan.added)
+        found = await log(copy)
+        for edit in found[:-3:-1]:
+            await copy.undo(edit)
+        await copy.check()
+
+        # A fold that is refused for now holds no edit back, and is asked for again in the end.
+        real = ClickHouse.insert
+
+        async def busy(self: ClickHouse, who: Any, sql: str, *args: Any, **options: Any) -> None:  # noqa: ANN401
+            if "plan_folds" in sql:
+                raise ClickHouseError(202, "TEST")
+            await real(self, who, sql, *args, **options)
+
+        made = Plan(g, (await ask_copy(plan)).json()["id"], [list(row) for row in plan.numbers])
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(ClickHouse, "insert", busy)
+            with pytest.raises(ClickHouseError):
+                await made.apply()
+        assert {edit["status"] for edit in await log(made)} == {"applied"} and await made.folds() == []
+        await made.check()
+        await made.apply()
+        assert await made.folds() == [8]
+        await made.check()
 
     grid(scenario)
 

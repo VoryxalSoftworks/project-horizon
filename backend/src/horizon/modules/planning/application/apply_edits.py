@@ -41,13 +41,16 @@ async def apply_edits(
     beat: Callable[[], None] = lambda: None,
 ) -> None:
     """Every pending edit up to `up_to`, in order. One that cannot be applied ends as `failed`, changes nothing, and
-    the next ones follow. Then folds them, when there are many. Raises a ClickHouseError that asking again may not
-    get."""
+    the next ones follow. Folds them as soon as there are many, so that an edit is never read over the rows of many
+    others that wait with it. Raises a ClickHouseError that asking again may not get."""
+    folds = True
     while True:
         async with unit_of_work.transaction(context) as connection:
             edit = await adjustments_table.next_pending(connection, version_id, up_to)
         if edit is None:
             break
+        if folds:
+            folds = await _try_fold(unit_of_work, clickhouse, identities, context, version_id)
         try:
             series, delta = await _apply(unit_of_work, clickhouse, identities, context, edit)
         except (ClickHouseError, HorizonError) as error:
@@ -150,31 +153,48 @@ async def _apply(
     return found.changed, found.after - found.before
 
 
+async def _try_fold(
+    unit_of_work: UnitOfWork,
+    clickhouse: ClickHouse,
+    identities: TenantIdentities,
+    context: TenantContext,
+    version_id: UUID,
+) -> bool:
+    """`_fold` before the next edit, which does not wait for one that is refused: whether to try it for later ones."""
+    try:
+        return await _fold(unit_of_work, clickhouse, identities, context, version_id)
+    except ClickHouseError as error:
+        logger.warning("edits were not folded yet", extra={"plan_version_id": str(version_id)}, exc_info=error)
+        return False
+
+
 async def _fold(
     unit_of_work: UnitOfWork,
     clickhouse: ClickHouse,
     identities: TenantIdentities,
     context: TenantContext,
     version_id: UUID,
-) -> None:
-    """Add up the version's edits, one row per series, when many rows came since the last time. Reads are only slower
-    without it, so a fault of it is no fault of the edits. Raises a ClickHouseError that asking again may not get."""
+) -> bool:
+    """Add up the version's edits that have ended, one row per series, when many rows came since the last time. Reads
+    are only slower without it, so a fault of it is no fault of the edits, and the answer is False. Raises a
+    ClickHouseError that asking again may not get."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         done = await adjustments_table.progress(connection, version_id)
         rows = await adjustments_table.rows_to_fold(connection, version_id, done)
         series = None if version is None else await grid_loads_table.loaded_series(connection, version.run_id)
     if series is None or not needs_fold(rows, series):
-        return
+        return True
     try:
         folded = await _add_up(clickhouse, identities, context, version_id, done)
     except (ClickHouseError, HorizonError) as error:
         if isinstance(error, ClickHouseError) and error.code in RETRYABLE:
             raise
         logger.error("edits were not folded", extra={"plan_version_id": str(version_id)}, exc_info=error)
-        return
+        return False
     async with unit_of_work.transaction(context) as connection:
         await adjustments_table.record_fold(connection, context.tenant_id, version_id, done.seq, folded)
+    return True
 
 
 async def _add_up(
