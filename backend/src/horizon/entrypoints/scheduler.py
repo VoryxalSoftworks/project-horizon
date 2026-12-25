@@ -103,6 +103,11 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     }
 
 
+# Work that goes on while a tenant is closed: its log is sealed and checked until it is erased. All other work waits,
+# also of a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND})
+
+
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:
     grants = tenant_grants_from_settings(settings)
     if grants is None:
@@ -132,7 +137,7 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
         while not stop.is_set():
             full = False
             try:
-                tick = await run_due(engine, kinds, stop=stop)  # on the database's clock
+                tick = await run_due(engine, kinds, while_closed=WHILE_CLOSED, stop=stop)  # on the database's clock
                 full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)

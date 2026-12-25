@@ -480,7 +480,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | Forecast runs | 400 days; runs a plan version is built on are **pinned** forever (for the life of the contract) | Needed for accuracy at lag and audit. Deleted run by run, never by partition ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plan snapshots | Tier-dependent: 2 / 5 years / custom | Key evidence for FVA and accuracy |
 | Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
-| Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | Backups age out within 35 days |
+| Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | The tenant is closed first, and its data waits at least 14 days ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md)); erasure is [#462](https://github.com/VoryxalSoftworks/project-horizon/issues/462). Backups age out within 35 days |
 
 ## 7. Data exports and sharing
 

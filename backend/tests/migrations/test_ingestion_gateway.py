@@ -264,7 +264,12 @@ def test_the_daily_bytes_quota_counts_declared_sizes(
     assert "daily_bytes" in over.json()["detail"] and int(over.headers["Retry-After"]) > 0
 
 
-PROBES = {"ingestion.demand_snapshots": "max(rows)"}  # a fact of the snapshot, beyond the ids a batch names
+PROBES = {
+    "ingestion.demand_snapshots": "max(rows)",  # a fact of the snapshot, beyond the ids a batch names
+    "tenancy.tenants": "max(name)",  # who the tenant is, beyond its id and status
+    "tenancy.tenants (slug)": "max(slug)",
+    "tenancy.tenants (status)": "max(status)",
+}
 
 
 def test_the_gateway_role_reaches_only_agents_uploads_and_batches(migrated: str, connect: Connect) -> None:
@@ -282,11 +287,13 @@ def test_the_gateway_role_reaches_only_agents_uploads_and_batches(migrated: str,
                 "forecasting.runs",
                 "catalog.items",
                 "tenancy.tenants",
+                "tenancy.tenants (slug)",
+                "tenancy.tenants (status)",
                 "audit.events",
                 "platform.idempotency_keys",
             ):
                 try:
-                    await gateway.fetchval(f"SELECT {PROBES.get(table, 'count(*)')} FROM {table}")  # noqa: S608
+                    await gateway.fetchval(f"SELECT {PROBES.get(table, 'count(*)')} FROM {table.split()[0]}")  # noqa: S608
                     outcomes[table] = "read"
                 except asyncpg.InsufficientPrivilegeError:
                     outcomes[table] = "denied"
@@ -306,6 +313,8 @@ def test_the_gateway_role_reaches_only_agents_uploads_and_batches(migrated: str,
         "forecasting.runs": "denied",
         "catalog.items": "denied",
         "tenancy.tenants": "denied",
+        "tenancy.tenants (slug)": "denied",
+        "tenancy.tenants (status)": "read",  # to refuse the agents of a closed tenant (ADR-0026)
         "audit.events": "denied",  # it writes events, it never reads them
         "platform.idempotency_keys": "denied",
     }

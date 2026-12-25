@@ -79,6 +79,15 @@ NOT_OF_MEMBERS = {
     "tenant_not_found",
     "organization_conflict",
 }
+# Codes only the operator commands tenant-close and tenant-reopen answer, on a terminal (ADR-0026). The test checks that
+# no route and no workflow reaches the service that raises them.
+OF_OPERATORS = {
+    "closing_changed",
+    "invalid_reference",
+    "tenant_not_active",
+    "tenant_not_closed",
+    "tenant_slug_mismatch",
+}
 
 
 def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
@@ -88,9 +97,12 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     lost = re.findall(r'^CHANGE_LOST = "(\w+)"', source(f"{tenancy}/domain/members.py"), re.MULTILINE)
     not_made = re.findall(r'^NOT_MADE = "(\w+)"', source(f"{tenancy}/workflows/member_activities.py"), re.MULTILINE)
     assert "last_tenant_admin" in refusals and lost and not_made, "the scan finds every code"
-    assert NOT_OF_MEMBERS <= refusals
+    assert NOT_OF_MEMBERS | OF_OPERATORS <= refusals
+    reached = [path for part in ("http", "workflows") for path in (BACKEND / tenancy / part).rglob("*.py")]
+    closing = re.compile(r"\bclosing\b|\b(?:close|reopen)_tenant\b")
+    assert reached and not [path.name for path in reached if closing.search(path.read_text(encoding="utf-8"))]
 
-    needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS) | {*lost, *not_made}}
+    needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS - OF_OPERATORS) | {*lost, *not_made}}
     assert unlabelled(needed) == set()
 
 
