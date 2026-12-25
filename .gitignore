@@ -19,6 +19,7 @@ htmlcov/
 node_modules/
 dist/
 storybook-static/
+/apps/web/test-results/
 .pnpm-store/
 
 # Go

@@ -56,8 +56,8 @@ def test_docs_only_change_skips_the_heavy_jobs() -> None:
         ("backend/tests/core/test_cache.py", BACKEND),
         ("api/openapi.yaml", BACKEND | {"web", "preview", "bridge-agent"}),
         ("tools/check.py", {"infra"}),
-        ("tools/lake_local.py", BACKEND | {"infra"}),
-        ("tools/keycloak_local.py", BACKEND | {"infra"}),
+        ("tools/lake_local.py", BACKEND | {"infra", "preview"}),
+        ("tools/keycloak_local.py", BACKEND | {"infra", "preview"}),
         ("tools/new_module.py", BACKEND | {"infra"}),
         ("benchmarks/datasets.toml", ALL),
         (".github/workflows/ci.yml", ALL),
@@ -279,6 +279,16 @@ def test_paths_read_by_backend_tests_run_the_backend_jobs() -> None:
 def test_every_exception_exists() -> None:
     for _, exceptions in ci_scope.SKIPS.values():
         assert all((ROOT / path.removesuffix("/*")).exists() for path in exceptions)
+
+
+def test_the_preview_runs_for_every_file_its_script_runs() -> None:
+    script = (ROOT / "infra/scripts/preview-workflow.sh").read_text(encoding="utf-8")
+    direct = set(re.findall(r"python ((?:backend|tools)/\S+\.py)", script))
+    inside = {f"{folder}/{name}" for folder, name in re.findall(r"\(cd (\S+) && uv run [^)]*?python (\w+\.py)", script)}
+    assert "backend/tests/migrations/workflow.py" in direct and "backend/tests/core/http/keycloak_token.py" in inside
+    for path in direct | inside:
+        assert (ROOT / path).is_file(), path
+        assert "preview" in jobs(path), path
 
 
 def test_images_copy_nothing_the_preview_job_skips() -> None:

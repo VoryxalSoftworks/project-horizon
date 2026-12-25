@@ -3,3 +3,9 @@ web:
     repository: horizon-web
     tag: ci
     pullPolicy: Never
+  # As the runner's browser reaches them (#87): Keycloak on the local stack's port, and the store by the name in the
+  # API's links, which the browser test maps to the port the runner has it on.
+  signIn:
+    issuer: http://127.0.0.1:8080/realms/horizon
+  objectStore:
+    origin: http://minio:9000

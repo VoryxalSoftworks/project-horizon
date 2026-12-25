@@ -22,7 +22,7 @@
 | Unit | Domain logic, disaggregation maths, metric functions, DSL compiler | pytest, Hypothesis, Vitest, `go test` | Every pull request, < 3 min |
 | Integration | Module use cases against PostgreSQL, ClickHouse, S3 (MinIO), Temporal test server | pytest against the local stack (`make up`) and, in CI, service containers with the same images. Each run gets its own Temporal namespace, so two runs can share one stack | Every pull request, < 10 min |
 | Contract | OpenAPI compatibility; connector contracts against recorded fixtures; webhook signatures | Schemathesis, VCR fixtures | Every pull request |
-| End-to-end | Critical user journeys in the browser | Playwright | On `main`, before release |
+| End-to-end | Critical user journeys in the browser | Playwright | Every pull request that can affect them; later also after each deploy ([#93](https://github.com/VoryxalSoftworks/project-horizon/issues/93)) |
 | Performance | Grid latency and propagation **under mixed load** (concurrent forecast loads, ingestion, exports), forecast run throughput | k6, Locust, synthetic tenants | Weekly + before release |
 | Security | Cross-tenant suite (API, WebSocket, copilot tools, background jobs, caches, export downloads, webhooks), credential and role checks, authorization matrix, DAST | pytest, OWASP ZAP | Every pull request (cross-tenant), nightly (roles, RLS), weekly (DAST) |
 | ML evaluation | Accuracy, calibration, run time | Benchmark harness | Nightly + on engine changes |
@@ -50,6 +50,11 @@ The planning engine's invariants ([domain model §6](../01-architecture/01-domai
 **Implemented: the forecasting workflow through the API** (journeys 1 and 2 without the UI, #152). One driver, `backend/tests/migrations/workflow.py`, takes a synthetic Protheus sales extract through upload, ingestion, snapshot, forecast run, holdout report, export and download, and names the failed step and the run when one fails. It runs twice in CI:
 - in the `integration` job, in process against the CI services with the workers of every queue it uses (`test_workflow.py`), in under two minutes;
 - in the `preview` job, against the deployed API and worker images with a token from Keycloak ([11-infrastructure §4](../01-architecture/11-infrastructure.md#4-environments)).
+
+**Implemented: the Phase 0 path in a browser** (#87). `apps/web/e2e/phase0.e2e.ts` signs in with a password and a one-time code, uploads the same extract, maps its columns, sees the loaded data, forecasts it, reviews the run and reads the downloaded forecast. The run starts through the API with the signed-in user's token until it has a screen (#425). It runs in the `preview` job, after the check above, with the Chromium of the pinned Playwright version. Its rules:
+- **It runs against any address.** The environment, the user and the file come from variables ([apps/web/README.md](../../apps/web/README.md#end-to-end-test)); making the tenant and the user is not part of it.
+- **It waits for a state, never for a time,** and is not retried: a test that passes the second time hides what failed the first.
+- **A failure names the step** and, on a local address only, keeps a trace and a screenshot, which `ci` stores for 7 days as the artefact `browser-test`. They can hold passwords, tokens and data, and the artefacts of a public repository are public, so against any other address the test keeps nothing but the step's name and the error.
 
 ## 5. ML evaluation gates
 

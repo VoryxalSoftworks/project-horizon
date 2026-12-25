@@ -55,6 +55,16 @@ BACKEND_READS = (
     "tools/new_module.py",
 )
 
+# What infra/scripts/preview-workflow.sh runs from the lists below.
+PREVIEW_READS = (
+    "backend/src/*",
+    "backend/tests/core/http/keycloak_support.py",
+    "backend/tests/core/http/keycloak_token.py",
+    "backend/tests/migrations/workflow.py",
+    "tools/keycloak_local.py",
+    "tools/lake_local.py",
+)
+
 # job -> (paths that cannot affect it, exceptions that can)
 SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "backend": (BACKEND_SKIPS, BACKEND_READS),
@@ -64,7 +74,7 @@ SKIPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # tools/tests/test_helm_values.py, which this job runs, reads the settings class.
     "infra": ((*PROSE, *WEB, "backend/*", "api/*"), ("backend/src/horizon/core/settings.py",)),
     # It builds the web image too, so the web app is not on its list.
-    "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), ("backend/src/*",)),
+    "preview": ((*PROSE, *TERRAFORM_AND_RUNNER, "backend/tests/*", "tools/*"), PREVIEW_READS),
     "bridge-agent": ((*PROSE, *WEB, "backend/*", "infra/*", "tools/*"), ()),
 }
 # `coverage` reports what these measured, so it runs whenever one of them does.

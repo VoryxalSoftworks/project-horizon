@@ -11,7 +11,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: ["dist", "coverage", "storybook-static"] },
+  { ignores: ["dist", "coverage", "storybook-static", "test-results"] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {

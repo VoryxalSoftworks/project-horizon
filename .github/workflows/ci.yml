@@ -395,7 +395,7 @@ jobs:
     # Ephemeral environment (docs/01-architecture/11-infrastructure.md §4): build the images, deploy every role
     # with the real Helm chart (infra/helm/horizon, its migration Job first) to a throwaway Kubernetes cluster,
     # run the same smoke checks the cloud deployments run, then the forecasting workflow through the deployed API
-    # with a signed-in user (#152). The backing services are the local stack's containers, joined to the cluster's
+    # with a signed-in user (#152), and the same path in a browser (#87). The backing services are the local stack's containers, joined to the cluster's
     # network (infra/scripts/preview-workflow.sh).
     # It starts with the other jobs: waiting for `backend` made it the last to end, minutes after the rest (#356).
     needs: changes
@@ -409,6 +409,11 @@ jobs:
           version: "0.13.13"
           python-version: "3.12"
       - run: uv sync --project backend --locked --group synthetic  # the driver, the token helper, the generator
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4  # for the browser test
+        with:
+          node-version: "24"
+          cache: pnpm
       - uses: helm/kind-action@v1
         with:
           install_only: true  # the next step creates the cluster, while the images build
@@ -426,6 +431,9 @@ jobs:
           done
           start cluster bash infra/scripts/preview-workflow.sh cluster
           start services bash infra/scripts/preview-workflow.sh services
+          # The browser that the pinned Playwright drives, without a window. A hosted runner has the libraries it needs.
+          start browser sh -c "pnpm install --frozen-lockfile --filter @horizon/web... &&
+            pnpm --filter @horizon/web exec playwright install --only-shell ${{ runner.environment == 'self-hosted' && '--with-deps' || '' }} chromium"
           failed=0
           for name in "${!running[@]}"; do
             wait "${running[$name]}" || { failed=1; echo "::error::$name failed"; cat "$RUNNER_TEMP/$name.log"; }
@@ -456,6 +464,16 @@ jobs:
             --atomic --wait --timeout 6m
       - run: bash infra/scripts/smoke.sh horizon horizon preview ${{ github.sha }}
       - run: bash infra/scripts/preview-workflow.sh check horizon horizon-api
+      - name: The Phase 0 path in a browser
+        run: bash infra/scripts/preview-workflow.sh browser horizon
+      - uses: actions/upload-artifact@v4
+        if: failure()  # synthetic data and users, gone with the job
+        with:
+          name: browser-test
+          path: apps/web/test-results
+          if-no-files-found: ignore  # it failed before the browser started
+          overwrite: true
+          retention-days: 7
       - if: failure()
         run: bash infra/scripts/preview-workflow.sh logs horizon
       - if: always() && runner.environment == 'self-hosted'  # it keeps containers between jobs
