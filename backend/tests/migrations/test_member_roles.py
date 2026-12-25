@@ -1,4 +1,4 @@
-"""Changing a member's roles in the local Keycloak (issue #12), as the operator command does with the provisioning
+"""Changing a member's roles in the local Keycloak (issue #12), as the operator command does with the members
 client: the next token carries the new roles, the old sessions end, and the change is in the tenant's audit log and
 in no other's. Run `make up` first."""
 
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 
 def change(tenant_id: UUID, user_id: str, *roles: str) -> bool:
     async def run() -> bool:
-        async with operator() as (work, directory):
+        async with operator(changes_roles=True) as (work, directory):
             return await tenancy.set_member_roles(
                 work,
                 operator_context(tenant_id),
@@ -175,7 +175,7 @@ def test_two_changes_at_once_run_one_after_the_other(
         monkeypatch.setattr(tenancy.KeycloakOrganizations, "end_sessions", fail_first)
 
         async def set_roles(role: str) -> bool:
-            async with operator() as (work, directory):
+            async with operator(changes_roles=True) as (work, directory):
                 return await tenancy.set_member_roles(
                     work,
                     operator_context(tenant.id),

@@ -2,9 +2,10 @@
 tenant provisioning, of access revocation, of members' roles and invitations, and of second-factor resets.
 
 It is the only code that calls Keycloak's admin API. It authenticates with the client credentials grant as one of two
-confidential clients of the realm, whose service accounts hold only `manage-organizations`, `view-organizations` and
-`manage-users` of `realm-management` (infra/keycloak/horizon-realm.json): `horizon-provisioner` in the operator job
-(`horizon.entrypoints.admin`), and `horizon-members` in the identity worker (ADR-0023). No other process holds either.
+confidential clients of the realm, which both manage organizations (infra/keycloak/horizon-realm.json).
+`horizon-provisioner`, in the operator job (`horizon.entrypoints.admin`), manages existing users through fine-grained
+admin permissions: it creates none, resets no password and maps no role. `horizon-members`, in the identity worker
+(ADR-0023) and for the operator's `set-member-roles`, holds `manage-users`. No other process holds either.
 
 Keycloak that cannot be reached, fails (5xx), times out (408) or limits the rate (429) raises
 `IdentityProviderUnavailable`: a retry completes the command. A user that does not exist raises `UserNotFound`. Any
@@ -39,7 +40,7 @@ from horizon.modules.tenancy.domain.members import INVITATION_TTL
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
 # The internal id of the client `horizon-api`, whose client roles are the API's roles. The realm file fixes it: the
-# provisioning client may map its roles but, by design, not list the realm's clients to look the id up.
+# adapter's clients may not, by design, list the realm's clients to look the id up.
 ROLES_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
 _WEB_CLIENT = "horizon-web"  # the client an invited user goes on to
 _PAGE = 100  # members a request lists
@@ -100,7 +101,7 @@ class KeycloakOrganizations:
 
     @classmethod
     def for_members(cls, settings: Settings, http: httpx.AsyncClient) -> KeycloakOrganizations:
-        """As the identity worker's client."""
+        """As the client that may map roles and create users: the identity worker's, and `set-member-roles`'s."""
         if settings.oidc_issuer is None or settings.keycloak_members_secret is None:
             raise SettingsError("set HORIZON_OIDC_ISSUER and HORIZON_KEYCLOAK_MEMBERS_SECRET")
         return cls(

@@ -104,7 +104,7 @@ describe("the grid", () => {
     expect(within(first).getByText("0,05")).toBeInTheDocument(); // small, not zero
     expect(screen.getByRole("columnheader", { name: "04/01/2027" })).toBeInTheDocument();
     expect(await row(new RegExp(ptBR["planning.outside"]))).toBeInTheDocument();
-    expect(screen.getByText(ptBR["planning.noEdits"])).toBeInTheDocument();
+    expect(await screen.findByText(ptBR["planning.noEdits"])).toBeInTheDocument();
     expect(queries[0]).toMatchObject({
       rows: [
         { hierarchy: "product", level: 3 },
