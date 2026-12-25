@@ -135,6 +135,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
     "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
@@ -642,6 +643,8 @@ async def fill(world: World) -> None:
         for step in steps:
             response = await world.request(api, f"{move}:{step}", acme)
             assert response.status_code == 200, response.text
+    # Exported as it is: an edit that the sweep makes stays pending, and no plan is exported before its edits.
+    ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
     world.ids |= ready
     world.inputs["plan_version_id"] = world.ids["plan_version_id"]
     await run("planning.grid.load")

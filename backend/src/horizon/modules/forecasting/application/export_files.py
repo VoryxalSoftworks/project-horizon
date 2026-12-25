@@ -6,12 +6,13 @@
   classes. A long layout: a pivot on `period_start` gives the spreadsheet's one row per series.
 - `holdout`: one row per segment and lag range of the holdout window, the chosen models' WAPE, bias and MASE next
   to seasonal naive's, from the run's `backtest_scores`.
+- `plan` (issue #314): one row per series and period of a plan version. The planning module reads them (`PlanRows`).
 
-Everything comes from the run's tables and the demand snapshot it names, which never change, so an export made
-twice has the same rows, and a run made by older method versions is exported too. The run's panel and tables are
-read whole; the output is built and written in blocks of series, so it never is (one block of rows at a time, a
-few thousand rows at a time into a worksheet). The file is written to the worker's temporary disk, then sent to
-the lake.
+A run's export comes from the run's tables and the demand snapshot it names, which never change, so an export
+made twice has the same rows, and a run made by older method versions is exported too. The run's panel and
+tables are read whole; the output is built and written in blocks of series, so it never is (one block of rows at
+a time, a few thousand rows at a time into a worksheet). The file is written to the worker's temporary disk,
+then sent to the lake.
 
 Cells are data, never formulas: XLSX cells are written as strings or numbers, and a CSV text cell that a
 spreadsheet would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a
@@ -25,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import IO, Any
@@ -63,6 +64,11 @@ _STATES = {MISSING: "missing", OBSERVED: "observed", CENSORED: "censored"}
 _CHOSEN = "chosen"
 
 
+# The rows of a plan version with its edits up to a `seq`: `planning.api.read_plan_rows`, bound to a worker's clients.
+# The worker passes it in, since the modules do not import each other. The writer's thread asks for the blocks.
+PlanRows = Callable[[TenantContext, UUID, int], Awaitable[tuple[list[str], Iterator[pa.Table], int]]]
+
+
 @dataclass(frozen=True, slots=True)
 class ExportFile:
     rows: int  # data rows, the header left out
@@ -71,7 +77,11 @@ class ExportFile:
 
 
 async def make_export(
-    unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, export_id: UUID
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    context: TenantContext,
+    export_id: UUID,
+    plan_rows: PlanRows | None = None,
 ) -> ExportFile:
     """Write the export's file to `exports/{export_id}/` and return its facts. Raises `ExportTooLarge` when an XLSX
     would not fit in a worksheet, and `RunNotCompleted` for a run that is not completed."""
@@ -89,7 +99,11 @@ async def make_export(
         if export.format is domain.ExportFormat.XLSX and rows + 1 > domain.XLSX_ROWS:
             raise domain.ExportTooLarge(f"{rows} rows do not fit in one worksheet; export it as CSV or Parquet")
 
-    if export.kind is domain.ExportKind.HOLDOUT:
+    if export.plan is not None:
+        if plan_rows is None:
+            raise RuntimeError("the export of a plan needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
+        header, blocks, rows = await plan_rows(context, export.plan.version_id, export.plan.edits_seq)
+    elif export.kind is domain.ExportKind.HOLDOUT:
         header, blocks, rows = await _holdout(storage, context, run)
     else:
         header, blocks, rows = await _forecast(unit_of_work, storage, context, run, fits)

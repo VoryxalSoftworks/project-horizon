@@ -50,6 +50,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/grid:ranges           (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
+│   ├── /{id}/exports               (POST)
 │   ├── /{id}/locks, /{id}/comments
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
@@ -317,6 +318,8 @@ Exports leave the same way, without passing through the API ([data platform §7]
 3. `GET /v1/exports/{id}/download` → `307` to a pre-signed GET that lasts 60 seconds, with `Cache-Control: no-store`. It is `409 export_not_ready` until the export is ready, and `410 export_expired` 7 days after it was requested, when the lake deletes the file. Each download is audited (`export.downloaded`), as are the request, the completion and the failure.
 
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen models (`ets+lgbm+tsb`) and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
+
+`POST /v1/plan-versions/{id}/exports` with `format` exports a plan version (#314), in any state, and any role may. The export's `kind` is `plan`, and it has the `plan_version_id` and `edits_seq`, the last of the plan's edits that the file has. The rest is as above: status, download, expiry, audit and the limit of a worksheet. It may also fail with `projection_mismatch`, when ClickHouse does not hold every series of the plan. The file has one row per series and period: the item, location, customer and channel codes, the demand type, `period_start`, `statistical` (the run's forecast) and `consensus` (the plan's number, with its edits). Nothing is added up, so a plan with several demand types has the rows of each. While edits are being applied, the request is `409 adjustments_pending`; before the plan is loaded for the grid, `409 grid_not_ready`, and the load starts. Asking again returns the same export for the same edits and format; after an edit, a new one.
 
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 
