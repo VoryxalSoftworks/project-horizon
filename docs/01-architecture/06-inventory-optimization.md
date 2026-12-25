@@ -23,8 +23,8 @@ Inventory optimization is where a probabilistic forecast pays off in money. It i
 | Input | Source |
 |---|---|
 | Demand distribution over the protection period | Quantile forecasts from the published (or working) plan version; consensus measure scaled by the statistical distribution's shape |
-| Lead time and its variability | `ItemLocation` master data ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454); until then, what the tenant sets, §4), refined with observed PO receipt history (actual vs. promised) when available |
-| Review period | Policy parameter (for example weekly ordering) |
+| Lead time and its variability | What the tenant sets, or `ItemLocation` master data (§4), refined with observed PO receipt history (actual vs. promised) when available |
+| Review period | The same two (for example weekly ordering) |
 | On hand, in transit, open supply, backorders | Inventory snapshots, open supply facts |
 | Constraints | MOQ, lot multiple, max capacity, shelf life, supplier calendars |
 | Economics | Unit cost, holding cost rate, stockout cost or target service level |
@@ -52,6 +52,7 @@ This handles skewed, intermittent demand and variable lead times correctly. Thos
 **Implemented: safety stock and reorder points** (`horizon.ml.safety_stock`, `inventory.api`, #33). After its segments, every forecast run stores the table `inventory_policies`: a row per item-location with its order-up-to level, safety stock and reorder point, and every number they came from. The run's output manifest covers it.
 
 - **What a tenant sets.** `PUT /v1/inventory/policies` gives item-locations their own lead time, its standard deviation, review period and service level, and `PUT /v1/inventory/policy-defaults` the first three for the ones without. Each save is audited, is kept as new rows of `inventory.policies`, and counts from the next run registered. A row says where each value came from (`*_basis`).
+- **From a file.** The master dataset `item_locations` ([data platform §2.5](02-data-platform.md), #454) gives item-locations their lead time, its standard deviation and review period. Each of the three is taken on its own: from the item-location's own policy, then from its master data, then from the tenant's default. The bases are `item_location`, `master_data` and `default`. A run uses the last load before it was registered. Demand without locations has no item-location, so it takes the policy and the default only.
 - **Without a value.** A service level is the segment's (§5), a review period is 7 days, and a lead time without a deviation is constant. Without a lead time there are no levels, and `uncomputed` is `no_lead_time`: none is assumed. It is `horizon_too_short` when P is longer than the forecast, and `no_forecast` for a series that has none.
 - **The interval** starts with the first period forecast. A period partly inside it counts for its share of the mean and of the variance, as if its days were independent.
 - **Smooth and erratic demand, and series without a class:** a gamma with the mean and variance of the sum. A period's deviation comes from its p10 to p90. A variable lead time adds (demand per day)² × its variance.

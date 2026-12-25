@@ -13,6 +13,7 @@ from fastapi import Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from horizon.core.auditing import audited
+from horizon.core.canonical.contracts import MAX_DAYS
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
 from horizon.core.http.identity import Identity
@@ -28,7 +29,7 @@ from horizon.modules.inventory.domain.errors import (
     InvalidSegmentationSettings,
     UnknownItemLocations,
 )
-from horizon.modules.inventory.domain.policies import MAX_DAYS, ItemLocation, ItemLocationPolicy, PolicyValues
+from horizon.modules.inventory.domain.policies import ItemLocation, ItemLocationPolicy, PolicyValues
 from horizon.modules.inventory.domain.segmentation import SegmentationSettings
 
 router = api_router(tags=["inventory"])

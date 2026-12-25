@@ -2,8 +2,8 @@
 
 A step of the forecast run, after its segments and its forecast: it writes the table `inventory_policies`, so the run's
 output manifest covers it and it never changes. A row has every number its levels came from, and where each was set. It
-uses the policies saved before the run was registered, so a retry sees the same ones and later ones count from the next
-run on.
+uses the policies saved and the master data loaded before the run was registered, so a retry sees the same ones and
+later ones count from the next run on.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from dataclasses import astuple, dataclass
+from collections.abc import Sequence
+from dataclasses import astuple, dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.ml.classification import CLASSES, INTERMITTENT, LUMPY
 from horizon.ml.panel import periods_after
 from horizon.ml.safety_stock import METHOD, Correlation, Demand, Levels, Terms, correlation, leading, levels, spread
+from horizon.modules.catalog import api as catalog
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.application.segments import read_segments
@@ -42,7 +44,8 @@ from horizon.modules.inventory.domain.policies import (
 from horizon.modules.inventory.infrastructure import policies_table
 
 POLICIES = "inventory_policies"
-SEGMENT, OWN, DEFAULT, STANDARD, CONSTANT = "segment", "item_location", "default", "standard", "constant"
+SEGMENT, OWN, LOADED, DEFAULT = "segment", "item_location", "master_data", "default"
+STANDARD, CONSTANT = "standard", "constant"
 logger = logging.getLogger("horizon.inventory")
 
 _KEYS = ("item_code", "location_code", "demand_type")  # of a segment, and so of a row
@@ -56,7 +59,7 @@ _FIELDS: list[pa.Field[pa.DataType]] = [
     pa.field("service_level", pa.float64(), nullable=False),  # cycle service level, 0 to 1
     pa.field("service_level_basis", pa.string(), nullable=False),  # segment, or item_location when overridden
     pa.field("lead_time_days", pa.float64()),
-    pa.field("lead_time_basis", pa.string()),  # item_location or default; null without one
+    pa.field("lead_time_basis", pa.string()),  # item_location, master_data or default; null without one
     pa.field("lead_time_deviation_days", pa.float64(), nullable=False),
     pa.field("lead_time_deviation_basis", pa.string(), nullable=False),  # or constant: nobody set one, so 0
     pa.field("review_days", pa.float64(), nullable=False),
@@ -98,7 +101,9 @@ async def compute_levels(
     run = await forecasting.get_run(unit_of_work, context, run_id)
     async with unit_of_work.transaction(context) as connection:
         policies = await policies_table.read_policies(connection, before=run.created_at)
-    tables = forecasting.RunTables(TenantLake(storage, context), run_id, _inputs(policies))
+    table = await catalog.read_item_locations(unit_of_work, context, before=run.created_at)
+    policies = replace(policies, loaded=await asyncio.to_thread(_loaded, table))
+    tables = forecasting.RunTables(TenantLake(storage, context), run_id, await asyncio.to_thread(_inputs, policies))
     if await tables.finished(POLICIES) is None:
         snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
         lake = tables.lake
@@ -133,11 +138,23 @@ async def read_run_policies(storage: ObjectStorage, context: TenantContext, run_
     return await lake.read_table(lake.layout.forecast_run_table(run_id, POLICIES))
 
 
+def _loaded(rows: pa.Table) -> dict[ItemLocation, PolicyValues]:
+    names = ("item_code", "location_code", "lead_time_days", "lead_time_deviation_days", "review_days")
+    return {ItemLocation(item, location): PolicyValues(*days) for item, location, *days in _rows(rows, names)}
+
+
 def _inputs(policies: PolicySet) -> bytes:
     """What the table is made from besides the run: the method, and all that the tenant had set."""
     own = [[policy.of.item_code, policy.of.location_code, *astuple(policy.values)] for policy in policies.own]
-    told = json.dumps([astuple(policies.defaults), own]).encode()
-    return json.dumps({"method": METHOD, "policies_sha256": hashlib.sha256(told).hexdigest()}, sort_keys=True).encode()
+    inputs = {"method": METHOD, "policies_sha256": _digest([astuple(policies.defaults), own])}
+    if policies.loaded:  # not named without any, so a run made before this source existed has the same inputs
+        loaded = [[of.item_code, of.location_code, *astuple(values)] for of, values in policies.loaded.items()]
+        inputs["item_locations_sha256"] = _digest(loaded)
+    return json.dumps(inputs, sort_keys=True).encode()
+
+
+def _digest(told: list[Any]) -> str:
+    return hashlib.sha256(json.dumps(told).encode()).hexdigest()
 
 
 def levels_of(stored: RunForecast, policies: PolicySet) -> pa.Table:
@@ -149,13 +166,19 @@ def levels_of(stored: RunForecast, policies: PolicySet) -> pa.Table:
     tied = correlation(errors, spread(demand).mean(axis=1), demand.group, classes, leaders)
 
     own = {policy.of: policy.values for policy in policies.own}
-    set_here = [own.get(ItemLocation(item or "", location), NOTHING) for item, location, _ in places]
+    of = [ItemLocation(item or "", location) for item, location, _ in places]
+    set_here = (OWN, [own.get(one, NOTHING) for one in of])
+    sources = (
+        set_here,
+        (LOADED, [policies.loaded.get(one, NOTHING) for one in of]),
+        (DEFAULT, [policies.defaults] * count),
+    )
     nothing = np.full(count, np.nan)
-    lead, lead_basis = _first(set_here, policies.defaults, "lead_time_days", nothing, None)
-    varies, varies_basis = _first(set_here, policies.defaults, "lead_time_deviation_days", np.zeros(count), CONSTANT)
-    review, review_basis = _first(set_here, policies.defaults, "review_days", np.full(count, REVIEW_DAYS), STANDARD)
+    lead, lead_basis = _first(sources, "lead_time_days", nothing, None)
+    varies, varies_basis = _first(sources, "lead_time_deviation_days", np.zeros(count), CONSTANT)
+    review, review_basis = _first(sources, "review_days", np.full(count, REVIEW_DAYS), STANDARD)
     by_segment = segments.column("service_level").to_numpy()
-    service, service_basis = _first(set_here, NOTHING, "service_level", by_segment, SEGMENT)
+    service, service_basis = _first((set_here,), "service_level", by_segment, SEGMENT)
 
     found = levels(demand, tied, Terms(lead, varies, review, service))
     columns = {
@@ -193,21 +216,19 @@ def _level_columns(found: Levels, tied: Correlation) -> dict[str, object]:
 
 
 def _first(
-    set_here: list[PolicyValues],
-    defaults: PolicyValues,
+    sources: Sequence[tuple[str, Sequence[PolicyValues]]],
     name: str,
     otherwise: npt.NDArray[np.float64],
     basis: str | None,
 ) -> tuple[npt.NDArray[np.float64], list[str | None]]:
-    """The item-location's own value, else the tenant's default, else `otherwise`; and which of them each is."""
-    default = getattr(defaults, name)
-    values, bases = np.array(otherwise, dtype=np.float64), [basis] * len(set_here)
-    for number, here in enumerate(set_here):
-        own = getattr(here, name)
-        if own is not None:
-            values[number], bases[number] = own, OWN
-        elif default is not None:
-            values[number], bases[number] = default, DEFAULT
+    """The value of the first of `sources` that has one for the item-location, else `otherwise`; and which of them each
+    is. A source has its basis and what it says of each item-location."""
+    values, bases = np.array(otherwise, dtype=np.float64), [basis] * len(otherwise)
+    for source, told in reversed(sources):  # the first one is written last
+        for number, here in enumerate(told):
+            value = getattr(here, name)
+            if value is not None:
+                values[number], bases[number] = value, source
     return values, bases
 
 

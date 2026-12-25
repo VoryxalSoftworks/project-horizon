@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
+from horizon.core.canonical.contracts import MAX_DAYS
 from horizon.modules.inventory.domain.errors import InvalidInventoryPolicy
 
 REVIEW_DAYS = 7.0  # weekly ordering, the usual one (§3), until the tenant sets its own
-MAX_DAYS = 3650.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +49,9 @@ class ItemLocationPolicy:
 
 @dataclass(frozen=True, slots=True)
 class PolicySet:
-    """All that a tenant set, as a run uses it."""
+    """All that a tenant set, as a run uses it: an item-location's own values first, then its master data, then the
+    defaults."""
 
     defaults: PolicyValues
     own: tuple[ItemLocationPolicy, ...]
+    loaded: Mapping[ItemLocation, PolicyValues] = field(default_factory=dict)  # its master data
