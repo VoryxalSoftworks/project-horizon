@@ -1,0 +1,297 @@
+"""Where a user's personal data is in PostgreSQL, and what happens to it (08-multi-tenancy-and-security §8, ADR-0027).
+
+`USER_DATA` names every column that can hold something about a user of the platform. The operator's data subject
+commands read, clear and delete from it, so they cannot disagree with the list of what is kept. `OTHER_COLUMNS` names
+every other column that can hold text, JSON, bytes or an address: a tenant's business data, codes and technical ids. A
+migration test compares both with the database's catalog, so a new column fails until someone decides where it goes.
+
+A person who appears inside a tenant's business data (a sole proprietor in a customer list, a name in the reason of an
+edit) is the customer's to answer, not a user of ours: such columns are in `OTHER_COLUMNS`.
+
+This module only names tables: `core/` imports no module, and the SQL is run by the tenancy module.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class OnDeletion(StrEnum):
+    DELETE = "delete"  # the row goes
+    CASCADE = "cascade"  # the row goes with the one it belongs to, by a foreign key
+    CLEAR = "clear"  # the row stays without the column `clears`
+    KEEP = "keep"  # it stays, for `reason`
+
+
+@dataclass(frozen=True, slots=True)
+class UserData:
+    """What one table holds about a user.
+
+    `match` finds the user's rows. It binds `:user` (their id), `:email` and `:ids` (their id and the ids they had as a
+    member, as text[]). `exports` are the columns the export shows, the time first; empty for a place the commands do
+    not read.
+    """
+
+    table: str
+    holds: tuple[str, ...]
+    purpose: str
+    match: str
+    exports: tuple[str, ...]
+    on_deletion: OnDeletion
+    clears: str | None = None
+    reason: str = ""  # why it is kept
+    kept_for: str = ""  # and how long
+
+
+_BUSINESS_RECORD = "The customer's business record. Without the account and the member row, the id leads to nobody"
+_RECORD_LIFE = "As long as the record"
+
+
+def _author(table: str, column: str, purpose: str, *, at: str = "created_at", kept_for: str = _RECORD_LIFE) -> UserData:
+    return UserData(
+        table, (column,), purpose, f"{column} = :user", (at, "id"), OnDeletion.KEEP, None, _BUSINESS_RECORD, kept_for
+    )
+
+
+# In the order a deletion takes them: a row that finds another one goes before it.
+USER_DATA: tuple[UserData, ...] = (
+    UserData(
+        "tenancy.member_changes",
+        ("email", "locale", "roles", "roles_before"),
+        "Invitations and changes of the user's membership",
+        # By the address too, for an invitation under way, but never a change of someone else's membership: a tenant's
+        # list can still have an address that its owner gave up and the user has now.
+        "CAST(member_id AS text) = ANY(CAST(:ids AS text[])) OR (email = :email AND NOT EXISTS ("
+        "SELECT FROM tenancy.members m WHERE m.id = member_changes.member_id AND m.user_id <> :user))",
+        ("created_at", "kind", "email", "roles", "roles_before", "status"),
+        OnDeletion.CLEAR,
+        clears="email",
+    ),
+    UserData(
+        "tenancy.members",
+        ("user_id", "email", "locale", "roles", "state"),
+        "The tenant's list of members",
+        "user_id = :user",
+        ("created_at", "updated_at", "email", "locale", "roles", "state"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "identity.user_preferences",
+        ("user_id", "locale"),
+        "The language the user chose",
+        "user_id = :user",
+        ("updated_at", "locale"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "notifications.preferences",
+        ("user_id",),
+        "The notices the user chose to get",
+        "user_id = :user",
+        ("updated_at", "kind", "in_app", "mail"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "notifications.deliveries",
+        ("status", "error_code"),
+        "The mail of the user's notices",
+        "notice_id IN (SELECT id FROM notifications.notices WHERE user_id = :user)",
+        ("finished_at", "notice_id", "status", "attempts"),
+        OnDeletion.CASCADE,
+    ),
+    UserData(
+        "notifications.notices",
+        ("user_id",),
+        "What the user was told",
+        "user_id = :user",
+        ("created_at", "id", "kind", "run_id", "scope", "in_app", "read_at"),
+        OnDeletion.DELETE,
+    ),
+    UserData(
+        "forecasting.run_schedules",
+        ("saved_by",),
+        "Schedules the user saved last, whose end they are told",
+        "saved_by = :user",
+        ("updated_at", "scope"),
+        OnDeletion.CLEAR,
+        clears="saved_by",
+    ),
+    _author("forecasting.runs", "requested_by", "Forecast runs the user asked for"),
+    _author("planning.plan_versions", "created_by", "Plan versions the user created"),
+    _author("planning.plan_versions", "submitted_by", "Plan versions the user submitted", at="submitted_at"),
+    _author("planning.plan_versions", "published_by", "Plan versions the user published", at="published_at"),
+    _author("planning.plan_versions", "frozen_by", "Plan versions the user froze", at="frozen_at"),
+    _author("planning.adjustments", "created_by", "Plan edits the user made"),
+    _author("identity.api_keys", "created_by", "API keys the user created"),
+    _author("webhooks.endpoints", "created_by", "Webhook endpoints the user created"),
+    _author("tenancy.member_changes", "requested_by", "Membership changes the user asked for"),
+    UserData(
+        "audit.events",
+        ("actor_id", "target_id", "details", "ip", "user_agent"),
+        "What the user did, and what was done to their account",
+        "actor_id = :user OR target_id = ANY(CAST(:ids AS text[]))",
+        ("occurred_at", "actor_type", "actor_id", "action", "target_type", "target_id", "details", "ip", "user_agent"),
+        OnDeletion.KEEP,
+        reason="Append-only and sealed: removing an event would look like tampering. It holds ids, never a name",
+        kept_for="5 years",
+    ),
+    UserData(
+        "core.outbox",
+        ("payload",),
+        "The id of who asked for a run, until its notice is made",
+        "payload ->> 'requested_by' = :user",
+        (),
+        OnDeletion.KEEP,
+        reason="Technical: an event on its way to a worker, with ids only",
+        kept_for="Until it is delivered and purged",
+    ),
+    UserData(
+        "platform.idempotency_keys",
+        ("response_headers", "response_body"),
+        "The stored answer of a request, for one that is repeated",
+        "false",  # nothing in it says whose it is
+        (),
+        OnDeletion.KEEP,
+        reason="Technical: it can hold an invited address, and nothing in it says whose it is",
+        kept_for="24 hours, then purged daily",
+    ),
+)
+
+
+# Columns that hold no user's personal data: by table, every column of a type that could.
+OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
+    "audit.events": ("actor_type", "action", "target_type", "request_id", "trace_id"),
+    "billing.subscriptions": ("plan",),
+    "billing.usage_daily": ("meter",),
+    "billing.usage_warnings": ("meter",),
+    "catalog.channels": ("channel_code", "name", "attributes"),
+    "catalog.channels_history": ("channel_code", "name", "attributes"),
+    "catalog.customers": ("customer_code", "name", "segment", "region", "attributes"),
+    "catalog.customers_history": ("customer_code", "name", "segment", "region", "attributes"),
+    "catalog.hierarchies": ("dimension",),
+    "catalog.hierarchy_leaves": ("member_code",),
+    "catalog.hierarchy_levels": ("name",),
+    "catalog.hierarchy_nodes": ("node_code", "name"),
+    "catalog.hierarchy_versions": ("content_sha256",),
+    "catalog.item_locations": ("item_code", "location_code"),
+    "catalog.items": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
+    "catalog.items_history": ("item_code", "description", "uom", "lifecycle_status", "attributes"),
+    "catalog.locations": (
+        "location_code",
+        "name",
+        "location_type",
+        "region",
+        "attributes",
+        "state",
+        "municipality_code",
+    ),
+    "catalog.locations_history": (
+        "location_code",
+        "name",
+        "location_type",
+        "region",
+        "attributes",
+        "state",
+        "municipality_code",
+    ),
+    "core.consumed_events": ("consumer",),
+    "core.due_work": ("kind", "item_id"),
+    "core.outbox": ("topic", "failure"),
+    "forecasting.events": ("kind", "name", "location_codes"),
+    "forecasting.exports": ("kind", "format", "status", "sha256", "error_code"),
+    "forecasting.published_runs": ("scope",),
+    "forecasting.run_schedules": ("scope", "every", "time_zone"),
+    "forecasting.runs": (
+        "scope",
+        "configuration",
+        "configuration_sha256",
+        "code_version",
+        "status",
+        "output_manifest_sha256",
+        "error_code",
+    ),
+    "identity.api_keys": ("name", "secret_sha256", "permissions"),
+    "ingestion.agents": (
+        "name",
+        "certificate_sha256",
+        "status",
+        "version",
+        "next_certificate_sha256",
+        "enrolment_code_sha256",
+    ),
+    "ingestion.batches": ("dataset", "mapping", "status", "raw_prefix", "problems"),
+    "ingestion.column_mappings": ("dataset", "header_signature", "mapping"),
+    "ingestion.demand_snapshot_files": ("object_key", "sha256"),
+    "ingestion.demand_snapshots": ("grain",),
+    "ingestion.dq_batch_profiles": ("dataset", "grain", "period_totals"),
+    "ingestion.dq_reports": ("grain", "findings", "totals"),
+    "ingestion.dq_series": ("keys",),
+    "ingestion.dq_settings": ("referential_integrity",),
+    "ingestion.inventory_snapshot_files": ("object_key", "sha256"),
+    "ingestion.inventory_snapshots": ("grain",),
+    "ingestion.uploads": (
+        "filename",
+        "file_format",
+        "object_key",
+        "status",
+        "sha256",
+        "header",
+        "header_signature",
+        "rejection",
+    ),
+    "inventory.policies": ("item_code", "location_code"),
+    "inventory.segmentation_settings": ("service_levels",),
+    "notifications.notices": ("kind", "scope"),
+    "notifications.preferences": ("kind",),
+    "planning.adjustments": ("operation", "scope", "demand_type", "reason", "status", "error_code"),
+    "planning.grid_load_failures": ("code",),
+    "planning.grid_loads": ("kind", "bucket", "demand_types"),
+    "planning.plan_version_hierarchies": ("hierarchy",),
+    "planning.plan_versions": ("scope", "name", "status"),
+    "platform.grant_runs": ("grant_digest", "first_run_id"),
+    "platform.idempotency_keys": ("key", "request_hash"),
+    "public.alembic_version": ("version_num",),
+    "tenancy.closings": ("reference",),
+    "tenancy.feature_flags": ("key",),
+    "tenancy.member_changes": ("kind", "status", "error_code"),
+    "tenancy.tenants": ("slug", "name", "status"),
+    "webhooks.deliveries": ("event_type", "data", "status", "error_code"),
+    "webhooks.endpoints": ("url", "events", "secret", "secret_key", "previous_secret", "previous_secret_key"),
+}
+
+
+_SERIES = ("item_code", "location_code", "customer_code", "channel_code", "demand_type")
+# Every column of ClickHouse that can hold text. None holds a user's personal data: a person who asks for something is
+# named in PostgreSQL only.
+CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
+    "demand_history": ("source", *_SERIES, "observation_state"),
+    "forecast": ("source", *_SERIES, "model"),
+    "forecast_errors": ("source", *_SERIES),
+    "forecast_series": ("source", *_SERIES),
+    "hierarchy_members": ("member_code", "nodes"),
+    "inventory_policies": (
+        *("source", "item_code", "location_code", "demand_type", "segment", "demand_class", "method", "uncomputed"),
+        *("service_level_basis", "lead_time_basis", "lead_time_deviation_basis", "review_basis"),
+        *("period_correlation_basis", "series_correlation_basis"),
+    ),
+    "plan_edits": _SERIES,
+    "plan_folds": _SERIES,
+    "schema_migrations": ("name", "sha256"),
+    "snapshot_files": ("source",),
+}
+
+
+# What else stays after a deletion: (what, how long, why).
+KEPT_ELSEWHERE: tuple[tuple[str, str, str], ...] = (
+    (
+        "A notice of a run that ended after the deletion: the user's id",
+        "90 days",
+        "The run was already going. The same command, run again, deletes it",
+    ),
+    ("Digests of the audit log: ids and hashes", "5 years", "Locked in the audit bucket: nobody can shorten it"),
+    ("Workflow histories: the user's id", "The environment's workflow retention", "Technical, with ids only"),
+    ("Keycloak's sign-in and admin events: id, e-mail, IP", "30 days", "Security investigation"),
+    ("Backups", "Up to 35 days", "Not edited. After a restore the deletions since then run again (runbook)"),
+)

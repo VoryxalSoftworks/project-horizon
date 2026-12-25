@@ -10,6 +10,7 @@
   "verifyEmail": true,
   "rememberMe": false,
   "loginWithEmailAllowed": true,
+  "registrationEmailAsUsername": true,
   "duplicateEmailsAllowed": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,

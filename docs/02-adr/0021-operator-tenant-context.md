@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md), amended by [ADR-0026](0026-close-a-tenant-before-erasing-it.md) |
+| **Status** | Accepted. Amends [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md), amended by [ADR-0026](0026-close-a-tenant-before-erasing-it.md) and [ADR-0027](0027-answer-data-subjects-with-operator-commands.md) |
 | **Date** | 2026-12-17 |
 | **Deciders** | Recorded in [#195](https://github.com/VoryxalSoftworks/project-horizon/issues/195) |
 | **Related** | [08 §2, §4.1, §10](../01-architecture/08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from) · [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [#195](https://github.com/VoryxalSoftworks/project-horizon/issues/195) |
