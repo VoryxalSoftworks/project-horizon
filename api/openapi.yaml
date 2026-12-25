@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.11.0
+  version: 0.12.0
 paths:
   /v1/agents:
     post:
@@ -12012,6 +12012,160 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/exports:
+    post:
+      tags:
+      - planning
+      summary: Request Plan Export
+      description: 'Make a file of a plan version in the background: every series and period, with the run''s forecast and the
+
+        plan''s number, which has the edits applied by now. Poll the export, then download it.'
+      operationId: request_plan_export_v1_plan_versions__plan_version_id__exports_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanExportRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: Edits are still being applied; The grid could not be prepared; The grid is being prepared
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustments_pending
+                      - grid_load_failed
+                      - grid_not_ready
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Export too large for XLSX; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - export_too_large
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - workflows_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/feature-flags:
     get:
       tags:
@@ -16357,12 +16511,6 @@ components:
       - xlsx
       - parquet
       title: ExportFormat
-    ExportKind:
-      type: string
-      enum:
-      - forecast
-      - holdout
-      title: ExportKind
     ExportOut:
       properties:
         id:
@@ -16373,9 +16521,24 @@ components:
           type: string
           format: uuid
           title: Run Id
+          description: The run, or the one that the exported plan is built on
+        plan_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Plan Version Id
+          description: Of a `plan` export
+        edits_seq:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Edits Seq
+          description: 'Of a `plan` export: the last of the plan''s edits that the file has'
         kind:
           type: string
           title: Kind
+          description: forecast, holdout or plan
         format:
           type: string
           title: Format
@@ -16423,6 +16586,8 @@ components:
       required:
       - id
       - run_id
+      - plan_version_id
+      - edits_seq
       - kind
       - format
       - status
@@ -16437,7 +16602,7 @@ components:
     ExportRequest:
       properties:
         kind:
-          $ref: '#/components/schemas/ExportKind'
+          $ref: '#/components/schemas/RunExportKind'
           description: '`forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive'
         format:
           $ref: '#/components/schemas/ExportFormat'
@@ -18289,6 +18454,16 @@ components:
       - customer_code
       - channel_code
       title: PinOut
+    PlanExportRequest:
+      properties:
+        format:
+          $ref: '#/components/schemas/ExportFormat'
+          description: '`csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns'
+      additionalProperties: false
+      type: object
+      required:
+      - format
+      title: PlanExportRequest
     PlanStatus:
       type: string
       enum:
@@ -18730,6 +18905,11 @@ components:
       required:
       - roles
       title: RolesIn
+    RunExportKind:
+      type: string
+      enum:
+      - forecast
+      - holdout
     RunOut:
       properties:
         id:

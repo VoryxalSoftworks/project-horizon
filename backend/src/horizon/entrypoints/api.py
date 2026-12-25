@@ -53,7 +53,8 @@ from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
 from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
 from horizon.modules.forecasting.application.tested_periods import run_tested_periods  # nor here
-from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
+from horizon.modules.forecasting.http.router import plan_exports_router  # no ml: see the router
+from horizon.modules.forecasting.http.router import router as forecasting_router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
 from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
@@ -304,6 +305,7 @@ def create_app(
     app.include_router(planning.grid_router)
     app.include_router(planning.edits_router)
     app.include_router(planning.ranges_router(run_tested_periods))
+    app.include_router(plan_exports_router(planning.exported_plan))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(identity.router)

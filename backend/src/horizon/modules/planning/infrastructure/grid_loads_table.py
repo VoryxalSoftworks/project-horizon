@@ -75,6 +75,12 @@ async def get_run_periods(connection: AsyncConnection, run_id: UUID) -> RunPerio
     return RunPeriods(row.first_period, row.periods, Bucket(row.bucket), demand_types(row.demand_types) or ())
 
 
+async def loaded_series(connection: AsyncConnection, run_id: UUID) -> int | None:
+    """How many series the run had when it was loaded and checked; None when it is not loaded."""
+    query = select(grid_loads.c.rows).where(grid_loads.c.kind == RUN, grid_loads.c.target_id == run_id)
+    return (await connection.execute(query)).scalar_one_or_none()
+
+
 def demand_types(stored: list[str] | None) -> tuple[DemandType, ...] | None:
     return None if stored is None else tuple(DemandType(one) for one in stored)
 
