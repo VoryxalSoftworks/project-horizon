@@ -136,6 +136,7 @@ BODIES: dict[str, dict[str, Any]] = {
         "leaves": [],
     },
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
+    "POST /v1/plan-versions/{plan_version_id}:copy": {"run_id": "{run_id}", "name": "Copy"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
@@ -667,6 +668,7 @@ async def fill(world: World) -> None:
             assert response.status_code == 200, response.text
     # Exported as it is: an edit that the sweep makes stays pending, and no plan is exported before its edits.
     ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
+    ready[f"{move}:copy plan_version_id"] = ready[f"{move}:submit plan_version_id"]  # for the same reason
     ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     world.ids |= ready
     # A webhook, and the delivery of an event to it that is due.

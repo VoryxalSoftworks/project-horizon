@@ -33,7 +33,7 @@ Locally, Compose imports the file on start when the realm is missing (`--import-
 | `view` | The client `horizon-api` | The provisioner's service account. Without it Keycloak answers a member's roles as an empty list, not as an error, and the last tenant admin would lose their protection |
 | `reset-password` | All users | Nobody. Without it, whoever manages a user may also reset their password |
 
-- **It can** disable a user, end their sessions, read and remove memberships, and delete second factors (`reset-second-factor`).
+- **It can** disable a user, end their sessions, read and remove memberships, delete second factors (`reset-second-factor`), and read, correct and delete an account (`user-export`, `user-correct`, `user-delete`).
 - **It cannot** create a user, set or delete a password, map a role, impersonate, or change a service account.
 - **Keycloak cannot separate** disabling a user from deleting them, changing their e-mail and profile, linking them to an existing identity provider, or adding an OTP or WebAuthn credential. These can take an account over, so the secret stays in the operator job.
 - **`manage-organizations` remains.** It lets the client have Keycloak mail an organization's invitation; the recipient registers an account, which holds no role.
@@ -41,6 +41,12 @@ Locally, Compose imports the file on start when the realm is missing (`--import-
 The permissions' decision strategy is `AFFIRMATIVE`: with Keycloak's default, `UNANIMOUS`, the denial of `reset-password` also denies managing the user. Only the realm import can set it: the admin API refuses. With `AFFIRMATIVE` a grant wins over a denial, so a permission added later cannot take away what another gives.
 
 A realm imported before these permissions is deleted and imported again. A user outside `horizon-users` (brought in by a partial import, or taken out of the group) is out of the provisioner's reach: its commands, `deactivate-user` included, are refused for them until a realm admin adds them to the group.
+
+## The user name is the e-mail
+
+`registrationEmailAsUsername` keeps every account's user name equal to its e-mail, whoever makes or changes it, and everyone signs in with their e-mail. Without it, `user-correct` would leave the old address as the user name of an invited account (ADR-0027), so a realm without it refuses the command.
+
+A realm imported before this setting gets it without a new import: a realm admin turns on **Realm settings → Login → Email as username**, or runs `kcadm.sh update realms/horizon -s registrationEmailAsUsername=true`. Locally `make up` does it. An account whose user name is something else keeps it until the account is next edited.
 
 ## The provisioner's secret
 

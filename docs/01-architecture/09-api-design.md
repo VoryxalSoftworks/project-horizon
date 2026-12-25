@@ -50,8 +50,10 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/grid:ranges           (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
+│   ├── /{id}/carried-adjustments   (GET, report on the edits of a copy)
 │   ├── /{id}/exports               (POST)
 │   ├── /{id}/locks, /{id}/comments
+│   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
@@ -196,6 +198,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
 | `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
+| `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
 | `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
 | `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
@@ -212,6 +215,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
+| `run_of_another_scope` | 422 | The forecast run is of another scope | `modules.planning.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
 | `run_without_inventory_policies` | 409 | Forecast run has no inventory policies | `modules.forecasting.domain.run_policies` |
 | `run_without_ranges` | 409 | Forecast run has no ranges for groups | `modules.forecasting.domain.ranges` |
@@ -230,6 +234,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
 | `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
 | `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
+| `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
+| `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
+| `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
@@ -374,6 +381,8 @@ The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event
 3. A `set_total` over such edits is `409 adjustment_stale`. The problem adds `current`, the scope's total after the edits up to `seq`, and `adjustments`, the later edits.
 4. `POST …/adjustments/{adjustment_id}:undo`, with a `reason`, takes an edit back: `202` with a new edit, `undo`, that names it in `undoes`. While later edits of the same scope stand on it, it is `409 adjustment_built_on`, whose problem adds them as `adjustments`; undo those first. While one is being applied, `409 adjustments_pending`.
 5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
+6. `POST /v1/plan-versions/{plan_version_id}:copy` (#433), with a `name`, makes a new draft with the edits of this version, in any state, and answers `201` with it. A `run_id` puts them on another run: the published one of the same scope, else `409 run_not_published` or `422 run_of_another_scope`. Send an `Idempotency-Key`. The edits are applied in the background, as above. `409 adjustments_pending` while this version has edits to apply.
+7. `GET …/carried-adjustments` reports on the edits of such a draft: those that failed, and those whose effect, `delta`, differs from `delta_before`, that of the earlier version, by more than `threshold` of it (0.1 by default). `409 adjustments_pending` until all of them are applied ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)).
 
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 

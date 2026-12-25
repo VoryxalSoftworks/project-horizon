@@ -18,6 +18,10 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
     python -m horizon.entrypoints.admin tenant-close --tenant <id> --slug acme --reference <request id>
     python -m horizon.entrypoints.admin tenant-reopen --tenant <id> --slug acme
+    python -m horizon.entrypoints.admin user-export --user <id> --reference <request id> --output <new file>
+    python -m horizon.entrypoints.admin user-correct --user <id> --reference <request id> --changes <JSON file>
+    python -m horizon.entrypoints.admin user-delete --user <id> --reference <request id> --email-file <file>
+        [--leave-without-admin]
     python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
     python -m horizon.entrypoints.admin audit-seal --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin audit-enroll --tenant <id> [...] [--tenants-file F]
@@ -74,6 +78,10 @@ the user enrols again at their next sign-in, so the operator first confirms who 
 `tenant-close` ends the access of a tenant that leaves, and starts the 14 days after which its data may be erased;
 `tenant-reopen` undoes it (ADR-0026, docs/04-operations/tenant-offboarding.md). Neither deletes anything. They ask for
 the tenant's slug besides its id, and run with the database role `offboard_rt`, which no running process holds.
+`user-export`, `user-correct` and `user-delete` answer a user who asks for their data, its correction or its deletion
+(ADR-0027, docs/04-operations/data-subject-requests.md), in Keycloak and in every tenant, with the database role
+`subject_rt`, which no running process holds either. Personal data goes in and out through files, never through the
+command line or the output, which shells, job definitions and logs keep. `user-delete` cannot be undone.
 Every command here makes the context of a tenant it acts for with `horizon.core.operator.operator_context` (ADR-0021).
 
 `publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
@@ -89,6 +97,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import json
+import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -107,7 +118,7 @@ from horizon.core.clickhouse import (
     provision_tenant,
 )
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY, OFFBOARD
+from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY, OFFBOARD, SUBJECT
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
 from horizon.core.outbox import TOPIC
@@ -133,6 +144,8 @@ from horizon.modules.tenancy import api as tenancy
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
 # Commands that end or restore a tenant's access, with a database role of their own (ADR-0026).
 _CLOSING = frozenset({"tenant-close", "tenant-reopen"})
+# Commands that answer a data subject, with a database role of their own (ADR-0027).
+_SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
@@ -367,6 +380,61 @@ async def _reopen_tenant(settings: Settings, tenant_id: UUID, slug: str) -> bool
         await engine.dispose()
 
 
+async def _export_user(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.export_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                reference=reference,
+                actor=Actor.operator("user-export"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _correct_user(
+    settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction
+) -> list[UUID]:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.correct_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                correction=correction,
+                reference=reference,
+                actor=Actor.operator("user-correct"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _delete_user(
+    settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool
+) -> tenancy.Deletion:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.delete_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                email=email,
+                reference=reference,
+                leave_without_admin=leave_without_admin,
+                actor=Actor.operator("user-delete"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
 async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_previous: bool = True) -> None:
     """The tenants' ClickHouse users. Raises `SettingsError` when ClickHouse or its administrator is not set."""
     clickhouse = ClickHouse.from_settings(settings)
@@ -528,9 +596,63 @@ def _outbox_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
+    """Personal data is read from files and written to one, and never printed."""
+    if arguments.command == "user-export":
+        try:  # before the export is made and recorded; readable by its owner only
+            output = os.open(arguments.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError as error:
+            print(f"user-export: the output must be a new file ({type(error).__name__})", file=sys.stderr)
+            return 2
+        written = False
+        try:
+            with os.fdopen(output, "wb") as file:
+                made = asyncio.run(_export_user(settings, arguments.user, arguments.reference))
+                content = json.dumps(made.document, default=str, ensure_ascii=False, indent=2).encode()
+                file.write(content)
+            written = True
+        finally:
+            if not written:
+                arguments.output.unlink(missing_ok=True)
+        print(f"exported; audited in {len(made.tenants)} tenant(s); SHA-256 {hashlib.sha256(content).hexdigest()}")
+        return 0
+    try:
+        given = (arguments.changes if arguments.command == "user-correct" else arguments.email_file).read_text("utf-8")
+        values = json.loads(given) if arguments.command == "user-correct" else {}
+    except (OSError, ValueError) as error:  # never the text itself: it is personal data
+        print(f"{arguments.command}: the file cannot be read ({type(error).__name__})", file=sys.stderr)
+        return 2
+    if arguments.command == "user-correct":
+        correction = tenancy.correction_of(values if isinstance(values, dict) else {})
+        tenants = asyncio.run(_correct_user(settings, arguments.user, arguments.reference, correction))
+        print(f"corrected: {', '.join(correction.fields)}; audited in {len(tenants)} tenant(s)")
+        return 0
+    print("the user is locked out first; the deletion goes on about 6 minutes later", file=sys.stderr)
+    deleted = asyncio.run(
+        _delete_user(
+            settings,
+            arguments.user,
+            arguments.reference,
+            given,
+            leave_without_admin=arguments.leave_without_admin,
+        )
+    )
+    print(
+        f"account deleted, {deleted.deleted} row(s) deleted and {deleted.cleared} cleared; "
+        f"audited in {len(deleted.tenants)} tenant(s). What is kept, and why:"
+    )
+    for what, how_long, why in tenancy.kept_after_deletion():
+        print(f"- {what}. {how_long}. {why}")
+    for tenant_id in deleted.without_admin:
+        print(f"warning: tenant {tenant_id} has no tenant admin now: {_NEW_ADMIN}", file=sys.stderr)
+    return 0
+
+
 def _database_role(command: str) -> str:
     if command in _MEMBERS:
         return IDENTITY
+    if command in _SUBJECT:
+        return SUBJECT
     return OFFBOARD if command in _CLOSING else API
 
 
@@ -591,6 +713,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     for command in (close, reopen):
         command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
         command.add_argument("--slug", required=True, help="the tenant's slug, typed: it must match the id")
+    export = commands.add_parser("user-export", help="write what is held about a user to a new file")
+    export.add_argument("--output", type=Path, required=True, help="a file that does not exist yet")
+    correct = commands.add_parser("user-correct", help="correct a user's e-mail or name")
+    correct.add_argument(
+        "--changes", type=Path, required=True, help="a JSON file with email, first_name or last_name, the new values"
+    )
+    erase = commands.add_parser("user-delete", help="delete a user's data and account; it cannot be undone")
+    erase.add_argument("--email-file", type=Path, required=True, help="a file with the user's e-mail: it must match")
+    erase.add_argument("--leave-without-admin", action="store_true", help="go on for the last tenant admin of a tenant")
+    for command in (export, correct, erase):
+        command.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+        command.add_argument("--reference", required=True, help="the id of the request in the register, no names")
     seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
     check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
     due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")
@@ -668,6 +802,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command in _SUBJECT:
+            return _subject_command(arguments, settings)
         if arguments.command == "deactivate-user":
             ended = asyncio.run(_deactivate_user(settings, arguments.user))
             print(f"user deactivated, sessions ended; audited in {len(ended.tenants)} tenant(s)")

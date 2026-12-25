@@ -1101,6 +1101,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}:copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy Plan Version
+         * @description Make a draft from a version in any state, which does not change. The draft gets that version's edits, without
+         *     those that failed or were undone, as edits of its own (`carried_from`), applied in the background: until then
+         *     the grid says `pending`. On another run, totals keep their target and relative edits apply to the new
+         *     forecast; `carried-adjustments` reports what changed. `409 adjustments_pending` while the earlier version's own
+         *     edits are being applied. Send an `Idempotency-Key`: the same request then makes one draft.
+         */
+        post: operations["copy_plan_version_v1_plan_versions__plan_version_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}": {
         parameters: {
             query?: never;
@@ -1286,6 +1310,28 @@ export interface paths {
          *     undone. Send an `Idempotency-Key`: the same request is then one undo.
          */
         post: operations["undo_plan_adjustment_v1_plan_versions__plan_version_id__adjustments__adjustment_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/carried-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Carried Adjustments
+         * @description Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
+         *     not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
+         *     that was not made from another. `409 adjustments_pending` until all of them are applied.
+         */
+        get: operations["list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1971,6 +2017,11 @@ export interface components {
              * @description The `seq` of the edit that an undo takes back; null for the others
              */
             undoes: number | null;
+            /**
+             * Carried From
+             * @description The `seq` that it has in the version this one was made from (`based_on`); null when made here
+             */
+            carried_from: number | null;
             /** Scope */
             scope: components["schemas"]["ScopeOut"][];
             /**
@@ -2009,7 +2060,7 @@ export interface components {
             delta: number | null;
             /**
              * Error Code
-             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
              */
             error_code: string | null;
         };
@@ -2212,6 +2263,84 @@ export interface components {
          * @enum {string}
          */
         Bucket: "day" | "week" | "month" | "quarter";
+        /** CarriedAdjustmentOut */
+        CarriedAdjustmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Seq
+             * @description Its place among the version's edits, which are applied in this order
+             */
+            seq: number;
+            /** Base Seq */
+            base_seq: number;
+            /** @description `undo` takes back what an earlier edit added */
+            operation: components["schemas"]["Operation"];
+            /**
+             * Value
+             * @description Of an undo: what it adds in all
+             */
+            value: number;
+            /**
+             * Undoes
+             * @description The `seq` of the edit that an undo takes back; null for the others
+             */
+            undoes: number | null;
+            /**
+             * Carried From
+             * @description The `seq` that it has in the version this one was made from (`based_on`); null when made here
+             */
+            carried_from: number | null;
+            /** Scope */
+            scope: components["schemas"]["ScopeOut"][];
+            /**
+             * First
+             * Format: date
+             * @description The start of its first period
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description The start of its last period
+             */
+            last: string;
+            demand_type: components["schemas"]["DemandType"] | null;
+            /** Reason */
+            reason: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description A failed edit changed nothing */
+            status: components["schemas"]["EditStatus"];
+            /**
+             * Series
+             * @description How many series it changed, once applied
+             */
+            series: number | null;
+            /**
+             * Delta
+             * @description What it added in all, once applied
+             */
+            delta: number | null;
+            /**
+             * Error Code
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
+             */
+            error_code: string | null;
+            /**
+             * Delta Before
+             * @description What it added in all in the earlier version; `delta` is what it adds here
+             */
+            delta_before: number;
+        };
         /** ChannelIn */
         ChannelIn: {
             /**
@@ -2358,6 +2487,11 @@ export interface components {
              * @description The `seq` of the edit that an undo takes back; null for the others
              */
             undoes: number | null;
+            /**
+             * Carried From
+             * @description The `seq` that it has in the version this one was made from (`based_on`); null when made here
+             */
+            carried_from: number | null;
             /** Scope */
             scope: components["schemas"]["ScopeOut"][];
             /**
@@ -2396,7 +2530,7 @@ export interface components {
             delta: number | null;
             /**
              * Error Code
-             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, `periods_gone` or `demand_type_required` when an edit of an earlier version does not fit the run, or `not_applied` for a fault of the service
              */
             error_code: string | null;
             /**
@@ -2431,6 +2565,13 @@ export interface components {
         CursorPage_AuditEventOut_: {
             /** Items */
             items: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[CarriedAdjustmentOut] */
+        CursorPage_CarriedAdjustmentOut_: {
+            /** Items */
+            items: components["schemas"]["CarriedAdjustmentOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -4283,6 +4424,16 @@ export interface components {
          * @enum {string}
          */
         PlanStatus: "draft" | "in_review" | "published" | "superseded" | "frozen";
+        /** PlanVersionCopyIn */
+        PlanVersionCopyIn: {
+            /** Name */
+            name: string;
+            /**
+             * Run Id
+             * @description The published forecast run of the same scope, to apply the edits to it. Without it, the copy stays on the earlier version's run
+             */
+            run_id?: string | null;
+        };
         /** PlanVersionIn */
         PlanVersionIn: {
             /**
@@ -4318,6 +4469,11 @@ export interface components {
              * Format: uuid
              */
             run_id: string;
+            /**
+             * Based On
+             * @description The earlier version whose edits it was made with, if any
+             */
+            based_on: string | null;
             /**
              * Hierarchies
              * @description The version of each hierarchy the plan was made with, by the hierarchy's name
@@ -14709,6 +14865,155 @@ export interface operations {
             };
         };
     };
+    copy_plan_version_v1_plan_versions__plan_version_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanVersionCopyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanVersionOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found; Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found" | "run_not_found";
+                    };
+                };
+            };
+            /** @description Edits are still being applied; Idempotency-Key in use; Forecast run is not the published one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustments_pending" | "idempotency_key_in_use" | "run_not_published";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Idempotency-Key reused with another request; The forecast run is of another scope; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotency_key_reused" | "run_of_another_scope" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
     read_plan_version_v1_plan_versions__plan_version_id__get: {
         parameters: {
             query?: never;
@@ -16160,6 +16465,153 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get: {
+        parameters: {
+            query?: {
+                /** @description A share of `delta_before`: 0.1 is 10 % */
+                threshold?: number;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_CarriedAdjustmentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Edits are still being applied */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustments_pending";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
                     };
                 };
             };
