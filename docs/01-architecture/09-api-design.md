@@ -230,6 +230,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
 | `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
 | `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
+| `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
+| `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
+| `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
