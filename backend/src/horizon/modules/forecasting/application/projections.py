@@ -163,8 +163,8 @@ async def redrive_run(
     actor: audit.Actor,
     beat: Beat = lambda: None,
 ) -> Loaded:
-    """The run's load once more (`project_run`: what is there is not sent again), audited. A run whose load was
-    already recorded is not loaded again; the event says so."""
+    """The run's load once more (`project_run`: what is there is not sent again), audited. Of a run whose load was
+    already recorded, only missing inventory policies are sent; the event says that it was already loaded."""
     async with unit_of_work.transaction(context) as connection:
         before = await projections_table.get_loaded(connection, run_id)
     loaded = await project_run(unit_of_work, storage, clickhouse, identities, context, run_id, beat)

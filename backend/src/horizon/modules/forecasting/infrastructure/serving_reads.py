@@ -174,6 +174,7 @@ async def list_policies(
         sql += " AND item_code = {only:String}"
         params["only"] = item_code
     if after is not None:
+        sql += " AND item_code >= {item:String}"  # for the primary index, which the next condition does not use
         sql += f" AND {_POLICY_KEY} > ({{item:String}}, {{location:String}}, {{type:String}})"
         params |= {"item": after[0], "location": after[1], "type": after[2]}
     sql += f" ORDER BY {_POLICY_KEY} LIMIT {{limit:UInt32}}"
