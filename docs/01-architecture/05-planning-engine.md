@@ -141,7 +141,7 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 - **Consistency for readers:** a grid read includes the `seq` that its numbers have, and whether later edits are still being applied. The targets stay those of [frontend §3](10-frontend.md#3-the-planning-grid): under 1 s for small scopes, and under 3 s for 50,000 series.
 - **Idempotency:** a request carries an `Idempotency-Key`; retries cannot apply twice.
 - **Submission** waits for the edits: `409 adjustments_pending`.
-- **Many edits** are folded into one row per series, so reads stay fast, and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
+- **Many edits** are folded into one row per series, so reads stay fast, also between edits that are applied one after the other, as those of a copy (§5.4), and the log can make every row again ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)).
 - **Later:** `plan_version.updated` over WebSocket (#109).
 
 ### 5.3 Concurrency and conflicts
