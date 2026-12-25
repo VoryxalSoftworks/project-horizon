@@ -44,6 +44,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
+from horizon.modules.forecasting.domain.runs import Pin, compared_with
 from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
@@ -221,6 +222,98 @@ def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, 
         assert "chosen" not in models
         rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
         assert {r["item_code"]: r["model"] for r in rows} == {r["item_code"]: r["model"] for r in selection}
+
+    scenario_with(tenants, scenario)
+
+
+def compared(plan: forecasting.RunManifest, previous: uuid.UUID) -> forecasting.RunManifest:
+    return replace(plan, configuration=compared_with(plan.configuration, previous))
+
+
+async def weights_by_item(
+    storage: ObjectStorage, tenant: TenantContext, run_id: uuid.UUID
+) -> dict[str, dict[str, float]]:
+    found: dict[str, dict[str, float]] = {}
+    for row in (await forecasting.read_selection_weights(storage, tenant, run_id)).to_pylist():
+        found.setdefault(row["item_code"], {})[row["model"]] = row["weight"]
+    return found
+
+
+def test_a_repeated_run_compares_with_the_run_of_its_manifest(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        # The first run has one model only, and the second more, which are better for some series.
+        few = replace(EVERY_MODEL, challengers=("naive",))
+        first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1), settings=few))
+        plan = compared(manifest(snapshot.id, settings=EVERY_MODEL), first)
+        one, _ = await produced(work, storage, acme, plan)
+        alone, _ = await produced(work, storage, acme, manifest(snapshot.id, settings=EVERY_MODEL))
+        # A later publication changes nothing: the manifest names the run.
+        await released(work, storage, acme, manifest(snapshot.id, settings=few))
+        two, _ = await produced(work, storage, acme, plan)
+        lake = TenantLake(storage, acme)
+        listed = [
+            json.loads(await lake.read_file(lake.layout.forecast_run(run), forecasting.OUTPUT_MANIFEST))["tables"]
+            for run in (one, two)
+        ]
+        assert listed[0] == listed[1]
+
+        rows = (await forecasting.read_selection(storage, acme, one)).to_pylist()
+        decided = {row["item_code"]: row["decided_by"] for row in rows}
+        before, free, now = [await weights_by_item(storage, acme, run) for run in (first, alone, one)]
+        assert set(decided.values()) <= {"kept", "rule"} and "kept" in decided.values()
+        assert now == {item: before[item] if how == "kept" else free[item] for item, how in decided.items()}
+        assert "decided_by" not in (await forecasting.read_selection(storage, acme, alone)).column_names
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_of_another_scope_or_tenant_is_not_compared_with(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        globex = await new_tenant(tenants, "globex")
+        theirs = await released(work, storage, globex, manifest((await committed(globex, history())).id))
+        elsewhere = await released(work, storage, acme, manifest(snapshot.id, scope="other"))
+        later = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS + 1)))
+        running = uuid.uuid4()
+        await runs.register_run(work, acme, running, manifest(snapshot.id), code_version="test", actor=ACTOR)
+        for previous in (theirs, elsewhere, later, running, uuid.uuid4()):
+            with pytest.raises(forecasting.RunInputsChanged):
+                plan = compared(manifest(snapshot.id), previous)
+                await runs.register_run(work, acme, uuid.uuid4(), plan, code_version="test", actor=ACTOR)
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_pinned_model_is_used_recorded_and_scored(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
+        pins = (Pin(model="seasonal_naive", item_code="A"), Pin(model="ets", item_code="B"))
+        plan = compared(manifest(snapshot.id, settings=replace(RUN_SETTINGS, pins=pins)), first)
+        run_id = await released(work, storage, acme, plan)
+
+        run = await runs.get_run(work, acme, run_id)
+        assert (run.pins, run.compared_run_id) == (pins, first)
+        rows = {r["item_code"]: r for r in (await forecasting.read_selection(storage, acme, run_id)).to_pylist()}
+        assert [(rows[item]["model"], rows[item]["decided_by"]) for item in "AB"] == [
+            ("seasonal_naive", "pinned"),
+            ("ets", "pinned"),
+        ]
+        assert rows["C"]["decided_by"] in {"kept", "rule"}
+        weights = await weights_by_item(storage, acme, run_id)
+        assert (weights["A"], weights["B"]) == ({"seasonal_naive": 1.0}, {"ets": 1.0})
+
+        holdout = week(WEEKS - RUN_SETTINGS.backtest.horizon)  # scored: the choice is the pinned model's forecast
+        for item, model in (("A", "seasonal_naive"), ("B", "ets")):
+            chosen, own = [
+                [
+                    row["forecast"]
+                    for row in (await forecasting.read_backtest(storage, acme, run_id, holdout, name)).to_pylist()
+                    if row["item_code"] == item
+                ]
+                for name in ("chosen", model)
+            ]
+            assert chosen == own
+        made = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert {r["model"] for r in made if r["item_code"] == "A"} == {"seasonal_naive"}
 
     scenario_with(tenants, scenario)
 

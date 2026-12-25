@@ -10,7 +10,7 @@ from uuid import UUID
 
 from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import LOAD_WINDOW
-from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
+from horizon.modules.forecasting.domain.runs import Json, RunManifest, RunRequest, pins_from
 
 FORECAST_TASK_QUEUE = "horizon-forecast"
 # Compute alone: one run holds a tenant's panel in memory, so its workers take one at a time
@@ -52,6 +52,16 @@ def _inventory_of(raw: dict[str, str]) -> UUID | None:
     return None if found is None else UUID(found)
 
 
+def _models(request: RunRequest) -> dict[str, Json]:
+    """What says which models a series has. Absent when not given, as `_inventory`."""
+    found: dict[str, Json] = {}
+    if request.pins is not None:
+        found["pins"] = [pin.as_json() for pin in request.pins]
+    if request.previous_run_id is not None:
+        found["previous_run_id"] = str(request.previous_run_id)
+    return found
+
+
 def manifest_json(manifest: RunManifest) -> str:
     return json.dumps(
         {
@@ -82,6 +92,7 @@ def request_json(request: RunRequest) -> str:
     return json.dumps(
         {
             **_inventory(request.inventory_snapshot_id),
+            **_models(request),
             "scope": request.scope,
             "snapshot_id": str(request.snapshot_id),
             "as_of": request.as_of.isoformat(),
@@ -113,4 +124,6 @@ def parse_request(body: str) -> RunRequest:
         decision_lag=(int(first), int(last)),
         origins=int(backtest["origins"]),
         inventory_snapshot_id=_inventory_of(raw),
+        pins=pins_from(raw["pins"]) if "pins" in raw else None,
+        previous_run_id=UUID(raw["previous_run_id"]) if "previous_run_id" in raw else None,
     )

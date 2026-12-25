@@ -1805,6 +1805,7 @@ export interface components {
              */
             seasonal_naive: components["schemas"]["PeriodValue"][];
         };
+        Code: string;
         /** CreatedOut */
         CreatedOut: {
             /**
@@ -3412,6 +3413,39 @@ export interface components {
          */
         Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
         /**
+         * PinModel
+         * @description A model chosen by hand for the series that have every code given: all the keys of the data's grain name one
+         *     series, fewer name a group, such as an item in every location.
+         */
+        PinModel: {
+            /**
+             * Model
+             * @description The only model of those series
+             * @enum {string}
+             */
+            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm";
+            item_code?: components["schemas"]["Code"] | null;
+            location_code?: components["schemas"]["Code"] | null;
+            customer_code?: components["schemas"]["Code"] | null;
+            channel_code?: components["schemas"]["Code"] | null;
+        };
+        /** PinOut */
+        PinOut: {
+            /** Model */
+            model: string;
+            /**
+             * Item Code
+             * @description Null when the pin is for every item, as for the other codes
+             */
+            item_code: string | null;
+            /** Location Code */
+            location_code: string | null;
+            /** Customer Code */
+            customer_code: string | null;
+            /** Channel Code */
+            channel_code: string | null;
+        };
+        /**
          * PlanStatus
          * @enum {string}
          */
@@ -3628,6 +3662,16 @@ export interface components {
             /** Configuration Sha256 */
             configuration_sha256: string;
             /**
+             * Compared Run Id
+             * @description The run whose models each series keeps unless the new ones are better by a margin; null for none
+             */
+            compared_run_id: string | null;
+            /**
+             * Pins
+             * @description The models chosen by hand; the one with the most codes wins, then the first
+             */
+            pins: components["schemas"]["PinOut"][];
+            /**
              * Created At
              * Format: date-time
              */
@@ -3674,6 +3718,16 @@ export interface components {
             horizon: number;
             /** Configuration Sha256 */
             configuration_sha256: string;
+            /**
+             * Compared Run Id
+             * @description The run whose models each series keeps unless the new ones are better by a margin; null for none
+             */
+            compared_run_id: string | null;
+            /**
+             * Pins
+             * @description The models chosen by hand; the one with the most codes wins, then the first
+             */
+            pins: components["schemas"]["PinOut"][];
             /**
              * Created At
              * Format: date-time
@@ -3748,6 +3802,11 @@ export interface components {
              */
             window: number;
             backtest: components["schemas"]["BacktestRequest"];
+            /**
+             * Pins
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them
+             */
+            pins?: components["schemas"]["PinModel"][] | null;
         };
         /** RunStartedOut */
         RunStartedOut: {

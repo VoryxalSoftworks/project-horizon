@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from conftest import connect_as
+from test_backtest_runs import history
+from test_demand_snapshots import committed
+from test_forecast_runs import AS_OF, RUN_SETTINGS, manifest, released
 from test_ingestion import SD2_MAPPING as MAPPING
 from test_ingestion import new_tenant, runtime
 from test_inventory_snapshots import body as balances
@@ -16,10 +20,12 @@ from test_inventory_snapshots import committed as committed_inventory
 from test_upload_routes import VIEWER, Api, ingested, uploaded, with_api
 from workflow import BACKTEST, as_of_after
 
-from horizon.core.db_roles import ADMIN, API
+from horizon.core.db_roles import ADMIN, API, WORKER
 from horizon.core.http.pagination import PageParams
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit import api as audit
+from horizon.modules.forecasting.domain.runs import Pin, RunRequest
+from horizon.modules.forecasting.http import router
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -172,3 +178,66 @@ def test_an_expired_key_reused_for_other_settings_starts_another_run(
     assert first.status_code == again.status_code == other.status_code == 202
     assert again.json()["id"] == first.json()["id"]  # the same settings: the same run, never a second one
     assert other.json()["id"] != first.json()["id"] and other.json()["horizon"] == 8
+
+
+def test_pins_are_kept_by_the_next_run_until_removed(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[RunRequest] = []
+
+    async def start(*args: Any, run_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN401
+        asked.append(args[-1])
+        return run_id
+
+    monkeypatch.setattr(router, "start_forecast_run", start)
+    pins = (Pin(model="ets", item_code="A"), Pin(model="seasonal_naive", item_code="B"))
+
+    async def scenario(api: Api) -> tuple[str, list[int], Any]:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await committed(acme, history())
+        settings = replace(RUN_SETTINGS, pins=pins)
+        async with runtime(WORKER) as (work, storage):
+            published = await released(work, storage, acme, manifest(snapshot.id, settings=settings))
+        backtest = {"horizon": 4, "step": 4, "decision_lag": [2, 3], "origins": 3}
+        fields = {"snapshot_id": str(snapshot.id), "as_of": AS_OF.isoformat(), "horizon": 4, "window": 30}
+        codes = []
+        for change in (
+            {},
+            {"pins": []},
+            {"pins": [{"model": "tsb", "item_code": "C"}]},
+            {"scope": "other"},
+            {"as_of": "2026-06-01"},  # before the published run, which has seen the holdout
+        ):
+            sent = {**fields, "backtest": backtest, **change}
+            codes.append((await api.http.post("/v1/forecast-runs", json=sent, headers=api.caller(acme))).status_code)
+        shown = await api.http.get(f"/v1/forecast-runs/{published}", headers=api.caller(acme))
+        return str(published), codes, shown.json()
+
+    published, codes, shown = with_api(scenario)
+
+    assert codes == [202] * 5
+    assert [request.pins for request in asked] == [pins, (), (Pin(model="tsb", item_code="C"),), None, pins]
+    previous = [None if r.previous_run_id is None else str(r.previous_run_id) for r in asked]
+    assert previous == [published, published, published, None, None]
+    assert [(pin["model"], pin["item_code"], pin["location_code"]) for pin in shown["pins"]] == [
+        ("ets", "A", None),
+        ("seasonal_naive", "B", None),
+    ]
+    assert shown["compared_run_id"] is None
+
+
+@pytest.mark.parametrize("pin", [{"model": "arima", "item_code": "A"}, {"model": "ets"}, {"item_code": "A"}])
+def test_an_unknown_model_cannot_be_pinned(migrated: str, tenants: list[TenantContext], pin: dict[str, str]) -> None:
+    async def scenario(api: Api) -> Any:  # noqa: ANN401
+        acme = await new_tenant(tenants, "acme")
+        sent = {
+            "snapshot_id": str(uuid.uuid4()),
+            "as_of": "2026-08-03",
+            "horizon": 4,
+            "window": 30,
+            "backtest": BACKTEST,
+            "pins": [pin],
+        }
+        return await api.http.post("/v1/forecast-runs", json=sent, headers=api.caller(acme))
+
+    assert with_api(scenario).status_code == 422

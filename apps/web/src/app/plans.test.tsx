@@ -45,6 +45,8 @@ const run: Run = {
   as_of: "2027-01-04",
   horizon: 52,
   configuration_sha256: "0".repeat(64),
+  compared_run_id: null,
+  pins: [],
   created_at: "2026-12-23T10:00:00Z",
   finished_at: "2026-12-23T11:00:00Z",
   published_at: "2026-12-23T11:00:00Z",
