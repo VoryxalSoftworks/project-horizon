@@ -1137,7 +1137,7 @@ wheels = [
 
 [[package]]
 name = "horizon"
-version = "0.12.0"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -1145,6 +1145,7 @@ dependencies = [
     { name = "boto3" },
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpcore" },
     { name = "httpx" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-asyncpg" },
@@ -1212,6 +1213,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.35" },
     { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpcore", specifier = ">=1.0.9" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.1" },
     { name = "opentelemetry-instrumentation-asyncpg", specifier = ">=0.67b1" },

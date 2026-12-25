@@ -33,6 +33,7 @@ Horizon is a **monorepo**. Everything that ships together lives together: backen
 │   │   │   ├── scenarios/
 │   │   │   ├── copilot/
 │   │   │   ├── notifications/
+│   │   │   ├── webhooks/
 │   │   │   ├── billing/
 │   │   │   └── audit/
 │   │   ├── ml/                   # forecasting engine internals (models, backtest, selection)

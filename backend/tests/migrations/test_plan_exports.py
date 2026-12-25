@@ -37,6 +37,7 @@ from horizon.modules.forecasting.workflows import export_activities
 from horizon.modules.planning import api as planning
 from horizon.modules.planning.application import export_rows
 from horizon.modules.planning.application.export_rows import read_plan_rows
+from horizon.modules.planning.domain import edits as rules
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -170,6 +171,27 @@ def test_an_export_has_the_edits_it_was_asked_with(grid: Run) -> None:
         late = await asyncio.to_thread(lambda: pa.concat_tables(blocks))
         assert late.column_names == header
         same(late.to_pylist(), before)
+
+    grid(scenario)
+
+
+def test_an_undo_and_a_fold_are_right_in_an_export(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1)
+
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        edit = await plan.edit("scale", 2, ("location", 1, ["L1"]))
+        edited = expected(plan)
+        first = await finished(g, plan.id, "parquet")
+        await plan.edit("scale", 1.5, ("location", 1, ["L2"]))
+        await plan.undo(edit)
+        assert await plan.folds()
+        same(await file_of(g, plan.id, "parquet"), expected(plan))
+        # The file asked for before the undo, made after it and after the fold.
+        _, blocks, _ = await read_plan_rows(
+            g.work, g.serving.clickhouse, g.serving.identities, g.acme, uuid.UUID(plan.id), first["edits_seq"]
+        )
+        same((await asyncio.to_thread(lambda: pa.concat_tables(blocks))).to_pylist(), edited)
 
     grid(scenario)
 

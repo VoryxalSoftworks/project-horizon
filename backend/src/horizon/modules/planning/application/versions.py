@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.pagination import PageParams
 from horizon.core.http.preconditions import Precondition
 from horizon.core.ids import uuid7
+from horizon.core.outbox import write_event
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
@@ -20,6 +22,8 @@ from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersi
 from horizon.modules.planning.infrastructure import adjustments_table, versions_table
 
 PLAN_VERSION = "plan_version"  # the audit target type
+PUBLISHED_TOPIC = "planning.version_published"
+_EVENTS = uuid.UUID("5d0c7a52-6f0e-4d5b-9a43-1c8f2be71330")  # namespace of the ids of planning's events
 ACTIONS = {
     Move.SUBMIT: "plan_version.submitted",
     Move.REOPEN: "plan_version.reopened",
@@ -72,8 +76,9 @@ async def move_version(
     expected: Precondition,
     actor: Actor,
 ) -> PlanVersion:
-    """Move the version the caller saw. Publishing one supersedes the scope's published version. Raises
-    PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending or PreconditionFailed, and then changes nothing."""
+    """Move the version the caller saw. Publishing one supersedes the scope's published version and writes its
+    `planning.version_published` event. Raises PlanVersionNotFound, PlanVersionWrongState,
+    AdjustmentsPending or PreconditionFailed, and then changes nothing."""
     async with unit_of_work.transaction(context) as connection:
         scope = (await _existing(connection, version_id)).scope
         await versions_table.lock_scope(connection, context.tenant_id, scope)
@@ -92,6 +97,15 @@ async def move_version(
                 await _record(connection, context, actor, "plan_version.superseded", replaced, by=version_id)
         await versions_table.move_version(connection, version, move, to, actor.id)
         await _record(connection, context, actor, ACTIONS[move], version)
+        if to is PlanStatus.PUBLISHED:  # once in a version's life, so its id names the event
+            payload: dict[str, str | int] = {
+                "plan_version_id": str(version_id),
+                "version": version.version,
+                "run_id": str(version.run_id),
+                "scope": scope,
+            }
+            event_id = uuid.uuid5(_EVENTS, f"{PUBLISHED_TOPIC}:{version_id}")
+            await write_event(connection, context, event_id, PUBLISHED_TOPIC, payload)
         return await _existing(connection, version_id)
 
 
