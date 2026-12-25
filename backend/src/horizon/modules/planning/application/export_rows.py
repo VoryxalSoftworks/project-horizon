@@ -25,7 +25,9 @@ from horizon.modules.planning.domain.grid import step
 from horizon.modules.planning.infrastructure import adjustments_table, export_reads, grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
 
-BLOCK_SERIES = 2_000  # as the blocks of a forecast run's export
+# Each block makes ClickHouse look through the whole run, whose series are in no order of codes: large blocks keep them
+# few, and 500,000 rows are some tens of MB.
+BLOCK_ROWS = 500_000
 MEASURES = ("statistical", "consensus")
 HEADER = [*KEYS, "period_start", *MEASURES]
 
@@ -40,35 +42,38 @@ async def read_plan_rows(
 ) -> tuple[list[str], Iterator[pa.Table], int]:
     """The header, the blocks and how many rows they have in all, by the series' codes and the period. The plan's
     numbers have its edits up to `edits_seq`, whatever came later. The blocks are for a thread other than the event
-    loop's, which reads them from ClickHouse as they are asked for. Raises PlanVersionNotFound, and ProjectionMismatch
-    where ClickHouse does not hold the run."""
+    loop's, which reads them from ClickHouse as they are asked for; they end in a ProjectionMismatch where it does not
+    hold every series that the run was loaded with. Raises PlanVersionNotFound."""
     async with unit_of_work.transaction(context) as connection:
         version = await versions_table.get_version(connection, version_id)
         if version is None:
             raise PlanVersionNotFound("no such plan version")
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
+        series = await grid_loads_table.loaded_series(connection, version.run_id)
         failed = (await adjustments_table.progress(connection, version_id)).failed
-    if run is None:
+    if run is None or series is None:
         raise ProjectionMismatch(f"run {version.run_id}: exported before it was loaded")
     applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq))
     numbers = Numbers(version_id, version.run_id, {}, run.periods, applied)
     serving = Serving(clickhouse, identities)
-    series = await export_reads.count_series(serving, context, numbers)
+    limit = max(1, BLOCK_ROWS // run.periods)
     starts = [step(run.first, place, run.bucket) for place in range(run.periods)]
     loop = asyncio.get_running_loop()
 
     def blocks() -> Iterator[pa.Table]:
         after, read = None, 0
-        while read < series:
-            asked = export_reads.read_block(serving, context, numbers, after, BLOCK_SERIES)
+        while True:
+            asked = export_reads.read_block(serving, context, numbers, after, limit)
             found = asyncio.run_coroutine_threadsafe(asked, loop).result()
+            read += found.num_rows
             if not found.num_rows:
                 break
-            read += found.num_rows
             after = tuple(str(found.column(key)[-1].as_py()) for key in KEYS)
             yield block_of(found, starts)
+            if found.num_rows < limit:
+                break
         if read != series:  # never a file that lacks some
-            raise ProjectionMismatch(f"run {version.run_id}: ClickHouse answered {read} of {series} series")
+            raise ProjectionMismatch(f"run {version.run_id}: ClickHouse holds {read} of its {series} series")
 
     return HEADER, blocks(), series * run.periods
 

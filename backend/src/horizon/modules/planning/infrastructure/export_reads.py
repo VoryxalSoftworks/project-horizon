@@ -19,15 +19,6 @@ type Codes = tuple[str, ...]  # of a series, by KEYS
 _AFTER = ", ".join(f"{{after_{key}:String}}" for key in KEYS)
 
 
-async def count_series(serving: Serving, context: TenantContext, numbers: Numbers) -> int:
-    (row,) = await serving.query(
-        context,
-        "SELECT countIf(first_lag = 1) AS series FROM forecast_series WHERE run_id = {run:UUID}",
-        {"run": numbers.run_id},
-    )
-    return int(str(row["series"]))
-
-
 async def read_block(
     serving: Serving, context: TenantContext, numbers: Numbers, after: Codes | None, limit: int
 ) -> pa.Table:

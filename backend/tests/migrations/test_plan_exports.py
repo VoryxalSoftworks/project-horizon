@@ -221,7 +221,7 @@ def test_an_edit_makes_the_next_export_a_new_one(grid: Run) -> None:
 
 
 def test_the_blocks_hold_every_series_once(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(export_rows, "BLOCK_SERIES", 7)  # the grid's lake parts cut series: some have two rows
+    monkeypatch.setattr(export_rows, "BLOCK_ROWS", 7 * HORIZON)  # the grid's lake parts cut series: some have two rows
 
     async def scenario(g: Grid) -> None:
         plan = await Plan.new(g)
@@ -336,6 +336,23 @@ def test_a_forecast_run_is_not_exported_as_a_plan(grid: Run) -> None:
         run_id = (await g.ask("GET", f"/plan-versions/{g.version}")).json()["run_id"]
         body = {"kind": "plan", "format": "csv"}
         assert (await g.ask("POST", f"/forecast-runs/{run_id}/exports", json=body)).status_code == 422
+
+    grid(scenario)
+
+
+def test_an_export_that_lacks_series_fails(grid: Run) -> None:
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+        run_id = (await g.ask("GET", f"/plan-versions/{plan.id}")).json()["run_id"]
+        # The run was loaded with one series more than ClickHouse holds now.
+        change = "UPDATE planning.grid_loads SET rows = rows + $1 WHERE target_id = $2"
+        await g.admin.execute(change, 1, uuid.UUID(run_id))
+        try:
+            failed = await finished(g, plan.id, "csv")
+        finally:
+            await g.admin.execute(change, -1, uuid.UUID(run_id))
+        assert (failed["status"], failed["error_code"]) == ("failed", "projection_mismatch")
+        assert (await finished(g, plan.id, "csv"))["status"] == "ready"  # asking again makes it again
 
     grid(scenario)
 

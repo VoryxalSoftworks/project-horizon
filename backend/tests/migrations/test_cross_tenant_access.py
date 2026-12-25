@@ -593,6 +593,8 @@ async def fill(world: World) -> None:
         for step in steps:
             response = await world.request(api, f"{move}:{step}", acme)
             assert response.status_code == 200, response.text
+    # Exported as it is: an edit that the sweep makes stays pending, and no plan is exported before its edits.
+    ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
     world.ids |= ready
     world.inputs["plan_version_id"] = world.ids["plan_version_id"]
     await run("planning.grid.load")

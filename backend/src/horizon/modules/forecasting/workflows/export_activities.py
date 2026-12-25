@@ -9,6 +9,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from horizon.core.auditing import audited, not_audited
+from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
@@ -47,7 +48,7 @@ class ExportActivities:
         beating = asyncio.create_task(_heartbeat())
         try:
             made = await make_export(self._unit_of_work, self._storage, _tenant(), UUID(arg.export_id), self._plan_rows)
-        except (ForecastingError, IngestionError) as error:  # asking again cannot change them
+        except (ForecastingError, IngestionError, ProjectionMismatch) as error:  # asking again cannot change them
             raise ApplicationError(str(error), type=error.code, non_retryable=True) from None
         finally:
             beating.cancel()

@@ -386,9 +386,23 @@ def test_the_export_queue_runs_two_exports_per_process_with_tenant_scoped_audite
         assert audited_actions(activity) is not None, activity
 
 
+def test_the_export_queue_reads_plans_with_the_workers_own_clients() -> None:
+    from horizon.entrypoints.worker import FORECAST_EXPORT_QUEUE, registration_of
+    from horizon.modules.planning import api as planning
+
+    resources = _ExportResources()
+    resources.unit_of_work, resources.clickhouse, resources.identities = object(), object(), object()
+    (factory,) = registration_of(FORECAST_EXPORT_QUEUE).activity_factories
+    make = factory(resources)[0]  # type: ignore[arg-type]  # never called
+    rows = make.__self__._plan_rows
+
+    assert rows.func is planning.read_plan_rows
+    assert rows.args == (resources.unit_of_work, resources.clickhouse, resources.identities)
+
+
 class _ExportResources:
-    unit_of_work = None
+    unit_of_work: object = None
     storage = None
-    clickhouse = None
-    identities = None
+    clickhouse: object = None
+    identities: object = None
     code_version = "test"
