@@ -1275,3 +1275,16 @@ acceptance = [
   "A cross-tenant test covers the route",
 ]
 prereqs = ["p0-start-run-screen"]
+
+# #447, found in #388
+[[issue]]
+key = "p1-export-older-runs"
+milestone = "m1-forecasting"
+area = "forecasting"
+title = "forecasting: export runs made by older method versions"
+outcome = "A completed forecast run can be exported after the code moves on. Today an export reads the run's settings with the check meant for computing, so raising the version of any method (as #361 and #388 do for stockouts) makes the exports of every completed run that used it fail, although an export only reads stored results."
+acceptance = [
+  "The forecast and holdout exports of a completed run work when its method versions are older than the code's",
+  "Registering or computing a run still refuses other method versions",
+]
+prereqs = ["p1-api-export"]

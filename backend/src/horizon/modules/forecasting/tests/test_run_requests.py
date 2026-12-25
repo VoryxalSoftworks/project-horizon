@@ -17,7 +17,7 @@ from horizon.ml.backtest import BacktestSettings
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.application import run_requests
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
-from horizon.modules.forecasting.domain.runs import RunRequest
+from horizon.modules.forecasting.domain.runs import Pin, RunRequest, Stability
 from horizon.modules.forecasting.workflows.run_input import (
     COMPUTE_WINDOW,
     RUN_BUDGET,
@@ -65,6 +65,19 @@ def test_a_request_keeps_its_inventory_snapshot() -> None:
     assert parse_request(request_json(asked)) == asked
     assert parse_manifest(manifest_json(manifest)) == manifest
     assert manifest.inventory_snapshot_id == asked.inventory_snapshot_id
+
+
+def test_a_request_keeps_its_pins_and_the_run_it_is_compared_with() -> None:
+    pins = (Pin(model="ets", item_code="A", channel_code="web"),)
+    asked = replace(REQUEST, pins=pins, previous_run_id=uuid.uuid4())
+    assert parse_request(request_json(asked)) == asked
+    manifest = manifest_of(asked)
+    settings = RunSettings.from_configuration(manifest.configuration)
+    assert asked.previous_run_id is not None
+    assert (settings.pins, settings.stability) == (pins, Stability(asked.previous_run_id))
+    # Without pins a request has those of the published run; with an empty list it has none.
+    cleared = replace(REQUEST, pins=())
+    assert parse_request(request_json(cleared)) == cleared and request_json(cleared) != request_json(REQUEST)
 
 
 def test_the_input_of_a_run_without_inventory_is_as_before() -> None:
