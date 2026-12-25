@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine, Generator
 from datetime import date
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -24,7 +25,7 @@ from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.errors import PlanVersionNotFound
 from horizon.modules.planning.domain.grid import step
 from horizon.modules.planning.infrastructure import adjustments_table, export_reads, grid_loads_table, versions_table
-from horizon.modules.planning.infrastructure.edit_reads import Numbers
+from horizon.modules.planning.infrastructure.edit_reads import Numbers, count_added
 
 # Each block makes ClickHouse look through the whole run while its series are in no order of codes: large blocks keep
 # them few, and 500,000 rows are some tens of MB.
@@ -52,12 +53,15 @@ async def read_plan_rows(
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         series = await grid_loads_table.loaded_series(connection, version.run_id)
         failed = (await adjustments_table.progress(connection, version_id)).failed
-        folded = await adjustments_table.fold_before(connection, version_id, edits_seq)
+        folded, rows = await adjustments_table.fold_before(connection, version_id, edits_seq)
     if run is None or series is None:
         raise ProjectionMismatch(f"run {version.run_id}: exported before it was loaded")
+    serving = Serving(clickhouse, identities)
+    # A replay may leave an older fold without its rows: those of the edits are then read instead.
+    if folded and await count_added(partial(serving.query, context), "plan_folds", version_id, folded) != rows:
+        folded = 0
     applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
     numbers = Numbers(version_id, version.run_id, {}, run.periods, applied)
-    serving = Serving(clickhouse, identities)
     limit = max(1, BLOCK_ROWS // run.periods)
     starts = [step(run.first, place, run.bucket) for place in range(run.periods)]
     loop = asyncio.get_running_loop()

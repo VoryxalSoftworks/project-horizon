@@ -216,11 +216,11 @@ def test_an_export_reads_the_last_fold_before_its_edits(grid: Run, monkeypatch: 
         assert await plan.folds() == [1, 3]  # the edits of the whole plan
         for seq, rows in enumerate(wanted):
             same(await at(seq), rows)
-        # What the blocks do not read may go: the edits that the fold of each export has.
-        await plan.lose("plan_edits", "seq = 1")
+        await plan.lose("plan_folds", "seq = 1")  # as a replay leaves it, which makes the last one again
         for seq in (1, 2):
             same(await at(seq), wanted[seq])
-        await plan.lose("plan_edits", "seq IN (2, 3)")
+        # What the blocks do not read may go: the edits that are in the fold.
+        await plan.lose("plan_edits", "seq <= 3")
         for seq in (3, 4):
             same(await at(seq), wanted[seq])
 
