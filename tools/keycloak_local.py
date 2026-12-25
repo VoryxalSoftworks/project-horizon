@@ -3,7 +3,7 @@
 - The realm `horizon` of infra/keycloak/horizon-realm.json, imported when it is missing. Compose imports it on
   start; CI's service container starts before the checkout, so this imports it there, with its `${NAME:default}`
   placeholders (the SMTP settings) resolved from the environment as Keycloak's own import does.
-  An existing realm is not brought up to date: one imported before the fine-grained admin permissions (#307) is
+  An existing realm is not brought up to date, except for `registrationEmailAsUsername` (#465): one imported before the fine-grained admin permissions (#307) is
   refused, since `horizon-provisioner` reaches too much there and the admin API cannot set all of them.
 - The local secrets of the realm's confidential clients, `horizon-provisioner` and `horizon-members`.
 
@@ -84,6 +84,10 @@ def bootstrap(settings: Settings, *, timeout: float = 30) -> None:
                 f"the local realm {realm} is older than its file: delete it in the admin console ({base}/admin, "
                 "Realm settings > Action > Delete) and run this again, or run `make reset`"
             )
+        elif not found.json().get("registrationEmailAsUsername"):
+            http.put(
+                admin, json={"registrationEmailAsUsername": True}
+            ).raise_for_status()
         for client_id, secret in secrets.items():
             assert secret is not None
             client = _client(http, admin, client_id)

@@ -1,0 +1,436 @@
+"""Answering a user who asks for their data (issue #465, ADR-0027) on a migrated throwaway database, with the identity
+provider in memory: what an export holds, what a correction and a deletion change, and a stop at each step. The real
+Keycloak is in test_data_subjects_access.py. Run `make up` first."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import asyncpg
+import pytest
+from members_support import InMemoryDirectory, User
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from test_ingestion import new_tenant, runtime
+
+from horizon.core.db_roles import ADMIN, API, SUBJECT
+from horizon.core.http.pagination import PageParams
+from horizon.core.operator import operator_context
+from horizon.core.personal_data import USER_DATA, OnDeletion
+from horizon.core.tenancy import TenantContext
+from horizon.core.unit_of_work import UnitOfWork
+from horizon.modules.audit import api as audit
+from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.application import data_subjects
+
+pytestmark = pytest.mark.integration
+ACTOR = audit.Actor.operator("test")
+Connect = Callable[[str, str], Awaitable[asyncpg.Connection]]
+SHA = "0" * 64
+WRITTEN = ("planning.adjustments", "reason")  # a text someone typed: the customer's to answer (ADR-0027)
+
+
+class Directory(InMemoryDirectory):
+    """The members' directory, with accounts that can be read whole, corrected and deleted."""
+
+    async def tenant_organizations(self) -> list[tenancy.Organization]:
+        return list(self.organizations.values())
+
+    async def account_data(self, user_id: UUID) -> Mapping[str, object]:
+        user = self._user(user_id)
+        return {"id": str(user.id), "email": user.email}
+
+    async def correct_account(self, user_id: UUID, correction: tenancy.Correction) -> None:
+        self._call("correct_account")
+        if correction.email is not None:
+            self._user(user_id).email = correction.email
+
+    async def end_sessions(self, user_id: UUID) -> None:
+        self._call("end_sessions")
+        await super().end_sessions(user_id)
+
+    async def delete_account(self, user_id: UUID) -> None:
+        self._call("delete_account")
+        self.users.pop(user_id, None)
+
+
+class Stage:
+    """Three tenants: the user is a member of two and left the third. Someone else is in each place too."""
+
+    def __init__(self, tenants: list[TenantContext], subject: UnitOfWork, api: UnitOfWork, root: asyncpg.Connection):
+        self.acme, self.beta, self.former = tenants
+        self.tenants, self.subject, self.api, self.root = tenants, subject, api, root
+        self.directory = Directory(*(each.tenant_id for each in tenants))
+        both = (self.acme.tenant_id, self.beta.tenant_id)
+        self.ana = self.directory.user("ana@example.test", *both, roles={"viewer"})
+        self.bruno = self.directory.user("bruno@example.test", *both, roles={"tenant-admin"})
+
+    async def seed(self) -> None:
+        for tenant in self.tenants:
+            for user, other in ((self.ana, self.bruno), (self.bruno, self.ana)):
+                await seed(self.root, tenant.tenant_id, user, other, listed=tenant is not self.former)
+
+    async def delete(self, email: str = "ana@example.test", user: UUID | None = None, **options: Any) -> Any:  # noqa: ANN401
+        async def pause(seconds: float) -> None:
+            assert seconds >= 300, "an access token lives for 5 minutes with the clock skew"
+
+        return await tenancy.delete_user(
+            self.subject,
+            user_id=user or self.ana.id,
+            email=email,
+            reference="DSR-1",
+            leave_without_admin=options.get("leave_without_admin", False),
+            actor=ACTOR,
+            directory=options.get("directory", self.directory),
+            contexts=operator_context,
+            pause=options.get("pause", pause),
+        )
+
+    async def correct(self, user: User | None = None, **values: str) -> list[UUID]:
+        return await tenancy.correct_user(
+            self.subject,
+            user_id=(user or self.ana).id,
+            correction=tenancy.correction_of(values),
+            reference="DSR-1",
+            actor=ACTOR,
+            directory=self.directory,
+            contexts=operator_context,
+        )
+
+    async def export(self) -> tenancy.Export:
+        return await tenancy.export_user(
+            self.subject,
+            user_id=self.ana.id,
+            reference="DSR-1",
+            actor=ACTOR,
+            directory=self.directory,
+            contexts=operator_context,
+        )
+
+    async def recorded(self, tenant: TenantContext) -> list[tuple[str, dict[str, Any]]]:
+        wanted = audit.EventFilter(actor_id="test")
+        found, _ = await audit.list_events(self.api, tenant, wanted, PageParams(limit=50, cursor=None))
+        return [(each.action, dict(each.details)) for each in reversed(found) if each.target_type == "user"]
+
+    async def rows(self, user: User) -> dict[tuple[str, str], int]:
+        """Where a row of any table names the user or their address, and in which column: read as the superuser."""
+        found: dict[tuple[str, str], int] = {}
+        tables = await self.root.fetch(
+            "SELECT n.nspname AS s, c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname NOT LIKE 'pg\\_%' "
+            "AND n.nspname <> 'information_schema'"
+        )
+        for table in tables:
+            name = f"{table['s']}.{table['t']}"
+            for row in await self.root.fetch(f'SELECT * FROM "{table["s"]}"."{table["t"]}"'):  # noqa: S608
+                for column, value in row.items():
+                    if str(user.id) in str(value) or user.email in str(value):
+                        found[name, column] = found.get((name, column), 0) + 1
+        return found
+
+
+async def seed(root: asyncpg.Connection, tenant: UUID, user: User, other: User, *, listed: bool) -> None:
+    """A row of the user in every place of USER_DATA; `other` takes part where two people do."""
+    me, them, member, notice, run, version = str(user.id), str(other.id), uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def put(table: str, **values: object) -> None:
+        names = ", ".join(values)
+        marks = ", ".join(f"${number}" for number in range(2, len(values) + 2))
+        await root.execute(f"INSERT INTO {table} (tenant_id, {names}) VALUES ($1, {marks})", tenant, *values.values())  # noqa: S608
+
+    if listed:
+        await put("tenancy.members", id=member, user_id=me, email=user.email, roles=["viewer"], state="active")
+        await put(
+            "tenancy.member_changes",
+            **{"id": uuid4(), "member_id": member, "kind": "invite", "email": user.email, "locale": "en"},
+            **{"roles": ["viewer"], "requested_by": them},
+        )
+    await put("identity.user_preferences", user_id=me, locale="en")
+    await put("notifications.preferences", user_id=me, kind="run_completed", in_app=True, mail=False)
+    await put("notifications.notices", id=notice, user_id=me, kind="run_completed", run_id=run, scope="s", in_app=True)
+    await put("notifications.deliveries", notice_id=notice)
+    scope = f"s-{member.hex[:8]}"
+    await put("forecasting.run_schedules", scope=scope, every="daily", at_time=time(12), time_zone="UTC", saved_by=me)
+    fixed = {"scope": scope, "snapshot_id": uuid4(), "as_of": date(2026, 1, 1), "horizon": 1, "configuration": "{}"}
+    await put(
+        "forecasting.runs", id=run, **fixed, configuration_sha256=SHA, code_version="secret of the run", requested_by=me
+    )
+    await root.execute(
+        "INSERT INTO planning.plan_versions (tenant_id, id, scope, version, name, run_id, created_by, status, "
+        "submitted_at, submitted_by, published_at, published_by, frozen_at, frozen_by) "
+        "VALUES ($1, $2, $3, 1, 'secret of the plan', $4, $5, 'frozen', now(), $5, now(), $5, now(), $5)",
+        *(tenant, version, scope, run, me),
+    )
+    edit = {"seq": 1, "base_seq": 0, "operation": "delta", "value": 1.0, "scope": "[]"}
+    period = {"first_period": date(2026, 1, 1), "last_period": date(2026, 1, 1)}
+    await put(
+        "planning.adjustments",
+        **{"id": uuid4(), "plan_version_id": version, "reason": f"secret: {other.email}", "created_by": me},
+        **edit,
+        **period,
+    )
+    key = {"name": "secret of the key", "secret_sha256": b"0" * 32, "permissions": ["data.read"]}
+    await put("identity.api_keys", id=uuid4(), **key, created_by=me, expires_at=datetime.now(UTC) + timedelta(days=30))
+    hook = {
+        "url": "https://secret.example.test",
+        "events": ["plan_version.published"],
+        "secret": b"0" * 40,
+        "secret_key": b"0",
+    }
+    await put("webhooks.endpoints", id=uuid4(), **hook, created_by=me)
+    await put(
+        "core.outbox", event_id=uuid4(), topic="forecasting.run_completed", payload=json.dumps({"requested_by": me})
+    )
+    event = {"actor_type": "user", "ip": "192.0.2.7" if user.email.startswith("ana") else "198.51.100.9"}
+    agent = "browser of " + user.email.split("@")[0]
+    for target_type, target_id in (("forecast_run", str(run)), ("user", them), ("member", str(uuid4()))):
+        target = {"target_type": target_type, "target_id": target_id}
+        details = json.dumps({"roles_before": f"of {target_type}"})
+        await put(
+            "audit.events", id=uuid4(), actor_id=me, action="a.b", **target, details=details, user_agent=agent, **event
+        )
+
+
+def on_stage(database: str, connect: Connect, scenario: Callable[[Stage], Awaitable[None]]) -> None:
+    async def main() -> None:
+        tenants: list[TenantContext] = []
+        for name in ("acme", "beta", "former"):
+            await new_tenant(tenants, name)
+        root = await connect(ADMIN, database)
+        try:
+            await root.execute("SET session_replication_role = replica")  # rows without the ones they point to
+            async with runtime(SUBJECT) as (subject, _), runtime(API) as (api, _):
+                stage = Stage(tenants, subject, api, root)
+                await stage.seed()
+                await scenario(stage)
+        finally:
+            await root.close()
+
+    asyncio.run(main())
+
+
+def test_an_export_has_everything_of_the_user_and_nothing_of_anybody_else(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        made = await stage.export()
+        assert sorted(made.tenants) == sorted(each.tenant_id for each in stage.tenants)  # the one they left too
+        content = json.dumps(made.document, default=str)
+        for theirs in (str(stage.bruno.id), stage.bruno.email, "198.51.100.9", "browser of bruno", "secret"):
+            assert theirs not in content, theirs
+        for own in (str(stage.ana.id), stage.ana.email, "192.0.2.7", "browser of ana", "another user"):
+            assert own in content, own
+        tenants: Any = made.document["tenants"]
+        assert [each["member"] for each in tenants] == [
+            each.tenant_id != stage.former.tenant_id for each in stage.tenants
+        ]
+        readable = {each.purpose for each in USER_DATA if each.exports}
+        assert {part["purpose"] for each in tenants for part in each["data"]} == readable
+        for tenant in stage.tenants:
+            ((action, details),) = await stage.recorded(tenant)
+            assert (action, details["reference"]) == ("user.data_exported", "DSR-1") and details["rows"] > 10
+            assert set(details) == {"reference", "rows"}
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_deletion_leaves_the_user_only_where_the_declaration_says(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        others = await stage.rows(stage.bruno)
+        named = {(each.table, column) for each in USER_DATA for column in each.holds}
+        assert set(await stage.rows(stage.ana)) <= named | {WRITTEN}
+
+        done = await stage.delete()
+
+        assert sorted(done.tenants) == sorted(each.tenant_id for each in stage.tenants)
+        assert stage.ana.id not in stage.directory.users and stage.ana.sessions_ended == 1
+        kept = {
+            (each.table, column) for each in USER_DATA if each.on_deletion is OnDeletion.KEEP for column in each.holds
+        }
+        left = await stage.rows(stage.ana)
+        assert set(left) <= kept | {WRITTEN}
+        assert ("audit.events", "actor_id") in left and ("planning.adjustments", "created_by") in left
+        after = await stage.rows(stage.bruno)
+        assert after == others  # nobody else lost anything
+        assert stage.bruno.enabled and stage.bruno.sessions_ended == 0
+        for tenant in stage.tenants:
+            events = await stage.recorded(tenant)
+            assert [action for action, _ in events] == ["user.data_deleted", "user.account_deleted"]
+            assert events[0][1]["rows_deleted"] >= 3 and "@" not in str(events)
+
+    on_stage(migrated, connect, scenario)
+
+
+@pytest.mark.parametrize("step", ["end_sessions", "pause", "second tenant", "delete_account", "last events"])
+def test_a_deletion_that_stopped_is_completed_by_the_same_command(
+    migrated: str, connect: Connect, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    async def scenario(stage: Stage) -> None:
+        async def fails(_: float) -> None:
+            raise tenancy.IdentityProviderUnavailable("stopped")
+
+        original, calls = data_subjects.record, 0
+
+        async def record(*arguments: Any, **options: Any) -> None:  # noqa: ANN401
+            nonlocal calls
+            calls += 1
+            if calls == {"second tenant": 2, "last events": 5}.get(step):
+                raise tenancy.IdentityProviderUnavailable("stopped")
+            await original(*arguments, **options)
+
+        monkeypatch.setattr(data_subjects, "record", record)
+        stage.directory.fail = [step]
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await stage.delete(**({"pause": fails} if step == "pause" else {}))
+        if step != "last events":
+            assert not stage.ana.enabled, "locked out, and the account still there"
+            assert stage.ana.id in stage.directory.users
+
+        stage.directory.fail = []
+        await stage.delete()
+        assert stage.ana.id not in stage.directory.users
+        assert ("tenancy.members", "email") not in await stage.rows(stage.ana)
+        for tenant in stage.tenants:
+            assert (await stage.recorded(tenant))[-1][0] == "user.account_deleted"
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_what_a_last_token_writes_during_the_wait_is_deleted_too(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        async def writes(_: float) -> None:
+            await stage.root.execute(
+                "UPDATE identity.user_preferences SET locale = 'pt-BR' WHERE user_id = $1", str(stage.ana.id)
+            )
+            await stage.root.execute(
+                "INSERT INTO notifications.preferences (tenant_id, user_id, kind, in_app, mail) "
+                "VALUES ($1, $2, 'run_failed', true, true)",
+                stage.acme.tenant_id,
+                str(stage.ana.id),
+            )
+
+        await stage.delete(pause=writes)
+        assert not {name for name, _ in await stage.rows(stage.ana)} & {
+            "identity.user_preferences",
+            "notifications.preferences",
+        }
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_deletion_is_refused_before_anything_changes(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        before = await stage.rows(stage.ana)
+        with pytest.raises(tenancy.AccountEmailMismatch):
+            await stage.delete("bruno@example.test")
+        with pytest.raises(tenancy.UserNotFound):
+            await stage.delete(user=uuid4())  # a mistyped id with the right address deletes nobody
+        with pytest.raises(tenancy.LastTenantAdmin) as refused:
+            await stage.delete("bruno@example.test", stage.bruno.id)
+        assert str(stage.acme.tenant_id) in str(refused.value) and str(stage.beta.tenant_id) in str(refused.value)
+        assert await stage.rows(stage.ana) == before
+        assert stage.ana.enabled and stage.bruno.enabled and stage.bruno.sessions_ended == 0
+        assert [await stage.recorded(tenant) for tenant in stage.tenants] == [[], [], []]
+
+        done = await stage.delete("bruno@example.test", stage.bruno.id, leave_without_admin=True)
+        assert sorted(done.without_admin) == sorted([stage.acme.tenant_id, stage.beta.tenant_id])
+        assert (await stage.recorded(stage.acme))[0][1]["tenant_admins"] == "none left"
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_an_admin_is_deleted_once_someone_else_is_one(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        stage.ana.roles.add("tenant-admin")
+        assert (await stage.delete("bruno@example.test", stage.bruno.id)).without_admin == []
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_rows_back_from_a_backup_are_deleted_without_the_account(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        del stage.directory.users[stage.ana.id]
+        with pytest.raises(tenancy.AccountEmailMismatch):  # the tenant's list still has the address
+            await stage.delete("bruno@example.test")
+        assert (await stage.delete()).deleted > 0
+        assert ("tenancy.members", "user_id") not in await stage.rows(stage.ana)
+        assert ("tenancy.members", "user_id") in await stage.rows(stage.bruno)
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_correction_reaches_every_tenant_and_names_no_value(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        old = stage.ana.email
+        stage.directory.fail = ["correct_account"]
+        with pytest.raises(tenancy.IdentityProviderUnavailable):
+            await stage.correct(email="ana.new@example.test")
+        assert await stage.recorded(stage.acme) == []
+
+        done = await stage.correct(email="ana.new@example.test", first_name="Ana")
+        assert sorted(done) == sorted([stage.acme.tenant_id, stage.beta.tenant_id])
+        assert stage.ana.email == "ana.new@example.test" and stage.ana.sessions_ended == 1
+        listed = await stage.root.fetch("SELECT email FROM tenancy.members WHERE user_id = $1", str(stage.ana.id))
+        assert [row["email"] for row in listed] == ["ana.new@example.test"] * 2
+        assert not await stage.root.fetch("SELECT 1 FROM tenancy.member_changes WHERE email = $1", old)
+        for tenant in (stage.acme, stage.beta):
+            details = {"reference": "DSR-1", "fields": "email,first_name"}
+            assert await stage.recorded(tenant) == [("user.corrected", details)]
+        await stage.correct(first_name="Ana")
+        assert stage.ana.sessions_ended == 1  # a name signs nobody out
+
+    on_stage(migrated, connect, scenario)
+
+
+def test_a_correction_is_refused_before_anything_changes(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        with pytest.raises(tenancy.AddressTaken):  # another account
+            await stage.correct(email="bruno@example.test")
+        del stage.directory.users[stage.bruno.id]
+        with pytest.raises(tenancy.AddressTaken):  # another member, whose account is gone
+            await stage.correct(email="bruno@example.test")
+        stage.ana.federated = True
+        with pytest.raises(tenancy.FederatedUser):
+            await stage.correct(first_name="Ana")
+        with pytest.raises(tenancy.InvalidReference):
+            await tenancy.export_user(
+                stage.subject,
+                user_id=stage.ana.id,
+                reference="Ana Silva",
+                actor=ACTOR,
+                directory=stage.directory,
+                contexts=operator_context,
+            )
+        assert stage.ana.email == "ana@example.test" and stage.ana.sessions_ended == 0
+        assert [await stage.recorded(tenant) for tenant in stage.tenants] == [[], [], []]
+
+    on_stage(migrated, connect, scenario)
+
+
+REFUSED = (
+    "SELECT reason FROM planning.adjustments",
+    "SELECT name FROM planning.plan_versions",
+    "SELECT configuration FROM forecasting.runs",
+    "SELECT secret_sha256 FROM identity.api_keys",
+    "SELECT payload FROM core.outbox",
+    "DELETE FROM audit.events",
+    "UPDATE audit.events SET actor_id = 'x'",
+    "UPDATE tenancy.members SET roles = '{tenant-admin}'",
+    "UPDATE planning.adjustments SET created_by = 'x'",
+)
+
+
+def test_the_role_reads_no_business_value_and_changes_no_record(migrated: str, connect: Connect) -> None:
+    async def scenario(stage: Stage) -> None:
+        for statement in REFUSED:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                async with stage.subject.transaction(stage.acme) as connection:
+                    await connection.execute(text(statement))
+        async with stage.subject.transaction(stage.acme) as connection:  # and sees one tenant at a time
+            found = await connection.execute(text("SELECT DISTINCT tenant_id FROM audit.events"))
+            assert list(found.scalars()) == [stage.acme.tenant_id]
+
+    on_stage(migrated, connect, scenario)

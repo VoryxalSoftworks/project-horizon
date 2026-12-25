@@ -29,7 +29,9 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationExists,
     tenant_id_of,
 )
+from horizon.modules.tenancy.domain.data_subjects import Correction
 from horizon.modules.tenancy.domain.errors import (
+    AddressTaken,
     IdentityProviderUnavailable,
     InvitationNotPossible,
     ManagedMember,
@@ -45,6 +47,17 @@ ROLES_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
 _WEB_CLIENT = "horizon-web"  # the client an invited user goes on to
 _PAGE = 100  # members a request lists
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
+# What an account holds about its user, as an export shows it. A credential's data and key stay out.
+_ACCOUNT = (
+    *("id", "username", "email", "emailVerified", "firstName", "lastName", "attributes", "enabled"),
+    *("createdTimestamp", "requiredActions"),
+)
+_ACCOUNT_PARTS = {
+    "sessions": ("start", "lastAccess", "ipAddress"),
+    "credentials": ("type", "userLabel", "createdDate"),
+    "federated-identity": ("identityProvider", "userId", "userName"),
+    "consents": ("clientId", "grantedClientScopes", "createdDate"),
+}
 # Credential types of a second factor: a reset deletes these and keeps the password.
 _SECOND_FACTORS = frozenset({"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"})
 
@@ -316,6 +329,62 @@ class KeycloakOrganizations:
         for credential_id in second:
             await self._request("DELETE", f"{credentials}/{credential_id}", allowed=(404,))
         return len(second)
+
+    async def tenant_organizations(self) -> list[Organization]:
+        found: list[Organization] = []
+        first = 0
+        while True:
+            params = {"briefRepresentation": "false", "first": str(first), "max": str(_PAGE)}
+            answer = _json(await self._request("GET", "/organizations", params=params))
+            found += _organizations(answer)
+            assert isinstance(answer, list)  # `_organizations` refused anything else
+            if len(answer) < _PAGE:
+                return [each for each in found if each.tenant_id is not None]
+            first += _PAGE
+
+    async def account_data(self, user_id: UUID) -> dict[str, object]:
+        user = await self._user(user_id)
+        data: dict[str, object] = {name: user[name] for name in _ACCOUNT if user.get(name) is not None}
+        for part, shown in _ACCOUNT_PARTS.items():
+            found = _json(await self._request("GET", f"/users/{user_id}/{part}"))
+            if not isinstance(found, list):
+                raise IdentityProviderRefused("the identity provider answered a list request with something else")
+            data[part] = [{name: each[name] for name in shown if name in each} for each in found]
+        data["roles"] = sorted(await self.roles_of(user_id))
+        return data
+
+    async def correct_account(self, user_id: UUID, correction: Correction) -> None:
+        user = await self._user(user_id)
+        # As in `set_locale`: the profile and the attributes are replaced as a whole.
+        profile = {name: user[name] for name in ("username", "email", "firstName", "lastName") if user.get(name)}
+        profile |= {
+            name: value
+            for name, value in (("firstName", correction.first_name), ("lastName", correction.last_name))
+            if value is not None
+        }
+        if correction.email is not None and correction.email != user.get("email"):
+            # The realm keeps the user name equal to the address (`registrationEmailAsUsername`). It is sent too, so
+            # that a realm imported before that refuses, rather than keep the old address as the user name.
+            profile |= {"email": correction.email, "username": correction.email, "emailVerified": False}
+        body = {**profile, "attributes": user.get("attributes") or {}}
+        response = await self._request("PUT", f"/users/{user_id}", json=body, allowed=(400, 409))
+        if response.status_code == 409:
+            raise AddressTaken("another account has this address")
+        if response.status_code == 400:
+            raise IdentityProviderRefused(
+                "the identity provider does not take the correction: a value it refuses, or a realm without "
+                "registrationEmailAsUsername (infra/keycloak/README.md)"
+            )
+
+    async def delete_account(self, user_id: UUID) -> None:
+        await self._request("DELETE", f"/users/{user_id}", allowed=(404,))
+
+    async def _user(self, user_id: UUID) -> dict[str, object]:
+        response = await self._request("GET", f"/users/{user_id}", allowed=(404,))
+        user = _json(response)
+        if response.status_code == 404 or not isinstance(user, dict):
+            raise UserNotFound("the identity provider has no user with this id")
+        return user
 
     async def _request(
         self,

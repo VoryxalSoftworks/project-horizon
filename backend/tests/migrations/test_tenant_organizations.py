@@ -267,8 +267,8 @@ def test_the_provisioner_cannot_map_a_role_of_the_api(admin: Any) -> None:  # no
 def test_the_provisioner_reaches_every_new_user_but_no_service_account(admin: Any) -> None:  # noqa: ANN401
     """The group its permissions are for is a default group: users made through the admin API, as an invitation does,
     and through a tenant's identity provider join it."""
-    name, tenant_id = slug(), uuid4()
-    admin.post("/users", {"username": name, "email": f"{name}@example.test", "enabled": True})
+    name, tenant_id = f"{slug()}@example.test", uuid4()
+    admin.post("/users", {"username": name, "email": name, "enabled": True})
     (invited,) = admin.get("/users", username=name, exact="true")
     admin.track(f"/users/{invited['id']}")
     made = admin.organization(tenant_id)

@@ -213,3 +213,27 @@ class MemberChangeNotFound(TenancyError):
     code = "member_change_not_found"
     status = 404
     title = "Member change not found"
+
+
+class AccountEmailMismatch(TenancyError):
+    """The e-mail given is not the one of the user named: one of the two is wrong."""
+
+    code = "account_email_mismatch"
+    status = 409
+    title = "User and e-mail do not match"
+
+
+class AddressTaken(TenancyError):
+    """Another account, or another member of one of the user's tenants, has the address."""
+
+    code = "address_taken"
+    status = 409
+    title = "Address taken"
+
+
+class InvalidCorrection(TenancyError):
+    """A correction names an e-mail, a first name or a last name, and each has a valid value."""
+
+    code = "invalid_correction"
+    status = 422
+    title = "Invalid correction"
