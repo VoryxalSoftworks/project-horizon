@@ -19,6 +19,7 @@ export function apiFor(me: Me): (request: Request) => Response {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
     if (pathname === "/api/v1/feature-flags") return Response.json({ flags: [] });
+    if (pathname === "/api/v1/notifications/unread-count") return Response.json({ unread: 0 });
     if (pathname === "/api/version") return Response.json({ version: "1.2.3" });
     return Response.json({ items: [], next_cursor: null });
   };

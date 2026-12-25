@@ -39,6 +39,7 @@ apps/web/src/
 │   ├── sop/          # cycles, stages, decisions
 │   ├── data/         # connectors, imports, DQ reports, mapping wizard
 │   ├── copilot/      # side panel
+│   ├── notifications/ # the user's own notices, and where they want them
 │   ├── developers/   # the developer portal, open without a sign-in
 │   └── admin/        # users, roles, SSO, usage, billing
 ├── lib/              # api client, ws client, formatting, telemetry
@@ -60,6 +61,8 @@ The members screen (`features/admin`, #413) at `/admin/members` lists a tenant's
 The audit log screen (`features/admin`, #86) at `/admin/audit` shows the tenant's [audit log](08-multi-tenancy-and-security.md#10-audit-log), the newest first, and needs `audit.read`. Its filters (days in the browser's time zone, action, person, id of what was changed) are in the address, so a view can be reloaded and shared. Actions are in words: `tools/tests/test_web_labels.py` fails for one without them. A person is shown by address while they are a member, and by id afterwards.
 
 The API keys screen (`features/admin`, #400) at `/admin/api-keys` lists the [API keys](08-multi-tenancy-and-security.md) of a tenant's own systems, makes and revokes them, and needs `api_keys.manage`. A new key's text is shown once and held only in the state of the open page: never in storage, the address, a log or a form field. Making a key cannot be repeated safely, so when the answer is lost the screen reads the list again and says that a key may have been made. As in the audit log, a maker is shown by address while they are a member.
+
+The notifications (`features/notifications`, #444) are open to everyone signed in, like [the API's routes](09-api-design.md#2-resource-overview). The header links to `/notifications` with the unread count; the list opens each one's forecast run, which marks it read, and `/notifications/preferences` turns each kind on or off, in the app and by mail. The count is read when the app opens, after one is marked read, and every 60 seconds while the page is visible and in use. After five minutes without a pointer or a key nothing is read until the user is back, since a read can renew the token and an idle user's session must go idle (§2.1). So the load follows the tabs in use, not the tabs open.
 
 An invitation's mail leads to the home page, where a user without a role can accept it. The roles come with a token issued after the change is done, so the app renews its token and reads `GET /v1/me` at growing intervals, for a minute at most, until it shows them. Accepting takes a click: it is recorded as the invitee's act.
 
