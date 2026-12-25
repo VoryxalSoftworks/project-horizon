@@ -15,7 +15,7 @@ from retention_support import Past, with_past
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from temporalio.worker import Worker
-from test_clickhouse_projections import SPIKE, Loading
+from test_clickhouse_projections import SPIKE, Loading, run_with_serving
 from test_forecast_runs import ACTOR
 from test_ingestion import grants, new_tenant
 from test_projection_retention import events, forecast_rows, with_retention
@@ -37,6 +37,7 @@ from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RUN_LIFETIME
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
 from horizon.modules.forecasting.workflows.retention_starter import start_due_run_retention
+from horizon.modules.planning.application import plan_retention
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -428,3 +429,19 @@ def test_a_new_reference_to_a_run_or_a_plan_must_be_known_to_retention(migrated:
         }
 
     asyncio.run(scenario())
+
+
+def test_a_new_clickhouse_table_of_a_run_or_a_plan_must_be_emptied_too(clickhouse_database: str) -> None:
+    async def scenario(s: Any) -> None:  # noqa: ANN401
+        rows = await s.clickhouse.query(
+            s.admin,
+            "SELECT c.name AS key, c.table AS name FROM system.columns c JOIN system.tables t "
+            "ON t.database = c.database AND t.name = c.table WHERE c.database = {db:String} "
+            "AND c.name IN ('run_id', 'plan_version_id') AND t.engine LIKE '%MergeTree'",  # those that hold rows
+            {"db": s.clickhouse.database},
+        )
+        found = {(str(row["key"]), str(row["name"])) for row in rows}
+        emptied = {("run_id", name) for name in run_retention.TABLES}
+        assert found == emptied | {("plan_version_id", name) for name in plan_retention.TABLES}
+
+    run_with_serving(scenario)
