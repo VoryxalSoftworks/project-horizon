@@ -112,9 +112,10 @@ def collect(gh: Any, issues: Iterable[dict]) -> tuple[dict[int, dict], list[dict
 
 
 def load_contributions(path: pathlib.Path) -> dict[str, Any]:
-    """Offline input in collect()'s shape: {"details": {number: ...}, "prs": [...]}."""
+    """Offline input: {"details": {number: ...}, "prs": [...]} as collect() gives, "activity" as activity.collect()."""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    return {"details": {int(k): v for k, v in raw.get("details", {}).items()}, "prs": raw.get("prs", [])}
+    return {"details": {int(k): v for k, v in raw.get("details", {}).items()}, "prs": raw.get("prs", []),
+            "activity": raw.get("activity", {"prs": [], "main": []})}
 
 
 # --------------------------------------------------------------------------- scoring (pure)
@@ -196,9 +197,12 @@ def _rank(items: list[dict], prs: list[dict], since: dt.datetime | None) -> list
 
 
 def contributors(
-    issues: list[dict], details: dict[int, dict], prs: list[dict], cfg: workbot.Config, *, as_of: str
+    issues: list[dict], details: dict[int, dict], prs: list[dict], cfg: workbot.Config, *, as_of: str,
+    items: list[dict] | None = None,
 ) -> dict[str, Any]:
-    items = verified_items(issues, details, cfg)
+    """The board. Pass `items` when verified_items() already ran, so that it doesn't warn twice."""
+    if items is None:
+        items = verified_items(issues, details, cfg)
     return {
         "window_days": WINDOW_DAYS,
         "all_time": _rank(items, prs, None),

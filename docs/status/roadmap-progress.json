@@ -1,30 +1,30 @@
 {
-  "schema": 2,
-  "as_of": "2026-12-12T20:51:16Z",
-  "repository": "VoryxalSoftworks/forecasting-saas-project",
+  "schema": 3,
+  "as_of": "2026-12-25T04:12:01Z",
+  "repository": "VoryxalSoftworks/project-horizon",
   "totals": {
-    "done": 38,
-    "in_review": 2,
-    "in_progress": 1,
-    "ready": 19,
-    "blocked": 114,
-    "untracked": 5,
-    "total": 179,
-    "percent": 21.2
+    "done": 137,
+    "in_review": 9,
+    "in_progress": 7,
+    "ready": 17,
+    "blocked": 93,
+    "untracked": 6,
+    "total": 269,
+    "percent": 50.9
   },
   "phases": [
     {
       "key": "phase-0",
       "title": "Phase 0 — Foundations",
       "counts": {
-        "done": 38,
-        "in_review": 2,
+        "done": 99,
+        "in_review": 5,
         "in_progress": 1,
-        "ready": 17,
-        "blocked": 24,
-        "untracked": 5,
-        "total": 87,
-        "percent": 43.7
+        "ready": 11,
+        "blocked": 14,
+        "untracked": 6,
+        "total": 136,
+        "percent": 72.8
       },
       "milestones": [
         {
@@ -32,14 +32,14 @@
           "title": "M0.1 Local foundation",
           "due": "2027-01-08",
           "counts": {
-            "done": 18,
-            "in_review": 1,
-            "in_progress": 0,
-            "ready": 1,
+            "done": 28,
+            "in_review": 2,
+            "in_progress": 1,
+            "ready": 8,
             "blocked": 0,
             "untracked": 3,
-            "total": 23,
-            "percent": 78.3
+            "total": 42,
+            "percent": 66.7
           }
         },
         {
@@ -47,14 +47,14 @@
           "title": "M0.2 Data foundation",
           "due": "2027-01-29",
           "counts": {
-            "done": 10,
+            "done": 15,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 2,
+            "ready": 0,
             "blocked": 0,
             "untracked": 0,
-            "total": 12,
-            "percent": 83.3
+            "total": 15,
+            "percent": 100.0
           }
         },
         {
@@ -62,14 +62,14 @@
           "title": "M0.3 First local forecast",
           "due": "2027-02-19",
           "counts": {
-            "done": 1,
+            "done": 9,
             "in_review": 0,
-            "in_progress": 1,
+            "in_progress": 0,
             "ready": 1,
-            "blocked": 6,
+            "blocked": 0,
             "untracked": 1,
-            "total": 10,
-            "percent": 10.0
+            "total": 11,
+            "percent": 81.8
           }
         },
         {
@@ -77,14 +77,14 @@
           "title": "M0.4 Core platform",
           "due": "2027-03-05",
           "counts": {
-            "done": 7,
-            "in_review": 1,
+            "done": 30,
+            "in_review": 2,
             "in_progress": 0,
-            "ready": 7,
-            "blocked": 6,
+            "ready": 0,
+            "blocked": 1,
             "untracked": 0,
-            "total": 21,
-            "percent": 33.3
+            "total": 33,
+            "percent": 90.9
           }
         },
         {
@@ -92,14 +92,14 @@
           "title": "M0.5 App shell and first screens",
           "due": "2027-03-19",
           "counts": {
-            "done": 1,
-            "in_review": 0,
+            "done": 14,
+            "in_review": 1,
             "in_progress": 0,
-            "ready": 3,
-            "blocked": 3,
+            "ready": 0,
+            "blocked": 0,
             "untracked": 0,
-            "total": 7,
-            "percent": 14.3
+            "total": 15,
+            "percent": 93.3
           }
         },
         {
@@ -107,14 +107,14 @@
           "title": "M0.6 Sandbox foundation",
           "due": "2027-04-02",
           "counts": {
-            "done": 1,
+            "done": 3,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 3,
-            "blocked": 9,
-            "untracked": 1,
-            "total": 14,
-            "percent": 7.1
+            "ready": 2,
+            "blocked": 13,
+            "untracked": 2,
+            "total": 20,
+            "percent": 15.0
           }
         }
       ]
@@ -123,14 +123,14 @@
       "key": "phase-1",
       "title": "Phase 1 — MVP “Trusted Forecast”",
       "counts": {
-        "done": 0,
-        "in_review": 0,
-        "in_progress": 0,
-        "ready": 2,
-        "blocked": 52,
+        "done": 37,
+        "in_review": 4,
+        "in_progress": 5,
+        "ready": 6,
+        "blocked": 43,
         "untracked": 0,
-        "total": 54,
-        "percent": 0.0
+        "total": 95,
+        "percent": 38.9
       },
       "milestones": [
         {
@@ -141,10 +141,10 @@
             "done": 0,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 0,
+            "ready": 2,
             "blocked": 7,
             "untracked": 0,
-            "total": 7,
+            "total": 9,
             "percent": 0.0
           }
         },
@@ -153,14 +153,14 @@
           "title": "M1.1 Forecasting engine v1",
           "due": "2027-05-28",
           "counts": {
-            "done": 0,
-            "in_review": 0,
-            "in_progress": 0,
-            "ready": 0,
-            "blocked": 7,
+            "done": 21,
+            "in_review": 1,
+            "in_progress": 1,
+            "ready": 1,
+            "blocked": 1,
             "untracked": 0,
-            "total": 7,
-            "percent": 0.0
+            "total": 25,
+            "percent": 84.0
           }
         },
         {
@@ -168,14 +168,14 @@
           "title": "M1.2 Integrations v1",
           "due": "2027-06-04",
           "counts": {
-            "done": 0,
-            "in_review": 0,
+            "done": 5,
+            "in_review": 2,
             "in_progress": 0,
-            "ready": 1,
-            "blocked": 7,
+            "ready": 0,
+            "blocked": 10,
             "untracked": 0,
-            "total": 8,
-            "percent": 0.0
+            "total": 17,
+            "percent": 29.4
           }
         },
         {
@@ -183,14 +183,14 @@
           "title": "M1.3 Planning v1",
           "due": "2027-06-11",
           "counts": {
-            "done": 0,
+            "done": 8,
             "in_review": 0,
-            "in_progress": 0,
+            "in_progress": 2,
             "ready": 0,
-            "blocked": 8,
+            "blocked": 7,
             "untracked": 0,
-            "total": 8,
-            "percent": 0.0
+            "total": 17,
+            "percent": 47.1
           }
         },
         {
@@ -198,14 +198,14 @@
           "title": "M1.4 Inventory v1",
           "due": "2027-06-25",
           "counts": {
-            "done": 0,
+            "done": 1,
             "in_review": 0,
-            "in_progress": 0,
+            "in_progress": 1,
             "ready": 0,
-            "blocked": 3,
+            "blocked": 1,
             "untracked": 0,
             "total": 3,
-            "percent": 0.0
+            "percent": 33.3
           }
         },
         {
@@ -213,14 +213,14 @@
           "title": "M1.5 Customer platform",
           "due": "2027-06-25",
           "counts": {
-            "done": 0,
-            "in_review": 0,
-            "in_progress": 0,
-            "ready": 0,
-            "blocked": 4,
+            "done": 1,
+            "in_review": 1,
+            "in_progress": 1,
+            "ready": 1,
+            "blocked": 2,
             "untracked": 0,
-            "total": 4,
-            "percent": 0.0
+            "total": 6,
+            "percent": 16.7
           }
         },
         {
@@ -228,14 +228,14 @@
           "title": "M1.6 Production foundation",
           "due": "2027-07-09",
           "counts": {
-            "done": 0,
+            "done": 1,
             "in_review": 0,
             "in_progress": 0,
-            "ready": 1,
-            "blocked": 12,
+            "ready": 2,
+            "blocked": 11,
             "untracked": 0,
-            "total": 13,
-            "percent": 0.0
+            "total": 14,
+            "percent": 7.1
           }
         },
         {
@@ -259,14 +259,14 @@
       "key": "phase-2",
       "title": "Phase 2 — “Plan Together”",
       "counts": {
-        "done": 0,
+        "done": 1,
         "in_review": 0,
-        "in_progress": 0,
+        "in_progress": 1,
         "ready": 0,
-        "blocked": 24,
+        "blocked": 22,
         "untracked": 0,
         "total": 24,
-        "percent": 0.0
+        "percent": 4.2
       },
       "milestones": [
         {
@@ -321,9 +321,9 @@
           "counts": {
             "done": 0,
             "in_review": 0,
-            "in_progress": 0,
+            "in_progress": 1,
             "ready": 0,
-            "blocked": 4,
+            "blocked": 3,
             "untracked": 0,
             "total": 4,
             "percent": 0.0
@@ -349,14 +349,14 @@
           "title": "M2.6 Go-to-market",
           "due": "2028-02-07",
           "counts": {
-            "done": 0,
+            "done": 1,
             "in_review": 0,
             "in_progress": 0,
             "ready": 0,
-            "blocked": 4,
+            "blocked": 3,
             "untracked": 0,
             "total": 4,
-            "percent": 0.0
+            "percent": 25.0
           }
         }
       ]
@@ -578,6 +578,123 @@
       "bucket": "done"
     },
     {
+      "key": "p0-contributor-runners",
+      "number": 331,
+      "title": "infra: each contributor's checks run on their own self-hosted runners",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-runner-auto-enrol",
+      "number": 333,
+      "title": "infra: a contributor's AI agent sets up their CI runner on claim or pull request",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-chat-approval",
+      "number": 370,
+      "title": "docs: a maintainer approves from the chat, and the agent records it",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-runners-by-visibility",
+      "number": 345,
+      "title": "infra: GitHub's runners while the repository is public, the contributors' PCs while it is private",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-lean-ci",
+      "number": 356,
+      "title": "infra: the checks of a pull request fit GitHub's free minutes",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-merge-queue",
+      "number": 367,
+      "title": "infra: ready pull requests update, retry and merge by themselves",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-quick-checks",
+      "number": 380,
+      "title": "infra: check only what changed before a push, and let CI run everything",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-same-python",
+      "number": 419,
+      "title": "infra: the same Python on every PC, and a smoke check that does not fail by chance",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-quick-checks-2",
+      "number": 411,
+      "title": "infra: the local check takes about a minute, whatever a branch changes",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p0-merge-notice",
+      "number": 374,
+      "title": "infra: a stuck pull request says so, with a request ready for an AI agent",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p0-bridge-agent-lint",
+      "number": 347,
+      "title": "integrations: the bridge-agent check fails on every pull request",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "integrations",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-self-hosted-ci-green",
+      "number": 335,
+      "title": "infra: every CI job can pass on the self-hosted runners",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-ci-less-work",
+      "number": 338,
+      "title": "infra: pull requests run only the CI jobs their changes can affect",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
       "key": "p0-web-path",
       "number": 153,
       "title": "frontend: align the web app path in p0-web-scaffold with the repository layout (apps/web)",
@@ -620,7 +737,7 @@
       "phase": "phase-0",
       "milestone": "m0-local",
       "area": "platform",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-readme",
@@ -764,7 +881,7 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "data",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-snapshot-datasets",
@@ -773,7 +890,25 @@
       "phase": "phase-0",
       "milestone": "m0-data",
       "area": "data",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-hierarchy-commit",
+      "number": 242,
+      "title": "data: commit hierarchy batches",
+      "phase": "phase-0",
+      "milestone": "m0-data",
+      "area": "data",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-refused-batches",
+      "number": 250,
+      "title": "data: tell the tenant why the catalog refused a batch",
+      "phase": "phase-0",
+      "milestone": "m0-data",
+      "area": "data",
+      "bucket": "done"
     },
     {
       "key": "p1-benchmarks",
@@ -791,7 +926,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "in_progress"
+      "bucket": "done"
     },
     {
       "key": "p1-backtesting",
@@ -800,7 +935,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-first-models",
@@ -809,7 +944,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-forecast-run",
@@ -818,7 +953,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-forecast-export",
@@ -827,7 +962,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-forecast-ui",
@@ -836,7 +971,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-forecast-ci",
@@ -845,7 +980,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "platform",
-      "bucket": "blocked"
+      "bucket": "ready"
     },
     {
       "key": "p0-synthetic-inventory",
@@ -863,7 +998,7 @@
       "phase": "phase-0",
       "milestone": "m0-forecast",
       "area": "forecasting",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-audit",
@@ -872,7 +1007,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "in_review"
+      "bucket": "done"
     },
     {
       "key": "p0-keycloak",
@@ -899,7 +1034,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-users-invites",
@@ -908,7 +1043,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-openapi-contract",
@@ -926,7 +1061,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-master-data",
@@ -935,7 +1070,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "data",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-clickhouse",
@@ -944,7 +1079,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "data",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-cache",
@@ -971,12 +1106,21 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p0-valkey-budgets",
       "number": 204,
       "title": "platform: Valkey pipeline budgets that hold under bursts",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-valkey-timing-tests",
+      "number": 340,
+      "title": "platform: Valkey timing tests that do not depend on the machine's speed",
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
@@ -989,7 +1133,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-temporal-payload-codec",
@@ -998,7 +1142,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-idempotency-purge",
@@ -1007,7 +1151,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "platform",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-upload-routes",
@@ -1025,7 +1169,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "integrations",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-tenant-idp-org",
@@ -1034,7 +1178,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-tenant-choice-at-login",
@@ -1043,7 +1187,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-access-revocation",
@@ -1052,7 +1196,7 @@
       "phase": "phase-0",
       "milestone": "m0-core",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-design-system",
@@ -1070,16 +1214,61 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-me",
+      "number": 253,
+      "title": "platform: the signed-in caller's identity and permissions (GET /v1/me)",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "platform",
+      "bucket": "done"
     },
     {
       "key": "p0-web-auth",
       "number": 85,
-      "title": "frontend: sign-in, session and tenant switching",
+      "title": "frontend: sign-in and session",
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-tenant-switcher",
+      "number": 254,
+      "title": "frontend: switch between the tenants a user belongs to",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "frontend",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-web-csp",
+      "number": 382,
+      "title": "frontend: a Content-Security-Policy for the web app",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "frontend",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-demand-browse-api",
+      "number": 393,
+      "title": "data: committed demand history is browsable from ClickHouse",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "data",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-upload-ui",
+      "number": 394,
+      "title": "frontend: upload, column mapping and ingestion status screens",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "frontend",
+      "bucket": "done"
     },
     {
       "key": "p0-data-ui",
@@ -1088,7 +1277,16 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-members-ui",
+      "number": 413,
+      "title": "frontend: members screen and accepting an invitation",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "frontend",
+      "bucket": "done"
     },
     {
       "key": "p0-admin-ui",
@@ -1097,7 +1295,16 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-user-locale",
+      "number": 240,
+      "title": "platform: store the user's language on their profile",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "platform",
+      "bucket": "in_review"
     },
     {
       "key": "p0-e2e",
@@ -1106,7 +1313,16 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-start-run-screen",
+      "number": 425,
+      "title": "frontend: start a forecast run in the web app",
+      "phase": "phase-0",
+      "milestone": "m0-app",
+      "area": "frontend",
+      "bucket": "done"
     },
     {
       "key": "p0-mfa-all-local",
@@ -1115,7 +1331,7 @@
       "phase": "phase-0",
       "milestone": "m0-app",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "done"
     },
     {
       "key": "p0-company-cnpj",
@@ -1178,7 +1394,25 @@
       "phase": "phase-0",
       "milestone": "m0-sandbox",
       "area": "infra",
-      "bucket": "ready"
+      "bucket": "done"
+    },
+    {
+      "key": "p0-lake-cors",
+      "number": 383,
+      "title": "infra: the deployed lake bucket lets the web app read and upload files",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "infra",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p0-deploy-gate-first",
+      "number": 357,
+      "title": "infra: deploy builds images only when an environment can take them",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "infra",
+      "bucket": "blocked"
     },
     {
       "key": "p0-sandbox-data-services",
@@ -1253,6 +1487,213 @@
       "bucket": "done"
     },
     {
+      "key": "p0-openapi-errors",
+      "number": 232,
+      "title": "platform: errors and request headers declared in the API contract",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-merge-when-ready",
+      "number": 238,
+      "title": "infra: squash-merge pull requests to main when every check passes",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-repo-rename",
+      "number": 243,
+      "title": "infra: code, infra and docs use the renamed repository project-horizon",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-merge-app-closes-issues",
+      "number": 245,
+      "title": "infra: close linked issues when the merge App merges a pull request",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-dq-placeholders",
+      "number": 246,
+      "title": "data: placeholder master data for codes that facts name and master data lacks",
+      "phase": "phase-0",
+      "milestone": "m0-data",
+      "area": "data",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-test-temporal-isolation",
+      "number": 249,
+      "title": "platform: concurrent integration runs share one Temporal task queue",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-sandbox-benchmark-data",
+      "number": 256,
+      "title": "infra: sandbox read access to the public benchmark datasets",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-sandbox-benchmark-run",
+      "number": 310,
+      "title": "infra: run the public benchmark dataset on sandbox",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "infra",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p0-bench-default-pin",
+      "number": 261,
+      "title": "benchmarks: synthetic-default no longer matches its pinned SHA-256",
+      "phase": "phase-0",
+      "milestone": "m0-forecast",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-tenant-schedules",
+      "number": 270,
+      "title": "platform: scheduled workflows for each tenant",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p0-outbox-dispatch",
+      "number": 271,
+      "title": "platform: deliver outbox events",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-scheduler-deploy",
+      "number": 279,
+      "title": "infra: deploy the scheduler of tenants' scheduled starts",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "infra",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p0-due-work-hardening",
+      "number": 280,
+      "title": "platform: harden the cross-tenant due-work index",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p0-clickhouse-projection-ops",
+      "number": 281,
+      "title": "data: operate ClickHouse serving projections (retention, re-drive, replication)",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "data",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p0-api-client-regen",
+      "number": 339,
+      "title": "platform: the TypeScript API client is stale against openapi.yaml",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-grant-claim-at-start",
+      "number": 287,
+      "title": "security: bind a grant to its run chain when the API starts the workflow",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-grant-runs-purge",
+      "number": 288,
+      "title": "platform: purge the records of expired tenant grants",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-workbot-main-evidence",
+      "number": 349,
+      "title": "platform: workbot accepts a green main as completion evidence",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-run-caps",
+      "number": null,
+      "title": "forecasting: enforce the run caps (series per run, runs at once)",
+      "phase": "phase-0",
+      "milestone": "m0-sandbox",
+      "area": "forecasting",
+      "bucket": "untracked"
+    },
+    {
+      "key": "p0-outbox-redrive",
+      "number": 303,
+      "title": "platform: re-drive parked outbox events",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-last-tenant-admin",
+      "number": 260,
+      "title": "security: keep at least one tenant admin",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "security",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-tenant-kms-keys",
+      "number": 290,
+      "title": "infra: a KMS key per tenant, created with the tenant",
+      "phase": "phase-0",
+      "milestone": "m0-core",
+      "area": "infra",
+      "bucket": "done"
+    },
+    {
+      "key": "p0-contribution-calendar",
+      "number": 453,
+      "title": "platform: contribution calendar on the status site",
+      "phase": "phase-0",
+      "milestone": "m0-local",
+      "area": "platform",
+      "bucket": "in_progress"
+    },
+    {
       "key": "p0-aws-bootstrap",
       "number": 2,
       "title": "infra: AWS account bootstrap (state backend, GitHub OIDC, per-environment roles)",
@@ -1322,7 +1763,88 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-event-outliers",
+      "number": 231,
+      "title": "forecasting: keep demand peaks that a known event explains",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-stockout-detection",
+      "number": 230,
+      "title": "forecasting: find stockouts from inventory snapshots",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-backtest-inventory-stockouts",
+      "number": 266,
+      "title": "forecasting: backtests use the stockouts that inventory finds",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-long-inventory-stockouts",
+      "number": 354,
+      "title": "forecasting: long stockouts are found from inventory",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-discontinued-items",
+      "number": 361,
+      "title": "forecasting: a discontinued item is not a stockout",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-run-inventory-stockouts",
+      "number": 353,
+      "title": "forecasting: forecast runs use an inventory snapshot",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-seasonal-gap-estimate",
+      "number": 362,
+      "title": "forecasting: the expected demand in a long gap of a seasonal series",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-sparse-balances",
+      "number": 363,
+      "title": "forecasting: stockouts are found when balances are rarer than demand periods",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-items-before-launch",
+      "number": 388,
+      "title": "forecasting: the time before an item's launch is not a stockout",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
     },
     {
       "key": "p1-models-statistical",
@@ -1331,7 +1853,7 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-models-intermittent",
@@ -1340,7 +1862,7 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-models-ml",
@@ -1349,7 +1871,16 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-lgbm-threads",
+      "number": 365,
+      "title": "forecasting: the global model uses only the processors it has",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
     },
     {
       "key": "p1-models-foundation",
@@ -1358,7 +1889,16 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-models-foundation-default",
+      "number": 298,
+      "title": "forecasting: Chronos-Bolt small among the default challengers",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "ready"
     },
     {
       "key": "p1-champion",
@@ -1367,7 +1907,25 @@
       "phase": "phase-1",
       "milestone": "m1-forecasting",
       "area": "forecasting",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-aggregate-ranges",
+      "number": 401,
+      "title": "forecasting: ranges above the series from joint sample paths",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-champion-stability",
+      "number": 402,
+      "title": "forecasting: stability margin and pinned models",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
     },
     {
       "key": "p1-ray",
@@ -1385,12 +1943,66 @@
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
-      "bucket": "ready"
+      "bucket": "in_review"
+    },
+    {
+      "key": "p1-ingest-gateway-deploy",
+      "number": 316,
+      "title": "infra: deploy the ingestion gateway (agent hostname, edge mTLS, NetworkPolicy)",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "infra",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-ingest-parquet",
+      "number": 317,
+      "title": "integrations: ingest Parquet extracts from Bridge Agents",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "integrations",
+      "bucket": "blocked"
     },
     {
       "key": "p1-bridge",
       "number": 34,
       "title": "integrations: Bridge Agent (Go), enrolment and updates",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "integrations",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-agent-deploy-enrolment",
+      "number": 326,
+      "title": "infra: agent enrolment on the deployed gateway (agent CA key, per-path client certificate)",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "infra",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-agent-install",
+      "number": 327,
+      "title": "integrations: Bridge Agent installers and service units (MSI, deb/rpm, Windows service, systemd)",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "integrations",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-agent-buffer",
+      "number": 328,
+      "title": "integrations: Bridge Agent local buffer and resumable uploads",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "integrations",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-agent-admin",
+      "number": 329,
+      "title": "integrations: list and revoke Bridge Agents through the API",
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
@@ -1424,22 +2036,40 @@
       "bucket": "blocked"
     },
     {
+      "key": "p1-api-keys",
+      "number": 399,
+      "title": "security: API keys for a tenant's own systems",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "security",
+      "bucket": "done"
+    },
+    {
       "key": "p1-public-api",
       "number": 106,
       "title": "integrations: public REST API v1 and API keys",
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-api-keys-screen",
+      "number": 400,
+      "title": "frontend: a screen for the tenant's API keys",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "frontend",
+      "bucket": "in_review"
     },
     {
       "key": "p1-api-export",
       "number": 36,
-      "title": "integrations: plan and forecast exports at scale (CSV, XLSX, Parquet)",
+      "title": "integrations: forecast exports at scale (CSV, XLSX, Parquet)",
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "integrations",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-snapshot-retention",
@@ -1448,7 +2078,16 @@
       "phase": "phase-1",
       "milestone": "m1-integrations",
       "area": "data",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-inventory-snapshot-retention",
+      "number": 301,
+      "title": "data: retention of inventory snapshots and their files",
+      "phase": "phase-1",
+      "milestone": "m1-integrations",
+      "area": "data",
+      "bucket": "done"
     },
     {
       "key": "p1-plan-versions",
@@ -1457,7 +2096,25 @@
       "phase": "phase-1",
       "milestone": "m1-planning",
       "area": "planning",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-grid-query",
+      "number": 414,
+      "title": "planning: the grid's data and API",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "planning",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-grid-ranges",
+      "number": 418,
+      "title": "planning: ranges of the grid's rows",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "planning",
+      "bucket": "done"
     },
     {
       "key": "p1-grid",
@@ -1466,12 +2123,75 @@
       "phase": "phase-1",
       "milestone": "m1-planning",
       "area": "planning",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-plan-lifecycle-screen",
+      "number": 415,
+      "title": "frontend: create, submit and publish plans in the web app",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "frontend",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-grid-ranges-screen",
+      "number": 426,
+      "title": "frontend: ranges in the planning grid",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "frontend",
+      "bucket": "in_progress"
+    },
+    {
+      "key": "p1-grid-demand-types",
+      "number": 427,
+      "title": "planning: the grid never adds demand types together",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "planning",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-plan-export",
+      "number": 314,
+      "title": "integrations: plan version exports (CSV, XLSX, Parquet)",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "integrations",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-plan-edits",
+      "number": 431,
+      "title": "planning: edit a plan through the API, at any level",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "planning",
+      "bucket": "done"
     },
     {
       "key": "p1-adjustments",
       "number": 31,
-      "title": "planning: event-sourced adjustments",
+      "title": "planning: undo and replay a plan's edits",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "planning",
+      "bucket": "in_progress"
+    },
+    {
+      "key": "p1-plan-edits-screen",
+      "number": 432,
+      "title": "frontend: edit a plan in the grid",
+      "phase": "phase-1",
+      "milestone": "m1-planning",
+      "area": "frontend",
+      "bucket": "blocked"
+    },
+    {
+      "key": "p1-plan-carry-forward",
+      "number": 433,
+      "title": "planning: a new version that keeps the edits",
       "phase": "phase-1",
       "milestone": "m1-planning",
       "area": "planning",
@@ -1529,7 +2249,7 @@
       "phase": "phase-1",
       "milestone": "m1-inventory",
       "area": "inventory",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-inventory",
@@ -1538,7 +2258,7 @@
       "phase": "phase-1",
       "milestone": "m1-inventory",
       "area": "inventory",
-      "bucket": "blocked"
+      "bucket": "in_progress"
     },
     {
       "key": "p1-inventory-health",
@@ -1556,12 +2276,21 @@
       "phase": "phase-1",
       "milestone": "m1-customer-platform",
       "area": "security",
-      "bucket": "blocked"
+      "bucket": "ready"
     },
     {
       "key": "p1-metering",
       "number": 113,
       "title": "platform: usage metering (active series)",
+      "phase": "phase-1",
+      "milestone": "m1-customer-platform",
+      "area": "platform",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p1-metering-seats-storage",
+      "number": 319,
+      "title": "platform: meter planner seats and storage",
       "phase": "phase-1",
       "milestone": "m1-customer-platform",
       "area": "platform",
@@ -1583,7 +2312,16 @@
       "phase": "phase-1",
       "milestone": "m1-customer-platform",
       "area": "platform",
-      "bucket": "blocked"
+      "bucket": "done"
+    },
+    {
+      "key": "p1-notifications-web",
+      "number": 444,
+      "title": "web: notification list and preferences",
+      "phase": "phase-1",
+      "milestone": "m1-customer-platform",
+      "area": "frontend",
+      "bucket": "in_progress"
     },
     {
       "key": "p1-aws-org-security",
@@ -1619,7 +2357,7 @@
       "phase": "phase-1",
       "milestone": "m1-production",
       "area": "security",
-      "bucket": "ready"
+      "bucket": "blocked"
     },
     {
       "key": "p1-progressive-delivery",
@@ -1655,7 +2393,7 @@
       "phase": "phase-1",
       "milestone": "m1-production",
       "area": "security",
-      "bucket": "blocked"
+      "bucket": "ready"
     },
     {
       "key": "p1-audit-digest",
@@ -1664,7 +2402,7 @@
       "phase": "phase-1",
       "milestone": "m1-production",
       "area": "security",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p1-sandbox-oidc",
@@ -1737,6 +2475,78 @@
       "milestone": "m1-launch",
       "area": "product",
       "bucket": "blocked"
+    },
+    {
+      "key": "p1-object-storage-download",
+      "number": 259,
+      "title": "platform: download large objects to a file through the object storage contract",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "platform",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-provisioner-fine-grained-permissions",
+      "number": 307,
+      "title": "security: narrow the operator client's user permissions with fine-grained admin permissions",
+      "phase": "phase-1",
+      "milestone": "m1-production",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p1-tenant-key-roles",
+      "number": 395,
+      "title": "security: tenant keys for the ingestion gateway and the audit worker on AWS",
+      "phase": "phase-1",
+      "milestone": "m1-cloud",
+      "area": "security",
+      "bucket": "ready"
+    },
+    {
+      "key": "p1-lake-tenant-keys",
+      "number": 396,
+      "title": "infra: encrypt each tenant's lake objects under the tenant's key",
+      "phase": "phase-1",
+      "milestone": "m1-cloud",
+      "area": "infra",
+      "bucket": "ready"
+    },
+    {
+      "key": "p1-run-failure-reason",
+      "number": 434,
+      "title": "forecasting: say why a forecast run failed",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "in_progress"
+    },
+    {
+      "key": "p1-inventory-snapshot-list",
+      "number": 435,
+      "title": "data: list the tenant's inventory snapshots in the API",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "data",
+      "bucket": "in_review"
+    },
+    {
+      "key": "p1-export-older-runs",
+      "number": 447,
+      "title": "forecasting: export runs made by older method versions",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "forecasting",
+      "bucket": "done"
+    },
+    {
+      "key": "p1-data-browser-focus-test",
+      "number": 451,
+      "title": "frontend: the data browser's focus test does not fail by chance",
+      "phase": "phase-1",
+      "milestone": "m1-forecasting",
+      "area": "frontend",
+      "bucket": "done"
     },
     {
       "key": "p2-reconciliation-drivers",
@@ -1871,7 +2681,7 @@
       "phase": "phase-2",
       "milestone": "m2-integrations",
       "area": "integrations",
-      "bucket": "blocked"
+      "bucket": "in_progress"
     },
     {
       "key": "p2-scim",
@@ -1943,7 +2753,7 @@
       "phase": "phase-2",
       "milestone": "m2-gtm",
       "area": "frontend",
-      "bucket": "blocked"
+      "bucket": "done"
     },
     {
       "key": "p2-exit",
@@ -2086,78 +2896,411 @@
     "window_days": 30,
     "all_time": [
       {
-        "login": "v-macrev",
-        "score": 58,
-        "items": 22,
+        "login": "g-brrzzn",
+        "score": 258,
+        "items": 88,
         "by_tier": [
-          3,
-          2,
-          17
+          1,
+          4,
+          83
         ],
-        "merged_prs": 24,
+        "merged_prs": 111,
         "reviews": 0
       },
       {
-        "login": "g-brrzzn",
-        "score": 49,
-        "items": 17,
+        "login": "v-macrev",
+        "score": 97,
+        "items": 35,
         "by_tier": [
-          0,
+          3,
           2,
-          15
+          30
         ],
-        "merged_prs": 18,
+        "merged_prs": 44,
         "reviews": 0
       },
       {
         "login": "Giovanne-Campagnola",
-        "score": 6,
-        "items": 2,
+        "score": 43,
+        "items": 15,
+        "by_tier": [
+          1,
+          0,
+          14
+        ],
+        "merged_prs": 16,
+        "reviews": 0
+      },
+      {
+        "login": "github-advanced-security",
+        "score": 0,
+        "items": 0,
         "by_tier": [
           0,
           0,
-          2
+          0
         ],
-        "merged_prs": 2,
-        "reviews": 0
+        "merged_prs": 0,
+        "reviews": 1
       }
     ],
     "last_30_days": [
       {
-        "login": "v-macrev",
-        "score": 58,
-        "items": 22,
+        "login": "g-brrzzn",
+        "score": 258,
+        "items": 88,
         "by_tier": [
-          3,
-          2,
-          17
+          1,
+          4,
+          83
         ],
-        "merged_prs": 24,
+        "merged_prs": 111,
         "reviews": 0
       },
       {
-        "login": "g-brrzzn",
-        "score": 49,
-        "items": 17,
+        "login": "v-macrev",
+        "score": 97,
+        "items": 35,
         "by_tier": [
-          0,
+          3,
           2,
-          15
+          30
         ],
-        "merged_prs": 18,
+        "merged_prs": 44,
         "reviews": 0
       },
       {
         "login": "Giovanne-Campagnola",
-        "score": 6,
-        "items": 2,
+        "score": 43,
+        "items": 15,
+        "by_tier": [
+          1,
+          0,
+          14
+        ],
+        "merged_prs": 16,
+        "reviews": 0
+      },
+      {
+        "login": "github-advanced-security",
+        "score": 0,
+        "items": 0,
         "by_tier": [
           0,
           0,
-          2
+          0
         ],
-        "merged_prs": 2,
-        "reviews": 0
+        "merged_prs": 0,
+        "reviews": 1
+      }
+    ]
+  },
+  "activity": {
+    "window_days": 30,
+    "days": [
+      {
+        "date": "2026-11-26",
+        "people": {}
+      },
+      {
+        "date": "2026-11-27",
+        "people": {}
+      },
+      {
+        "date": "2026-11-28",
+        "people": {}
+      },
+      {
+        "date": "2026-11-29",
+        "people": {}
+      },
+      {
+        "date": "2026-11-30",
+        "people": {}
+      },
+      {
+        "date": "2026-12-01",
+        "people": {}
+      },
+      {
+        "date": "2026-12-02",
+        "people": {}
+      },
+      {
+        "date": "2026-12-03",
+        "people": {}
+      },
+      {
+        "date": "2026-12-04",
+        "people": {}
+      },
+      {
+        "date": "2026-12-05",
+        "people": {}
+      },
+      {
+        "date": "2026-12-06",
+        "people": {}
+      },
+      {
+        "date": "2026-12-07",
+        "people": {}
+      },
+      {
+        "date": "2026-12-08",
+        "people": {}
+      },
+      {
+        "date": "2026-12-09",
+        "people": {}
+      },
+      {
+        "date": "2026-12-10",
+        "people": {
+          "g-brrzzn": {
+            "commits": 26,
+            "prs_opened": 4,
+            "reviews": 0,
+            "prs_merged": 4,
+            "items_done": 4
+          },
+          "v-macrev": {
+            "commits": 63,
+            "prs_opened": 9,
+            "reviews": 0,
+            "prs_merged": 9,
+            "items_done": 9
+          }
+        }
+      },
+      {
+        "date": "2026-12-11",
+        "people": {
+          "g-brrzzn": {
+            "commits": 33,
+            "prs_opened": 11,
+            "reviews": 0,
+            "prs_merged": 11,
+            "items_done": 10
+          },
+          "v-macrev": {
+            "commits": 41,
+            "prs_opened": 10,
+            "reviews": 0,
+            "prs_merged": 8,
+            "items_done": 6
+          }
+        }
+      },
+      {
+        "date": "2026-12-12",
+        "people": {
+          "Giovanne-Campagnola": {
+            "commits": 40,
+            "prs_opened": 9,
+            "reviews": 0,
+            "prs_merged": 7,
+            "items_done": 6
+          },
+          "g-brrzzn": {
+            "commits": 23,
+            "prs_opened": 8,
+            "reviews": 0,
+            "prs_merged": 7,
+            "items_done": 7
+          },
+          "v-macrev": {
+            "commits": 45,
+            "prs_opened": 15,
+            "reviews": 0,
+            "prs_merged": 15,
+            "items_done": 13
+          }
+        }
+      },
+      {
+        "date": "2026-12-13",
+        "people": {
+          "g-brrzzn": {
+            "commits": 25,
+            "prs_opened": 8,
+            "reviews": 0,
+            "prs_merged": 7,
+            "items_done": 6
+          }
+        }
+      },
+      {
+        "date": "2026-12-14",
+        "people": {
+          "g-brrzzn": {
+            "commits": 19,
+            "prs_opened": 7,
+            "reviews": 0,
+            "prs_merged": 0,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-15",
+        "people": {
+          "g-brrzzn": {
+            "commits": 5,
+            "prs_opened": 4,
+            "reviews": 0,
+            "prs_merged": 0,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-16",
+        "people": {
+          "g-brrzzn": {
+            "commits": 6,
+            "prs_opened": 4,
+            "reviews": 0,
+            "prs_merged": 0,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-17",
+        "people": {
+          "g-brrzzn": {
+            "commits": 9,
+            "prs_opened": 3,
+            "reviews": 0,
+            "prs_merged": 0,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-18",
+        "people": {
+          "g-brrzzn": {
+            "commits": 10,
+            "prs_opened": 4,
+            "reviews": 0,
+            "prs_merged": 0,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-19",
+        "people": {
+          "g-brrzzn": {
+            "commits": 16,
+            "prs_opened": 7,
+            "reviews": 0,
+            "prs_merged": 2,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-20",
+        "people": {
+          "g-brrzzn": {
+            "commits": 5,
+            "prs_opened": 2,
+            "reviews": 0,
+            "prs_merged": 3,
+            "items_done": 0
+          }
+        }
+      },
+      {
+        "date": "2026-12-21",
+        "people": {
+          "Giovanne-Campagnola": {
+            "commits": 3,
+            "prs_opened": 2,
+            "reviews": 0,
+            "prs_merged": 3,
+            "items_done": 0
+          },
+          "g-brrzzn": {
+            "commits": 24,
+            "prs_opened": 1,
+            "reviews": 0,
+            "prs_merged": 18,
+            "items_done": 7
+          },
+          "v-macrev": {
+            "commits": 30,
+            "prs_opened": 9,
+            "reviews": 0,
+            "prs_merged": 8,
+            "items_done": 2
+          }
+        }
+      },
+      {
+        "date": "2026-12-22",
+        "people": {
+          "Giovanne-Campagnola": {
+            "commits": 15,
+            "prs_opened": 6,
+            "reviews": 0,
+            "prs_merged": 6,
+            "items_done": 9
+          },
+          "g-brrzzn": {
+            "commits": 37,
+            "prs_opened": 17,
+            "reviews": 0,
+            "prs_merged": 25,
+            "items_done": 24
+          },
+          "v-macrev": {
+            "commits": 9,
+            "prs_opened": 3,
+            "reviews": 0,
+            "prs_merged": 4,
+            "items_done": 5
+          }
+        }
+      },
+      {
+        "date": "2026-12-23",
+        "people": {
+          "g-brrzzn": {
+            "commits": 32,
+            "prs_opened": 10,
+            "reviews": 0,
+            "prs_merged": 10,
+            "items_done": 10
+          }
+        }
+      },
+      {
+        "date": "2026-12-24",
+        "people": {
+          "g-brrzzn": {
+            "commits": 64,
+            "prs_opened": 24,
+            "reviews": 0,
+            "prs_merged": 20,
+            "items_done": 16
+          }
+        }
+      },
+      {
+        "date": "2026-12-25",
+        "people": {
+          "g-brrzzn": {
+            "commits": 3,
+            "prs_opened": 1,
+            "reviews": 0,
+            "prs_merged": 4,
+            "items_done": 4
+          }
+        }
       }
     ]
   }

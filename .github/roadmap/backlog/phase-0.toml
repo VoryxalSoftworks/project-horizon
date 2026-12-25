@@ -1987,3 +1987,20 @@ acceptance = [
   "08 §6 states how a tenant key is created, rotated (yearly) and scheduled for deletion at offboarding",
 ]
 prereqs = ["p0-temporal-payload-codec"]
+
+# #453
+[[issue]]
+key = "p0-contribution-calendar"
+milestone = "m0-local"
+area = "platform"
+title = "platform: contribution calendar on the status site"
+outcome = "The status site shows who worked when over the last 30 days: a contribution calendar, one square per day, for everyone together or for one contributor."
+acceptance = [
+  "The dashboard shows one square per day for the last 30 days, laid out by week and weekday, with five intensity levels and a legend that gives the number behind each level. It follows the page's light and dark colours and fits a phone's width",
+  "Each square has a tooltip with the day's commits, pull requests opened, reviews, pull requests merged and work items finished. It opens on hover, on keyboard focus and on tap, and screen readers get the same text",
+  "A switch shows everyone or one contributor. The list comes from the data: people by GitHub login only, bots left out, no email addresses",
+  "The busiest day, the busiest week and each week's total are visible without hovering",
+  "The `roadmap-progress` workflow collects the data at build time with its own token; the page makes no network request",
+  "Work management §10 says what counts, who is credited and which time zone splits the days. Tests cover those rules with fixture data and no network access",
+]
+prereqs = []

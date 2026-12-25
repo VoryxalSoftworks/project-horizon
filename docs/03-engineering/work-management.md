@@ -230,7 +230,7 @@ How far the roadmap is, per phase and milestone, and who finished the work, with
 |---|---|
 | [`docs/status/roadmap-progress.json`](../status/roadmap-progress.json) | The data. The other two are rendered from it alone. |
 | [`docs/status/roadmap-progress.md`](../status/roadmap-progress.md) | The report: a table per phase and per milestone |
-| [`docs/status/index.html`](../status/index.html) | The dashboard: a progress bar per phase and milestone, and the leaderboard. It has no build step and makes no network requests: the JSON is inlined, so it opens from disk too. |
+| [`docs/status/index.html`](../status/index.html) | The dashboard: a progress bar per phase and milestone, the contribution calendar and the leaderboard. It has no build step and makes no network requests: the JSON is inlined, so it opens from disk too. |
 | [`docs/status/leaderboard.md`](../status/leaderboard.md) | The contributor leaderboard (below) |
 
 `tools/governance/roadmap_progress.py` reads `.github/roadmap/` and every `kind:work` issue. It matches each issue to its backlog item by the `roadmap:<key>` marker and puts the item in one bucket:
@@ -244,7 +244,7 @@ How far the roadmap is, per phase and milestone, and who finished the work, with
 | Blocked | `status:blocked` |
 | Untracked | No issue yet (run `sync_roadmap.py`), or an open issue with no status label |
 
-Items closed as *not planned* are listed but left out of every total. **% complete = done / total.** The script only reads GitHub. It rewrites the files only when something besides the `as_of` time changed. To run it locally (it uses your `gh` login):
+Items closed as *not planned* are listed but left out of every total. **% complete = done / total.** The script only reads GitHub. It rewrites the files only when something besides the `as_of` time changed; the calendar's window moves every day. To run it locally (it uses your `gh` login):
 
 ```sh
 py tools/governance/roadmap_progress.py
@@ -266,6 +266,18 @@ The same run fills `contributors` in the data file (`tools/governance/leaderboar
 Commits are authored by the operator even when an agent wrote the code (AGENTS.md rule 8), so agent-built work counts for the person who ran the agent.
 
 Offline runs (`--issues FILE`, used by the tests) read no contributions unless `--contributions FILE` is also given, and then write an empty leaderboard: point `--out` elsewhere so the committed board is not overwritten. If an issue has more than 100 comments or a PR more than 100 reviews, the script reads the first page and prints a warning.
+
+### Contribution calendar
+
+The dashboard shows the last 30 days as one square per day, for everyone or for one person: hover, tap or focus a square for that day's counts. The same run fills `activity` in the data file (`tools/governance/activity.py`). It shows when work happened; the leaderboard shows what got finished. Neither measures effort.
+
+- **The square's number.** Commits + pull requests opened + reviews. The four colours are equal steps up to the busiest day of the view, so they change with the person; the legend gives the numbers.
+- **Shown, not added.** Pull requests merged and work items finished. The merge robot sets those dates, so they say little about when someone worked.
+- **Commits.** Those of pull requests, open, merged or closed, and those pushed straight to `main`, by author date. Merge commits and the squash commit of a pull request don't count, and a commit that is in several pull requests, stacked or rebased, counts once.
+- **Credit.** The login that GitHub linked to the commit; without one, the pull request's author. Co-authors get no separate credit. Work items go to the leaderboard's owner.
+- **Reviews.** One per pull request and day. Your own pull requests and pending reviews don't count.
+- **Days.** Split at midnight in Brasília. The last day is the day of the run, so it is partial.
+- **Who appears.** Everyone with activity in the window, by GitHub login. Bots are left out.
 
 ### Operator steps
 

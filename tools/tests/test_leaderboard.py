@@ -224,7 +224,7 @@ def test_progress_main_writes_leaderboard(tmp_path: Path) -> None:
     ])
     assert code == 0
     data = json.loads((tmp_path / "roadmap-progress.json").read_text(encoding="utf-8"))
-    assert data["schema"] == 2 and data["contributors"] == board()
+    assert data["schema"] == 3 and data["contributors"] == board()
     assert (tmp_path / "leaderboard.md").read_text(encoding="utf-8") == lb.render_markdown(data)
     found = re.search(r'id="roadmap-data">(.*?)</script>', (tmp_path / "index.html").read_text(encoding="utf-8"), re.S)
     assert found and json.loads(found.group(1))["contributors"] == board()
