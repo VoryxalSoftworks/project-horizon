@@ -963,6 +963,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inventory/segmentation-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Segmentation Settings
+         * @description How the tenant's forecast runs segment item-locations; the defaults until it saves its own.
+         */
+        get: operations["read_segmentation_settings_v1_inventory_segmentation_settings_get"];
+        /**
+         * Save Segmentation Settings
+         * @description Applies to forecast runs registered from now on. The segments of earlier runs do not change.
+         */
+        put: operations["save_segmentation_settings_v1_inventory_segmentation_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions": {
         parameters: {
             query?: never;
@@ -3831,6 +3855,30 @@ export interface components {
              */
             updated_at: string;
         };
+        /** SegmentationSettingsBody */
+        SegmentationSettingsBody: {
+            /**
+             * A Share
+             * @description Class A is the item-locations that make this share of the value
+             */
+            a_share: number;
+            /**
+             * B Share
+             * @description Class B goes on to this share, above `a_share`; the rest is C
+             */
+            b_share: number;
+            /**
+             * X Limit
+             * @description Highest coefficient of variation of the de-seasonalised demand in X
+             */
+            x_limit: number;
+            /**
+             * Y Limit
+             * @description Highest in Y, above `x_limit`; the rest is Z
+             */
+            y_limit: number;
+            service_levels: components["schemas"]["ServiceLevels"];
+        };
         /** SeriesOut */
         SeriesOut: {
             /**
@@ -3865,6 +3913,30 @@ export interface components {
              * @description The most consecutive missing periods
              */
             longest_gap: number;
+        };
+        /**
+         * ServiceLevels
+         * @description The default service level of each segment, 0 to 1: `AX` is high value and steady demand.
+         */
+        ServiceLevels: {
+            /** Ax */
+            AX: number;
+            /** Ay */
+            AY: number;
+            /** Az */
+            AZ: number;
+            /** Bx */
+            BX: number;
+            /** By */
+            BY: number;
+            /** Bz */
+            BZ: number;
+            /** Cx */
+            CX: number;
+            /** Cy */
+            CY: number;
+            /** Cz */
+            CZ: number;
         };
         /**
          * TotalsOut
@@ -12206,6 +12278,206 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_segmentation_settings_v1_inventory_segmentation_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentationSettingsBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    save_segmentation_settings_v1_inventory_segmentation_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentationSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentationSettingsBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid segmentation settings; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_segmentation_settings" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
                     };
                 };
             };

@@ -45,6 +45,10 @@ with workflow.unsafe.imports_passed_through():
         PROJECT,
         PUBLISH_WINDOW,
         RUN_KIND,
+        SEGMENT,
+        SEGMENT_ATTEMPT,
+        SEGMENT_ATTEMPTS,
+        SEGMENT_WINDOW,
         STEP_WINDOW,
         RunInput,
         parse_manifest,
@@ -57,6 +61,7 @@ _PROJECTIONS = "projections-18"  # the patch that added the load: runs started b
 # cancellation reaches the activity.
 HEARTBEAT = timedelta(seconds=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
+SEGMENT_RETRY = RetryPolicy(maximum_interval=timedelta(minutes=1), maximum_attempts=SEGMENT_ATTEMPTS)
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=1))
 
 
@@ -74,6 +79,11 @@ class CompleteInput(TenantScoped):
 
 @dataclass(frozen=True, kw_only=True)
 class ProjectInput(TenantScoped):
+    run_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class SegmentInput(TenantScoped):
     run_id: str
 
 
@@ -225,6 +235,17 @@ class ForecastRunWorkflow:
                 heartbeat_timeout=HEARTBEAT_TIMEOUT,
                 retry_policy=RETRY_POLICY,
             )
+            if arg.segments:
+                tables += await workflow.execute_activity(
+                    SEGMENT,
+                    SegmentInput(grant=arg.grant, run_id=arg.run_id),
+                    result_type=list[str],
+                    task_queue=arg.compute_queue,
+                    start_to_close_timeout=SEGMENT_ATTEMPT,
+                    schedule_to_close_timeout=SEGMENT_WINDOW,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                    retry_policy=SEGMENT_RETRY,
+                )
             digest = await self._step(
                 ForecastActivities.verify, VerifyInput(grant=arg.grant, run_id=arg.run_id, tables=tables)
             )

@@ -141,6 +141,20 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/me/locale": {"locale": "en"},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/inventory/segmentation-settings": {
+        **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
+        "service_levels": {
+            "AX": 0.99,
+            "AY": 0.98,
+            "AZ": 0.96,
+            "BX": 0.95,
+            "BY": 0.94,
+            "BZ": 0.9,
+            "CX": 0.9,
+            "CY": 0.88,
+            "CZ": 0.8,
+        },
+    },
     "PUT /v1/forecast-schedules/{scope}": {"every": "daily", "time": "07:00", "time_zone": "America/Sao_Paulo"},
     "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
     "POST /agent/v1/heartbeat": {},
@@ -538,7 +552,7 @@ async def fill(world: World) -> None:
     plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))
     world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed"}
     await run("forecasting.register")
-    world.inputs["tables"] = await run("forecasting.compute")
+    world.inputs["tables"] = await run("forecasting.compute") + await run("inventory.segment")
     world.inputs["output_manifest_sha256"] = await run("forecasting.verify")
     assert await run("forecasting.complete") == "completed"
     assert await run("forecasting.project") > 0
@@ -560,6 +574,7 @@ async def fill(world: World) -> None:
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
+    await ask("PUT /v1/inventory/segmentation-settings", 200)
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):

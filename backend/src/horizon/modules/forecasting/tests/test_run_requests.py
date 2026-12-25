@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date
 
 import pytest
@@ -13,7 +13,16 @@ import pytest
 from horizon.ml.backtest import BacktestSettings
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
 from horizon.modules.forecasting.domain.runs import RunRequest
-from horizon.modules.forecasting.workflows.run_input import manifest_json, parse_manifest, parse_request, request_json
+from horizon.modules.forecasting.workflows.run_input import (
+    COMPUTE_WINDOW,
+    RUN_BUDGET,
+    SEGMENT_WINDOW,
+    RunInput,
+    manifest_json,
+    parse_manifest,
+    parse_request,
+    request_json,
+)
 
 REQUEST = RunRequest(
     scope="default",
@@ -77,3 +86,10 @@ def test_a_request_that_cannot_make_a_run_is_refused(change: dict[str, object]) 
     fields = {**{name: getattr(REQUEST, name) for name in RunRequest.__dataclass_fields__}, **change}
     with pytest.raises(ValueError):  # noqa: PT011 - the domain's validation
         RunRequest(**fields)
+
+
+def test_a_run_started_before_the_segments_goes_on_without_them() -> None:
+    """Its input has no `segments`, and its grant no time for them (#111)."""
+    default = {field.name: field.default for field in fields(RunInput)}["segments"]
+    assert default is False
+    assert RUN_BUDGET > COMPUTE_WINDOW + SEGMENT_WINDOW
