@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy import text
-from test_backtest_runs import history, week
+from test_backtest_runs import WEEKS, history, week
 from test_demand_snapshots import committed
 from test_forecast_runs import AS_OF, manifest, released, with_inventory
 from test_ingestion import grants, new_tenant, runtime
@@ -35,7 +35,7 @@ from horizon.entrypoints.scheduler import starters
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import schedules
-from horizon.modules.forecasting.domain.runs import RunManifest
+from horizon.modules.forecasting.domain.runs import RunManifest, compared_with
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND, scheduled_run_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -63,6 +63,7 @@ class Scheduling:
     acme: TenantContext
     snapshot: Any
     tenants: list[TenantContext]
+    published: uuid.UUID | None = None
     started: Started = field(default_factory=Started)
 
     def kinds(self) -> dict[str, Any]:
@@ -93,9 +94,8 @@ def scheduling(
         acme = await new_tenant(tenants, "acme")
         snapshot = await committed(acme, history())
         async with runtime(WORKER) as (work, storage), runtime(API) as (api_work, _):
-            if published:
-                await released(work, storage, acme, manifest(snapshot.id))
-            await scenario(Scheduling(api_work, work, acme, snapshot, tenants))
+            run_id = await released(work, storage, acme, manifest(snapshot.id)) if published else None
+            await scenario(Scheduling(api_work, work, acme, snapshot, tenants, run_id))
 
     asyncio.run(main())
 
@@ -115,7 +115,7 @@ def test_a_schedule_starts_runs_with_new_ids(migrated: str, tenants: list[Tenant
         assert plan_b.as_of.isoformat() == "2026-12-21"
         assert (plan_a.horizon, dict(plan_a.configuration)) == (
             manifest(s.snapshot.id).horizon,
-            dict(manifest(s.snapshot.id).configuration),
+            compared_with(manifest(s.snapshot.id).configuration, s.published),
         )
 
     scheduling(tenants, scenario)
@@ -142,12 +142,13 @@ def test_a_scheduled_run_takes_the_newest_inventory_when_its_published_run_had_o
         assert s.started.runs[0][1].inventory_snapshot_id is None  # the published run had none
 
         async with runtime(WORKER) as (work, storage):
-            await released(work, storage, s.acme, with_inventory(s.snapshot.id, older.id))
+            published = await released(work, storage, s.acme, with_inventory(s.snapshot.id, older.id))
         newer = await committed_inventory(s.acme, balances(("A", week(21), 0)))
         await s.tick(FIRST_DUE + timedelta(days=7, seconds=1))
         plan = s.started.runs[1][1]
         assert plan.inventory_snapshot_id == newer.id
-        assert dict(plan.configuration) == dict(with_inventory(s.snapshot.id, older.id).configuration)
+        repeated = with_inventory(s.snapshot.id, older.id).configuration
+        assert dict(plan.configuration) == compared_with(repeated, published)
 
     scheduling(tenants, scenario)
 
@@ -395,6 +396,34 @@ def test_a_start_that_would_repeat_an_existing_run_is_skipped(migrated: str, ten
         assert [row["due_at"] for row in await s.due()] == [daily.next_after(due + timedelta(seconds=1))]
 
     scheduling(tenants, scenario)
+
+
+def test_a_scheduled_run_compares_with_the_published_one_and_does_not_repeat_it(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    """A daily schedule on weekly data: the first start of a week makes a run, compared with the week before's. Once it
+    is published, the next day's would be compared with it, and is still the same run."""
+
+    async def main() -> None:
+        acme = await new_tenant(tenants, "acme")
+        snapshot = await committed(acme, history())
+        daily = Recurrence("daily", time(6), "America/Sao_Paulo")
+        monday = datetime.combine(AS_OF, time(), tzinfo=UTC)
+        async with runtime(WORKER) as (work, storage), runtime(API) as (api_work, _):
+            first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
+            s = Scheduling(api_work, work, acme, snapshot, tenants, first)
+            await schedules.save_schedule(api_work, acme, "default", daily, paused=False, actor=ACTOR, now=monday)
+            due = daily.next_after(monday)
+            await s.tick(due + timedelta(seconds=1))
+            [(_, plan, _)] = s.started.runs
+            assert plan.as_of == AS_OF
+            assert plan.configuration["stability"] == {"previous_run": str(first), "margin": 0.05}
+
+            await released(work, storage, acme, plan)
+            tick = await s.tick(daily.next_after(due) + timedelta(seconds=1))
+            assert tick.started == 1 and len(s.started.runs) == 1
+
+    asyncio.run(main())
 
 
 def test_a_due_row_at_a_time_its_schedule_never_has_starts_nothing(migrated: str, tenants: list[TenantContext]) -> None:

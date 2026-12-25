@@ -19,7 +19,8 @@ from horizon.core.schedules import drop_due, put_due
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit import api as audit
-from horizon.modules.forecasting.domain.runs import SCOPE, RunManifest
+from horizon.modules.forecasting.application.comparison import comparable
+from horizon.modules.forecasting.domain.runs import SCOPE, RunManifest, compared_with
 from horizon.modules.forecasting.domain.schedules import (
     MAX_SCHEDULES,
     SCHEDULE_KIND,
@@ -104,7 +105,8 @@ async def start_scheduled_run(
 
     The run repeats the scope's published run (configuration, horizon, grain) on the newest snapshot of its grain,
     as of the period of the due date in the schedule's time zone. When that run had an inventory snapshot, this one
-    has the newest of its grain; when it had none, this one has none. Nothing is started, and the schedule stays, when
+    has the newest of its grain; when it had none, this one has none. Its models are compared with the published
+    run's (#402), so its configuration names that run. Nothing is started, and the schedule stays, when
     the scope has no published run (nothing to repeat), when that run exists already (a daily schedule on weekly
     data, say: same snapshots, same as-of date), or when `due_at` is not one of the schedule's due times."""
     async with unit_of_work.transaction(context) as connection:
@@ -128,17 +130,24 @@ async def start_scheduled_run(
         inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inventory_id)
         newest = await ingestion.latest_inventory_snapshot(unit_of_work, context, inventory.grain)
         inventory_id = (newest or inventory).id
-    manifest = RunManifest(scope, latest.id, as_of, run.horizon, run.configuration, inventory_id)
+    backtest = run.configuration["backtest"]
+    assert isinstance(backtest, dict) and isinstance(holdout := backtest["horizon"], int)  # as every configuration
+    compared = await comparable(unit_of_work, context, run, grain=latest.grain, as_of=as_of, holdout=holdout)
+    configuration = compared_with(run.configuration, run.id if compared else None)
+    manifest = RunManifest(scope, latest.id, as_of, run.horizon, configuration, inventory_id)
     values = {
         "scope": scope,
         "snapshot_id": latest.id,
         "inventory_snapshot_id": inventory_id,
         "as_of": as_of,
         "horizon": run.horizon,
-        "configuration_sha256": manifest.configuration_sha256,
     }
     async with unit_of_work.transaction(context) as connection:
-        same = await runs_table.same_run(connection, values)
+        # The published run is compared with another run than this one would be: its own configuration tells whether
+        # this one would only repeat it.
+        same = await runs_table.same_run(
+            connection, {**values, "configuration_sha256": manifest.configuration_sha256}
+        ) or await runs_table.same_run(connection, {**values, "configuration_sha256": run.configuration_sha256})
     if same is not None:
         logger.info("scheduled forecast run skipped: the same run exists", extra={"scope": scope})
         return following

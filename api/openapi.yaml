@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.9.0
+  version: 0.10.0
 paths:
   /v1/agents:
     post:
@@ -7479,7 +7479,7 @@ paths:
                       enum:
                       - request_too_large
         '422':
-          description: Idempotency-Key reused with another request; Request validation failed
+          description: Idempotency-Key reused with another request; Invalid forecast run request; Request validation failed
           content:
             application/problem+json:
               schema:
@@ -7491,6 +7491,7 @@ paths:
                       type: string
                       enum:
                       - idempotency_key_reused
+                      - invalid_run_request
                       - validation_failed
         '429':
           description: Too many requests
@@ -13925,6 +13926,10 @@ components:
       - forecast
       - seasonal_naive
       title: ChartOut
+    Code:
+      type: string
+      maxLength: 64
+      minLength: 1
     CreatedOut:
       properties:
         id:
@@ -16680,6 +16685,84 @@ components:
       - plans.publish
       title: Permission
       description: '`<what>.<verb>`. Stable: the web app and API clients read them from `GET /v1/me`.'
+    PinModel:
+      properties:
+        model:
+          type: string
+          enum:
+          - seasonal_naive
+          - ets
+          - tsb
+          - croston
+          - sba
+          - adida
+          - theta
+          - naive
+          - drift
+          - mean
+          - window_mean
+          - lgbm
+          title: Model
+          description: The only model of those series
+        item_code:
+          anyOf:
+          - $ref: '#/components/schemas/Code'
+          - type: 'null'
+        location_code:
+          anyOf:
+          - $ref: '#/components/schemas/Code'
+          - type: 'null'
+        customer_code:
+          anyOf:
+          - $ref: '#/components/schemas/Code'
+          - type: 'null'
+        channel_code:
+          anyOf:
+          - $ref: '#/components/schemas/Code'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: PinModel
+      description: 'A model chosen by hand for the series that have every code given: all the keys of the data''s grain name one
+
+        series, fewer name a group, such as an item in every location.'
+    PinOut:
+      properties:
+        model:
+          type: string
+          title: Model
+        item_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Item Code
+          description: Null when the pin is for every item, as for the other codes
+        location_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Location Code
+        customer_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Customer Code
+        channel_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Channel Code
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      - item_code
+      - location_code
+      - customer_code
+      - channel_code
+      title: PinOut
     PlanStatus:
       type: string
       enum:
@@ -17032,6 +17115,19 @@ components:
         configuration_sha256:
           type: string
           title: Configuration Sha256
+        compared_run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Compared Run Id
+          description: The run whose models each series keeps unless the new ones are better by a margin; null for none
+        pins:
+          items:
+            $ref: '#/components/schemas/PinOut'
+          type: array
+          title: Pins
+          description: The models chosen by hand; the one with the most codes wins, then the first
         created_at:
           type: string
           format: date-time
@@ -17060,6 +17156,8 @@ components:
       - as_of
       - horizon
       - configuration_sha256
+      - compared_run_id
+      - pins
       - created_at
       - finished_at
       - published_at
@@ -17099,6 +17197,19 @@ components:
         configuration_sha256:
           type: string
           title: Configuration Sha256
+        compared_run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Compared Run Id
+          description: The run whose models each series keeps unless the new ones are better by a margin; null for none
+        pins:
+          items:
+            $ref: '#/components/schemas/PinOut'
+          type: array
+          title: Pins
+          description: The models chosen by hand; the one with the most codes wins, then the first
         created_at:
           type: string
           format: date-time
@@ -17136,6 +17247,8 @@ components:
       - as_of
       - horizon
       - configuration_sha256
+      - compared_run_id
+      - pins
       - created_at
       - finished_at
       - published_at
@@ -17212,6 +17325,15 @@ components:
           description: Periods of history used, the backtest's holdout included
         backtest:
           $ref: '#/components/schemas/BacktestRequest'
+        pins:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/PinModel'
+            type: array
+            maxItems: 1000
+          - type: 'null'
+          title: Pins
+          description: Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
       additionalProperties: false
       type: object
       required:
