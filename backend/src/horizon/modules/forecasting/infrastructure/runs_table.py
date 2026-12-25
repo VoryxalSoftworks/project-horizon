@@ -47,6 +47,7 @@ runs = Table(
     Column("created_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
     Column("inventory_snapshot_id", Uuid),  # null for a run without one
+    Column("requested_by", Text),
     Column("published_at", DateTime(timezone=True)),  # first published; it stays when superseded
     Column("error_code", Text),  # of a failed run (domain/runs.py, `RunFailure`)
 )
@@ -216,4 +217,5 @@ def record(row: RowMapping) -> RunRecord:
         finished_at=row["finished_at"],
         inventory_snapshot_id=row["inventory_snapshot_id"],
         error_code=row["error_code"],
+        requested_by=row["requested_by"],
     )

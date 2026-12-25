@@ -6,8 +6,8 @@ the runs that failed before, whose reason nobody kept, and for those a worker of
 The downgrade drops the codes: those runs are then failed without a reason, as before.
 
 Revision ID: b6e4d2a8f713
-Revises: 3f9c1d7a5e28
-Create Date: 2026-12-25 06:00:00
+Revises: c7e1a4d92f56
+Create Date: 2026-12-25 14:30:00
 """
 
 from collections.abc import Sequence
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "b6e4d2a8f713"
-down_revision: str | Sequence[str] | None = "3f9c1d7a5e28"
+down_revision: str | Sequence[str] | None = "c7e1a4d92f56"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

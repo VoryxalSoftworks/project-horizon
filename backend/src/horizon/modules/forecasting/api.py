@@ -15,13 +15,17 @@ manifest, profiles, backtests with the challengers, forecasts each series with i
 outputs, completes the run with its outbox event and publishes it (`application.runs`). `start_forecast_run` and
 `cancel_forecast_run` are the API's side; `published_run` is what planners see.
 
-Exports of a completed run (issue #151) are `ForecastExportWorkflow` on `EXPORT_TASK_QUEUE`
-(`export_activities`); the API reaches them through `horizon.modules.forecasting.http.router`, which needs no `ml`.
+Exports of a completed run (issue #151) and of a plan version (issue #314) are
+`ForecastExportWorkflow` on `EXPORT_TASK_QUEUE` (`export_activities`); the API reaches them through
+`horizon.modules.forecasting.http.router`, which needs no `ml`.
 
 Where ClickHouse is configured, a completed run is loaded into it before it is published (issue #18):
 `PROJECTION_TASK_QUEUE` runs the load (`projection_activities`), and publication waits until
 `forecasting.run_projections` records it (`application.projections`). The same queue runs the projections'
 operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
+
+The inventory module adds a step to every run between compute and verify (issue #111): `ForecastRunWorkflow` runs
+the activity `SEGMENT` on the compute queue. `run_history` and `RunTables` are what that step reads and writes with.
 
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
@@ -53,6 +57,7 @@ from horizon.modules.forecasting.application.backtesting import (
     read_selection_weights,
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
+from horizon.modules.forecasting.application.export_files import PlanRows
 from horizon.modules.forecasting.application.forecast import (
     FORECAST,
     ForecastInputs,
@@ -70,8 +75,11 @@ from horizon.modules.forecasting.application.profiling import (
     read_profiles,
 )
 from horizon.modules.forecasting.application.projections import project_run, projection_ready
+from horizon.modules.forecasting.application.run_history import RunHistory, run_history
+from horizon.modules.forecasting.application.run_tables import RunTables
 from horizon.modules.forecasting.application.runs import (
     COMPLETED_TOPIC,
+    FAILED_TOPIC,
     OUTPUT_MANIFEST,
     ProjectionsNotReady,
     RunSettings,
@@ -99,8 +107,10 @@ from horizon.modules.forecasting.workflows.run_input import (
     FORECAST_TASK_QUEUE,
     RUN_BUDGET,
     RUN_KIND,
+    SEGMENT,
 )
 from horizon.modules.forecasting.workflows.starter import cancel_forecast_run, start_forecast_run
+from horizon.modules.ingestion.api import IngestionError
 
 WORKFLOWS: Sequence[type] = (ForecastRunWorkflow,)
 PROJECTION_WORKFLOWS: Sequence[type] = (ProjectionRetentionWorkflow, ProjectionRedriveWorkflow)
@@ -153,9 +163,9 @@ def compute_activities(resources: WorkerResources) -> Sequence[Callable[..., Any
     return (made.compute,)
 
 
-def export_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The activities of `EXPORT_TASK_QUEUE`."""
-    made = ExportActivities(resources.unit_of_work, resources.storage)
+def export_activities(resources: WorkerResources, plan_rows: PlanRows | None = None) -> Sequence[Callable[..., Any]]:
+    """The activities of `EXPORT_TASK_QUEUE`. Without `plan_rows` the export of a plan fails."""
+    made = ExportActivities(resources.unit_of_work, resources.storage, plan_rows)
     return (made.make, made.finish)
 
 
@@ -168,6 +178,7 @@ __all__ = [
     "export_activities",
     "CHALLENGERS",
     "COMPLETED_TOPIC",
+    "FAILED_TOPIC",
     "DEFAULT_SCOPE",
     "FORECAST",
     "FORECAST_COMPUTE_QUEUE",
@@ -179,12 +190,15 @@ __all__ = [
     "OUTPUT_MANIFEST",
     "RUN_BUDGET",
     "RUN_KIND",
+    "SEGMENT",
     "WORKFLOWS",
     "ForecastInputs",
     "ForecastRunWorkflow",
+    "IngestionError",
     "OutputsInvalid",
     "ProjectionMismatch",
     "ProjectionsNotReady",
+    "RunHistory",
     "RunManifest",
     "RunNotCompleted",
     "RunNotFound",
@@ -192,6 +206,7 @@ __all__ = [
     "RunRecord",
     "RunSettings",
     "RunStatus",
+    "RunTables",
     "WorkerResources",
     "cancel_forecast_run",
     "compute_activities",
@@ -203,6 +218,7 @@ __all__ = [
     "get_run",
     "load_grid_series",
     "published_run",
+    "run_history",
     "read_calendar_features",
     "read_forecast",
     "read_forecast_errors",

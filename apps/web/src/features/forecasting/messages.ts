@@ -23,6 +23,8 @@ export function errorMessage(code: string): MessageId {
       return "forecast.error.invalid_run_request";
     case "demand_snapshot_not_found":
       return "forecast.error.demand_snapshot_not_found";
+    case "inventory_snapshot_not_found":
+      return "forecast.error.inventory_snapshot_not_found";
     case "workflows_unavailable":
       return "forecast.error.workflows_unavailable";
     case "unauthenticated":

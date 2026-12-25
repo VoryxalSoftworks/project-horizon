@@ -26,8 +26,9 @@ from test_demand_snapshots import committed
 from test_ingestion import grants, new_tenant, runtime
 from test_inventory_snapshots import body as balances
 from test_inventory_snapshots import committed as committed_inventory
+from test_master_data_commit import LAUNCHED
 from test_master_data_commit import committed as committed_master_data
-from test_series_profiles import EMPTY, history_until, master_data
+from test_series_profiles import EMPTY, history_from, history_until, launch_data, master_data
 
 from horizon.core.db_roles import API, WORKER
 from horizon.core.http.pagination import PageParams
@@ -47,11 +48,12 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import review, runs
 from horizon.modules.forecasting.application.run_tables import RunTables, read_run_table
 from horizon.modules.forecasting.domain.errors import HistoryTooShort
-from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, RunFailure
+from horizon.modules.forecasting.domain.runs import RUN_LIFETIME, Pin, RunFailure, compared_with
 from horizon.modules.forecasting.infrastructure import accuracy_table, runs_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory import api as inventory
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -229,17 +231,113 @@ def test_a_run_registered_with_the_rule_before_keeps_its_results(migrated: str, 
     scenario_with(tenants, scenario)
 
 
+def compared(plan: forecasting.RunManifest, previous: uuid.UUID) -> forecasting.RunManifest:
+    return replace(plan, configuration=compared_with(plan.configuration, previous))
+
+
+async def weights_by_item(
+    storage: ObjectStorage, tenant: TenantContext, run_id: uuid.UUID
+) -> dict[str, dict[str, float]]:
+    found: dict[str, dict[str, float]] = {}
+    for row in (await forecasting.read_selection_weights(storage, tenant, run_id)).to_pylist():
+        found.setdefault(row["item_code"], {})[row["model"]] = row["weight"]
+    return found
+
+
+def test_a_repeated_run_compares_with_the_run_of_its_manifest(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        # The first run has one model only, and the second more, which are better for some series.
+        few = replace(EVERY_MODEL, challengers=("naive",))
+        first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1), settings=few))
+        plan = compared(manifest(snapshot.id, settings=EVERY_MODEL), first)
+        one, _ = await produced(work, storage, acme, plan)
+        alone, _ = await produced(work, storage, acme, manifest(snapshot.id, settings=EVERY_MODEL))
+        # A later publication changes nothing: the manifest names the run.
+        await released(work, storage, acme, manifest(snapshot.id, settings=few))
+        two, _ = await produced(work, storage, acme, plan)
+        lake = TenantLake(storage, acme)
+        listed = [
+            json.loads(await lake.read_file(lake.layout.forecast_run(run), forecasting.OUTPUT_MANIFEST))["tables"]
+            for run in (one, two)
+        ]
+        assert listed[0] == listed[1]
+
+        rows = (await forecasting.read_selection(storage, acme, one)).to_pylist()
+        decided = {row["item_code"]: row["decided_by"] for row in rows}
+        before, free, now = [await weights_by_item(storage, acme, run) for run in (first, alone, one)]
+        assert set(decided.values()) <= {"kept", "rule"} and "kept" in decided.values()
+        assert now == {item: before[item] if how == "kept" else free[item] for item, how in decided.items()}
+        assert "decided_by" not in (await forecasting.read_selection(storage, acme, alone)).column_names
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_run_of_another_scope_or_tenant_is_not_compared_with(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        globex = await new_tenant(tenants, "globex")
+        theirs = await released(work, storage, globex, manifest((await committed(globex, history())).id))
+        elsewhere = await released(work, storage, acme, manifest(snapshot.id, scope="other"))
+        later = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS + 1)))
+        running = uuid.uuid4()
+        await runs.register_run(work, acme, running, manifest(snapshot.id), code_version="test", actor=ACTOR)
+        for previous in (theirs, elsewhere, later, running, uuid.uuid4()):
+            with pytest.raises(forecasting.RunInputsChanged):
+                plan = compared(manifest(snapshot.id), previous)
+                await runs.register_run(work, acme, uuid.uuid4(), plan, code_version="test", actor=ACTOR)
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_pinned_model_is_used_recorded_and_scored(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
+        pins = (Pin(model="seasonal_naive", item_code="A"), Pin(model="ets", item_code="B"))
+        plan = compared(manifest(snapshot.id, settings=replace(RUN_SETTINGS, pins=pins)), first)
+        run_id = await released(work, storage, acme, plan)
+
+        run = await runs.get_run(work, acme, run_id)
+        assert (run.pins, run.compared_run_id) == (pins, first)
+        rows = {r["item_code"]: r for r in (await forecasting.read_selection(storage, acme, run_id)).to_pylist()}
+        assert [(rows[item]["model"], rows[item]["decided_by"]) for item in "AB"] == [
+            ("seasonal_naive", "pinned"),
+            ("ets", "pinned"),
+        ]
+        assert rows["C"]["decided_by"] in {"kept", "rule"}
+        weights = await weights_by_item(storage, acme, run_id)
+        assert (weights["A"], weights["B"]) == ({"seasonal_naive": 1.0}, {"ets": 1.0})
+
+        holdout = week(WEEKS - RUN_SETTINGS.backtest.horizon)  # scored: the choice is the pinned model's forecast
+        for item, model in (("A", "seasonal_naive"), ("B", "ets")):
+            chosen, own = [
+                [
+                    row["forecast"]
+                    for row in (await forecasting.read_backtest(storage, acme, run_id, holdout, name)).to_pylist()
+                    if row["item_code"] == item
+                ]
+                for name in ("chosen", model)
+            ]
+            assert chosen == own
+        made = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+        assert {r["model"] for r in made if r["item_code"] == "A"} == {"seasonal_naive"}
+
+    scenario_with(tenants, scenario)
+
+
 STEPS = ("selection", "rolling_errors", "calibration", "model=chosen", "backtest_scores", "forecast_errors", "forecast")
 
 
-@pytest.mark.parametrize("table", STEPS)
+@pytest.mark.parametrize(("table", "held"), [*((step, False) for step in STEPS), *((step, True) for step in STEPS[:4])])
 def test_a_run_stopped_between_two_tables_gives_the_same(
-    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, table: str, held: bool
 ) -> None:
     """The members' quantiles are stored shifted, and the average needs them as they were: a retry makes them again."""
 
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
         plan = manifest(snapshot.id)
+        if held:  # with a pinned model, and the models of the week before to keep
+            first = await released(work, storage, acme, manifest(snapshot.id, as_of=week(WEEKS - 1)))
+            pinned = replace(RUN_SETTINGS, pins=(Pin(model="seasonal_naive", item_code="A"),))
+            plan = compared(manifest(snapshot.id, settings=pinned), first)
         whole, _ = await produced(work, storage, acme, plan)
         write = RunTables.write
 
@@ -291,7 +389,7 @@ def test_a_run_records_its_inventory_snapshot_and_passes_it_to_every_step(
         await runs.verify_run(storage, acme, run_id, tables)
         run = await runs.get_run(work, acme, run_id)
         assert run.inventory_snapshot_id == inventory.id and run.has_manifest(plan)
-        assert tables.count("items_not_sold") == 1
+        assert tables.count("items_not_sold") == tables.count("item_launches") == 1
 
         corrections = (await forecasting.read_corrections(storage, acme, run_id)).to_pylist()
         assert {(c["item_code"], c["found_by"]) for c in corrections if c["reason"] == "stockout"} == {
@@ -309,13 +407,39 @@ def test_a_run_records_its_inventory_snapshot_and_passes_it_to_every_step(
     scenario_with(tenants, scenario)
 
 
+def test_the_forecast_leaves_the_time_before_a_launch_as_recorded(migrated: str, tenants: list[TenantContext]) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
+        launch = 24  # after most of the window, so that the forecast depends on what came before
+        snapshot = await committed(acme, history_from(launch))
+        inventory = await committed_inventory(acme, balances(*[("A", week(n), 0) for n in range(launch)]))
+        plan = with_inventory(snapshot.id, inventory.id)
+        found = []
+        for day, asked in ((None, plan), (week(launch), plan), (None, manifest(snapshot.id))):
+            await committed_master_data(acme, launch_data(day), LAUNCHED)
+            run_id, _digest = await produced(work, storage, acme, asked)
+            rows = (await forecasting.read_forecast(storage, acme, run_id)).to_pylist()
+            found.append([row for row in rows if row["item_code"] == "A"])  # with its quantiles
+        unknown, dated, without = found
+        assert dated == without != unknown
+
+    scenario_with(tenants, scenario)
+
+
 def test_the_same_manifest_with_inventory_gives_the_same_results(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, _: Any) -> None:
         snapshot = await committed(acme, history_until())
         inventory = await committed_inventory(acme, balances(*EMPTY))
         plan = with_inventory(snapshot.id, inventory.id)
         one, two = [(await produced(work, storage, acme, plan))[0] for _ in range(2)]
-        for name in ("items_not_sold", "profiles", "corrections", "selection", "backtest_scores", "forecast"):
+        for name in (
+            "items_not_sold",
+            "item_launches",
+            "profiles",
+            "corrections",
+            "selection",
+            "backtest_scores",
+            "forecast",
+        ):
             first, second = [await read_run_table(storage, acme, run_id, name) for run_id in (one, two)]
             assert first.equals(second), name
 
@@ -400,6 +524,7 @@ def test_completion_and_its_event_are_one_transaction(
             "snapshot_id": str(snapshot.id),
             "as_of": week(WEEKS).isoformat(),
             "output_manifest_sha256": digest,
+            "requested_by": None,
         }
 
     scenario_with(tenants, scenario)
@@ -529,6 +654,25 @@ def test_a_run_whose_end_nobody_marked_is_read_as_failed(migrated: str, tenants:
     scenario_with(tenants, scenario)
 
 
+def test_a_failed_run_writes_its_event_once_with_the_user_who_asked(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        del storage
+        for user in ("user-ana", None):
+            run_id = uuid.uuid4()
+            plan = manifest(snapshot.id)
+            await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR, requested_by=user)
+            for _ in "12":  # a retried step
+                assert await runs.end_run(work, acme, run_id, forecasting.RunStatus.FAILED, actor=ACTOR) == "failed"
+            event = (await events(work, acme))[-1]
+            assert event["topic"] == forecasting.FAILED_TOPIC
+            assert event["payload"] == {"run_id": str(run_id), "scope": plan.scope, "requested_by": user}
+        assert len(await events(work, acme)) == 2
+
+    scenario_with(tenants, scenario)
+
+
 def test_another_tenant_sees_no_run_pointer_or_event(migrated: str, tenants: list[TenantContext]) -> None:
     async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
         run_id = await released(work, storage, acme, manifest(snapshot.id))
@@ -630,7 +774,12 @@ def with_worker(
                     activities=steps,
                     interceptors=interceptors,
                 ),
-                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
+                Worker(
+                    client,
+                    task_queue=queue + COMPUTE,
+                    activities=[made.compute, inventory.InventoryActivities(work, storage).segment],
+                    interceptors=interceptors,
+                ),
             ):
                 await scenario(client, queue, made, work, acme, snapshot)
 
@@ -647,7 +796,14 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
     ) -> None:
         plan = manifest(snapshot.id)
         run_id = await forecasting.start_forecast_run(
-            client, grants(), StartedRuns.in_postgres(work), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(work),
+            acme,
+            plan,
+            requested_by="user-ana",
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         assert (
             await forecasting.start_forecast_run(
@@ -669,8 +825,13 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
             accuracy = await accuracy_table.get_accuracy(connection, run_id)
         assert accuracy is not None and accuracy.lag_first == min(SETTINGS.decision_lag)
         run = await forecasting.get_run(work, acme, run_id)
+        async with runtime(WORKER) as (_, storage):
+            lake = TenantLake(storage, acme)
+            listed = json.loads(await lake.read_file(lake.layout.forecast_run(run_id), forecasting.OUTPUT_MANIFEST))
+        assert inventory.SEGMENTS in {table["name"] for table in listed["tables"]}  # verified with the others (#111)
         assert run.status == "completed" and (await forecasting.published_run(work, acme, "default")).id == run_id  # type: ignore[union-attr]
-        assert [event["payload"]["run_id"] for event in await events(work, acme)] == [str(run_id)]  # once
+        [event] = await events(work, acme)  # once, with the user who asked
+        assert (event["payload"]["run_id"], event["payload"]["requested_by"]) == (str(run_id), "user-ana")
 
     with_worker(tenants, Flaky, scenario)
 

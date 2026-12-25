@@ -14,7 +14,8 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.domain.runs import RUN, RunRequest
 from horizon.modules.ingestion import api as ingestion
 
-StartRun = Callable[[TenantContext, RunRequest, UUID], Awaitable[UUID]]
+# The last argument is the user who asks, None for an API key.
+StartRun = Callable[[TenantContext, RunRequest, UUID, str | None], Awaitable[UUID]]
 
 
 async def check_snapshot(unit_of_work: UnitOfWork, context: TenantContext, request: RunRequest) -> None:
@@ -45,4 +46,4 @@ async def request_run(
     await audit.record(
         connection, context.tenant_id, actor, "forecast_run.requested", target=(RUN, run_id), details=details
     )
-    return await start(context, request, run_id)
+    return await start(context, request, run_id, actor.user_id)

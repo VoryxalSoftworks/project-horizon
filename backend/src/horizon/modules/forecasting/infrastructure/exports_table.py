@@ -5,10 +5,30 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Column, DateTime, MetaData, RowMapping, Table, Text, Uuid, func, select, text, update
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    RowMapping,
+    Table,
+    Text,
+    Uuid,
+    func,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.modules.forecasting.domain.exports import ExportFormat, ExportKind, ExportRecord, ExportStatus
+from horizon.modules.forecasting.domain.exports import (
+    ExportedPlan,
+    ExportFormat,
+    ExportKind,
+    ExportRecord,
+    ExportStatus,
+)
 
 metadata = MetaData(schema="forecasting")
 exports = Table(
@@ -27,6 +47,8 @@ exports = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("finished_at", DateTime(timezone=True)),
     Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("plan_version_id", Uuid),
+    Column("edits_seq", Integer),
 )
 
 
@@ -44,6 +66,7 @@ def _record(row: RowMapping) -> ExportRecord:
         created_at=row["created_at"],
         finished_at=row["finished_at"],
         expires_at=row["expires_at"],
+        plan=None if row["plan_version_id"] is None else ExportedPlan(row["plan_version_id"], row["edits_seq"]),
     )
 
 
@@ -57,6 +80,7 @@ async def insert_export(
     *,
     now: datetime,
     expires_at: datetime,
+    plan: ExportedPlan | None = None,
 ) -> ExportRecord:
     statement = (
         exports.insert()
@@ -68,6 +92,8 @@ async def insert_export(
             format=fmt.value,
             created_at=now,
             expires_at=expires_at,
+            plan_version_id=None if plan is None else plan.version_id,
+            edits_seq=None if plan is None else plan.edits_seq,
         )
         .returning(*exports.c)
     )
@@ -75,11 +101,18 @@ async def insert_export(
 
 
 async def lock_requests(
-    connection: AsyncConnection, tenant_id: UUID, run_id: UUID, kind: ExportKind, fmt: ExportFormat
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    run_id: UUID,
+    kind: ExportKind,
+    fmt: ExportFormat,
+    plan: ExportedPlan | None = None,
 ) -> None:
-    """Let one request for the run's export of this kind and format decide at a time, until this transaction
-    ends: two at once make one export. An advisory lock, since the API may not lock the run's row."""
+    """Let one request for the run's or the plan's export of this kind and format decide at a time, until this
+    transaction ends: two at once make one export. An advisory lock, since the API may not lock the run's row."""
     key = f"forecasting.export:{tenant_id}:{run_id}:{kind.value}:{fmt.value}"
+    if plan is not None:
+        key += f":{plan.version_id}:{plan.edits_seq}"
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
@@ -89,15 +122,17 @@ async def get_export(connection: AsyncConnection, export_id: UUID) -> ExportReco
 
 
 async def latest_export(
-    connection: AsyncConnection, run_id: UUID, kind: ExportKind, fmt: ExportFormat
+    connection: AsyncConnection, run_id: UUID, kind: ExportKind, fmt: ExportFormat, plan: ExportedPlan | None = None
 ) -> ExportRecord | None:
-    """The run's newest export of this kind and format."""
+    """The run's newest export of this kind and format or, with `plan`, that of the plan version with those edits."""
     query = (
         select(exports)
         .where(exports.c.run_id == run_id, exports.c.kind == kind.value, exports.c.format == fmt.value)
         .order_by(exports.c.created_at.desc())
         .limit(1)
     )
+    if plan is not None:
+        query = query.where(exports.c.plan_version_id == plan.version_id, exports.c.edits_seq == plan.edits_seq)
     row = (await connection.execute(query)).mappings().one_or_none()
     return None if row is None else _record(row)
 

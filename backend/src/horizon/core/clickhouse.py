@@ -148,6 +148,13 @@ class ClickHouse:
         response = await self._send(who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True)
         return [json.loads(line) for line in response.text.splitlines() if line]
 
+    async def parquet(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> bytes:
+        """The rows of a `SELECT` (written without `FORMAT`) as a Parquet file. The server answers when it has all of
+        them, so a query that fails half way is an error and not half a file."""
+        settings = {"wait_end_of_query": 1}
+        response = await self._send(who, f"{sql}\nFORMAT Parquet", params, settings, body_is_query=True)
+        return response.content
+
     async def execute(
         self,
         who: Credentials,

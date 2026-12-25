@@ -15,9 +15,9 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import read_latest_hierarchy_versions_in
-from horizon.modules.planning.domain.errors import PlanVersionNotFound
+from horizon.modules.planning.domain.errors import AdjustmentsPending, PlanVersionNotFound
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion, after
-from horizon.modules.planning.infrastructure import versions_table
+from horizon.modules.planning.infrastructure import adjustments_table, versions_table
 
 PLAN_VERSION = "plan_version"  # the audit target type
 ACTIONS = {
@@ -73,13 +73,18 @@ async def move_version(
     actor: Actor,
 ) -> PlanVersion:
     """Move the version the caller saw. Publishing one supersedes the scope's published version. Raises
-    PlanVersionNotFound, PlanVersionWrongState or PreconditionFailed, and then changes nothing."""
+    PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending or PreconditionFailed, and then changes nothing."""
     async with unit_of_work.transaction(context) as connection:
         scope = (await _existing(connection, version_id)).scope
         await versions_table.lock_scope(connection, context.tenant_id, scope)
         version = await _existing(connection, version_id)
         expected.check(version.tag)
         to = after(move, version.status)
+        if move is Move.SUBMIT:
+            await versions_table.lock_version(connection, version_id)
+            progress = await adjustments_table.progress(connection, version_id)
+            if progress.pending:
+                raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
         if to is PlanStatus.PUBLISHED:
             replaced = await versions_table.published_version(connection, scope)
             if replaced is not None:

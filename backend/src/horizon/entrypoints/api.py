@@ -53,9 +53,12 @@ from horizon.modules.billing import api as billing
 from horizon.modules.catalog import api as catalog
 from horizon.modules.forecasting.application.pins import run_pinner  # no ml either
 from horizon.modules.forecasting.application.tested_periods import run_tested_periods  # nor here
-from horizon.modules.forecasting.http.router import router as forecasting_router  # no ml: see the router
+from horizon.modules.forecasting.http.router import plan_exports_router  # no ml: see the router
+from horizon.modules.forecasting.http.router import router as forecasting_router
 from horizon.modules.identity import api as identity
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory.http.router import router as inventory_router  # no ml either
+from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
@@ -296,13 +299,17 @@ def create_app(
     app.include_router(billing.router)
     app.include_router(catalog.router)
     app.include_router(forecasting_router)
+    app.include_router(inventory_router)
     app.include_router(planning.creation_router(run_pinner))
     app.include_router(planning.router)
     app.include_router(planning.grid_router)
+    app.include_router(planning.edits_router)
     app.include_router(planning.ranges_router(run_tested_periods))
+    app.include_router(plan_exports_router(planning.exported_plan))
     app.include_router(tenancy.router)
     app.include_router(tenancy.members_router)
     app.include_router(identity.router)
+    app.include_router(notifications.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

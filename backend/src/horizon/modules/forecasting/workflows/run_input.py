@@ -10,7 +10,7 @@ from uuid import UUID
 
 from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import LOAD_WINDOW
-from horizon.modules.forecasting.domain.runs import RunManifest, RunRequest
+from horizon.modules.forecasting.domain.runs import Json, RunManifest, RunRequest, pins_from
 
 FORECAST_TASK_QUEUE = "horizon-forecast"
 # Compute alone: one run holds a tenant's panel in memory, so its workers take one at a time
@@ -27,8 +27,15 @@ COMPUTE_WINDOW = timedelta(hours=5)  # waiting for a compute worker included
 PUBLISH_WINDOW = timedelta(minutes=30)  # publication waits for projections that may still be loading
 # The projection load (issue #18), on its own queue (horizon.core.workflows.projection_queue): workflows/projection.py.
 PROJECT = "forecasting.project"
-# 7 h 40 min: the grant's TTL. `domain.runs.RUN_LIFETIME` says the same, for who reads a run; a test keeps them equal.
-RUN_BUDGET = COMPUTE_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
+# The segments of the run's item-locations (issue #111): the inventory module's step, on the compute queue.
+SEGMENT = "inventory.segment"
+SEGMENT_ATTEMPT = timedelta(minutes=30)
+SEGMENT_WINDOW = COMPUTE_WINDOW  # it waits for a compute worker too
+# More attempts than other steps, about half an hour of them: during a deploy, a compute worker of the version before
+# may take the step and does not have it.
+SEGMENT_ATTEMPTS = 30
+# 12 h 40 min: the grant's TTL. `domain.runs.RUN_LIFETIME` says the same, for who reads a run; a test keeps them equal.
+RUN_BUDGET = COMPUTE_WINDOW + SEGMENT_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -39,6 +46,10 @@ class RunInput(TenantScoped):
     # RunRequest as JSON (`request_json`): a run started through the API, whose settings the worker resolves into
     # the manifest's configuration when it registers the run.
     request: str = ""
+    requested_by: str = ""  # the user who asked for the run, or saved its schedule; empty for an API key
+    # Whether the run has the step of the segments. A run started before the step existed has a grant for the time
+    # without it, so it goes on without.
+    segments: bool = False
 
 
 def _inventory(snapshot_id: UUID | None) -> dict[str, str]:
@@ -50,6 +61,16 @@ def _inventory(snapshot_id: UUID | None) -> dict[str, str]:
 def _inventory_of(raw: dict[str, str]) -> UUID | None:
     found = raw.get("inventory_snapshot_id")
     return None if found is None else UUID(found)
+
+
+def _models(request: RunRequest) -> dict[str, Json]:
+    """What says which models a series has. Absent when not given, as `_inventory`."""
+    found: dict[str, Json] = {}
+    if request.pins is not None:
+        found["pins"] = [pin.as_json() for pin in request.pins]
+    if request.previous_run_id is not None:
+        found["previous_run_id"] = str(request.previous_run_id)
+    return found
 
 
 def manifest_json(manifest: RunManifest) -> str:
@@ -82,6 +103,7 @@ def request_json(request: RunRequest) -> str:
     return json.dumps(
         {
             **_inventory(request.inventory_snapshot_id),
+            **_models(request),
             "scope": request.scope,
             "snapshot_id": str(request.snapshot_id),
             "as_of": request.as_of.isoformat(),
@@ -113,4 +135,6 @@ def parse_request(body: str) -> RunRequest:
         decision_lag=(int(first), int(last)),
         origins=int(backtest["origins"]),
         inventory_snapshot_id=_inventory_of(raw),
+        pins=pins_from(raw["pins"]) if "pins" in raw else None,
+        previous_run_id=UUID(raw["previous_run_id"]) if "previous_run_id" in raw else None,
     )

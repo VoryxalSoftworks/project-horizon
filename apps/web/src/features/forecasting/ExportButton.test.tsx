@@ -13,6 +13,8 @@ function exported(status: string, error_code: string | null = null): Export {
   return {
     id: EXPORT_ID,
     run_id: RUN_ID,
+    plan_version_id: null,
+    edits_seq: null,
     kind: "forecast",
     format: "xlsx",
     status,

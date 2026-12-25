@@ -46,6 +46,7 @@ from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.workflows.forecast_run import ForecastActivities
 from horizon.modules.forecasting.workflows.projection import ProjectionActivities
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory import api as inventory
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -200,6 +201,7 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
             "forecast_errors",
             "forecast_series",
             "hierarchy_members",
+            "plan_edits",
             "demand_history",
             "snapshot_files",
         }
@@ -509,7 +511,12 @@ def projected_workflow(
                     activities=steps,
                     interceptors=interceptors,
                 ),
-                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
+                Worker(
+                    client,
+                    task_queue=queue + COMPUTE,
+                    activities=[made.compute, inventory.InventoryActivities(work, storage).segment],
+                    interceptors=interceptors,
+                ),
                 Worker(
                     client,
                     task_queue=forecasting.PROJECTION_TASK_QUEUE,

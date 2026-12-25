@@ -37,6 +37,7 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.interceptor import TenantGrantInterceptor
 from horizon.core.workflows.runs import GrantRuns
 from horizon.entrypoints.api import create_app
+from horizon.ml import cleansing
 from horizon.modules.audit import api as audit
 from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
@@ -309,6 +310,24 @@ def test_an_export_reads_only_the_runs_stored_results(migrated: str, tenants: li
         assert (
             next(r for r in rows if r["item_code"] == "A" and r["period_start"] == week(1))["recorded_quantity"] == 14
         )
+
+    with_exports(tenants, scenario)
+
+
+@pytest.mark.parametrize("kind", ["forecast", "holdout"])
+def test_a_run_made_by_an_older_method_is_still_exported(
+    migrated: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    async def scenario(x: Exports) -> None:
+        monkeypatch.setattr(cleansing, "METHOD", "a-later-method")  # the code moves on, the run does not
+        run = await forecasting.get_run(x.work, x.acme, x.run_id)
+        with pytest.raises(forecasting.RunInputsChanged):
+            forecasting.RunSettings.from_configuration(run.configuration)
+
+        export = await finished(x.api, x.acme, x.run_id, kind, "csv")
+
+        assert (export["status"], export["error_code"]) == ("ready", None)
+        assert export["rows"] == len(csv_rows(await downloaded(x.api, x.acme, export["id"]))) > 0
 
     with_exports(tenants, scenario)
 

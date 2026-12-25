@@ -231,6 +231,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inventory-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Inventory Snapshots
+         * @description The tenant's inventory snapshots, newest first. A forecast run may be given one.
+         */
+        get: operations["list_inventory_snapshots_v1_inventory_snapshots_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dq-settings": {
         parameters: {
             query?: never;
@@ -963,6 +983,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inventory/segmentation-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Segmentation Settings
+         * @description How the tenant's forecast runs segment item-locations; the defaults until it saves its own.
+         */
+        get: operations["read_segmentation_settings_v1_inventory_segmentation_settings_get"];
+        /**
+         * Save Segmentation Settings
+         * @description Applies to forecast runs registered from now on. The segments of earlier runs do not change.
+         */
+        put: operations["save_segmentation_settings_v1_inventory_segmentation_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions": {
         parameters: {
             query?: never;
@@ -1015,7 +1059,7 @@ export interface paths {
         put?: never;
         /**
          * Submit Plan Version
-         * @description Send a draft to review.
+         * @description Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are.
          */
         post: operations["submit_plan_version_v1_plan_versions__plan_version_id__submit_post"];
         delete?: never;
@@ -1108,6 +1152,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan-versions/{plan_version_id}/adjustments:preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Plan Adjustment
+         * @description What an edit would do now. It changes nothing.
+         */
+        post: operations["preview_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Plan Adjustments
+         * @description The version's edits, the newest first.
+         */
+        get: operations["list_plan_adjustments_v1_plan_versions__plan_version_id__adjustments_get"];
+        put?: never;
+        /**
+         * Create Plan Adjustment
+         * @description Edit a draft at any level of its hierarchies. The edit is applied in the background, in the order of `seq`:
+         *     `grid:query` says which `seq` its numbers include. A `set_total` over edits after `base_seq` in the same scope is
+         *     refused with `409 adjustment_stale`, which adds `current`, the scope's total after the edits up to `seq`, and
+         *     `adjustments`, those edits. Send an `Idempotency-Key`: the same edit is then made once.
+         */
+        post: operations["create_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plan-versions/{plan_version_id}/grid:ranges": {
         parameters: {
             query?: never;
@@ -1124,6 +1215,27 @@ export interface paths {
          *     together, never from their quantiles: ranges of rows cannot be added. Weeks only.
          */
         post: operations["query_plan_grid_ranges_v1_plan_versions__plan_version_id__grid_ranges_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan-versions/{plan_version_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Plan Export
+         * @description Make a file of a plan version in the background: every series and period, with the run's forecast and the
+         *     plan's number, which has the edits applied by now. Poll the export, then download it.
+         */
+        post: operations["request_plan_export_v1_plan_versions__plan_version_id__exports_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1317,6 +1429,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/locale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update My Locale
+         * @description Save the signed-in user's language in their active tenant. An API key has no profile: `403 forbidden`.
+         */
+        put: operations["update_my_locale_v1_me_locale_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/api-keys": {
         parameters: {
             query?: never;
@@ -1357,6 +1489,112 @@ export interface paths {
          * @description Revoke a key: it stops working within 30 seconds. Revoking it again changes nothing.
          */
         delete: operations["revoke_api_key_v1_api_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notifications
+         * @description The signed-in user's notifications in their active tenant, the newest first: the forecast runs they started or
+         *     scheduled that finished or failed. Kept for 90 days.
+         */
+        get: operations["list_notifications_v1_notifications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Unread Notifications
+         * @description How many of the signed-in user's notifications are unread.
+         */
+        get: operations["count_unread_notifications_v1_notifications_unread_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications/{notification_id}:read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Notification
+         * @description Mark one of the signed-in user's notifications read.
+         */
+        post: operations["read_notification_v1_notifications__notification_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications:read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read All Notifications
+         * @description Mark every notification of the signed-in user read.
+         */
+        post: operations["read_all_notifications_v1_notifications_read_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read My Notification Preferences
+         * @description Where the signed-in user wants each kind of notification in their active tenant. Everywhere until they choose.
+         */
+        get: operations["read_my_notification_preferences_v1_me_notification_preferences_get"];
+        /**
+         * Update My Notification Preferences
+         * @description Choose where the signed-in user wants each kind of notification. A kind left out stays as it is. It holds for
+         *     what happens from now on.
+         */
+        put: operations["update_my_notification_preferences_v1_me_notification_preferences_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1471,6 +1709,96 @@ export interface components {
             hierarchy: "product" | "location" | "customer" | "channel";
             /** Version */
             version: number;
+        };
+        /** AdjustmentIn */
+        AdjustmentIn: {
+            /** @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay */
+            operation: components["schemas"]["Operation"];
+            /** Value */
+            value: number;
+            /**
+             * Scope
+             * @description A series passes all of them: the levels and codes of a cell's row, and the grid's filters. Empty: the whole plan
+             */
+            scope: components["schemas"]["ScopeIn"][];
+            /**
+             * First
+             * @description Only the plan's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the plan's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
+            /**
+             * Base Seq
+             * @description The `seq` of the numbers that its author saw
+             */
+            base_seq: number;
+            /** Reason */
+            reason: string;
+        };
+        /** AdjustmentOut */
+        AdjustmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Seq
+             * @description Its place among the version's edits, which are applied in this order
+             */
+            seq: number;
+            /** Base Seq */
+            base_seq: number;
+            operation: components["schemas"]["Operation"];
+            /** Value */
+            value: number;
+            /** Scope */
+            scope: components["schemas"]["ScopeOut"][];
+            /**
+             * First
+             * Format: date
+             * @description The start of its first period
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description The start of its last period
+             */
+            last: string;
+            demand_type: components["schemas"]["DemandType"] | null;
+            /** Reason */
+            reason: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description A failed edit changed nothing */
+            status: components["schemas"]["EditStatus"];
+            /**
+             * Series
+             * @description How many series it changed, once applied
+             */
+            series: number | null;
+            /**
+             * Delta
+             * @description What it added in all, once applied
+             */
+            delta: number | null;
+            /**
+             * Error Code
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service
+             */
+            error_code: string | null;
         };
         /** AgentIn */
         AgentIn: {
@@ -1608,6 +1936,11 @@ export interface components {
              */
             origins: number;
         };
+        /**
+         * Basis
+         * @enum {string}
+         */
+        Basis: "consensus" | "statistical";
         /** BatchOut */
         BatchOut: {
             /**
@@ -1785,6 +2118,71 @@ export interface components {
              */
             seasonal_naive: components["schemas"]["PeriodValue"][];
         };
+        Code: string;
+        /** CreatedAdjustmentOut */
+        CreatedAdjustmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Seq
+             * @description Its place among the version's edits, which are applied in this order
+             */
+            seq: number;
+            /** Base Seq */
+            base_seq: number;
+            operation: components["schemas"]["Operation"];
+            /** Value */
+            value: number;
+            /** Scope */
+            scope: components["schemas"]["ScopeOut"][];
+            /**
+             * First
+             * Format: date
+             * @description The start of its first period
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date
+             * @description The start of its last period
+             */
+            last: string;
+            demand_type: components["schemas"]["DemandType"] | null;
+            /** Reason */
+            reason: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** @description A failed edit changed nothing */
+            status: components["schemas"]["EditStatus"];
+            /**
+             * Series
+             * @description How many series it changed, once applied
+             */
+            series: number | null;
+            /**
+             * Delta
+             * @description What it added in all, once applied
+             */
+            delta: number | null;
+            /**
+             * Error Code
+             * @description Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service
+             */
+            error_code: string | null;
+            /**
+             * Unseen
+             * @description The edits after `base_seq` that changed the same scope, the newest 20: this one applies on top of them
+             */
+            unseen: components["schemas"]["AdjustmentOut"][];
+        };
         /** CreatedOut */
         CreatedOut: {
             /**
@@ -1792,6 +2190,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** CursorPage[AdjustmentOut] */
+        CursorPage_AdjustmentOut_: {
+            /** Items */
+            items: components["schemas"]["AdjustmentOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** CursorPage[ApiKeyOut] */
         CursorPage_ApiKeyOut_: {
@@ -1863,6 +2268,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** CursorPage[InventorySnapshotOut] */
+        CursorPage_InventorySnapshotOut_: {
+            /** Items */
+            items: components["schemas"]["InventorySnapshotOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** CursorPage[ItemOut] */
         CursorPage_ItemOut_: {
             /** Items */
@@ -1909,6 +2321,13 @@ export interface components {
         CursorPage_NodeModel_: {
             /** Items */
             items: components["schemas"]["NodeModel"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CursorPage[NotificationOut] */
+        CursorPage_NotificationOut_: {
+            /** Items */
+            items: components["schemas"]["NotificationOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -2239,6 +2658,11 @@ export interface components {
              */
             referential_integrity: "warning" | "blocking";
         };
+        /**
+         * EditStatus
+         * @enum {string}
+         */
+        EditStatus: "pending" | "applied" | "failed";
         /** EventIn */
         EventIn: {
             /** @description `holiday`, `promotion`, `campaign`, `closure` or `other` */
@@ -2307,11 +2731,6 @@ export interface components {
          * @enum {string}
          */
         ExportFormat: "csv" | "xlsx" | "parquet";
-        /**
-         * ExportKind
-         * @enum {string}
-         */
-        ExportKind: "forecast" | "holdout";
         /** ExportOut */
         ExportOut: {
             /**
@@ -2322,9 +2741,23 @@ export interface components {
             /**
              * Run Id
              * Format: uuid
+             * @description The run, or the one that the exported plan is built on
              */
             run_id: string;
-            /** Kind */
+            /**
+             * Plan Version Id
+             * @description Of a `plan` export
+             */
+            plan_version_id: string | null;
+            /**
+             * Edits Seq
+             * @description Of a `plan` export: the last of the plan's edits that the file has
+             */
+            edits_seq: number | null;
+            /**
+             * Kind
+             * @description forecast, holdout or plan
+             */
             kind: string;
             /** Format */
             format: string;
@@ -2360,7 +2793,7 @@ export interface components {
         /** ExportRequest */
         ExportRequest: {
             /** @description `forecast`: history used, point forecast and range per series and period; `holdout`: error and bias by segment and lag range against seasonal naive */
-            kind: components["schemas"]["ExportKind"];
+            kind: components["schemas"]["RunExportKind"];
             /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
             format: components["schemas"]["ExportFormat"];
         };
@@ -2520,7 +2953,7 @@ export interface components {
         GridOut: {
             /**
              * Measure
-             * @description The point forecast of the run the plan version is built on
+             * @description What `values` are: the point forecast of the run the plan version is built on
              * @constant
              */
             measure: "statistical";
@@ -2538,6 +2971,16 @@ export interface components {
             rows: components["schemas"]["GridRowOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+            /**
+             * Seq
+             * @description The last of the plan's edits that `consensus` includes. An edit's `base_seq`
+             */
+            seq: number;
+            /**
+             * Pending
+             * @description Whether later edits are still being applied: ask again to see them
+             */
+            pending: boolean;
         };
         /** GridQueryIn */
         GridQueryIn: {
@@ -2634,9 +3077,14 @@ export interface components {
             series: number;
             /**
              * Values
-             * @description By period, in the order of `periods`
+             * @description The `measure`, by period, in the order of `periods`
              */
             values: number[];
+            /**
+             * Consensus
+             * @description The plan's numbers: the same with its edits up to `seq`
+             */
+            consensus: number[];
         };
         /**
          * GroupKey
@@ -2722,6 +3170,35 @@ export interface components {
              * @description Default: the mapping saved for the file's columns
              */
             mapping_id?: string | null;
+        };
+        /** InventorySnapshotOut */
+        InventorySnapshotOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            grain: components["schemas"]["GrainOut"];
+            /**
+             * Version
+             * @description 1, 2, 3, … within the grain
+             */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * First Day
+             * @description The day of its first balance; null when it has none
+             */
+            first_day: string | null;
+            /**
+             * Last Day
+             * @description The day of its last balance; null when it has none
+             */
+            last_day: string | null;
         };
         /** InvitationIn */
         InvitationIn: {
@@ -2949,6 +3426,15 @@ export interface components {
          * @enum {string}
          */
         LimitState: "ok" | "warning" | "limit_reached" | "blocked";
+        /** LocaleChoice */
+        LocaleChoice: {
+            /**
+             * Locale
+             * @description The language of the web app for this user
+             * @enum {string}
+             */
+            locale: "pt-BR" | "en" | "es-419";
+        };
         /** LocationIn */
         LocationIn: {
             /**
@@ -3168,6 +3654,11 @@ export interface components {
              * @description Every permission the caller holds, in order
              */
             permissions: components["schemas"]["Permission"][];
+            /**
+             * Locale
+             * @description The language the user chose in this tenant; null until they choose one, and for an API key
+             */
+            locale: ("pt-BR" | "en" | "es-419") | null;
         };
         /** MemberChangeOut */
         MemberChangeOut: {
@@ -3345,6 +3836,47 @@ export interface components {
              */
             parent_code?: string | null;
         };
+        /**
+         * NoticeKind
+         * @description What happened. A kind is added with the event it comes from.
+         * @enum {string}
+         */
+        NoticeKind: "run_completed" | "run_failed";
+        /** NotificationOut */
+        NotificationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** @description What happened to the forecast run */
+            kind: components["schemas"]["NoticeKind"];
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Scope
+             * @description The run's scope
+             */
+            scope: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Read At
+             * @description Null while it is unread
+             */
+            read_at: string | null;
+        };
+        /**
+         * Operation
+         * @enum {string}
+         */
+        Operation: "set_total" | "delta" | "scale";
         /** OptionsIn */
         OptionsIn: {
             /**
@@ -3377,6 +3909,44 @@ export interface components {
          * @enum {string}
          */
         Permission: "users.manage" | "api_keys.manage" | "sso.manage" | "connectors.manage" | "billing.manage" | "audit.read" | "usage.read" | "feature_flags.manage" | "data.read" | "data.ingest" | "data_quality.configure" | "hierarchies.configure" | "forecast_configs.configure" | "forecast_runs.start" | "forecast_schedules.manage" | "sop_templates.configure" | "planning_policies.configure" | "overrides.edit" | "consensus.edit" | "events.manage" | "inventory_policies.manage" | "recommendations.manage" | "input_measures.edit" | "comments.write" | "stages.approve" | "plans.publish";
+        /**
+         * PinModel
+         * @description A model chosen by hand for the series that have every code given: all the keys of the data's grain name one
+         *     series, fewer name a group, such as an item in every location.
+         */
+        PinModel: {
+            /**
+             * Model
+             * @description The only model of those series
+             * @enum {string}
+             */
+            model: "seasonal_naive" | "ets" | "tsb" | "croston" | "sba" | "adida" | "theta" | "naive" | "drift" | "mean" | "window_mean" | "lgbm";
+            item_code?: components["schemas"]["Code"] | null;
+            location_code?: components["schemas"]["Code"] | null;
+            customer_code?: components["schemas"]["Code"] | null;
+            channel_code?: components["schemas"]["Code"] | null;
+        };
+        /** PinOut */
+        PinOut: {
+            /** Model */
+            model: string;
+            /**
+             * Item Code
+             * @description Null when the pin is for every item, as for the other codes
+             */
+            item_code: string | null;
+            /** Location Code */
+            location_code: string | null;
+            /** Customer Code */
+            customer_code: string | null;
+            /** Channel Code */
+            channel_code: string | null;
+        };
+        /** PlanExportRequest */
+        PlanExportRequest: {
+            /** @description `csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns */
+            format: components["schemas"]["ExportFormat"];
+        };
         /**
          * PlanStatus
          * @enum {string}
@@ -3458,6 +4028,88 @@ export interface components {
             frozen_at: string | null;
             /** Frozen By */
             frozen_by: string | null;
+        };
+        /** Preference */
+        Preference: {
+            kind: components["schemas"]["NoticeKind"];
+            /**
+             * In App
+             * @description Listed in `GET /v1/notifications`
+             */
+            in_app: boolean;
+            /**
+             * Mail
+             * @description Sent by e-mail
+             */
+            mail: boolean;
+        };
+        /** Preferences */
+        Preferences: {
+            /** Preferences */
+            preferences: components["schemas"]["Preference"][];
+        };
+        /** PreviewIn */
+        PreviewIn: {
+            /** @description `set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay */
+            operation: components["schemas"]["Operation"];
+            /** Value */
+            value: number;
+            /**
+             * Scope
+             * @description A series passes all of them: the levels and codes of a cell's row, and the grid's filters. Empty: the whole plan
+             */
+            scope: components["schemas"]["ScopeIn"][];
+            /**
+             * First
+             * @description Only the plan's periods that start on this day or later
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description Only the plan's periods that start on this day or before
+             */
+            last?: string | null;
+            /** @description Needed when the plan's series are of several demand types */
+            demand_type?: components["schemas"]["DemandType"] | null;
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /**
+             * Seq
+             * @description The edits that these numbers include. Send it as the edit's `base_seq`
+             */
+            seq: number;
+            /**
+             * Before
+             * @description What the scope adds up to in these periods
+             */
+            before: number;
+            /** After */
+            after: number;
+            /**
+             * Statistical
+             * @description What it adds up to in the forecast, without edits
+             */
+            statistical: number;
+            /** @description The values whose proportions the edit keeps: the plan's own or, when they are all zero, the statistical forecast's */
+            basis: components["schemas"]["Basis"];
+            /**
+             * Series
+             * @description In the scope
+             */
+            series: number;
+            /** Series Changed */
+            series_changed: number;
+            /**
+             * Series At Zero
+             * @description Those that stay at zero: there is nothing to be proportional to
+             */
+            series_at_zero: number;
+            /**
+             * Others
+             * @description The edits of the same scope, the newest 20
+             */
+            others: components["schemas"]["AdjustmentOut"][];
         };
         /** @description RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed. */
         Problem: {
@@ -3559,6 +4211,8 @@ export interface components {
              */
             roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
         };
+        /** @enum {string} */
+        RunExportKind: "forecast" | "holdout";
         /** RunOut */
         RunOut: {
             /**
@@ -3593,6 +4247,16 @@ export interface components {
             horizon: number;
             /** Configuration Sha256 */
             configuration_sha256: string;
+            /**
+             * Compared Run Id
+             * @description The run whose models each series keeps unless the new ones are better by a margin; null for none
+             */
+            compared_run_id: string | null;
+            /**
+             * Pins
+             * @description The models chosen by hand; the one with the most codes wins, then the first
+             */
+            pins: components["schemas"]["PinOut"][];
             /**
              * Created At
              * Format: date-time
@@ -3645,6 +4309,16 @@ export interface components {
             horizon: number;
             /** Configuration Sha256 */
             configuration_sha256: string;
+            /**
+             * Compared Run Id
+             * @description The run whose models each series keeps unless the new ones are better by a margin; null for none
+             */
+            compared_run_id: string | null;
+            /**
+             * Pins
+             * @description The models chosen by hand; the one with the most codes wins, then the first
+             */
+            pins: components["schemas"]["PinOut"][];
             /**
              * Created At
              * Format: date-time
@@ -3724,6 +4398,11 @@ export interface components {
              */
             window: number;
             backtest: components["schemas"]["BacktestRequest"];
+            /**
+             * Pins
+             * @description Models chosen by hand. The pin with the most codes wins, then the first. Without this field the run has the pins of its scope's published run; an empty list removes them. A code that no series has pins nothing
+             */
+            pins?: components["schemas"]["PinModel"][] | null;
         };
         /** RunStartedOut */
         RunStartedOut: {
@@ -3807,6 +4486,52 @@ export interface components {
              */
             updated_at: string;
         };
+        /** ScopeIn */
+        ScopeIn: {
+            hierarchy: components["schemas"]["Hierarchy"];
+            /**
+             * Level
+             * @description 1: items, locations, customers or channels; then the nodes above
+             */
+            level: number;
+            /**
+             * Codes
+             * @description Any of them; null, alone, for the series under no node. The codes of a scope have a limit of about 30,000 characters
+             */
+            codes: (string | null)[];
+        };
+        /** ScopeOut */
+        ScopeOut: {
+            hierarchy: components["schemas"]["Hierarchy"];
+            /** Level */
+            level: number;
+            /** Codes */
+            codes: (string | null)[];
+        };
+        /** SegmentationSettingsBody */
+        SegmentationSettingsBody: {
+            /**
+             * A Share
+             * @description Class A is the item-locations that make this share of the value
+             */
+            a_share: number;
+            /**
+             * B Share
+             * @description Class B goes on to this share, above `a_share`; the rest is C
+             */
+            b_share: number;
+            /**
+             * X Limit
+             * @description Highest coefficient of variation of the de-seasonalised demand in X
+             */
+            x_limit: number;
+            /**
+             * Y Limit
+             * @description Highest in Y, above `x_limit`; the rest is Z
+             */
+            y_limit: number;
+            service_levels: components["schemas"]["ServiceLevels"];
+        };
         /** SeriesOut */
         SeriesOut: {
             /**
@@ -3841,6 +4566,30 @@ export interface components {
              * @description The most consecutive missing periods
              */
             longest_gap: number;
+        };
+        /**
+         * ServiceLevels
+         * @description The default service level of each segment, 0 to 1: `AX` is high value and steady demand.
+         */
+        ServiceLevels: {
+            /** Ax */
+            AX: number;
+            /** Ay */
+            AY: number;
+            /** Az */
+            AZ: number;
+            /** Bx */
+            BX: number;
+            /** By */
+            BY: number;
+            /** Bz */
+            BZ: number;
+            /** Cx */
+            CX: number;
+            /** Cy */
+            CY: number;
+            /** Cz */
+            CZ: number;
         };
         /**
          * TotalsOut
@@ -3890,6 +4639,11 @@ export interface components {
             nodes: components["schemas"]["NodeModel"][];
             /** Leaves */
             leaves: components["schemas"]["LeafModel"][];
+        };
+        /** UnreadCountOut */
+        UnreadCountOut: {
+            /** Unread */
+            unread: number;
         };
         /** UploadBatchOut */
         UploadBatchOut: {
@@ -5602,6 +6356,125 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_inventory_snapshots_v1_inventory_snapshots_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_InventorySnapshotOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
                     };
                 };
             };
@@ -12187,6 +13060,206 @@ export interface operations {
             };
         };
     };
+    read_segmentation_settings_v1_inventory_segmentation_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentationSettingsBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    save_segmentation_settings_v1_inventory_segmentation_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentationSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentationSettingsBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Invalid segmentation settings; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_segmentation_settings" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
     list_plan_versions_v1_plan_versions_get: {
         parameters: {
             query?: {
@@ -12638,7 +13711,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Plan version is in another state */
+            /** @description Edits are still being applied; Plan version is in another state */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12646,7 +13719,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "plan_version_wrong_state";
+                        code?: "adjustments_pending" | "plan_version_wrong_state";
                     };
                 };
             };
@@ -12722,7 +13795,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Identity provider unavailable */
+            /** @description Identity provider unavailable; Background work unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12730,7 +13803,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
-                        code?: "identity_unavailable";
+                        code?: "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -13359,6 +14432,422 @@ export interface operations {
             };
         };
     };
+    preview_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The grid could not be prepared; The grid is being prepared; Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "grid_load_failed" | "grid_not_ready" | "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "invalid_adjustment" | "invalid_grid_query" | "nothing_to_spread" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_plan_adjustments_v1_plan_versions__plan_version_id__adjustments_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_AdjustmentOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    create_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry with the same key to get the first answer again (09-api-design §3.4) */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustmentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedAdjustmentOut"];
+                };
+            };
+            /** @description Invalid Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_idempotency_key";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; Plan version is in another state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustment_stale" | "grid_load_failed" | "grid_not_ready" | "idempotency_key_in_use" | "plan_version_wrong_state";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Demand type required; Idempotency-Key reused with another request; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "demand_type_required" | "idempotency_key_reused" | "invalid_adjustment" | "invalid_grid_query" | "nothing_to_spread" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Internal error; Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "idempotent_response_too_large" | "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
     query_plan_grid_ranges_v1_plan_versions__plan_version_id__grid_ranges_post: {
         parameters: {
             query?: never;
@@ -13500,6 +14989,140 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "identity_unavailable" | "serving_busy" | "serving_unavailable" | "workflows_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    request_plan_export_v1_plan_versions__plan_version_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Plan version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "plan_version_not_found";
+                    };
+                };
+            };
+            /** @description Edits are still being applied; The grid could not be prepared; The grid is being prepared */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "adjustments_pending" | "grid_load_failed" | "grid_not_ready";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Export too large for XLSX; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "export_too_large" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Background work unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "workflows_unavailable";
                     };
                 };
             };
@@ -14699,6 +16322,114 @@ export interface operations {
             };
         };
     };
+    update_my_locale_v1_me_locale_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocaleChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocaleChoice"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
     list_api_keys_v1_api_keys_get: {
         parameters: {
             query?: {
@@ -14989,6 +16720,625 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "api_key_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_notifications_v1_notifications_get: {
+        parameters: {
+            query?: {
+                /** @description Only the unread ones */
+                unread?: boolean;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_NotificationOut_"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    count_unread_notifications_v1_notifications_unread_count_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCountOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_notification_v1_notifications__notification_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Notification not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "notification_not_found";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_all_notifications_v1_notifications_read_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_my_notification_preferences_v1_me_notification_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    update_my_notification_preferences_v1_me_notification_preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
                     };
                 };
             };

@@ -53,38 +53,40 @@ stateDiagram-v2
 - **Moves.** Each one names the revision its caller read (`If-Match`), so an approver publishes only what they saw; `If-Match: *` asks for any revision. A move from another state is `409 plan_version_wrong_state`. The database refuses it too: the API's role may change only the state and its times, and triggers check the move and that nothing recorded before it changes.
 - **In the web app** (#415), at `/plans`: making a version, and every move after a confirmation ([frontend §2](10-frontend.md#2-application-structure)).
 - **Audit.** Each move is a `plan_version.*` event: `created`, `submitted`, `reopened`, `published`, `superseded`, `frozen`.
-- **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Until versions have edits, there is one measure, `statistical`: the point forecast of the run. The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
+- **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). It has two measures: `statistical`, the point forecast of the run, and `consensus`, the same with the version's edits (#431, §3). The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
-- **Not yet:** the automatic freeze with its snapshots (#32), copying a version and carrying edits forward (#31), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+- **Not yet:** the automatic freeze with its snapshots (#32), undoing an edit (#31), making one in the web app (#432), copying a version and carrying edits forward (#433), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments
 
-All changes to plan values are **adjustment events** stored in PostgreSQL (`planning.adjustment`). Leaf values in ClickHouse (`plan_cell`) are a **materialised projection** of the base forecast plus the ordered events. See [ADR-0009](../02-adr/0009-event-sourced-adjustments.md).
+All changes to plan values are **adjustment events** stored in PostgreSQL (`planning.adjustments`). What each one adds to the forecast is **projected** into ClickHouse (`plan_edits`), one row per series. See [ADR-0009](../02-adr/0009-event-sourced-adjustments.md) and [ADR-0025](../02-adr/0025-keep-plan-edits-per-series.md).
 
 ```json
 {
-  "adjustment_id": "01JF8Q8Y2T3C4N9V6Y0X7Z1K2M",
-  "plan_version_id": "0193f0a2-7c1e-7b44-9d0a-5e2f6c8b1a37",
+  "id": "0193f0a4-51c2-7d10-b0a5-6f1d2c3b4a59",
   "seq": 1532,
   "base_seq": 1529,
-  "measure": "consensus",
-  "scope": {
-    "product": {"node_ids": [7781]},          
-    "location": {"node_ids": [102]},          
-    "filters": {"abc_class": ["A", "B"]}
-  },
-  "periods": {"from": "2027-03-01", "to": "2027-05-31", "bucket": "M"},
-  "operation": {"type": "set_total", "value": 120000, "unit": "units"},
-  "disaggregation": {"method": "proportional", "basis": "statistical"},
-  "reason_code": "promotion",
-  "comment": "Easter campaign confirmed with key accounts",
-  "author_id": "u_29f…",
+  "operation": "set_total",
+  "value": 120000,
+  "scope": [
+    { "hierarchy": "product", "level": 3, "codes": ["SNACKS"] },
+    { "hierarchy": "location", "level": 2, "codes": ["SOUTH"] }
+  ],
+  "first": "2027-03-01",
+  "last": "2027-05-31",
+  "demand_type": null,
+  "reason": "Easter campaign confirmed with key accounts",
+  "created_by": "u_29f…",
   "created_at": "2027-02-10T14:03:11.204Z",
   "status": "applied",
-  "result": {"leaf_count": 6421, "delta": 18350.0}
+  "series": 6421,
+  "delta": 18350.0,
+  "error_code": null
 }
 ```
+
+**Implemented** (#431), through the API: `POST /v1/plan-versions/{id}/adjustments`, its `:preview`, and the list ([API §4](09-api-design.md#4-bulk-data-endpoints)). The scope is a cell of the grid: the levels and codes of its row, and the filters in force. There is one measure to edit, `consensus`. The database adds an edit only to a draft and only with the next `seq`, and nothing of it changes but how it ended, once. Each is a `plan_version.adjusted` event in the audit log. Later: reason codes, stages and other measures.
 
 ### 3.1 Why event-sourced
 
@@ -92,7 +94,7 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 |---|---|
 | Full audit trail for free | "Who changed March for Category X, and why?" is a query, not a forensic exercise |
 | **Forecast Value Added** | Every event has an author, a stage and a measure, so accuracy can be attributed per stage and per person ([forecasting §10](04-forecasting-engine.md#10-accuracy-measurement-in-production)) |
-| Undo / redo | Compensating events; selective undo of one person's changes |
+| Undo / redo | Compensating events, while no later edit overlaps (#31) |
 | Replay on a new base | When a new statistical run arrives mid-cycle, adjustments can be replayed on the new base instead of being lost |
 | Scenarios | A scenario is a fork: shared events up to a point, then its own events |
 
@@ -108,9 +110,13 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 | `apply_profile` | Reshape over time using a seasonal / launch profile while keeping the total |
 | `paste_grid` | Bulk write from the clipboard or an Excel upload (a batch of `set_total` on leaf or aggregate cells) |
 
+`set_total`, `delta` and `scale` are implemented (#431).
+
 ## 5. Adjustment engine
 
 ### 5.1 Disaggregation
+
+**Implemented** (#431): `proportional`, with the plan's current values as its basis. All three operations multiply the values of the scope by one factor, so nothing goes below zero, and a delta that takes away more than there is gets refused. A series at zero stays at zero. Where the whole scope is at zero, the statistical forecast is the basis; where that is zero too, the edit is `422 nothing_to_spread`. Values keep their decimals. An edit is of one demand type: with several in the plan, the request names it (`422 demand_type_required`). The rest of this section is #107 and #108.
 
 When a user edits an aggregate, the change must be spread to leaves. Methods:
 
@@ -127,28 +133,19 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 
 **Integer rounding (optional per tenant):** largest-remainder rounding keeps totals exact when values must be whole units.
 
-### 5.2 Execution paths
+### 5.2 Execution
 
-```mermaid
-flowchart TB
-    REQ["Adjustment request"] --> AUTH["Authorize: role + data scope + stage permissions + locks"]
-    AUTH --> SZ{"Estimated leaf-periods<br/>in scope"}
-    SZ -- "≤ 20 k" --> SYNC["Inline in API request<br/>(target p95 < 500 ms)"]
-    SZ -- "> 20 k" --> ASYNC["PropagateAdjustment workflow<br/>(target p95 < 3 s for 50 k leaves;<br/>progress events for larger)"]
-    SYNC --> WRITE["Insert leaf cell versions to ClickHouse<br/>(plan_cell, adjustment_seq)"]
-    ASYNC --> WRITE
-    WRITE --> MV["Refresh affected roll-ups"]
-    MV --> PUB["Publish plan_version.updated<br/>(Redis → WebSocket)"]
-```
-
-- **Ordering:** adjustments in a plan version are serialised by `seq` (a per-version sequence in PostgreSQL, taken with `SELECT … FOR UPDATE` on the version row). Two planners editing overlapping scopes are applied in order. Non-overlapping edits are applied in parallel; only the sequence allocation is serialised.
-- **Consistency for readers:** a grid read includes the `seq` it reflects. The UI shows a subtle "updating…" state while its own adjustments are pending and refetches when the WebSocket reports the version has reached that `seq`.
-- **Idempotency:** each adjustment request carries a client-generated ID; retries cannot double-apply.
+- **One path** (#431, [ADR-0025](../02-adr/0025-keep-plan-edits-per-series.md)). The API checks the edit, adds it to the log as `pending` and answers `202`. `PlanEditsWorkflow` applies it: it adds the edit's rows to `plan_edits` and marks it `applied`, with the series it changed and what it added, or `failed`.
+- **Ordering:** the edits of a version are applied one after the other, in the order of `seq`, taken under a lock on the version's row. Each workflow applies every edit that still waits before its own, so none is left behind by a workflow that was lost.
+- **Consistency for readers:** a grid read includes the `seq` that its numbers have, and whether later edits are still being applied. The targets stay those of [frontend §3](10-frontend.md#3-the-planning-grid): under 1 s for small scopes, and under 3 s for 50,000 series.
+- **Idempotency:** a request carries an `Idempotency-Key`; retries cannot apply twice.
+- **Submission** waits for the edits: `409 adjustments_pending`.
+- **Later:** `plan_version.updated` over WebSocket (#109).
 
 ### 5.3 Concurrency and conflicts
 
 - Plans are **collaborative, not locked by user**. Data-scope permissions prevent most conflicts by design (sales regions edit their own regions).
-- Every edit carries `base_seq`, the version sequence the planner's grid showed. If a cell in an **absolute** edit's scope (`set_total`, `set_each`, `lock`) was written after `base_seq`, the edit is rejected with `409 Conflict`, the current values and who changed them; the planner refreshes and re-applies. **Relative** edits (`delta`, `scale`) apply on top of the current values and report the cells that changed. The check runs in the transaction that assigns `seq`. See [ADR-0018](../02-adr/0018-reject-stale-plan-edits.md).
+- Every edit carries `base_seq`, the version sequence the planner's grid showed. If a later edit overlaps the scope of an **absolute** one (`set_total`, `set_each`, `lock`), it is rejected with `409 Conflict`, the current values and who changed them; the planner refreshes and re-applies. **Relative** edits (`delta`, `scale`) apply on top of the current values and report the later edits. Two edits overlap when their periods meet and, in each hierarchy, the nodes of one hold or are under those of the other. The check runs in the transaction that assigns `seq`. See [ADR-0018](../02-adr/0018-reject-stale-plan-edits.md).
 - Every edit, accepted or rejected, is visible in the cell history.
 - **Presence**: the grid shows who else is viewing or editing the same scope (Redis presence keys with TTL).
 

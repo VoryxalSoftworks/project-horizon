@@ -160,7 +160,7 @@ Modules follow the bounded contexts in the [domain model](01-domain-model.md). T
 | `inventory` | policies, parameters, recommendations | Compute safety stock, propose orders |
 | `scenarios` | scenarios, assumptions, comparisons | Fork a plan, compare scenarios |
 | `copilot` | conversations, tool-call logs, routines | Answer a question |
-| `notifications` | channels, subscriptions, deliveries | Email a stage reminder |
+| `notifications` | notices, deliveries, preferences | Mail that a forecast run ended |
 | `billing` | usage meters, invoices pushed | Daily active-series snapshot |
 | `audit` | append-only audit log | Record every security-relevant action |
 
@@ -209,22 +209,19 @@ sequenceDiagram
     participant PG as PostgreSQL
     participant WRK as worker: planning
     participant CH as ClickHouse
-    participant RD as Redis pub/sub
 
-    UI->>API: POST /plan-versions/{id}/adjustments<br/>{scope, periods, op: set_total=12000, method: proportional, base_seq}
-    API->>API: authorize scope (RBAC + locks)
-    API->>PG: check no cell in scope changed after base_seq (else 409 + current values),<br/>insert adjustment (append-only), status=pending
-    API-->>UI: 202 + adjustment_id (optimistic UI shows new total)
-    API->>WRK: start PropagateAdjustment (Temporal)
-    WRK->>CH: read leaf base values in scope
-    WRK->>WRK: disaggregate respecting locks
-    WRK->>CH: insert new leaf cell versions
-    WRK->>PG: status=applied, leaf_count, delta
-    WRK->>RD: publish plan_version.updated
-    RD-->>UI: WebSocket event → refetch visible cells
+    UI->>API: POST /plan-versions/{id}/adjustments<br/>{scope, periods, set_total 12000, base_seq}
+    API->>CH: what the scope adds up to now
+    API->>PG: no later edit of the same scope (else 409 + current total),<br/>insert adjustment (append-only), status=pending
+    API-->>UI: 202 + seq
+    API->>WRK: start PlanEditsWorkflow (Temporal)
+    WRK->>CH: read the values in scope, spread the edit
+    WRK->>CH: insert what it adds, one row per series
+    WRK->>PG: status=applied, series, delta
+    UI->>API: refetch the visible cells, until their seq has it
 ```
 
-Small scopes (≤ 2,000 leaves) skip Temporal and are applied inside the API request so they feel instant. Larger scopes run as a workflow. The UI does not need to know which path was taken. See [planning engine §5](05-planning-engine.md#5-adjustment-engine).
+Every edit takes this path, whatever its size ([ADR-0025](../02-adr/0025-keep-plan-edits-per-series.md)). See [planning engine §5](05-planning-engine.md#5-adjustment-engine). Pushing the change to the other planners is #109.
 
 ## 6. Data stores and ownership
 
@@ -232,7 +229,7 @@ Small scopes (≤ 2,000 leaves) skip Temporal and are applied inside the API req
 |---|---|---|---|
 | Aurora PostgreSQL | Tenants, users, master data, configs, plan versions, **adjustment log**, workflow state of the S&OP process, audit | **Yes**, for all state | PITR 35 days, cross-region snapshot copy |
 | S3 lake | Raw ingests, curated snapshots, forecast run outputs, model artifacts | **Yes**, for facts and ML outputs | Versioning + Object Lock on raw zone; cross-region replication |
-| ClickHouse | Serving copies of facts, forecasts, materialised plan cells, roll-ups | **No**, rebuildable from PG + S3 | Backups for faster recovery; can be rebuilt fully |
+| ClickHouse | Serving copies of facts, forecasts, what plan edits add | **No**, rebuildable from PG + S3 | Backups for faster recovery; can be rebuilt fully |
 | Redis | Cache, pub/sub, rate limits, sessions of the copilot | No | None needed |
 | Temporal Cloud | Workflow histories | For in-flight execution only | Managed |
 

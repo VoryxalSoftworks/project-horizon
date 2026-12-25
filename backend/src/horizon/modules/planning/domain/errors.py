@@ -1,6 +1,14 @@
 """Typed errors of the planning module. Raise them instead of returning error codes."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from horizon.core.errors import HorizonError, RetryLater
+
+if TYPE_CHECKING:
+    from horizon.modules.planning.domain.edits import Edit
 
 
 class PlanningError(HorizonError):
@@ -58,3 +66,42 @@ class GridNotReady(RetryLater, PlanningError):
     code = "grid_not_ready"
     status = 409
     title = "The grid is being prepared"
+
+
+class InvalidAdjustment(PlanningError):
+    """The edit asks for something the plan version cannot take: a scope, periods or a value out of its range."""
+
+    code = "invalid_adjustment"
+    status = 422
+    title = "Invalid adjustment"
+
+
+class NothingToSpread(PlanningError):
+    """Every series of the edit's scope is at zero, in the plan and in its forecast, or there is none: no proportions
+    to spread a total by."""
+
+    code = "nothing_to_spread"
+    status = 422
+    title = "Nothing to spread the edit over"
+
+
+class AdjustmentStale(PlanningError):
+    """Edits that the author had not seen changed the same scope: a total is not set over them (ADR-0018)."""
+
+    code = "adjustment_stale"
+    status = 409
+    title = "The plan changed since"
+
+    def __init__(self, message: str, *, current: float, seq: int, edits: Sequence[Edit]) -> None:
+        super().__init__(message)
+        self.current = current  # what the scope adds up to after the edits up to `seq`
+        self.seq = seq
+        self.edits = tuple(edits)
+
+
+class AdjustmentsPending(RetryLater, PlanningError):
+    """Edits of the version are still being applied: nobody reviews half of one."""
+
+    code = "adjustments_pending"
+    status = 409
+    title = "Edits are still being applied"
