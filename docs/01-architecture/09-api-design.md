@@ -55,7 +55,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
-├── /inventory/segmentation-settings
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
@@ -236,10 +236,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
 | `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
+| `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
 | `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
+| `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency

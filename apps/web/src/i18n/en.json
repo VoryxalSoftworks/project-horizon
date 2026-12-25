@@ -604,6 +604,7 @@
   "admin.action.forecast_schedule.saved": "Forecast schedule: saved",
   "admin.action.forecast_schedule.deleted": "Forecast schedule: deleted",
   "admin.action.hierarchy.version_added": "Hierarchy: new version",
+  "admin.action.inventory_policies.changed": "Inventory policies: changed",
   "admin.action.inventory_snapshot.removed": "Inventory version: deleted",
   "admin.action.invitation.requested": "Invitation: requested",
   "admin.action.invitation.accepted": "Invitation: accepted",
