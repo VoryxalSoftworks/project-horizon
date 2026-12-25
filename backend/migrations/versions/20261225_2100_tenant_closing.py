@@ -11,7 +11,7 @@
 - `ingest_rt` reads the status of the bound tenant, to refuse a closed tenant's Bridge Agents.
 
 Revision ID: 5d0f8b2e7a13
-Revises: 2b9d7f4c81e6
+Revises: 9d3b7f1c5e28
 Create Date: 2026-12-25 21:00:00
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "5d0f8b2e7a13"
-down_revision: str | Sequence[str] | None = "2b9d7f4c81e6"
+down_revision: str | Sequence[str] | None = "9d3b7f1c5e28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

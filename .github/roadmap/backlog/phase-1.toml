@@ -1121,17 +1121,6 @@ acceptance = [
 ]
 prereqs = ["p0-observability", "p0-infra-production"]
 
-[[issue]]
-key = "p1-lgpd"
-milestone = "m1-production"
-area = "security"
-title = "security: LGPD readiness (retention, deletion, DPA, data subject requests)"
-outcome = "Horizon can sign a DPA: retention and deletion work across every store, and data subject requests have a process."
-acceptance = [
-  "DPA and sub-processor list published",
-]
-prereqs = ["p0-cross-tenant", "p1-api-export", "p1-tenant-closing", "p1-tenant-erasure", "p1-run-plan-retention", "p1-audit-usage-retention", "p1-data-subject-requests"]
-
 # #461
 [[issue]]
 key = "p1-tenant-closing"
@@ -1206,6 +1195,17 @@ acceptance = [
   "A runbook gives who answers, the deadlines, how the requester is identified, and how a request about a customer's own data reaches that customer",
 ]
 prereqs = []
+
+[[issue]]
+key = "p1-lgpd"
+milestone = "m1-production"
+area = "security"
+title = "security: LGPD readiness (retention, deletion, DPA, data subject requests)"
+outcome = "Horizon can sign a DPA: retention and deletion work across every store, and data subject requests have a process."
+acceptance = [
+  "DPA and sub-processor list published",
+]
+prereqs = ["p0-cross-tenant", "p1-api-export", "p1-tenant-closing", "p1-tenant-erasure", "p1-run-plan-retention", "p1-audit-usage-retention", "p1-data-subject-requests"]
 
 # #213
 [[issue]]
