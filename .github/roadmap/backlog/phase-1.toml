@@ -1476,3 +1476,18 @@ acceptance = [
   "The tests wait for the effect, and still fail if it never runs",
 ]
 prereqs = []
+
+# #478, found in a performance review
+[[issue]]
+key = "p1-exports-bounded-memory"
+milestone = "m1-integrations"
+area = "integrations"
+title = "integrations: exports take the same memory whatever the size of the run"
+outcome = "An export takes about the same memory whatever the size of the run, so a large tenant's file neither fails nor takes the export worker down with the other tenants' files.\n\nThe export of a forecast holds the run's panel, forecast and selection whole. Measured on the part that lines them up and builds the rows (2026-12-25, 156 weeks of history and 52 of forecast), its peak was 394 MiB at 40,000 series, about 10 KiB per series, without the reading of the history. That points to about 3 GB at 300,000 series and 20 GB at 2,000,000, and a worker makes two at once. The export of a plan is read in blocks, but each block looks through the whole run and all of the plan's edits, never a fold."
+acceptance = [
+  "The memory of a forecast export has a bound that does not grow with the run's series, shown at two sizes",
+  "The files are the same as before, for CSV, XLSX and Parquet, runs of older method versions included, and a forecast that does not line up with its snapshot is still refused",
+  "The export of a plan does not read every earlier edit again for each block",
+  "The time and the peak memory of both exports are reported at 200,000 series",
+]
+prereqs = []

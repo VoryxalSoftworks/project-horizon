@@ -13,44 +13,55 @@ from horizon.core.clickhouse_loads import COLUMNS, KEYS
 from horizon.core.ranges import DECIMALS
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
+from horizon.modules.planning.infrastructure.grid_reads import Applied, added_parts
 
 type Codes = tuple[str, ...]  # of a series, by KEYS
 
-_AFTER = ", ".join(f"{{after_{key}:String}}" for key in KEYS)
+
+def _bound(name: str, sign: str, codes: Codes, params: dict[str, Value]) -> str:
+    """The series on one side of `codes`. The first code is also compared on its own: on a table ordered by the codes,
+    ClickHouse skips what is outside for that, and not for the codes together (#478)."""
+    params |= {f"{name}_{key}": code for key, code in zip(KEYS, codes, strict=True)}
+    together = ", ".join(f"{{{name}_{key}:String}}" for key in KEYS)
+    return f" AND {KEYS[0]} {sign[0]}= {{{name}_{KEYS[0]}:String}} AND ({COLUMNS}) {sign} ({together})"
+
+
+async def last_of_block(
+    serving: Serving, context: TenantContext, numbers: Numbers, after: Codes | None, limit: int
+) -> Codes | None:
+    """The codes of the last of the next `limit` series, by their codes; None when there are no more."""
+    params: dict[str, Value] = {"run": numbers.run_id, "limit": limit}
+    later = "" if after is None else _bound("after", ">", after, params)
+    sql = (
+        f"SELECT {COLUMNS} FROM (SELECT {COLUMNS} FROM forecast_series "  # noqa: S608 - fixed pieces
+        f"WHERE run_id = {{run:UUID}} AND first_lag = 1{later} ORDER BY {COLUMNS} LIMIT {{limit:UInt32}}) "
+        f"ORDER BY {', '.join(f'{key} DESC' for key in KEYS)} LIMIT 1"
+    )
+    found = await serving.query(context, sql, params)
+    return tuple(str(found[0][key]) for key in KEYS) if found else None
 
 
 async def read_block(
-    serving: Serving, context: TenantContext, numbers: Numbers, after: Codes | None, limit: int
+    serving: Serving, context: TenantContext, numbers: Numbers, after: Codes | None, last: Codes
 ) -> pa.Table:
-    """The next `limit` series by their codes: the codes, and by period of the run the `statistical` values and those of
-    the plan, `consensus`, rounded as the grid does where it has edits. A series may have several rows in either
-    table. The series are chosen first, by their codes alone, so a query holds the numbers of one block and not of the
-    plan."""
-    params: dict[str, Value] = {
-        "run": numbers.run_id,
-        "version": numbers.version_id,
-        "seq": numbers.progress.seq,
-        "failed": list(numbers.progress.failed),
-        "periods": numbers.periods,
-        "limit": limit,
-    }
-    later = ""
-    if after is not None:
-        later = f" AND ({COLUMNS}) > ({_AFTER})"
-        params |= {f"after_{key}": code for key, code in zip(KEYS, after, strict=True)}
-    chosen = (
-        f"SELECT series_id FROM forecast_series WHERE run_id = {{run:UUID}} AND first_lag = 1{later} "  # noqa: S608 - fixed pieces
-        f"ORDER BY {COLUMNS} LIMIT {{limit:UInt32}}"
+    """The series after `after`, up to `last`, by their codes: the codes, and by period of the run the `statistical`
+    values and those of the plan, `consensus`, rounded as the grid does where it has edits. A series may have several
+    rows in each table. A query holds the numbers of one block and not of the plan, and takes the edits up to the last
+    fold from it, not one by one."""
+    params: dict[str, Value] = {"run": numbers.run_id, "periods": numbers.periods}
+    block = "" if after is None else _bound("after", ">", after, params)
+    block += _bound("last", "<=", last, params)
+    edits = "".join(
+        f" UNION ALL SELECT {COLUMNS}, arrayWithConstant({{periods:UInt32}}, 0.) AS forecasts, added, 1 AS edited "  # noqa: S608
+        f"FROM {table} WHERE {of}{block}"
+        for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
     )
     sql = (
-        f"WITH block AS ({chosen}) SELECT {COLUMNS}, sumForEach(forecasts) AS statistical, "  # noqa: S608 - fixed pieces
+        f"SELECT {COLUMNS}, sumForEach(forecasts) AS statistical, "  # noqa: S608 - fixed pieces
         f"if(max(edited) = 1, arrayMap((one, more) -> round(one + more, {DECIMALS}), statistical, sumForEach(added)), "
         "statistical) AS consensus FROM ("
         f"SELECT {COLUMNS}, forecast AS forecasts, arrayWithConstant({{periods:UInt32}}, 0.) AS added, 0 AS edited "
-        "FROM forecast_series WHERE run_id = {run:UUID} AND series_id IN block UNION ALL "
-        f"SELECT {COLUMNS}, arrayWithConstant({{periods:UInt32}}, 0.) AS forecasts, added, 1 AS edited FROM plan_edits "
-        "WHERE plan_version_id = {version:UUID} AND seq <= {seq:UInt32} AND seq NOT IN {failed:Array(UInt32)} "
-        f"AND series_id IN block) GROUP BY {COLUMNS} ORDER BY {COLUMNS}"
+        f"FROM forecast_series WHERE run_id = {{run:UUID}}{block}{edits}) GROUP BY {COLUMNS} ORDER BY {COLUMNS}"
     )
     body = await serving.clickhouse.parquet(await serving.identities.reader(context.tenant_id), sql, params)
     return pq.read_table(io.BytesIO(body))
