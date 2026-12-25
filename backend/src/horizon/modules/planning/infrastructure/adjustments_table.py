@@ -184,6 +184,14 @@ async def rows_to_fold(connection: AsyncConnection, plan_version_id: UUID, done:
     return int((await connection.execute(query)).scalar_one())
 
 
+async def fold_before(connection: AsyncConnection, plan_version_id: UUID, seq: int) -> int:
+    """The last fold of the version that has no edit after `seq`; 0 when there is none."""
+    query = select(func.coalesce(func.max(folds.c.seq), 0)).where(
+        folds.c.plan_version_id == plan_version_id, folds.c.seq <= seq
+    )
+    return int((await connection.execute(query)).scalar_one())
+
+
 async def record_fold(
     connection: AsyncConnection, tenant_id: UUID, plan_version_id: UUID, seq: int, series: int
 ) -> None:

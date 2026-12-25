@@ -196,6 +196,37 @@ def test_an_undo_and_a_fold_are_right_in_an_export(grid: Run, monkeypatch: pytes
     grid(scenario)
 
 
+def test_an_export_reads_the_last_fold_before_its_edits(grid: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rules, "FOLD_ROWS", 1)
+    monkeypatch.setattr(export_rows, "BLOCK_ROWS", 7 * HORIZON)
+
+    async def scenario(g: Grid) -> None:
+        plan = await Plan.new(g)
+
+        async def at(seq: int) -> Rows:
+            _, blocks, _ = await read_plan_rows(
+                g.work, g.serving.clickhouse, g.serving.identities, g.acme, uuid.UUID(plan.id), seq
+            )
+            return (await asyncio.to_thread(lambda: pa.concat_tables(blocks))).to_pylist()
+
+        wanted = [expected(plan)]
+        for value, *where in ((2,), (1.5, ("product", 1, ["I3"])), (3,), (0.5, ("product", 1, ["I4"]))):
+            await plan.edit("scale", value, *where)
+            wanted.append(expected(plan))
+        assert await plan.folds() == [1, 3]  # the edits of the whole plan
+        for seq, rows in enumerate(wanted):
+            same(await at(seq), rows)
+        # What the blocks do not read may go: the edits that the fold of each export has.
+        await plan.lose("plan_edits", "seq = 1")
+        for seq in (1, 2):
+            same(await at(seq), wanted[seq])
+        await plan.lose("plan_edits", "seq IN (2, 3)")
+        for seq in (3, 4):
+            same(await at(seq), wanted[seq])
+
+    grid(scenario)
+
+
 def test_a_failed_edit_changes_nothing(grid: Run) -> None:
     async def scenario(g: Grid) -> None:
         plan = await Plan.new(g)

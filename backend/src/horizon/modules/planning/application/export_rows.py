@@ -2,13 +2,15 @@
 with the run's forecast and the plan's number, which has the edits that the export was asked with.
 
 They come from the tables the grid reads, so a file and the grid agree. The blocks are read as the file is written, so
-neither the worker nor a query holds the plan."""
+neither the worker nor a query holds the plan. Each takes the edits up to the last fold that the export may use from
+that fold (issue #478), and only the later ones from their own rows."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Coroutine, Generator
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 import pyarrow as pa
@@ -24,8 +26,8 @@ from horizon.modules.planning.domain.grid import step
 from horizon.modules.planning.infrastructure import adjustments_table, export_reads, grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.edit_reads import Numbers
 
-# Each block makes ClickHouse look through the whole run, whose series are in no order of codes: large blocks keep them
-# few, and 500,000 rows are some tens of MB.
+# Each block makes ClickHouse look through the whole run while its series are in no order of codes: large blocks keep
+# them few, and 500,000 rows are some tens of MB.
 BLOCK_ROWS = 500_000
 MEASURES = ("statistical", "consensus")
 HEADER = [*KEYS, "period_start", *MEASURES]
@@ -38,7 +40,7 @@ async def read_plan_rows(
     context: TenantContext,
     version_id: UUID,
     edits_seq: int,
-) -> tuple[list[str], Iterator[pa.Table], int]:
+) -> tuple[list[str], Generator[pa.Table], int]:
     """The header, the blocks and how many rows they have in all, by the series' codes and the period. The plan's
     numbers have its edits up to `edits_seq`, whatever came later. The blocks are for a thread other than the event
     loop's, which reads them from ClickHouse as they are asked for; they end in a ProjectionMismatch where it does not
@@ -50,27 +52,27 @@ async def read_plan_rows(
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         series = await grid_loads_table.loaded_series(connection, version.run_id)
         failed = (await adjustments_table.progress(connection, version_id)).failed
+        folded = await adjustments_table.fold_before(connection, version_id, edits_seq)
     if run is None or series is None:
         raise ProjectionMismatch(f"run {version.run_id}: exported before it was loaded")
-    applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq))
+    applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
     numbers = Numbers(version_id, version.run_id, {}, run.periods, applied)
     serving = Serving(clickhouse, identities)
     limit = max(1, BLOCK_ROWS // run.periods)
     starts = [step(run.first, place, run.bucket) for place in range(run.periods)]
     loop = asyncio.get_running_loop()
 
-    def blocks() -> Iterator[pa.Table]:
+    def blocks() -> Generator[pa.Table]:
         after, read = None, 0
-        while True:
-            asked = export_reads.read_block(serving, context, numbers, after, limit)
-            found = asyncio.run_coroutine_threadsafe(asked, loop).result()
+
+        def ask[T](asked: Coroutine[Any, Any, T]) -> T:
+            return asyncio.run_coroutine_threadsafe(asked, loop).result()
+
+        while (last := ask(export_reads.last_of_block(serving, context, numbers, after, limit))) is not None:
+            found = ask(export_reads.read_block(serving, context, numbers, after, last))
             read += found.num_rows
-            if not found.num_rows:
-                break
-            after = tuple(str(found.column(key)[-1].as_py()) for key in KEYS)
+            after = last
             yield block_of(found, starts)
-            if found.num_rows < limit:
-                break
         if read != series:  # never a file that lacks some
             raise ProjectionMismatch(f"run {version.run_id}: ClickHouse holds {read} of its {series} series")
 
