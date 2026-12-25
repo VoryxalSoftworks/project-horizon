@@ -354,7 +354,9 @@ describe("two people at once", () => {
       { timeout: 4000 },
     );
     expect(previews()).toHaveLength(2);
-    expect(screen.getByText(ptBR["planning.edit.behind"])).toHaveFocus(); // not the reason
+    await waitFor(() => {
+      expect(screen.getByText(ptBR["planning.edit.behind"])).toHaveFocus(); // not the reason
+    });
     send("Carnaval", ptBR["planning.edit.confirmOver"]);
     await closed();
     expect(edited()[0]?.body.base_seq).toBe(1);
