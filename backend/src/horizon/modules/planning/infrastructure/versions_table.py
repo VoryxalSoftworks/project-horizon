@@ -89,6 +89,11 @@ async def lock_scope(connection: AsyncConnection, tenant_id: UUID, scope: str) -
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
+async def lock_version(connection: AsyncConnection, plan_version_id: UUID) -> None:
+    """Until this transaction ends, no other edits the version or moves it."""
+    await connection.execute(select(plan_versions.c.id).where(plan_versions.c.id == plan_version_id).with_for_update())
+
+
 async def next_number(connection: AsyncConnection, scope: str) -> int:
     """The number of the scope's next version. Under `lock_scope`."""
     query = select(func.coalesce(func.max(plan_versions.c.version), 0) + 1).where(plan_versions.c.scope == scope)

@@ -97,6 +97,7 @@ EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
+EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
 FOR_USERS = "POST /v1/invitations:accept"
@@ -122,6 +123,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
@@ -582,6 +585,7 @@ async def fill(world: World) -> None:
         ("reopen", ("submit",)),
         ("publish", ("submit",)),
         ("freeze", ("submit", "publish")),
+        ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
         world.ids["plan_version_id"] = ready[f"{move}:{last} plan_version_id"] = made["id"]
@@ -591,6 +595,10 @@ async def fill(world: World) -> None:
     world.ids |= ready
     world.inputs["plan_version_id"] = world.ids["plan_version_id"]
     await run("planning.grid.load")
+    route = "POST /v1/plan-versions/{plan_version_id}/adjustments"
+    body = {**EDIT, "base_seq": 0, "reason": "Before the test"}
+    world.inputs["seq"] = (await ask(route, 202, body))["seq"]
+    await run("planning.edits.apply")
 
 
 @pytest.fixture(scope="module")

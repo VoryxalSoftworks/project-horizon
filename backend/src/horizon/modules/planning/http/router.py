@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -34,9 +35,10 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import versions as service
-from horizon.modules.planning.domain.errors import PlanVersionNotFound, PlanVersionWrongState
+from horizon.modules.planning.application.edits import last_edit
+from horizon.modules.planning.domain.errors import AdjustmentsPending, PlanVersionNotFound, PlanVersionWrongState
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
-from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+from horizon.modules.planning.workflows.grid_load_starter import start_edits, start_grid_load
 
 logger = logging.getLogger(__name__)
 
@@ -171,14 +173,25 @@ async def read_plan_version(
 
 @router.post("/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE])
 @audited("plan_version.submitted")
-@raises(PlanVersionNotFound, PlanVersionWrongState)
+@raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, WorkflowsUnavailable)
 async def submit_plan_version(
-    plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
+    plan_version_id: UUID,
+    expected: IfMatch,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    workflows: WorkflowsIfAny,
+    response: Response,
 ) -> PlanVersionOut:
-    """Send a draft to review."""
-    moved = await service.move_version(
-        database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
-    )
+    """Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are."""
+    try:
+        moved = await service.move_version(
+            database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
+        )
+    except AdjustmentsPending:  # their workflow may have been lost
+        last = await last_edit(database, identity.tenant, plan_version_id)
+        await start_edits(workflows, identity.tenant, plan_version_id, last)
+        raise
     return _answer(moved, response)
 
 

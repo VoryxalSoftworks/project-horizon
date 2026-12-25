@@ -586,6 +586,7 @@
   "admin.action.member.removal_requested": "Member: removal requested",
   "admin.action.member.removed": "Member: removed",
   "admin.action.outbox.redriven": "Internal deliveries: sent again",
+  "admin.action.plan_version.adjusted": "Plan version: edited",
   "admin.action.plan_version.created": "Plan version: created",
   "admin.action.plan_version.submitted": "Plan version: submitted for review",
   "admin.action.plan_version.reopened": "Plan version: sent back to draft",

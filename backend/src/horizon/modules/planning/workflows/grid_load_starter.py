@@ -1,17 +1,21 @@
-"""Starting the load of a plan version for the grid: the API's side."""
+"""Starting the load of a plan version for the grid, and the applying of its edits: the API's side."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from horizon.core.grants import TenantGrant
 from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import TenantWorkflows, start_tenant_workflow
+from horizon.core.workflows.conventions import TenantScoped, TenantWorkflows, start_tenant_workflow
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
+from horizon.modules.planning.workflows.edits import PLAN_EDITS_KIND, PlanEditsInput, PlanEditsWorkflow
 from horizon.modules.planning.workflows.grid_load import (
     GRID_LOAD_BUDGET,
     GRID_LOAD_KIND,
@@ -25,6 +29,37 @@ _UNREACHABLE = (RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED, RPCS
 
 async def start_grid_load(workflows: TenantWorkflows | None, context: TenantContext, plan_version_id: UUID) -> None:
     """Start the load, unless it is running. Raises WorkflowsUnavailable."""
+    await _start(
+        workflows,
+        context,
+        PlanGridLoadWorkflow.run,
+        lambda grant: GridLoadInput(grant=grant, plan_version_id=str(plan_version_id)),
+        kind=GRID_LOAD_KIND,
+        key=str(plan_version_id),
+    )
+
+
+async def start_edits(workflows: TenantWorkflows | None, context: TenantContext, version_id: UUID, seq: int) -> None:
+    """Start applying the version's edits up to `seq`, unless that is running. Raises WorkflowsUnavailable."""
+    await _start(
+        workflows,
+        context,
+        PlanEditsWorkflow.run,
+        lambda grant: PlanEditsInput(grant=grant, plan_version_id=str(version_id), seq=seq),
+        kind=PLAN_EDITS_KIND,
+        key=f"{version_id}.{seq}",
+    )
+
+
+async def _start[Input: TenantScoped](
+    workflows: TenantWorkflows | None,
+    context: TenantContext,
+    run: Callable[[Any, Input], Awaitable[None]],
+    build: Callable[[TenantGrant], Input],
+    *,
+    kind: str,
+    key: str,
+) -> None:
     if workflows is None:
         raise WorkflowsUnavailable("background work cannot be started here")
     try:
@@ -34,10 +69,10 @@ async def start_grid_load(workflows: TenantWorkflows | None, context: TenantCont
                 workflows.grants,
                 workflows.runs,
                 context,
-                PlanGridLoadWorkflow.run,
-                lambda grant: GridLoadInput(grant=grant, plan_version_id=str(plan_version_id)),
-                kind=GRID_LOAD_KIND,
-                key=str(plan_version_id),
+                run,
+                build,
+                kind=kind,
+                key=key,
                 task_queue=PROJECTION_TASK_QUEUE,
                 ttl=GRID_LOAD_BUDGET,
                 reuse_id=True,  # one that failed is asked for again

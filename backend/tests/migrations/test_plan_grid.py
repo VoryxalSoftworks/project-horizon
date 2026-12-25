@@ -213,7 +213,7 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
             client,
             task_queue=PROJECTION_TASK_QUEUE,
             workflows=list(planning.GRID_WORKFLOWS),
-            activities=[activities.load],
+            activities=[activities.load, activities.apply_edits],
             interceptors=[interceptor],
         )
 
@@ -358,7 +358,7 @@ def test_the_answer_has_points_only(grid: Run) -> None:
     async def scenario(g: Grid) -> None:
         body = (await g.query([("product", 8)])).json()
         assert body["measure"] == "statistical"
-        assert all(set(row) == {"code", "name", "series", "values"} for row in body["rows"])
+        assert all(set(row) == {"code", "name", "series", "values", "consensus"} for row in body["rows"])
 
     grid(scenario)
 

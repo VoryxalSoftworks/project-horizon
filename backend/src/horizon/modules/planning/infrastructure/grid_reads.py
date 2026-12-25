@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from horizon.core.clickhouse import Serving, Value
+from horizon.core.clickhouse_loads import COLUMNS
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
+from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.grid import OUTSIDE, Columns, Filter, GridQuery, Hierarchy
 
 type Bounds = tuple[float, float]  # the low one and the high one
@@ -30,6 +32,7 @@ class Summed:
     code: str
     series: int
     values: list[float]  # by the forecast's own periods, those shown
+    consensus: list[float]  # with the plan's edits
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,16 +45,47 @@ class Missed:
     sums: list[float | None]  # by origin and lag; None where none of the series was scored
 
 
+@dataclass(frozen=True, slots=True)
+class Applied:
+    """The edits that a plan version's numbers include."""
+
+    version_id: UUID
+    progress: Progress
+
+
+# The forecast of a run and what the edits add to it, a row each: `edited` sums to the plan's numbers.
+_EDITED = (
+    f"(SELECT run_id, {COLUMNS}, first_lag, forecast, forecast AS edited FROM forecast_series "  # noqa: S608 - constants
+    "WHERE run_id = {run:UUID} UNION ALL "
+    f"SELECT {{run:UUID}} AS run_id, {COLUMNS}, 0 AS first_lag, arrayWithConstant(length(added), 0.) AS forecast, "
+    "added AS edited FROM plan_edits WHERE plan_version_id = {version:UUID} AND seq <= {seq:UInt32} "
+    "AND seq NOT IN {failed:Array(UInt32)}) AS numbers"
+)
+
+
 def compiled(
-    query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
+    query: GridQuery,
+    run_id: UUID,
+    versions: Mapping[Hierarchy, UUID],
+    after: str | None,
+    limit: int,
+    shown: Columns,
+    applied: Applied | None = None,
 ) -> tuple[str, dict[str, Value]]:
     """The query and its parameters. Rows come by code, those under no node last; `after` is the last code of the page
     before."""
     values = (
         "countIf(first_lag = 1) AS series, sumForEach(arraySlice(forecast, {first:UInt32}, {length:UInt32})) AS total"
     )
-    sql, params = _by_row(values, "forecast_series", query, run_id, versions, after, limit)
-    return sql, params | {"first": shown.skipped + 1, "length": shown.length}
+    table = "forecast_series"
+    edits: dict[str, Value] = {}
+    if applied is not None and applied.progress.seq:
+        values += ", sumForEach(arraySlice(edited, {first:UInt32}, {length:UInt32})) AS consensus"
+        table = _EDITED
+        progress = applied.progress
+        edits = {"version": applied.version_id, "seq": progress.seq, "failed": list(progress.failed)}
+    sql, params = _by_row(values, table, query, run_id, versions, after, limit)
+    return sql, params | edits | {"first": shown.skipped + 1, "length": shown.length}
 
 
 def _by_row(
@@ -76,8 +110,8 @@ def _by_row(
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
     where = ["run_id = {run:UUID}"]
-    for place, condition in enumerate(query.conditions):
-        where.append(_condition(condition, versions, f"c{place}", params))
+    for place, one in enumerate(query.conditions):
+        where.append(condition(one, versions, f"c{place}", params))
     if after is not None:
         where.append(f"({code} = '', {code}) > ({{after_last:UInt8}}, {{after:String}})")
         params |= {"after_last": int(after == OUTSIDE), "after": after}
@@ -89,7 +123,7 @@ def _by_row(
     return sql, params
 
 
-def _condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
+def condition(one: Filter, versions: Mapping[Hierarchy, UUID], name: str, params: dict[str, Value]) -> str:
     member = _MEMBER[one.at.hierarchy]
     if one.at.level == 1:
         params[name] = one.codes
@@ -111,10 +145,17 @@ async def read_rows(
     after: str | None,
     limit: int,
     shown: Columns,
+    applied: Applied | None = None,
 ) -> list[Summed]:
-    sql, params = compiled(query, run_id, versions, after, limit, shown)
+    """Without `applied`, or when it has no edits, the plan's numbers are the forecast's."""
+    sql, params = compiled(query, run_id, versions, after, limit, shown, applied)
     return [
-        Summed(str(row["code"]), int(str(row["series"])), _floats(row["total"]))
+        Summed(
+            str(row["code"]),
+            int(str(row["series"])),
+            _floats(row["total"]),
+            _floats(row.get("consensus", row["total"])),
+        )
         for row in await query_serving(serving, context, sql, params)
     ]
 

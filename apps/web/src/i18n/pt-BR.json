@@ -586,6 +586,7 @@
   "admin.action.member.removal_requested": "Membro: remoção pedida",
   "admin.action.member.removed": "Membro: removido",
   "admin.action.outbox.redriven": "Entregas internas: refeitas",
+  "admin.action.plan_version.adjusted": "Versão do plano: editada",
   "admin.action.plan_version.created": "Versão do plano: criada",
   "admin.action.plan_version.submitted": "Versão do plano: enviada para revisão",
   "admin.action.plan_version.reopened": "Versão do plano: devolvida para rascunho",

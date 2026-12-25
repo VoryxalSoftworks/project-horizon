@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.7.0
+  version: 0.8.0
 paths:
   /v1/agents:
     post:
@@ -10080,7 +10080,7 @@ paths:
       tags:
       - planning
       summary: Submit Plan Version
-      description: Send a draft to review.
+      description: 'Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are.'
       operationId: submit_plan_version_v1_plan_versions__plan_version_id__submit_post
       parameters:
       - name: plan_version_id
@@ -10152,7 +10152,7 @@ paths:
                       enum:
                       - plan_version_not_found
         '409':
-          description: Plan version is in another state
+          description: Edits are still being applied; Plan version is in another state
           content:
             application/problem+json:
               schema:
@@ -10163,6 +10163,7 @@ paths:
                     code:
                       type: string
                       enum:
+                      - adjustments_pending
                       - plan_version_wrong_state
         '412':
           description: Resource changed meanwhile
@@ -10243,7 +10244,7 @@ paths:
                       enum:
                       - tenant_context_missing
         '503':
-          description: Identity provider unavailable
+          description: Identity provider unavailable; Background work unavailable
           content:
             application/problem+json:
               schema:
@@ -10255,6 +10256,7 @@ paths:
                       type: string
                       enum:
                       - identity_unavailable
+                      - workflows_unavailable
       security:
       - bearerAuth: []
       x-permission: consensus.edit
@@ -10979,6 +10981,510 @@ paths:
                       - serving_unavailable
                       - workflows_unavailable
       x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/plan-versions/{plan_version_id}/adjustments:preview:
+    post:
+      tags:
+      - planning
+      summary: Preview Plan Adjustment
+      description: What an edit would do now. It changes nothing.
+      operationId: preview_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_preview_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewOut'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The grid could not be prepared; The grid is being prepared; Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - grid_load_failed
+                      - grid_not_ready
+                      - plan_version_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Name a demand type; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - invalid_adjustment
+                      - invalid_grid_query
+                      - nothing_to_spread
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+  /v1/plan-versions/{plan_version_id}/adjustments:
+    post:
+      tags:
+      - planning
+      summary: Create Plan Adjustment
+      description: 'Edit a draft at any level of its hierarchies. The edit is applied in the background, in the order of `seq`:
+
+        `grid:query` says which `seq` its numbers include. A `set_total` over edits after `base_seq` in the same scope is
+
+        refused with `409 adjustment_stale`, which adds `current`, the scope''s total after the edits up to `seq`, and
+
+        `adjustments`, those edits. Send an `Idempotency-Key`: the same edit is then made once.'
+      operationId: create_plan_adjustment_v1_plan_versions__plan_version_id__adjustments_post
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Retry with the same key to get the first answer again (09-api-design §3.4)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustmentIn'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedAdjustmentOut'
+        '400':
+          description: Invalid Idempotency-Key
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_idempotency_key
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '409':
+          description: The plan changed since; The grid could not be prepared; The grid is being prepared; Idempotency-Key in use; Plan version is in another state
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - adjustment_stale
+                      - grid_load_failed
+                      - grid_not_ready
+                      - idempotency_key_in_use
+                      - plan_version_wrong_state
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Name a demand type; Idempotency-Key reused with another request; Invalid adjustment; Invalid grid query; Nothing to spread the edit over; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - demand_type_required
+                      - idempotency_key_reused
+                      - invalid_adjustment
+                      - invalid_grid_query
+                      - nothing_to_spread
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Internal error; Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - idempotent_response_too_large
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable; Background work unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+                      - workflows_unavailable
+      x-rate-cost: 5
+      security:
+      - bearerAuth: []
+      x-permission: consensus.edit
+    get:
+      tags:
+      - planning
+      summary: List Plan Adjustments
+      description: The version's edits, the newest first.
+      operationId: list_plan_adjustments_v1_plan_versions__plan_version_id__adjustments_get
+      parameters:
+      - name: plan_version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Plan Version Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CursorPage_AdjustmentOut_'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Plan version not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - plan_version_not_found
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
       security:
       - bearerAuth: []
       x-permission: data.read
@@ -12998,6 +13504,152 @@ components:
       - hierarchy
       - version
       title: AddedVersionOut
+    AdjustmentIn:
+      properties:
+        operation:
+          $ref: '#/components/schemas/Operation'
+          description: '`set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay'
+        value:
+          type: number
+          title: Value
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeIn'
+          type: array
+          maxItems: 32
+          title: Scope
+          description: 'A series passes all of them: the levels and codes of a cell''s row, and the grid''s filters. Empty: the whole plan'
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the plan's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the plan's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+          - type: 'null'
+          title: Demand Type
+          description: Needed when the plan's series are of several demand types
+        base_seq:
+          type: integer
+          minimum: 0.0
+          title: Base Seq
+          description: The `seq` of the numbers that its author saw
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 1
+          pattern: ^[^\x00]*$
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - operation
+      - value
+      - scope
+      - base_seq
+      - reason
+      title: AdjustmentIn
+    AdjustmentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        seq:
+          type: integer
+          title: Seq
+          description: Its place among the version's edits, which are applied in this order
+        base_seq:
+          type: integer
+          title: Base Seq
+        operation:
+          $ref: '#/components/schemas/Operation'
+        value:
+          type: number
+          title: Value
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeOut'
+          type: array
+          title: Scope
+        first:
+          type: string
+          format: date
+          title: First
+          description: The start of its first period
+        last:
+          type: string
+          format: date
+          title: Last
+          description: The start of its last period
+        demand_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Demand Type
+        reason:
+          type: string
+          title: Reason
+        created_by:
+          type: string
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        status:
+          $ref: '#/components/schemas/EditStatus'
+          description: A failed edit changed nothing
+        series:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Series
+          description: How many series it changed, once applied
+        delta:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Delta
+          description: What it added in all, once applied
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - seq
+      - base_seq
+      - operation
+      - value
+      - scope
+      - first
+      - last
+      - demand_type
+      - reason
+      - created_by
+      - created_at
+      - status
+      - series
+      - delta
+      - error_code
+      title: AdjustmentOut
     AgentIn:
       properties:
         name:
@@ -13203,6 +13855,12 @@ components:
       - step
       - decision_lag
       title: BacktestRequest
+    Basis:
+      type: string
+      enum:
+      - consensus
+      - statistical
+      title: Basis
     BatchOut:
       properties:
         id:
@@ -13460,6 +14118,102 @@ components:
       - forecast
       - seasonal_naive
       title: ChartOut
+    CreatedAdjustmentOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        seq:
+          type: integer
+          title: Seq
+          description: Its place among the version's edits, which are applied in this order
+        base_seq:
+          type: integer
+          title: Base Seq
+        operation:
+          $ref: '#/components/schemas/Operation'
+        value:
+          type: number
+          title: Value
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeOut'
+          type: array
+          title: Scope
+        first:
+          type: string
+          format: date
+          title: First
+          description: The start of its first period
+        last:
+          type: string
+          format: date
+          title: Last
+          description: The start of its last period
+        demand_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Demand Type
+        reason:
+          type: string
+          title: Reason
+        created_by:
+          type: string
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        status:
+          $ref: '#/components/schemas/EditStatus'
+          description: A failed edit changed nothing
+        series:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Series
+          description: How many series it changed, once applied
+        delta:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Delta
+          description: What it added in all, once applied
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+          description: 'Why it failed: `nothing_to_spread` or `invalid_adjustment` after the edits before it, or `not_applied` for a fault of the service'
+        unseen:
+          items:
+            $ref: '#/components/schemas/AdjustmentOut'
+          type: array
+          title: Unseen
+          description: 'The edits after `base_seq` that changed the same scope, the newest 20: this one applies on top of them'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - seq
+      - base_seq
+      - operation
+      - value
+      - scope
+      - first
+      - last
+      - demand_type
+      - reason
+      - created_by
+      - created_at
+      - status
+      - series
+      - delta
+      - error_code
+      - unseen
+      title: CreatedAdjustmentOut
     CreatedOut:
       properties:
         id:
@@ -13471,6 +14225,23 @@ components:
       required:
       - id
       title: CreatedOut
+    CursorPage_AdjustmentOut_:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AdjustmentOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CursorPage[AdjustmentOut]
     CursorPage_ApiKeyOut_:
       properties:
         items:
@@ -14307,6 +15078,13 @@ components:
       required:
       - referential_integrity
       title: DqSettings
+    EditStatus:
+      type: string
+      enum:
+      - pending
+      - applied
+      - failed
+      title: EditStatus
     EventIn:
       properties:
         kind:
@@ -14749,7 +15527,7 @@ components:
           type: string
           const: statistical
           title: Measure
-          description: The point forecast of the run the plan version is built on
+          description: 'What `values` are: the point forecast of the run the plan version is built on'
         periods:
           items:
             type: string
@@ -14768,6 +15546,14 @@ components:
           - type: string
           - type: 'null'
           title: Next Cursor
+        seq:
+          type: integer
+          title: Seq
+          description: The last of the plan's edits that `consensus` includes. An edit's `base_seq`
+        pending:
+          type: boolean
+          title: Pending
+          description: 'Whether later edits are still being applied: ask again to see them'
       additionalProperties: false
       type: object
       required:
@@ -14775,6 +15561,8 @@ components:
       - periods
       - rows
       - next_cursor
+      - seq
+      - pending
       title: GridOut
     GridQueryIn:
       properties:
@@ -14915,7 +15703,13 @@ components:
             type: number
           type: array
           title: Values
-          description: By period, in the order of `periods`
+          description: The `measure`, by period, in the order of `periods`
+        consensus:
+          items:
+            type: number
+          type: array
+          title: Consensus
+          description: 'The plan''s numbers: the same with its edits up to `seq`'
       additionalProperties: false
       type: object
       required:
@@ -14923,6 +15717,7 @@ components:
       - name
       - series
       - values
+      - consensus
       title: GridRowOut
     GroupKey:
       type: string
@@ -16042,6 +16837,13 @@ components:
       - name
       - level
       title: NodeModel
+    Operation:
+      type: string
+      enum:
+      - set_total
+      - delta
+      - scale
+      title: Operation
     OptionsIn:
       properties:
         date_format:
@@ -16232,6 +17034,100 @@ components:
       - frozen_at
       - frozen_by
       title: PlanVersionOut
+    PreviewIn:
+      properties:
+        operation:
+          $ref: '#/components/schemas/Operation'
+          description: '`set_total`: the scope adds up to `value`. `delta`: it adds up to `value` more, or less. `scale`: it is multiplied by `value`. The proportions between its series and periods stay'
+        value:
+          type: number
+          title: Value
+        scope:
+          items:
+            $ref: '#/components/schemas/ScopeIn'
+          type: array
+          maxItems: 32
+          title: Scope
+          description: 'A series passes all of them: the levels and codes of a cell''s row, and the grid''s filters. Empty: the whole plan'
+        first:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: First
+          description: Only the plan's periods that start on this day or later
+        last:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Last
+          description: Only the plan's periods that start on this day or before
+        demand_type:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+          - type: 'null'
+          title: Demand Type
+          description: Needed when the plan's series are of several demand types
+      additionalProperties: false
+      type: object
+      required:
+      - operation
+      - value
+      - scope
+      title: PreviewIn
+    PreviewOut:
+      properties:
+        seq:
+          type: integer
+          title: Seq
+          description: The edits that these numbers include. Send it as the edit's `base_seq`
+        before:
+          type: number
+          title: Before
+          description: What the scope adds up to in these periods
+        after:
+          type: number
+          title: After
+        statistical:
+          type: number
+          title: Statistical
+          description: What it adds up to in the forecast, without edits
+        basis:
+          $ref: '#/components/schemas/Basis'
+          description: 'The values whose proportions the edit keeps: the plan''s own or, when they are all zero, the statistical forecast''s'
+        series:
+          type: integer
+          title: Series
+          description: In the scope
+        series_changed:
+          type: integer
+          title: Series Changed
+        series_at_zero:
+          type: integer
+          title: Series At Zero
+          description: 'Those that stay at zero: there is nothing to be proportional to'
+        others:
+          items:
+            $ref: '#/components/schemas/AdjustmentOut'
+          type: array
+          title: Others
+          description: The edits of the same scope, the newest 20
+      additionalProperties: false
+      type: object
+      required:
+      - seq
+      - before
+      - after
+      - statistical
+      - basis
+      - series
+      - series_changed
+      - series_at_zero
+      - others
+      title: PreviewOut
     Problem:
       type: object
       description: RFC 9457 problem details (09-api-design §3.3). Nothing the caller sent is echoed.
@@ -16757,6 +17653,57 @@ components:
       - paused
       - updated_at
       title: ScheduleOut
+    ScopeIn:
+      properties:
+        hierarchy:
+          $ref: '#/components/schemas/Hierarchy'
+        level:
+          type: integer
+          maximum: 8.0
+          minimum: 1.0
+          title: Level
+          description: '1: items, locations, customers or channels; then the nodes above'
+        codes:
+          items:
+            anyOf:
+            - type: string
+              maxLength: 64
+              minLength: 1
+              pattern: ^[^\x00]*$
+            - type: 'null'
+          type: array
+          maxItems: 200
+          minItems: 1
+          title: Codes
+          description: Any of them; null, alone, for the series under no node. The codes of a scope have a limit of about 30,000 characters
+      additionalProperties: false
+      type: object
+      required:
+      - hierarchy
+      - level
+      - codes
+      title: ScopeIn
+    ScopeOut:
+      properties:
+        hierarchy:
+          $ref: '#/components/schemas/Hierarchy'
+        level:
+          type: integer
+          title: Level
+        codes:
+          items:
+            anyOf:
+            - type: string
+            - type: 'null'
+          type: array
+          title: Codes
+      additionalProperties: false
+      type: object
+      required:
+      - hierarchy
+      - level
+      - codes
+      title: ScopeOut
     SeriesOut:
       properties:
         keys:

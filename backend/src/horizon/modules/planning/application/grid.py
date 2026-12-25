@@ -1,5 +1,5 @@
 """The planning grid (issue #414, 05-planning-engine §2, 09-api-design §4): a plan version's numbers at any level of its
-hierarchies. Before a plan has edits of its own (#31), its numbers are the point forecast of the run it is built on.
+hierarchies: the point forecast of the run it is built on, and the same with the plan's edits (#431).
 
 ClickHouse sums, PostgreSQL knows what the plan version is made of, what is loaded and the names. A plan version whose
 run or hierarchy versions are not loaded yet has its load started, and the caller asks again."""
@@ -24,6 +24,7 @@ from horizon.modules.catalog.api import (
     read_member_names_in,
     read_node_names_in,
 )
+from horizon.modules.planning.domain.edits import Progress
 from horizon.modules.planning.domain.errors import GridLoadFailed, GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.domain.grid import (
     OUTSIDE,
@@ -38,7 +39,8 @@ from horizon.modules.planning.domain.grid import (
     columns,
     has_ranges,
 )
-from horizon.modules.planning.infrastructure import grid_loads_table, grid_reads, versions_table
+from horizon.modules.planning.domain.versions import PlanStatus
+from horizon.modules.planning.infrastructure import adjustments_table, grid_loads_table, grid_reads, versions_table
 
 ASK_AGAIN_SECONDS = 3
 LEVELS = (0.1, 0.9)  # of the ranges: the 80 % one
@@ -51,10 +53,12 @@ TestedPeriods = Callable[[AsyncConnection, UUID], Awaitable[int]]
 
 
 @dataclass(frozen=True, slots=True)
-class _Ready:
+class Ready:
     """What a plan version is made of, once all of it is loaded."""
 
     run_id: UUID
+    status: PlanStatus
+    progress: Progress  # of its edits
     versions: dict[Hierarchy, UUID]
     run: grid_loads_table.RunPeriods
     tested: int  # periods ahead; 0 when nobody asked
@@ -72,18 +76,29 @@ async def query_grid(
 ) -> GridPage:
     """One page of rows, by code. Raises PlanVersionNotFound, InvalidGridQuery, InvalidCursor, GridNotReady or
     GridLoadFailed."""
-    plan = await _ready(unit_of_work, context, version_id, query, start_load)
+    plan = await ready(unit_of_work, context, version_id, query, start_load)
     shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
     digest, after = _place(version_id, query, page)
+    applied = grid_reads.Applied(version_id, plan.progress)
     found = await grid_reads.read_rows(
-        serving, context, query, plan.run_id, plan.versions, after, page.limit + 1, shown
+        serving, context, query, plan.run_id, plan.versions, after, page.limit + 1, shown, applied
     )
     more, found = len(found) > page.limit, found[: page.limit]
     async with unit_of_work.transaction(context) as connection:
         codes = [row.code for row in found if row.code != OUTSIDE]
         names = await _names(connection, query.shown, plan.versions, codes)
-    rows = tuple(GridRow(row.code, names.get(row.code), row.series, tuple(shown.of(row.values))) for row in found)
-    return GridPage(shown.starts, rows, encode_cursor(digest, [found[-1].code]) if more else None)
+    rows = tuple(
+        GridRow(
+            row.code,
+            names.get(row.code),
+            row.series,
+            tuple(shown.of(row.values)),
+            tuple(shown.of([round(value, DECIMALS) for value in row.consensus])),
+        )
+        for row in found
+    )
+    cursor = encode_cursor(digest, [found[-1].code]) if more else None
+    return GridPage(shown.starts, rows, cursor, plan.progress.seq, plan.progress.pending)
 
 
 async def query_ranges(
@@ -99,7 +114,7 @@ async def query_ranges(
 ) -> RangePage:
     """The ranges of the rows that `query_grid` answers to the same arguments (`horizon.core.ranges`): the numbers come
     first, and these after them. Raises what `query_grid` raises."""
-    plan = await _ready(unit_of_work, context, version_id, query, start_load, tested_periods)
+    plan = await ready(unit_of_work, context, version_id, query, start_load, tested_periods)
     shown = columns(query, plan.run.first, plan.run.periods, plan.run.bucket)
     digest, after = _place(version_id, query, page)
     if not has_ranges(query, plan.run.bucket):
@@ -135,14 +150,14 @@ def _range(
     return RangeRow(row.code, row.series, errors.measured, low, high)
 
 
-async def _ready(
+async def ready(
     unit_of_work: UnitOfWork,
     context: TenantContext,
     version_id: UUID,
     query: GridQuery,
     start_load: StartLoad,
     tested_periods: TestedPeriods | None = None,
-) -> _Ready:
+) -> Ready:
     """The plan version, if it has the levels asked for and all of it is loaded. Raises PlanVersionNotFound,
     InvalidGridQuery, GridNotReady, after starting the load, or GridLoadFailed."""
     async with unit_of_work.transaction(context) as connection:
@@ -155,6 +170,7 @@ async def _ready(
         run = await grid_loads_table.get_run_periods(connection, version.run_id)
         loaded = await grid_loads_table.loaded_hierarchies(connection, versions.values())
         since_failure = await grid_loads_table.since_failure(connection, version_id)
+        progress = await adjustments_table.progress(connection, version_id)
         tested = 0 if tested_periods is None else await tested_periods(connection, version.run_id)
     query.check_levels({name: counts[id_] for name, id_ in versions.items()})
     if run is None or loaded != set(versions.values()):
@@ -163,7 +179,7 @@ async def _ready(
             raise GridLoadFailed("the plan version could not be loaded for the grid", retry_after=seconds)
         await start_load(context, version_id)
         raise GridNotReady("the plan version is being loaded for the grid", retry_after=ASK_AGAIN_SECONDS)
-    return _Ready(version.run_id, versions, run, tested)
+    return Ready(version.run_id, version.status, progress, versions, run, tested)
 
 
 def _place(version_id: UUID, query: GridQuery, page: PageParams) -> tuple[str, str | None]:
