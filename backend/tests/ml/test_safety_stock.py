@@ -148,6 +148,37 @@ def test_the_variance_of_a_period_grows_with_the_share_of_it_inside() -> None:
     assert rarely["deviation"] == pytest.approx(math.sqrt(0.25 * 0.1 * 50 - 0.125**2), rel=0.1)
 
 
+def test_customers_that_move_together_do_so_in_a_part_of_a_period_too() -> None:
+    # Fully together, eight customers are one that sells eight times as much.
+    names = ("point", "low", "middle", "high", "group", "simulated")
+    single = replace(rare(2, 0.5, high=0.0), days=np.full(2, 28.0))
+    eight = Demand(*(np.repeat(getattr(single, name), 8, axis=0) for name in names), single.days)
+    alone = one(levels(single, tied(), terms(7)))
+    together, apart = (one(levels(eight, tied(series=series), terms(7))) for series in (1.0, 0.0))
+    assert together["deviation"] == pytest.approx(8 * alone["deviation"], rel=0.1)
+    assert apart["deviation"] == pytest.approx(math.sqrt(8) * alone["deviation"], rel=0.1)
+
+
+def test_a_steady_customer_of_a_simulated_item_location_sells_every_day() -> None:
+    month = demand([[1000.0] * 2, [900.0] * 2], 10.0, group=[0, 0], days=28)
+    mixed = replace(month, simulated=np.array([True, False]), point=np.array([[1000.0] * 2, [900.0] * 2]))
+    only = replace(demand([[1000.0] * 2], 10.0, days=28), simulated=np.array([True]))
+    # The second customer adds a quarter of its month to every path, and next to no spread.
+    both, first = one(levels(mixed, tied(), terms(7))), one(levels(only, tied(), terms(7)))
+    assert both["expected"] - first["expected"] == pytest.approx(225)
+    assert both["deviation"] == pytest.approx(first["deviation"], rel=0.02)
+
+
+def test_the_draws_of_an_item_location_do_not_depend_on_the_others() -> None:
+    row = rare(8, 0.5, high=0.0)
+    names = ("point", "low", "middle", "high")
+    pair = Demand(
+        *(np.repeat(getattr(row, name), 2, axis=0) for name in names), np.arange(2), np.ones(2, bool), row.days
+    )
+    leads = Terms(np.array([9.0, 45.0]), np.zeros(2), np.zeros(2), np.full(2, 0.98))
+    assert levels(pair, tied(count=2), leads).order_up_to[0] == levels(row, tied(), terms(9)).order_up_to[0]
+
+
 def test_a_sum_of_many_series_is_a_gamma_with_their_simulated_deviation() -> None:
     one_of = rare(1, 0.5, high=0.0)
     many = Demand(
