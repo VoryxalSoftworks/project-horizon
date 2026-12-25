@@ -224,6 +224,11 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
 | `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
+| `closing_changed` | 409 | Closing changed meanwhile | `modules.tenancy.domain.errors` |
+| `invalid_reference` | 422 | Invalid reference | `modules.tenancy.domain.errors` |
+| `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
+| `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
+| `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |

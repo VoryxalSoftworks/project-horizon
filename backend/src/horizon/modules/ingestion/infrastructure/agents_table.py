@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
+from horizon.core.tenant_status import is_active
 from horizon.modules.ingestion.domain.agents import Agent, AgentStatus, Usage
 from horizon.modules.ingestion.domain.uploads import BatchStatus, UploadStatus
 from horizon.modules.ingestion.infrastructure.tables import batches, uploads
@@ -88,8 +89,8 @@ async def insert_pending(
 
 
 async def take_enrolment(conn: AsyncConnection, code_sha256: str) -> Agent | None:
-    """The pending agent whose code this is, if the code still works, locked until the transaction ends: two
-    requests with one code cannot both enrol."""
+    """The pending agent whose code this is, if the code still works and the tenant is active, locked until the
+    transaction ends: two requests with one code cannot both enrol."""
     row = (
         (
             await conn.execute(
@@ -98,6 +99,7 @@ async def take_enrolment(conn: AsyncConnection, code_sha256: str) -> Agent | Non
                     agents.c.enrolment_code_sha256 == code_sha256,
                     agents.c.status == AgentStatus.PENDING.value,
                     agents.c.enrolment_expires_at > func.now(),
+                    is_active(agents.c.tenant_id),
                 )
                 .with_for_update()
             )
@@ -155,6 +157,13 @@ async def switch_certificate(conn: AsyncConnection, agent_id: UUID, sha256: str)
 
 async def read_agent(conn: AsyncConnection, agent_id: UUID) -> Agent | None:
     row = (await conn.execute(select(agents).where(agents.c.id == agent_id))).mappings().first()
+    return None if row is None else _agent(row)
+
+
+async def read_working_agent(conn: AsyncConnection, agent_id: UUID) -> Agent | None:
+    """The agent, unless its tenant is not active (being closed, ADR-0026): it then acts for nobody."""
+    query = select(agents).where(agents.c.id == agent_id, is_active(agents.c.tenant_id))
+    row = (await conn.execute(query)).mappings().first()
     return None if row is None else _agent(row)
 
 
