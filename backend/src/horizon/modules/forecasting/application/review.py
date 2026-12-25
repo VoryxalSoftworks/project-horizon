@@ -25,6 +25,7 @@ from horizon.modules.forecasting.domain.ranges import (
     UnknownGrouping,
 )
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
+from horizon.modules.forecasting.domain.run_policies import RunPolicy, RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import accuracy_table, projections_table, runs_table, serving_reads
 from horizon.modules.forecasting.infrastructure.runs_table import published_runs, runs
@@ -186,6 +187,34 @@ def _group(group: serving_reads.GroupErrors, periods: list[serving_reads.GroupFo
             for period, point, values in zip(periods, points, spread, strict=True)
         ),
     )
+
+
+async def list_policies(
+    unit_of_work: UnitOfWork,
+    serving: Serving,
+    context: TenantContext,
+    run_id: UUID,
+    page: PageParams,
+    item_code: str | None = None,
+) -> tuple[list[RunPolicy], str | None]:
+    """One page of the run's inventory policies by item and location, those of `item_code` when it is given. Raises
+    `RunWithoutPolicies` for a run that has none; an item it does not have gives an empty page."""
+    await _projected(unit_of_work, context, run_id)
+    key = query_digest("forecast-run-inventory-policies", str(run_id), item_code or "")
+    after = None
+    if page.cursor is not None:
+        item, location, demand_type = decode_cursor(page.cursor, key, [str, str, str])
+        after = str(item), str(location), str(demand_type)
+    found = await serving_reads.list_policies(serving, context, run_id, item_code, after, page.limit + 1)
+    if not found and not await serving_reads.has_policies(serving, context, run_id):
+        raise RunWithoutPolicies(
+            "the run has no inventory policies: it was made or loaded before runs had them, or they were pruned"
+        )
+    if len(found) <= page.limit:
+        return found, None
+    found = found[: page.limit]
+    last = found[-1]
+    return found, encode_cursor(key, [last.item_code, last.location_code or "", last.demand_type or ""])
 
 
 async def _projected(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:

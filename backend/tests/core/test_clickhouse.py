@@ -151,7 +151,7 @@ def test_a_cluster_makes_replicated_tables_on_every_node_with_the_same_checksums
 
     tables = [s for m in cluster for s in m.statements if s.startswith("CREATE TABLE")]
     assert [m.sha256 for m in cluster] == [m.sha256 for m in one_node]
-    assert len(tables) == 8
+    assert len(tables) == 9
     assert all(" ON CLUSTER horizon\n" in s and "ENGINE = Replicated" in s for s in tables)
     assert not any("ON CLUSTER" in s for m in cluster for s in m.statements if not s.startswith("CREATE TABLE"))
 

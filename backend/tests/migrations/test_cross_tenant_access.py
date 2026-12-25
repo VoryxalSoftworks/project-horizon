@@ -793,6 +793,7 @@ def test_viewing_a_run_downloading_an_export_and_publishing_fail_across_tenants(
         for route, code in (
             ("GET /v1/forecast-runs/{run_id}", "run_not_found"),
             ("GET /v1/forecast-runs/{run_id}/series/{series_id}", "run_not_found"),
+            ("GET /v1/forecast-runs/{run_id}/inventory-policies", "run_not_found"),
             ("GET /v1/exports/{export_id}/download", "export_not_found"),
         ):
             refused, own = await w.request(api, route, w.globex), await w.request(api, route, w.acme)
