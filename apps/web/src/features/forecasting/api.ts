@@ -25,9 +25,9 @@ export async function listData(): Promise<Data[]> {
   return (await body(api.GET("/v1/data-readiness"))).grains;
 }
 
-/** The runs a new one is compared with: as many as one request reads, the newest first. */
-export async function runsBefore(): Promise<Run[]> {
-  const query = { scope: "default", limit: 1000 };
+/** The runs of a scope, to compare one with: as many as one request reads, the newest first. */
+export async function runsOf(scope: string): Promise<Run[]> {
+  const query = { scope, limit: 1000 };
   return (await body(api.GET("/v1/forecast-runs", { params: { query } }))).items;
 }
 

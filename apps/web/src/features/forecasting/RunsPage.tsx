@@ -18,16 +18,20 @@ export const LATE_MS = 2 * 60_000;
 export interface RunsPageProps {
   /** The run the user has just started, which the API may not have yet. */
   started?: string;
+  startedAt?: number;
   canStart: boolean;
 }
 
 /** The tenant's forecast runs, newest first; each opens its review. Those under way update by themselves. */
-export function RunsPage({ started, canStart }: RunsPageProps) {
+export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
   const intl = useIntl();
   const { day, date } = useFormat();
   const [attempt, setAttempt] = useState(0);
   const pages = usePages((cursor) => listRuns(cursor), String(attempt));
-  const { runs, asked, now, waited } = useFollowedRuns(pages.items, started);
+  const { runs, asked, now, waited } = useFollowedRuns(pages.items, {
+    askedId: started,
+    askedAt: startedAt,
+  });
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">

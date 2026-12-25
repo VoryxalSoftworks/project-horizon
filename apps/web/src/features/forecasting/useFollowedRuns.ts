@@ -21,11 +21,22 @@ export interface Followed<T extends Run> {
   waited: number;
 }
 
+interface Options {
+  /** A run that was asked for, and when: without the time, since the page opened. */
+  askedId?: string;
+  askedAt?: number;
+  /** More runs that say where one is, such as the published one; they are not read again. */
+  others?: readonly Run[];
+}
+
 /**
  * Keeps the runs that change by themselves up to date, and waits for one that was asked for: the API has none until a
  * worker takes the request. Each is read by its id, so a list keeps its place. Nothing is read with the page hidden.
  */
-export function useFollowedRuns<T extends Run>(given: readonly T[], askedId?: string): Followed<T> {
+export function useFollowedRuns<T extends Run>(
+  given: readonly T[],
+  { askedId, askedAt, others = [] }: Options = {},
+): Followed<T> {
   const [read, setRead] = useState<ReadonlyMap<string, RunReview>>(new Map());
   const [opened] = useState(() => Date.now());
   const [now, setNow] = useState(opened);
@@ -39,15 +50,18 @@ export function useFollowedRuns<T extends Run>(given: readonly T[], askedId?: st
   }, [given, read, askedId]);
   const asked = runs.find(({ id }) => id === askedId);
 
-  const wanted = runs.filter((run) => isUnsettled(stateOf(run, runs, now))).map(({ id }) => id);
-  if (askedId !== undefined && asked === undefined) wanted.unshift(askedId);
+  const wanted = runs
+    .filter((run) => isUnsettled(stateOf(run, [...runs, ...others], now)))
+    .map(({ id }) => id);
+  const waiting = askedId !== undefined && asked === undefined;
+  if (waiting) wanted.unshift(askedId);
   const ids = wanted.slice(0, MOST).join(" ");
 
   useEffect(() => {
     if (ids === "") return;
     const since = Date.now();
     let current = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const next = () => {
       const pause = Date.now() - since < OFTEN_FOR_MS ? OFTEN_MS : SELDOM_MS;
       timer = setTimeout(() => void look(), pause);
@@ -63,12 +77,14 @@ export function useFollowedRuns<T extends Run>(given: readonly T[], askedId?: st
       }
       next();
     };
-    next();
+    if (waiting)
+      void look(); // it may be there already
+    else next();
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [ids]);
+  }, [ids, waiting]);
 
-  return { runs, asked, now, waited: now - opened };
+  return { runs, asked, now, waited: now - (askedAt ?? opened) };
 }

@@ -3,10 +3,10 @@ import { useIntl } from "react-intl";
 
 import { Button, Card, TextField } from "../../design-system";
 import { useFormat } from "../../lib/format";
-import { getChart, getRun, listSeries, type RunReview, type Series } from "./api";
+import { getChart, getRun, listSeries, runsOf, type RunReview, type Series } from "./api";
 import { ExportButton } from "./ExportButton";
 import { errorMessage, stateMessage } from "./messages";
-import { stateOf } from "./state";
+import { stateOf, type RunState } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
 import { useLoad } from "../../lib/useLoad";
 import { usePages } from "../../lib/usePages";
@@ -47,11 +47,21 @@ export function RunReviewPage({ runId }: { runId: string }) {
 /** The run as it is now: one under way updates by itself. */
 function Followed({ run }: { run: RunReview }) {
   const given = useMemo(() => [run], [run]);
-  const { runs, now } = useFollowedRuns(given);
-  return <Review run={runs[0] ?? run} now={now} />;
+  const scope = useLoad(() => runsOf(run.scope), run.scope); // when it cannot be read, the run speaks for itself
+  const others = scope.kind === "ready" ? scope.value.filter(({ id }) => id !== run.id) : [];
+  const { runs, now } = useFollowedRuns(given, { others });
+  const latest = runs[0] ?? run;
+  const state = scope.kind === "loading" ? undefined : stateOf(latest, [latest, ...others], now);
+  return <Review run={latest} state={state} />;
 }
 
-function Review({ run, now }: { run: RunReview; now: number }) {
+/** The state is unknown until the scope's other runs are read. */
+interface ReviewProps {
+  run: RunReview;
+  state: RunState | undefined;
+}
+
+function Review({ run, state }: ReviewProps) {
   const intl = useIntl();
   return (
     <>
@@ -59,7 +69,7 @@ function Review({ run, now }: { run: RunReview; now: number }) {
         <p role="alert">{intl.formatMessage({ id: "forecast.failed" }, { id: run.id })}</p>
       )}
       <div className="grid gap-4 md:grid-cols-2">
-        <Manifest run={run} now={now} />
+        <Manifest run={run} state={state} />
         <Accuracy run={run} />
       </div>
       {run.status === "completed" && (
@@ -76,7 +86,7 @@ function Review({ run, now }: { run: RunReview; now: number }) {
   );
 }
 
-function Manifest({ run, now }: { run: RunReview; now: number }) {
+function Manifest({ run, state }: ReviewProps) {
   const intl = useIntl();
   const { date } = useFormat();
   const when = (value: string | null) =>
@@ -90,7 +100,7 @@ function Manifest({ run, now }: { run: RunReview; now: number }) {
     [intl.formatMessage({ id: "review.manifest.scope" }), run.scope],
     [
       intl.formatMessage({ id: "review.runs.status" }),
-      intl.formatMessage({ id: stateMessage(stateOf(run, [run], now)) }),
+      state === undefined ? "…" : intl.formatMessage({ id: stateMessage(state) }),
     ],
     [intl.formatMessage({ id: "review.manifest.snapshot" }), run.snapshot_id],
     [intl.formatMessage({ id: "review.manifest.asOf" }), date(new Date(`${run.as_of}T00:00:00`))],

@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useLocation,
   useMatches,
   useRouter,
   type AnyRoute,
@@ -39,6 +40,10 @@ declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     /** Every route has it (guards.test.tsx). The app shows "no access" for a route without it. */
     openTo?: OpenTo;
+  }
+  interface HistoryState {
+    /** When the forecast run that the address names was asked for. */
+    startedAt?: number;
   }
 }
 
@@ -126,6 +131,7 @@ const runsRoute = createRoute({
     return (
       <RunsPage
         {...startedIn(runsRoute.useSearch())} // the router keeps what the validation left out
+        startedAt={useLocation({ select: ({ state }) => state.startedAt })}
         canStart={useCan()("forecast_runs.start")}
       />
     );
@@ -141,7 +147,8 @@ const newRunRoute = createRoute({
     return (
       <NewRunPage
         onStarted={(started) => {
-          void navigate({ to: "/forecast-runs", search: { started } });
+          const state = { startedAt: Date.now() }; // kept when the page is loaded again
+          void navigate({ to: "/forecast-runs", search: { started }, state });
         }}
       />
     );

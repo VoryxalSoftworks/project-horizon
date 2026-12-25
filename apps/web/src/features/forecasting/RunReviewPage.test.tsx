@@ -15,6 +15,8 @@ function stubApi(review = run) {
   const fetch = vi.fn((request: Request) => {
     const path = new URL(request.url).pathname;
     if (path === `/api/v1/forecast-runs/${RUN_ID}`) return Promise.resolve(Response.json(review));
+    if (path === "/api/v1/forecast-runs")
+      return Promise.resolve(Response.json({ items: [review], next_cursor: null }));
     if (path === `/api/v1/forecast-runs/${RUN_ID}/series`)
       return Promise.resolve(Response.json({ items: [chart.series], next_cursor: null }));
     return Promise.resolve(Response.json(chart));
@@ -77,6 +79,8 @@ describe("RunReviewPage", () => {
       const url = new URL(request.url);
       if (url.pathname === `/api/v1/forecast-runs/${RUN_ID}`)
         return Promise.resolve(Response.json(run));
+      if (url.pathname === "/api/v1/forecast-runs")
+        return Promise.resolve(Response.json({ items: [run], next_cursor: null }));
       if (url.pathname.endsWith("/series"))
         return Promise.resolve(
           Response.json(

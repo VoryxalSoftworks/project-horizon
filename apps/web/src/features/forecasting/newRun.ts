@@ -73,14 +73,15 @@ export function today(now = new Date()): string {
 
 /**
  * The first periods to offer: the one right after the data and, when the data is older, the current one. The current
- * period is never history, since a part of it would look like a drop. A gap as long as a test would leave nothing to
- * measure the error with, so the current period is not offered after one.
+ * period is never history, since a part of it would look like a drop. A gap takes the last periods of the last test, so
+ * after one that leaves less than half of the lead times to measure the error at, the current period is not offered.
  */
 export function firstPeriods({ bucket, last }: History, day = today()): [string, ...string[]] {
   const current = startOf(day, bucket);
   const next = later(startOf(last, bucket), 1, bucket);
   if (next >= current) return [current];
-  return between(next, current, bucket) < RULES[bucket].tested ? [next, current] : [next];
+  const [from, to] = RULES[bucket].lag;
+  return between(next, current, bucket) <= (to - from + 1) / 2 ? [next, current] : [next];
 }
 
 export interface Setup {

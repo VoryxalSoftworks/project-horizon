@@ -9,7 +9,7 @@ import { useFormat } from "../../lib/format";
 import { currentOf, isLater } from "../../lib/runs";
 import { SelectField } from "../../lib/SelectField";
 import { useLoad } from "../../lib/useLoad";
-import { listData, runsBefore, startRun, type Data, type Run } from "./api";
+import { listData, runsOf, startRun, type Data, type Run } from "./api";
 import { errorMessage, keyName } from "./messages";
 import {
   firstPeriods,
@@ -38,9 +38,12 @@ export function NewRunPage({ onStarted }: { onStarted: (runId: string) => void }
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
   const loaded = useLoad(async () => {
-    const [data, runs] = await Promise.all([listData(), runsBefore()]);
+    const [data, runs] = await Promise.all([listData(), runsOf("default")]);
     return { data: usable(data), runs };
   }, String(attempt));
+  const reload = () => {
+    setAttempt((before) => before + 1);
+  };
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
@@ -52,24 +55,23 @@ export function NewRunPage({ onStarted }: { onStarted: (runId: string) => void }
         <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>
       )}
       {loaded.kind === "failed" && (
-        <Failure
-          code={loaded.code}
-          message={errorMessage}
-          onRetry={() => {
-            setAttempt((before) => before + 1);
-          }}
-        />
+        <Failure code={loaded.code} message={errorMessage} onRetry={reload} />
       )}
       {loaded.kind === "ready" && loaded.value.data.length === 0 && (
-        <p>
-          {intl.formatMessage({ id: "forecast.new.noData" })}{" "}
-          <Link to="/data/uploads" className="text-accent underline">
-            {intl.formatMessage({ id: "data.browser.uploads" })}
-          </Link>
-        </p>
+        <>
+          <p>{intl.formatMessage({ id: "forecast.new.noData" })}</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <Button size="sm" variant="secondary" onClick={reload}>
+              {intl.formatMessage({ id: "data.upload.refresh" })}
+            </Button>
+            <Link to="/data/uploads" className="text-accent underline">
+              {intl.formatMessage({ id: "data.browser.uploads" })}
+            </Link>
+          </div>
+        </>
       )}
       {loaded.kind === "ready" && loaded.value.data.length > 0 && (
-        <NewRun {...loaded.value} onStarted={onStarted} />
+        <NewRun {...loaded.value} onStarted={onStarted} onReload={reload} />
       )}
     </div>
   );
@@ -79,9 +81,10 @@ interface NewRunProps {
   data: Usable[];
   runs: Run[];
   onStarted: (runId: string) => void;
+  onReload: () => void;
 }
 
-function NewRun({ data, runs, onStarted }: NewRunProps) {
+function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
   const intl = useIntl();
   const { day, date, number } = useFormat();
   const [snapshot, setSnapshot] = useState<string>();
@@ -89,6 +92,8 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
   const [months, setMonths] = useState<Months>(12);
   const [sending, setSending] = useState(false);
   const [code, setCode] = useState<string>();
+  const [runs, setRuns] = useState(before);
+  const [moved, setMoved] = useState(false); // another run was published since the page was opened
   const [same, setSame] = useState<{ run: Run; content: string }>();
   const sent = useRef({ content: "", key: "" });
 
@@ -129,19 +134,24 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
     setSending(true);
     setCode(undefined);
     try {
-      if (repeated === undefined) {
-        const found = (await runsBefore()).find(
+      const latest = await runsOf("default");
+      const changed = currentOf(latest)?.id !== currentOf(runs)?.id;
+      setRuns(latest);
+      setMoved(changed);
+      const found =
+        repeated ??
+        latest.find(
           (run) =>
+            run.inventory_snapshot_id === null && // this form never gives one
             run.snapshot_id === request.snapshot_id &&
             run.as_of === request.as_of &&
             run.horizon === request.horizon &&
             ["running", "completed"].includes(run.status),
         );
-        if (found !== undefined) {
-          setSame({ run: found, content });
-          setSending(false);
-          return;
-        }
+      if (found !== undefined) setSame({ run: found, content });
+      if (changed || (found !== undefined && repeated === undefined)) {
+        setSending(false); // the page says something new: it takes another click
+        return;
       }
       if (sent.current.content !== content) sent.current = { content, key: crypto.randomUUID() };
       onStarted(await startRun(request, sent.current.key));
@@ -178,6 +188,12 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
               { series, score: chosen.score ?? "–" },
             )}
           </p>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-fg-muted">
+            <p>{intl.formatMessage({ id: "forecast.new.justLoaded" })}</p>
+            <Button size="sm" variant="secondary" onClick={onReload}>
+              {intl.formatMessage({ id: "data.upload.refresh" })}
+            </Button>
+          </div>
           <SelectField
             label={intl.formatMessage({ id: "forecast.new.first" }, { bucket })}
             value={asOf}
@@ -185,12 +201,15 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
           >
             {offered.map((one, index) => (
               <option key={one} value={one}>
-                {index === 0
+                {index === 0 && one > history.last
                   ? intl.formatMessage({ id: "forecast.new.afterData" }, { day: day(one) })
                   : intl.formatMessage({ id: "forecast.new.current" }, { day: day(one) })}
               </option>
             ))}
           </SelectField>
+          {asOf <= history.last && (
+            <p className="text-sm">{intl.formatMessage({ id: "forecast.new.partial" })}</p>
+          )}
           {asOf !== offered[0] && (
             <p className="text-sm">
               {intl.formatMessage(
@@ -224,10 +243,7 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
 
         {"lacking" in setup ? (
           <p role="status" className="font-medium">
-            {intl.formatMessage(
-              { id: "forecast.new.lacking" },
-              { periods: periods(setup.lacking) },
-            )}
+            {intl.formatMessage({ id: "forecast.new.lacking" }, { bucket, count: setup.lacking })}
           </p>
         ) : (
           <>
@@ -258,6 +274,11 @@ function NewRun({ data, runs, onStarted }: NewRunProps) {
           </>
         )}
 
+        {moved && (
+          <p role="alert" className="font-medium">
+            {intl.formatMessage({ id: "forecast.new.moved" })}
+          </p>
+        )}
         {repeated !== undefined && (
           <p role="alert" className="font-medium">
             {intl.formatMessage(

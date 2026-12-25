@@ -43,8 +43,8 @@ describe("the first period", () => {
     ["right after data that is up to date", "2026-12-24", ["2026-12-21"]],
     ["the current one, when the data already has a part of it", "2026-12-17", ["2026-12-14"]],
     ["the current one too, when the data is older", "2027-01-07", ["2026-12-21", "2027-01-04"]],
-    ["the current one up to a gap of 12 weeks", "2027-03-15", ["2026-12-21", "2027-03-15"]],
-    ["only after the data, when the gap is as long as a test", "2027-03-22", ["2026-12-21"]],
+    ["the current one up to a gap of 4 weeks", "2027-01-18", ["2026-12-21", "2027-01-18"]],
+    ["only after the data, when a longer gap would hide the error", "2027-01-25", ["2026-12-21"]],
   ])("is %s", (_, day, offered) => {
     expect(firstPeriods(weekly, day)).toEqual(offered);
   });

@@ -140,17 +140,62 @@ describe("the form", () => {
     data = [grain({ first_period: "2026-09-14" })]; // 14 weeks, of the 27 that one test needs
     open();
     expect(await button("start")).toBeDisabled();
-    expect(screen.getByText(/Faltam 13 semanas/)).toBeInTheDocument();
+    expect(screen.getByText(/Faltam 13 semanas\.$/)).toBeInTheDocument();
   });
 
   it("leads to the uploads when there is no data", async () => {
     data = [grain({ first_period: null, last_period: null })];
     open();
-    expect(await screen.findByText(/^Ainda não há dados para prever/)).toBeInTheDocument();
+    expect(await screen.findByText(ptBR["forecast.new.noData"])).toBeInTheDocument();
     expect(screen.getByRole("link", { name: ptBR["data.browser.uploads"] })).toHaveAttribute(
       "href",
       "/data/uploads",
     );
+    data = [grain()]; // the file just loaded is ready
+    fireEvent.click(screen.getByRole("button", { name: ptBR["data.upload.refresh"] }));
+    expect(await button("start")).toBeEnabled();
+  });
+
+  it("counts one missing period in the singular", async () => {
+    data = [grain({ first_period: "2026-06-22" })]; // 26 weeks
+    open();
+    expect(await screen.findByText(/Falta 1 semana\.$/)).toBeInTheDocument();
+  });
+
+  it("leaves out a period that has not ended, and says so", async () => {
+    vi.setSystemTime(new Date(2026, 11, 17, 12)); // in the week of the data's last period
+    open();
+    await button("start");
+    expect(field(/^Primeira semana/)).toHaveDisplayValue("14/12/2026, o período atual");
+    expect(screen.getByText(ptBR["forecast.new.partial"])).toBeInTheDocument();
+  });
+
+  it("asks again when another forecast was published since the page was opened", async () => {
+    open();
+    const start = await button("start");
+    runs = [listed({ as_of: "2027-01-04" })];
+    fireEvent.click(start);
+    expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["forecast.new.moved"]);
+    expect(screen.getByText(/^Ela não será publicada: .* 04\/01\/2027/)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    fireEvent.click(start);
+    await screen.findByText(ptBR["forecast.asked"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("does not take a run with an inventory snapshot for the same", async () => {
+    runs = [
+      listed({
+        snapshot_id: grain().snapshot_id,
+        as_of: "2026-12-21",
+        horizon: 52,
+        inventory_snapshot_id: "01a2a000-0000-7000-8000-0000000000bb",
+      }),
+    ];
+    open();
+    fireEvent.click(await button("start"));
+    await screen.findByText(ptBR["forecast.asked"]);
+    expect(sent).toHaveLength(1);
   });
 
   it("says which forecast it replaces, and that it leaves the inventory out", async () => {
@@ -180,7 +225,9 @@ describe("the form", () => {
       }),
     ];
     fireEvent.click(start);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Uma previsão igual está em and/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /está em andamento uma previsão com os mesmos dados/,
+    );
     expect(screen.getByRole("link", { name: "Abrir essa previsão" })).toHaveAttribute(
       "href",
       `/forecast-runs/${review.id}`,
@@ -280,6 +327,7 @@ describe("the list", () => {
   it("says that a run has not started after two minutes, and reads less often after five", async () => {
     open(`/forecast-runs?started=${NEW}`);
     await screen.findByText(ptBR["forecast.asked"]);
+    expect(reads(NEW)).toBeGreaterThan(0); // at once: it may be there already
     await pass(LATE_MS + OFTEN_MS);
     expect(await screen.findByText(ptBR["forecast.askedLongAgo"])).toBeInTheDocument();
     await pass(3 * 60_000);
@@ -287,6 +335,14 @@ describe("the list", () => {
     await pass(SELDOM_MS * 2);
     expect(reads(NEW) - before).toBeLessThanOrEqual(3);
     expect(reads(NEW) - before).toBeGreaterThanOrEqual(1);
+  });
+
+  it("remembers since when it waits, when the page is opened again", async () => {
+    const router = open("/forecast-runs");
+    await screen.findByText(ptBR["review.runs.empty"]);
+    const state = { startedAt: Date.now() - LATE_MS };
+    await act(() => router.navigate({ to: "/forecast-runs", search: { started: NEW }, state }));
+    expect(await screen.findByText(ptBR["forecast.askedLongAgo"])).toBeInTheDocument();
   });
 
   it("reads nothing while the page is hidden", async () => {
@@ -318,6 +374,26 @@ describe("the list", () => {
     expect(screen.getByText(ptBR["forecast.state.unpublished"])).toBeInTheDocument();
     await pass(OFTEN_MS * 2);
     expect(reads(NEW)).toBe(0);
+  });
+
+  it("tells the published run from those it replaced", async () => {
+    runs = [listed({}), listed({ id: NEW, as_of: "2026-12-07" })];
+    open("/forecast-runs");
+    await screen.findByRole("table");
+    expect(within(rowOf(review.id) as HTMLElement).getByText("Publicada")).toBeVisible();
+    expect(within(rowOf(NEW) as HTMLElement).getByText("Substituída")).toBeVisible();
+  });
+
+  it("says the same on a run's page as in the list", async () => {
+    runs = [
+      listed({}),
+      { ...started, as_of: "2026-12-07", status: "completed", finished_at: "2026-12-24T11:59:00Z" },
+    ];
+    open(`/forecast-runs/${NEW}`);
+    expect(await screen.findByText(ptBR["forecast.state.unpublished"])).toBeInTheDocument();
+    const before = reads(NEW);
+    await pass(OFTEN_MS * 2);
+    expect(reads(NEW)).toBe(before);
   });
 
   it("ignores an address that names no run", async () => {
