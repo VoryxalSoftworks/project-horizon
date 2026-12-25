@@ -140,11 +140,20 @@ class RunSettings:
 
     @classmethod
     def from_configuration(cls, configuration: Mapping[str, Json]) -> RunSettings:
-        """The settings `configuration()` gave. Raises `RunInputsChanged` for one this code does not make, such as
-        other method versions: the run would give other results than its manifest says."""
+        """The settings `configuration()` gave, to compute with. Raises `RunInputsChanged` for one this code does not
+        make, such as other method versions: the run would give other results than its manifest says."""
+        settings = cls.recorded(configuration)
+        if settings.configuration() != dict(configuration):
+            raise RunInputsChanged("the run's configuration is not one this code makes")
+        return settings
+
+    @classmethod
+    def recorded(cls, configuration: Mapping[str, Json]) -> RunSettings:
+        """The settings a run was made with, whatever its method versions: to read its stored results, never to
+        compute. Raises `RunInputsChanged` for a configuration that cannot be read."""
         try:
             raw_backtest, raw_cleansing = _object(configuration["backtest"]), _object(configuration["cleansing"])
-            settings = cls(
+            return cls(
                 window=_int(configuration["window"]),
                 backtest=BacktestSettings(
                     horizon=_int(raw_backtest["horizon"]),
@@ -166,9 +175,6 @@ class RunSettings:
             )
         except (KeyError, TypeError, ValueError) as error:
             raise RunInputsChanged("the run's configuration cannot be read") from error
-        if settings.configuration() != dict(configuration):
-            raise RunInputsChanged("the run's configuration is not one this code makes")
-        return settings
 
     def profiling(self, manifest: RunManifest) -> ProfilingInputs:
         return ProfilingInputs(
