@@ -16,6 +16,8 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
     python -m horizon.entrypoints.admin outbox-parked --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
+    python -m horizon.entrypoints.admin tenant-close --tenant <id> --slug acme --reference <request id>
+    python -m horizon.entrypoints.admin tenant-reopen --tenant <id> --slug acme
     python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
     python -m horizon.entrypoints.admin audit-seal --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin audit-enroll --tenant <id> [...] [--tenants-file F]
@@ -68,6 +70,9 @@ provider's, for members who came before user invitations or without them (`tenan
 `reset-second-factor` deletes the OTP and WebAuthn credentials of a
 local account that lost them, ends its sessions and records it in each of its tenants (`tenancy.reset_second_factor`):
 the user enrols again at their next sign-in, so the operator first confirms who is asking (infra/keycloak/README.md).
+`tenant-close` ends the access of a tenant that leaves, and starts the 14 days after which its data may be erased;
+`tenant-reopen` undoes it (ADR-0026, docs/04-operations/tenant-offboarding.md). Neither deletes anything. They ask for
+the tenant's slug besides its id, and run with the database role `offboard_rt`, which no running process holds.
 Every command here makes the context of a tenant it acts for with `horizon.core.operator.operator_context` (ADR-0021).
 
 `publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
@@ -101,7 +106,7 @@ from horizon.core.clickhouse import (
     provision_tenant,
 )
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY
+from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY, OFFBOARD
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
 from horizon.core.outbox import TOPIC
@@ -125,6 +130,8 @@ from horizon.modules.tenancy import api as tenancy
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
+# Commands that end or restore a tenant's access, with a database role of their own (ADR-0026).
+_CLOSING = frozenset({"tenant-close", "tenant-reopen"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
@@ -327,6 +334,37 @@ async def _reset_second_factor(settings: Settings, user_id: UUID) -> tenancy.Sec
         await engine.dispose()
 
 
+async def _close_tenant(settings: Settings, tenant_id: UUID, slug: str, reference: str) -> tenancy.Closed:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.close_tenant(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                slug=slug,
+                reference=reference,
+                actor=Actor.operator("tenant-close"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _reopen_tenant(settings: Settings, tenant_id: UUID, slug: str) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.reopen_tenant(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                slug=slug,
+                actor=Actor.operator("tenant-reopen"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
 async def _provision(settings: Settings, tenant_ids: Sequence[UUID], *, keep_previous: bool = True) -> None:
     """The tenants' ClickHouse users. Raises `SettingsError` when ClickHouse or its administrator is not set."""
     clickhouse = ClickHouse.from_settings(settings)
@@ -488,6 +526,12 @@ def _outbox_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _database_role(command: str) -> str:
+    if command in _MEMBERS:
+        return IDENTITY
+    return OFFBOARD if command in _CLOSING else API
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -539,6 +583,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     sync = commands.add_parser("members-sync", help="make a tenant's list of members the identity provider's")
     sync.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    close = commands.add_parser("tenant-close", help="end a tenant's access and start its waiting period")
+    close.add_argument("--reference", required=True, help="the id of the customer's written request, no names")
+    reopen = commands.add_parser("tenant-reopen", help="undo a tenant's closing")
+    for command in (close, reopen):
+        command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+        command.add_argument("--slug", required=True, help="the tenant's slug, typed: it must match the id")
     seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
     check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
     due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")
@@ -608,7 +658,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        settings = load_settings(local_database_role=IDENTITY if arguments.command in _MEMBERS else API)
+        settings = load_settings(local_database_role=_database_role(arguments.command))
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 2
@@ -636,6 +686,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments.command == "members-sync":
             print(f"{asyncio.run(_sync_members(settings, arguments.tenant))} member(s) listed")
+            return 0
+        if arguments.command == "tenant-close":
+            closed = asyncio.run(_close_tenant(settings, arguments.tenant, arguments.slug, arguments.reference))
+            print(
+                f"tenant closed, sessions of {closed.members} member(s) ended; nothing was deleted. "
+                f"Its data may be erased from {closed.closing.erase_after:%Y-%m-%d %H:%M} UTC; "
+                "until then tenant-reopen undoes this"
+            )
+            return 0
+        if arguments.command == "tenant-reopen":
+            reopened = asyncio.run(_reopen_tenant(settings, arguments.tenant, arguments.slug))
+            print("tenant reopened; audited" if reopened else "the tenant was reopened before; its users can sign in")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))

@@ -136,6 +136,14 @@ class KeycloakOrganizations:
     async def delete(self, organization_id: str) -> None:
         await self._request("DELETE", f"/organizations/{organization_id}", allowed=(404,))
 
+    async def enable_organization(self, organization_id: str, *, enabled: bool) -> None:
+        # An update replaces the whole organization, `tenant_id` included: send back what is there.
+        found = _json(await self._request("GET", f"/organizations/{organization_id}"))
+        if not isinstance(found, dict) or tenant_id_of(found.get("attributes")) is None:
+            raise IdentityProviderRefused("the identity provider answered with no organization of a tenant")
+        if found.get("enabled") is not enabled:
+            await self._request("PUT", f"/organizations/{organization_id}", json={**found, "enabled": enabled})
+
     async def organization_of_tenant(self, tenant_id: UUID) -> Organization | None:
         response = await self._request(
             "GET",

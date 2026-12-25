@@ -32,11 +32,12 @@ from horizon.core.database import create_database_engine
 from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
-from horizon.core.schedules import Starter, due_lag, run_due
+from horizon.core.schedules import Hold, Starter, due_lag, run_due
 from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
+from horizon.core.tenant_status import tenant_is_active
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows import grant_runs_purge, idempotency_purge, outbox_dispatch
 from horizon.core.workflows.runs import StartedRuns
@@ -103,6 +104,19 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     }
 
 
+# Work that goes on while a tenant is closed: its log is sealed and checked until it is erased.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND})
+
+
+def hold_closed_tenants(unit_of_work: UnitOfWork) -> Hold:
+    """Every kind of work waits while its tenant is not active, except `WHILE_CLOSED`: also a kind added later."""
+
+    async def hold(context: TenantContext, kind: str) -> bool:
+        return kind not in WHILE_CLOSED and not await tenant_is_active(unit_of_work, context)
+
+    return hold
+
+
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:
     grants = tenant_grants_from_settings(settings)
     if grants is None:
@@ -111,6 +125,7 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
     unit_of_work = UnitOfWork(engine)
     client = await connect(settings)
     kinds = starters(unit_of_work, client, grants)
+    hold = hold_closed_tenants(unit_of_work)
     meter = metrics.get_meter("horizon.scheduler")
     started = meter.create_counter("horizon.scheduler.starts", description="Scheduled starts run")
     failed = meter.create_counter("horizon.scheduler.failures", description="Scheduled starts that raised")
@@ -132,7 +147,7 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
         while not stop.is_set():
             full = False
             try:
-                tick = await run_due(engine, kinds, stop=stop)  # on the database's clock
+                tick = await run_due(engine, kinds, hold=hold, stop=stop)  # on the database's clock
                 full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)
