@@ -130,10 +130,11 @@ def collect(gh: Any, *, as_of: str) -> dict[str, list[dict]]:
 def _commits(prs: list[dict], main: list[dict]) -> Iterator[tuple[str, str]]:
     """(login, author time) of each commit that counts."""
     squashes = {p["merge_oid"] for p in prs}
-    found = [(c, p["author"]) for p in prs for c in p["commits"]]
-    found += [(c, "") for c in main if c["oid"] not in squashes]
+    found = [(c, p["author"]) for p in prs for c in p["commits"]] + [(c, "") for c in main]
     seen: set[Any] = set()
     for commit, fallback in found:
+        if commit["oid"] in squashes:  # on main, or in a pull request whose branch took in main
+            continue
         # A rebase changes the sha and keeps the author time and the title.
         same = {commit["oid"], (commit["authored_at"], commit["title"])}
         if commit["parents"] < 2 and not seen & same:

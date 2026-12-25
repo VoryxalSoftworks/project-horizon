@@ -15,14 +15,14 @@
     --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --card: #f6f8fa; --track: #e6eaef;
     --done: #1a7f37; --in_review: #0969da; --in_progress: #8250df; --ready: #9a6700; --blocked: #cf222e;
     --untracked: #8c959f;
-    --l0: #e6eaef; --l1: #aceebb; --l2: #4ac26b; --l3: #1a7f37; --l4: #0b4a1e;
+    --l1: #aceebb; --l2: #4ac26b; --l3: #1a7f37; --l4: #0b4a1e;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --card: #151b23; --track: #262c36;
       --done: #3fb950; --in_review: #4493f8; --in_progress: #ab7df8; --ready: #d29922; --blocked: #f85149;
       --untracked: #656c76;
-      --l0: #262c36; --l1: #0f4a22; --l2: #1f7a37; --l3: #34a853; --l4: #7ee787;
+      --l1: #0f4a22; --l2: #1f7a37; --l3: #34a853; --l4: #7ee787;
     }
   }
   * { box-sizing: border-box; }
@@ -79,6 +79,7 @@
   .cal .day { appearance: none; border: 0; padding: 0; width: 100%; aspect-ratio: 1; border-radius: 6px;
               cursor: pointer; transition: transform .12s; }
   .cal .day.on, .cal .day:focus-visible { transform: scale(1.12); outline: 2px solid var(--fg); outline-offset: 1px; }
+  .none { box-shadow: inset 0 0 0 1px var(--line); }
   .cal .sum { display: flex; align-items: center; gap: 8px; padding-left: 12px; font-variant-numeric: tabular-nums; }
   .cal .sum i { height: 10px; border-radius: 0 4px 4px 0; background: var(--l3); }
   .cal .sum.top { font-weight: 700; }
@@ -135,7 +136,7 @@
 <script type="application/json" id="roadmap-data">
 {
   "schema": 3,
-  "as_of": "2026-12-25T04:12:01Z",
+  "as_of": "2026-12-25T13:46:09Z",
   "repository": "VoryxalSoftworks/project-horizon",
   "totals": {
     "done": 137,
@@ -3360,7 +3361,7 @@
             "items_done": 0
           },
           "g-brrzzn": {
-            "commits": 24,
+            "commits": 23,
             "prs_opened": 1,
             "reviews": 0,
             "prs_merged": 18,
@@ -3568,6 +3569,7 @@
         ? { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
         : { day: "numeric", month: "short", timeZone: "UTC" });
     }
+    function colour(level) { return level ? "var(--l" + level + ")" : "transparent"; }  // an empty day: an outline
     function contributions(n) { return n + (n === 1 ? " contribution" : " contributions"); }
 
     var totals = {};
@@ -3668,8 +3670,8 @@
         var text = title + ": " + contributions(d.n) + ". " + [].concat.apply([], lines)
           .map(function (l) { return l[0] + " " + l[1]; }).join(", ");
         var node = el("button", {
-          type: "button", "class": "day", tabindex: "-1", "aria-label": text,
-          style: "background:var(--l" + (d.n ? Math.ceil(4 * d.n / max) : 0) + ")"
+          type: "button", "class": "day" + (d.n ? "" : " none"), tabindex: "-1", "aria-label": text,
+          style: "background:" + colour(d.n ? Math.ceil(4 * d.n / max) : 0)
         });
         function open() { show(node, title, d.n, lines); }
         node.addEventListener("mouseenter", open);
@@ -3678,7 +3680,6 @@
         node.addEventListener("mouseleave", hide);
         node.addEventListener("blur", hide);
         node.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") hide();
           var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
           if (!step) return;
           e.preventDefault();
@@ -3694,7 +3695,7 @@
       levels.replaceChildren.apply(levels, [0, 1, 2, 3, 4].map(function (l) {
         var from = l ? Math.floor((l - 1) * max / 4) + 1 : 0, to = Math.floor(l * max / 4);
         return from > to ? null : el("li", {}, [
-          el("span", { "class": "swatch", style: "background:var(--l" + l + ")" }),
+          el("span", { "class": "swatch" + (l ? "" : " none"), style: "background:" + colour(l) }),
           el("span", { text: from === to ? String(from) : from + "–" + to })
         ]);
       }).filter(Boolean));
@@ -3706,6 +3707,7 @@
       button.addEventListener("click", function () { draw(p); });
       who.appendChild(button);
     });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
     // A tap outside the squares closes the tooltip: not every phone moves the focus on a tap.
     document.addEventListener("click", function (e) { if (shown && !shown.contains(e.target)) hide(); });
     draw("");

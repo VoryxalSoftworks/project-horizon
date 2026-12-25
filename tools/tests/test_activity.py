@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "governance"))
 
 import activity  # noqa: E402
+import roadmap_progress as rp  # noqa: E402
 
 AS_OF = "2026-12-11T06:00:00Z"  # 03:00 on 11 December in Brasília: the window is 12 November to 11 December
 STATUS_DIR = ROOT / "docs" / "status"
@@ -76,6 +77,12 @@ def test_squash_commit_on_main_is_not_counted_again() -> None:
     pr = pull(1, commits=(commit("a"), commit("b")), merge_oid="squash")
     main = [commit("squash", login="alice"), commit("direct", login="alice")]
     assert commits_of("alice", prs=[pr], main=main) == 3  # a, b, and the commit pushed straight to main
+
+
+def test_squash_commit_inside_a_stacked_pull_request_is_not_counted() -> None:
+    first = pull(1, commits=(commit("a"),), merge_oid="squash")
+    stacked = pull(2, commits=(commit("squash", login="alice"), commit("b")))  # its branch took in main
+    assert commits_of("alice", prs=[first, stacked]) == 2
 
 
 def test_commit_in_two_pull_requests_counts_once_for_the_first() -> None:
@@ -173,6 +180,22 @@ def test_queries_ask_for_no_list_inside_a_commit() -> None:
     assert "email" not in activity.PRS_QUERY + activity.COMMITS_QUERY + activity.MAIN_QUERY
 
 
+def test_main_fills_the_calendar(tmp_path: Path) -> None:
+    fixtures = Path(__file__).parent / "fixtures"
+    given = json.loads((fixtures / "leaderboard" / "contributions.json").read_text(encoding="utf-8"))
+    given["activity"] = {"prs": [pull(1, "alice", (commit("a"),))], "main": [commit("direct", login="bob")]}
+    (tmp_path / "in.json").write_text(json.dumps(given), encoding="utf-8")
+    (tmp_path / "index.html").write_text((STATUS_DIR / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
+    assert rp.main(["--roadmap", str(fixtures / "roadmap_progress"), "--out", str(tmp_path), "--as-of", AS_OF,
+                    "--issues", str(fixtures / "leaderboard" / "issues.json"),
+                    "--contributions", str(tmp_path / "in.json")]) == 0
+    data = json.loads((tmp_path / "roadmap-progress.json").read_text(encoding="utf-8"))
+    day = {d["date"]: d["people"] for d in data["activity"]["days"]}["2026-12-10"]
+    assert (day["alice"]["commits"], day["alice"]["prs_opened"], day["bob"]["commits"]) == (1, 1, 1)
+    done = sum(p["items_done"] for d in data["activity"]["days"] for p in d["people"].values())
+    assert done == sum(r["items"] for r in data["contributors"]["last_30_days"]) > 0
+
+
 # --------------------------------------------------------------------------- data file and page
 
 
@@ -188,12 +211,14 @@ def test_committed_data_holds_logins_and_counts_only() -> None:
 def test_page_draws_the_calendar() -> None:
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
     assert 'id="activity"' in page and "data.activity" in page
-    for level in range(5):
+    for level in range(1, 5):
         assert page.count(f"--l{level}:") == 2, level  # light and dark
+    assert ".none {" in page and page.count('" none"') == 2  # an empty day is an outline, in the grid and the legend
     for count in activity.COUNTS:
         assert f'["{count}", ' in page, count  # a line of the tooltip
-    for handler in ("mouseenter", "focus", "click", "keydown"):  # mouse, keyboard, touch, arrow keys
-        assert f'addEventListener("{handler}"' in page, handler
+    for event, action in (("mouseenter", "open"), ("focus", "open"), ("click", "open"), ("mouseleave", "hide"), ("blur", "hide")):
+        assert f'node.addEventListener("{event}", {action})' in page, event  # mouse, keyboard, touch
+    assert 'if (e.key === "Escape") hide();' in page and "ArrowLeft: -1" in page
     assert '"aria-label": text' in page and "aria-pressed" in page
     for fact in ("Busiest day", "Busiest week", "Active days"):
         assert fact in page
