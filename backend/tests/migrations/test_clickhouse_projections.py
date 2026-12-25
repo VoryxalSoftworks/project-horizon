@@ -202,6 +202,7 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
             "forecast_series",
             "hierarchy_members",
             "plan_edits",
+            "plan_folds",
             "demand_history",
             "snapshot_files",
         }

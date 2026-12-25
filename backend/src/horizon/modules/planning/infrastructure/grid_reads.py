@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from horizon.core.clickhouse import Serving, Value
+from horizon.core.clickhouse_loads import COLUMNS
 from horizon.core.http.serving import query_serving
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.edits import Progress
@@ -51,13 +52,27 @@ class Applied:
     progress: Progress
 
 
+def added_parts(applied: Applied, params: dict[str, Value]) -> list[tuple[str, str]]:
+    """The tables, each with a condition, whose rows add up to what the edits add: those since the last fold and, when
+    there is one, the fold."""
+    done = applied.progress
+    after = [seq for seq in done.failed if done.folded < seq <= done.seq]
+    params |= {"version": applied.version_id, "folded": done.folded, "seq": done.seq, "failed": after}
+    of_version = "plan_version_id = {version:UUID} AND "
+    later = "seq > {folded:UInt32} AND seq <= {seq:UInt32} AND seq NOT IN {failed:Array(UInt32)}"
+    parts = [("plan_edits", of_version + later)]
+    if done.folded:
+        parts.append(("plan_folds", of_version + "seq = {folded:UInt32}"))
+    return parts
+
+
 def compiled(
     query: GridQuery, run_id: UUID, versions: Mapping[Hierarchy, UUID], after: str | None, limit: int, shown: Columns
 ) -> tuple[str, dict[str, Value]]:
     """The query and its parameters. Rows come by code, those under no node last; `after` is the last code of the page
-    before."""
+    before. The sums are cut to the periods shown, and not the array of each series: that took longer than the sums."""
     values = (
-        "countIf(first_lag = 1) AS series, sumForEach(arraySlice(forecast, {first:UInt32}, {length:UInt32})) AS total"
+        "countIf(first_lag = 1) AS series, arraySlice(sumForEach(forecast), {first:UInt32}, {length:UInt32}) AS total"
     )
     sql, params = _by_row(values, "forecast_series", query, run_id, versions, after, limit)
     return sql, params | {"first": shown.skipped + 1, "length": shown.length}
@@ -65,16 +80,15 @@ def compiled(
 
 def _by_row(
     values: str,
-    table: str,
+    table: str | Applied,
     query: GridQuery,
     run_id: UUID,
     versions: Mapping[Hierarchy, UUID],
     after: str | None,
     limit: int,
-    applied: Applied | None = None,
 ) -> tuple[str, dict[str, Value]]:
-    """`values` of a table with a row per series, by the rows of the query: the same rows whatever the table. The table
-    is of the run or, with `applied`, of the plan version's edits."""
+    """`values` of a table of the run with a row per series, or of the plan version's edits, by the rows of the query:
+    the same rows whatever the table."""
     params: dict[str, Value] = {"limit": limit}
     member = _MEMBER[query.shown.hierarchy]
     code, joined = member, ""
@@ -86,24 +100,28 @@ def _by_row(
             "WHERE hierarchy_version_id = {shown_version:UUID}) AS members ON members.member_code = " + member
         )
         params |= {"shown_level": query.shown.level - 1, "shown_version": versions[query.shown.hierarchy]}
-    if applied is None:
-        where = ["run_id = {run:UUID}"]
-        params["run"] = run_id
-    else:
-        where = ["plan_version_id = {version:UUID}", "seq <= {seq:UInt32}", "seq NOT IN {failed:Array(UInt32)}"]
-        progress = applied.progress
-        params |= {"version": applied.version_id, "seq": progress.seq, "failed": list(progress.failed)}
+    where = []
     if query.demand_type is not None:
         where.append("demand_type = {demand_type:String}")
         params["demand_type"] = query.demand_type.value
     for place, one in enumerate(query.conditions):
         where.append(condition(one, versions, f"c{place}", params))
+    if isinstance(table, str):
+        source = table
+        params["run"] = run_id
+        where.insert(0, "run_id = {run:UUID}")
+    else:  # the conditions inside, so that each table reads only what passes them
+        parts = [
+            f"SELECT {COLUMNS}, added FROM {name} WHERE {' AND '.join((of, *where))}"  # noqa: S608 - fixed pieces
+            for name, of in added_parts(table, params)
+        ]
+        source, where = f"({' UNION ALL '.join(parts)}) AS edits", []
     if after is not None:
         where.append(f"({code} = '', {code}) > ({{after_last:UInt8}}, {{after:String}})")
         params |= {"after_last": int(after == OUTSIDE), "after": after}
     sql = (
         f"SELECT {code} AS code, {values} "  # noqa: S608 - fixed pieces
-        f"FROM {table}{joined} WHERE {' AND '.join(where)} "
+        f"FROM {source}{joined} {'WHERE ' if where else ''}{' AND '.join(where)} "
         "GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}"
     )
     return sql, params
@@ -154,8 +172,8 @@ async def read_added(
     edits. Their codes are some of those of the rows, in the same order, so the first `limit` hold all of the page's."""
     if not applied.progress.seq:
         return {}
-    values = "sumForEach(arraySlice(added, {first:UInt32}, {length:UInt32})) AS total"
-    sql, params = _by_row(values, "plan_edits", query, run_id, versions, after, limit, applied)
+    values = "arraySlice(sumForEach(added), {first:UInt32}, {length:UInt32}) AS total"
+    sql, params = _by_row(values, applied, query, run_id, versions, after, limit)
     params |= {"first": shown.skipped + 1, "length": shown.length}
     return {str(row["code"]): _floats(row["total"]) for row in await query_serving(serving, context, sql, params)}
 
