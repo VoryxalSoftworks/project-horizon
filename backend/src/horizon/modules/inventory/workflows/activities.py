@@ -16,6 +16,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.forecasting import api as forecasting
+from horizon.modules.inventory.application.levels import compute_levels
 from horizon.modules.inventory.application.segments import segment_run
 
 
@@ -30,8 +31,9 @@ class InventoryActivities:
         self._storage = storage
 
     @activity.defn(name=forecasting.SEGMENT)
-    @not_audited("writes only the run's own immutable table in the lake; completion is audited")
+    @not_audited("writes only the run's own immutable tables in the lake; completion is audited")
     async def segment(self, arg: SegmentInput) -> list[str]:
+        """The run's segments, then its inventory policies, which use them."""
         context = current_tenant()  # bound by the worker's interceptor from the verified grant
         if context is None:
             raise ApplicationError(
@@ -39,6 +41,8 @@ class InventoryActivities:
             )
         try:
             async with heartbeats():
-                return await segment_run(self._unit_of_work, self._storage, context, UUID(arg.run_id))
+                run_id = UUID(arg.run_id)
+                written = await segment_run(self._unit_of_work, self._storage, context, run_id)
+                return written + await compute_levels(self._unit_of_work, self._storage, context, run_id)
         except (forecasting.ForecastingError, forecasting.IngestionError) as error:  # asking again cannot change it
             raise ApplicationError(str(error), type=error.code, non_retryable=True) from None

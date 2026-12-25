@@ -165,6 +165,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/webhooks/{webhook_id}:enable": {},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
+    "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
     "PUT /v1/inventory/segmentation-settings": {
         **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
         "service_levels": {
@@ -627,6 +629,8 @@ async def fill(world: World) -> None:
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
     await ask("PUT /v1/inventory/segmentation-settings", 200)
+    await ask("PUT /v1/inventory/policy-defaults", 200, {"lead_time_days": 5})
+    await ask("PUT /v1/inventory/policies", 200, {"policies": [{"item_code": "A", "lead_time_days": 6}]})
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
