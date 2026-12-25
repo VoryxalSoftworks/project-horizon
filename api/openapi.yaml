@@ -12483,6 +12483,119 @@ paths:
                       - identity_unavailable
       security:
       - bearerAuth: []
+  /v1/me/locale:
+    put:
+      tags:
+      - identity
+      summary: Update My Locale
+      description: 'Save the signed-in user''s language in their active tenant. An API key has no profile: `403 forbidden`.'
+      operationId: update_my_locale_v1_me_locale_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocaleChoice'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocaleChoice'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+      security:
+      - bearerAuth: []
   /v1/api-keys:
     post:
       tags:
@@ -15461,6 +15574,21 @@ components:
       - limit_reached
       - blocked
       title: LimitState
+    LocaleChoice:
+      properties:
+        locale:
+          type: string
+          enum:
+          - pt-BR
+          - en
+          - es-419
+          title: Locale
+          description: The language of the web app for this user
+      additionalProperties: false
+      type: object
+      required:
+      - locale
+      title: LocaleChoice
     LocationIn:
       properties:
         attributes:
@@ -15808,6 +15936,16 @@ components:
           type: array
           title: Permissions
           description: Every permission the caller holds, in order
+        locale:
+          anyOf:
+          - type: string
+            enum:
+            - pt-BR
+            - en
+            - es-419
+          - type: 'null'
+          title: Locale
+          description: The language the user chose in this tenant; null until they choose one, and for an API key
       additionalProperties: false
       type: object
       required:
@@ -15816,6 +15954,7 @@ components:
       - tenant
       - roles
       - permissions
+      - locale
       title: MeOut
     MemberChangeOut:
       properties:

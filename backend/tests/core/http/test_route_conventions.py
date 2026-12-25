@@ -27,7 +27,7 @@ def test_the_api_follows_the_conventions() -> None:
     assert convention_violations(create_app(load_settings(), readiness_checks={})) == []
 
 
-def test_only_me_and_accepting_an_invitation_are_open_to_every_signed_in_user() -> None:
+def test_only_ones_own_profile_and_accepting_an_invitation_are_open_to_every_signed_in_user() -> None:
     """A route added here answers callers with no role at all: say why in its declaration and in 08 §3."""
     app = create_app(load_settings(), readiness_checks={})
     open_routes = [
@@ -36,7 +36,7 @@ def test_only_me_and_accepting_an_invitation_are_open_to_every_signed_in_user() 
         if hasattr(route.original_route, "dependant") and any(map(is_open, calls(route.dependant)))
         for method in route.methods or ()
     ]
-    assert sorted(open_routes) == ["GET /v1/me", "POST /v1/invitations:accept"]
+    assert sorted(open_routes) == ["GET /v1/me", "POST /v1/invitations:accept", "PUT /v1/me/locale"]
 
 
 def test_routes_missing_a_convention_are_listed() -> None:

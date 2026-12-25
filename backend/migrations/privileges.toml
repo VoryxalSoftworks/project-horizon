@@ -27,6 +27,9 @@
 "audit.events" = ["INSERT", "SELECT"]
 "identity.api_keys" = ["SELECT", "INSERT"]
 "identity.api_keys(revoked_at)" = ["UPDATE"]  # a key changes only by being revoked
+"identity.user_preferences" = ["SELECT", "INSERT"]
+"identity.user_preferences(locale)" = ["UPDATE"]
+"identity.user_preferences(updated_at)" = ["UPDATE"]
 "ingestion.agents(tenant_id)" = ["INSERT"]
 "ingestion.agents(id)" = ["INSERT"]
 "ingestion.agents(name)" = ["INSERT"]
