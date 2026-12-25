@@ -34,19 +34,15 @@ async def delete_rows(
     """Delete the tenant's rows of `ids` from `tables`, and return how many each id had. Row policies do not limit
     deletes, so the statement names the tenant.
 
-    Rows are counted one id at a time: the largest run is hundreds of millions of rows, and the reader's queries have 10
-    seconds. A delete costs a mutation, so there is one per table for all of `ids`, and none when they have no rows."""
+    One id at a time: the largest run has hundreds of millions of rows, the reader's queries get 10 seconds and a delete
+    10 minutes. An id without rows costs only the count, and that is the usual case: the projections pass deleted them."""
     found: dict[UUID, int] = {}
     for table in tables:
         count = f"SELECT count() AS n FROM {table} WHERE {column} = {{id:UUID}}"  # noqa: S608 - constants
-        here = {one: int(str((await clickhouse.query(reader, count, {"id": one}))[0]["n"])) for one in ids}
-        if any(here.values()):
-            await clickhouse.execute(
-                retention,
-                f"DELETE FROM {table} WHERE tenant_id = {{tenant:UUID}} AND {column} IN {{ids:Array(UUID)}}",  # noqa: S608
-                {"tenant": tenant_id, "ids": [one for one, rows in here.items() if rows]},
-            )
-        for one, rows in here.items():
+        delete = f"DELETE FROM {table} WHERE tenant_id = {{tenant:UUID}} AND {column} = {{id:UUID}}"  # noqa: S608
+        for one in ids:
+            rows = int(str((await clickhouse.query(reader, count, {"id": one}))[0]["n"]))
             if rows:
+                await clickhouse.execute(retention, delete, {"tenant": tenant_id, "id": one})
                 found[one] = found.get(one, 0) + rows
     return found
