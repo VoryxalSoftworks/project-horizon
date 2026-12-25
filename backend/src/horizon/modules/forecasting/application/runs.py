@@ -62,6 +62,7 @@ from horizon.modules.forecasting.infrastructure import accuracy_table, runs_tabl
 from horizon.modules.ingestion import api as ingestion
 
 COMPLETED_TOPIC = "forecasting.run_completed"
+FAILED_TOPIC = "forecasting.run_failed"
 OUTPUT_MANIFEST = "output_manifest.json"
 _EVENTS = uuid.UUID("4b0c1d0e-5f3a-4e7b-9a61-2f0d8c3b7e15")  # names the events of a run, with its id
 logger = logging.getLogger("horizon.forecasting")
@@ -260,9 +261,11 @@ async def register_run(
     *,
     code_version: str,
     actor: audit.Actor,
+    requested_by: str | None = None,
 ) -> RunRecord:
     """Record the run with its manifest, as `running`. The same id with the same manifest returns the run as it
-    is; with another, raises `RunInputsChanged`. `code_version` is the worker's that records it."""
+    is; with another, raises `RunInputsChanged`. `code_version` is the worker's that records it;
+    `requested_by` is the user to tell how it ended."""
     settings = RunSettings.from_configuration(manifest.configuration)  # refuse what this code cannot run, first
     if settings.pretrained and max(manifest.horizon, settings.backtest.horizon) > MAX_HORIZON:
         raise ForecastingError(f"a run with a pretrained model forecasts at most {MAX_HORIZON} periods")
@@ -281,6 +284,7 @@ async def register_run(
             "configuration": dict(manifest.configuration),
             "configuration_sha256": manifest.configuration_sha256,
             "code_version": code_version,
+            "requested_by": requested_by,
         }
         inserted = await runs_table.insert_run(connection, context.tenant_id, run_id, values)
         if inserted:
@@ -410,10 +414,9 @@ async def complete_run(
             "snapshot_id": str(run.snapshot_id),
             "as_of": run.as_of.isoformat(),
             "output_manifest_sha256": output_manifest_sha256,
+            "requested_by": run.requested_by,
         }
-        await write_event(
-            connection, context, uuid.uuid5(_EVENTS, f"{COMPLETED_TOPIC}:{run_id}"), COMPLETED_TOPIC, payload
-        )
+        await write_event(connection, context, _event_id(COMPLETED_TOPIC, run_id), COMPLETED_TOPIC, payload)
         await audit.record(connection, context.tenant_id, actor, "forecast_run.completed", target=(RUN, run_id))
         done = await runs_table.get_run(connection, run_id)
     assert done is not None
@@ -463,7 +466,8 @@ async def publish_run(
 async def end_run(
     unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID, status: RunStatus, *, actor: audit.Actor
 ) -> RunStatus:
-    """Mark a running run `failed` or `cancelled`, and return its status: a completed one stays completed."""
+    """Mark a running run `failed` or `cancelled`, and return its status: a completed one stays completed. A failed
+    one writes its `forecasting.run_failed` event in the same transaction."""
     if status not in (RunStatus.FAILED, RunStatus.CANCELLED):
         raise ValueError("a run ends failed or cancelled")
     async with unit_of_work.transaction(context) as connection:
@@ -474,9 +478,16 @@ async def end_run(
             return run.status
         await runs_table.finish_run(connection, run_id, status)
         action = "forecast_run.cancelled" if status is RunStatus.CANCELLED else "forecast_run.failed"
+        if status is RunStatus.FAILED:
+            payload = {"run_id": str(run_id), "scope": run.scope, "requested_by": run.requested_by}
+            await write_event(connection, context, _event_id(FAILED_TOPIC, run_id), FAILED_TOPIC, payload)
         await audit.record(connection, context.tenant_id, actor, action, target=(RUN, run_id))
     logger.info("forecast run ended", extra={"run_id": str(run_id), "status": status.value})
     return status
+
+
+def _event_id(topic: str, run_id: UUID) -> UUID:
+    return uuid.uuid5(_EVENTS, f"{topic}:{run_id}")
 
 
 async def _running(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:

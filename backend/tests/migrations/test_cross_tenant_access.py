@@ -65,6 +65,7 @@ from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
 from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.lake import InvalidLakePath, TenantLake
+from horizon.core.outbox import write_event
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
@@ -79,6 +80,7 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.workflows.run_input import manifest_json
 from horizon.modules.identity.domain.keys import GRANTABLE
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
 from horizon_gateway import app as gateway_entrypoint
@@ -101,6 +103,16 @@ EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
 FOR_USERS = "POST /v1/invitations:accept"
+# Need no permission, but refuse every key: a key has no profile and is told nothing.
+REFUSE_KEYS = {
+    "PUT /v1/me/locale",
+    "GET /v1/me/notification-preferences",
+    "PUT /v1/me/notification-preferences",
+    "GET /v1/notifications",
+    "GET /v1/notifications/unread-count",
+    "POST /v1/notifications/{notification_id}:read",
+    "POST /v1/notifications:read-all",
+}
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
@@ -139,8 +151,26 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
+    "PUT /v1/me/locale": {"locale": "en"},
+    "PUT /v1/me/notification-preferences": {"preferences": [{"kind": "run_failed", "in_app": True, "mail": True}]},
+    "POST /v1/notifications/{notification_id}:read": {},
+    "POST /v1/notifications:read-all": {},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/inventory/segmentation-settings": {
+        **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
+        "service_levels": {
+            "AX": 0.99,
+            "AY": 0.98,
+            "AZ": 0.96,
+            "BX": 0.95,
+            "BY": 0.94,
+            "BZ": 0.9,
+            "CX": 0.9,
+            "CY": 0.88,
+            "CZ": 0.8,
+        },
+    },
     "PUT /v1/forecast-schedules/{scope}": {"every": "daily", "time": "07:00", "time_zone": "America/Sao_Paulo"},
     "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
     "POST /agent/v1/heartbeat": {},
@@ -169,6 +199,13 @@ def uncovered(what: str, how: str) -> str:
     return f"the cross-tenant suite does not cover the {what} yet: {how} (test_cross_tenant_access.py)"
 
 
+class NoMail:
+    """No attack may reach the mail server."""
+
+    def send(self, mail: Mail) -> None:
+        raise MailServerDown("unreachable")
+
+
 @dataclass(frozen=True)
 class Job:
     """An activity of the worker, with what its queue's worker puts around it."""
@@ -194,7 +231,7 @@ class Surface:
         return sorted(route for route, callable_by_key in self._routes().items() if callable_by_key or not self.by_key)
 
     def closed(self) -> list[str]:
-        """The `/v1` routes that need a permission no key can hold."""
+        """The `/v1` routes that need a permission no key can hold, or refuse every key."""
         return sorted(route for route, by_key in self._routes().items() if not by_key and " /v1/" in route)
 
     def _routes(self) -> dict[str, bool]:
@@ -206,7 +243,8 @@ class Surface:
             by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
             for method in context.methods or ("WEBSOCKET",):
                 if method not in ("HEAD", "OPTIONS"):
-                    found[f"{method} {context.path}"] = by_key
+                    route = f"{method} {context.path}"
+                    found[route] = by_key and route not in REFUSE_KEYS
         return found
 
     def references(self, route: str) -> set[str]:
@@ -418,6 +456,8 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
             projections.identities,
             audit_lock_days=1,
             members=InMemoryDirectory(acme.tenant_id, globex.tenant_id),
+            mailer=NoMail(),
+            web_url="https://app.example.test",
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -535,9 +575,9 @@ async def fill(world: World) -> None:
 
     world.ids["run_id"] = str(uuid.uuid4())
     plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))
-    world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed"}
+    world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed", "requested_by": "user-1"}
     await run("forecasting.register")
-    world.inputs["tables"] = await run("forecasting.compute")
+    world.inputs["tables"] = await run("forecasting.compute") + await run("inventory.segment")
     world.inputs["output_manifest_sha256"] = await run("forecasting.verify")
     assert await run("forecasting.complete") == "completed"
     assert await run("forecasting.project") > 0
@@ -552,6 +592,15 @@ async def fill(world: World) -> None:
 
     world.ids["event_id"] = (await ask("POST /v1/events", 201))["id"]
     world.inputs |= {"event_id": (await run("outbox.pending"))[0], "failure": "ConnectionError"}
+    # The run's event tells `user-1`, who also chose what globex's `user-1` did not.
+    assert await run("outbox.deliver") is True
+    notices = await ask("GET /v1/notifications", 200)
+    world.ids["notification_id"] = world.inputs["notice_id"] = notices["items"][0]["id"]
+    chosen = [{"kind": "run_failed", "in_app": True, "mail": False}]
+    await ask("PUT /v1/me/notification-preferences", 200, {"preferences": chosen})
+    world.inputs["event_id"] = str(uuid.uuid4())  # a pending one for the attacks
+    async with world.work.transaction(acme) as connection:
+        await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
     await run("billing.usage.record")
     await ask("POST /v1/agents", 201)
     world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
@@ -559,6 +608,7 @@ async def fill(world: World) -> None:
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
+    await ask("PUT /v1/inventory/segmentation-settings", 200)
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
@@ -680,7 +730,8 @@ def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
     keys = next(surface for surface in w.surfaces if surface.by_key)
 
     async def scenario() -> None:
-        assert {"POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"} <= set(keys.closed())
+        closed = {*REFUSE_KEYS, "POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"}
+        assert closed <= set(keys.closed())
         for route in keys.closed():
             answer = await w.request(keys, route, w.acme)
             assert (answer.status_code, answer.json()["code"]) == (403, "forbidden"), route

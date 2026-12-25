@@ -36,11 +36,17 @@ run_schedules = Table(
     Column("paused", Boolean, nullable=False),
     Column("created_at", DateTime(timezone=True)),
     Column("updated_at", DateTime(timezone=True)),
+    Column("saved_by", Text),
 )
 
 
 async def put_schedule(
-    connection: AsyncConnection, tenant_id: object, scope: str, recurrence: Recurrence, paused: bool
+    connection: AsyncConnection,
+    tenant_id: object,
+    scope: str,
+    recurrence: Recurrence,
+    paused: bool,
+    saved_by: str | None,
 ) -> RunSchedule:
     values = {
         "every": recurrence.every,
@@ -48,6 +54,7 @@ async def put_schedule(
         "at_time": recurrence.at,
         "time_zone": recurrence.time_zone,
         "paused": paused,
+        "saved_by": saved_by,
     }
     statement = (
         insert(run_schedules)
@@ -82,4 +89,4 @@ async def delete_schedule(connection: AsyncConnection, scope: str) -> bool:
 
 def _record(row: RowMapping) -> RunSchedule:
     recurrence = Recurrence(row["every"], row["at_time"], row["time_zone"], row["weekday"])
-    return RunSchedule(row["scope"], recurrence, row["paused"], row["updated_at"])
+    return RunSchedule(row["scope"], recurrence, row["paused"], row["updated_at"], row["saved_by"])

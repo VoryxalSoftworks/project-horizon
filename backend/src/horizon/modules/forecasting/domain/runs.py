@@ -143,6 +143,7 @@ class RunRecord:
     created_at: datetime
     finished_at: datetime | None
     inventory_snapshot_id: UUID | None = None
+    requested_by: str | None = None  # the user to tell how it ended; none for a key's run and for older ones
 
     def has_manifest(self, manifest: RunManifest) -> bool:
         mine = (self.scope, self.snapshot_id, self.inventory_snapshot_id, self.as_of, self.horizon)

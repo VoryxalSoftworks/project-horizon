@@ -28,7 +28,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 ```
 /v1
-├── /me, /feature-flags, /feature-flags/{key}
+├── /me, /me/locale (PUT), /feature-flags, /feature-flags/{key}
+├── /me/notification-preferences     (GET, PUT)
+├── /notifications, /notifications/unread-count, /notifications/{id}:read, /notifications:read-all
 ├── /invitations, /invitations:accept (POST)
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /groups, /api-keys
@@ -40,7 +42,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
-├── /demand-snapshots/{id}/rows
+├── /demand-snapshots/{id}/rows, /inventory-snapshots
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
@@ -52,6 +54,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
+├── /inventory/segmentation-settings
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
@@ -60,7 +63,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 └── /jobs/{id}
 ```
 
-`GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record.
+`GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
+
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -157,6 +162,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
+| `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
@@ -219,6 +226,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
+| `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
@@ -272,6 +281,7 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
 8. `GET /v1/demand-snapshots/{id}/rows` pages through a demand snapshot's rows, from ClickHouse: the newest month first, by series and period within a file (a month above 1,000,000 rows has several), with an optional `search` in the codes. The id is the batch's `snapshot_id`, or the one that `GET /v1/data-readiness` gives per grain. The rows are there shortly after the commit. Until then, and once the snapshot was replaced and its rows deleted ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), the answer is `409 snapshot_not_projected`.
+9. `GET /v1/inventory-snapshots` pages through the inventory snapshots of every grain, the newest first: id, grain, version, `created_at`, and the days of the first and last balance (null when it has none). A forecast run may be given one.
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 

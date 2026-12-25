@@ -48,6 +48,7 @@ from horizon.modules.forecasting.infrastructure import accuracy_table
 from horizon.modules.forecasting.workflows.forecast_run import CompleteInput, ForecastActivities
 from horizon.modules.forecasting.workflows.run_input import RunInput
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.inventory import api as inventory
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
 
@@ -396,6 +397,7 @@ def test_completion_and_its_event_are_one_transaction(
             "snapshot_id": str(snapshot.id),
             "as_of": week(WEEKS).isoformat(),
             "output_manifest_sha256": digest,
+            "requested_by": None,
         }
 
     scenario_with(tenants, scenario)
@@ -444,6 +446,25 @@ def test_a_failed_or_cancelled_run_never_completes_or_publishes(migrated: str, t
         with pytest.raises(forecasting.RunNotRunning):
             await runs.compute_run(work, storage, acme, run_id)
         assert await forecasting.published_run(work, acme, "default") is None and await events(work, acme) == []
+
+    scenario_with(tenants, scenario)
+
+
+def test_a_failed_run_writes_its_event_once_with_the_user_who_asked(
+    migrated: str, tenants: list[TenantContext]
+) -> None:
+    async def scenario(work: UnitOfWork, storage: ObjectStorage, acme: TenantContext, snapshot: Any) -> None:
+        del storage
+        for user in ("user-ana", None):
+            run_id = uuid.uuid4()
+            plan = manifest(snapshot.id)
+            await runs.register_run(work, acme, run_id, plan, code_version="test", actor=ACTOR, requested_by=user)
+            for _ in "12":  # a retried step
+                assert await runs.end_run(work, acme, run_id, forecasting.RunStatus.FAILED, actor=ACTOR) == "failed"
+            event = (await events(work, acme))[-1]
+            assert event["topic"] == forecasting.FAILED_TOPIC
+            assert event["payload"] == {"run_id": str(run_id), "scope": plan.scope, "requested_by": user}
+        assert len(await events(work, acme)) == 2
 
     scenario_with(tenants, scenario)
 
@@ -549,7 +570,12 @@ def with_worker(
                     activities=steps,
                     interceptors=interceptors,
                 ),
-                Worker(client, task_queue=queue + COMPUTE, activities=[made.compute], interceptors=interceptors),
+                Worker(
+                    client,
+                    task_queue=queue + COMPUTE,
+                    activities=[made.compute, inventory.InventoryActivities(work, storage).segment],
+                    interceptors=interceptors,
+                ),
             ):
                 await scenario(client, queue, made, work, acme, snapshot)
 
@@ -566,7 +592,14 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
     ) -> None:
         plan = manifest(snapshot.id)
         run_id = await forecasting.start_forecast_run(
-            client, grants(), StartedRuns.in_postgres(work), acme, plan, task_queue=queue, compute_queue=queue + COMPUTE
+            client,
+            grants(),
+            StartedRuns.in_postgres(work),
+            acme,
+            plan,
+            requested_by="user-ana",
+            task_queue=queue,
+            compute_queue=queue + COMPUTE,
         )
         assert (
             await forecasting.start_forecast_run(
@@ -588,8 +621,13 @@ def test_a_run_on_demand_starts_once_and_survives_retried_steps(migrated: str, t
             accuracy = await accuracy_table.get_accuracy(connection, run_id)
         assert accuracy is not None and accuracy.lag_first == min(SETTINGS.decision_lag)
         run = await forecasting.get_run(work, acme, run_id)
+        async with runtime(WORKER) as (_, storage):
+            lake = TenantLake(storage, acme)
+            listed = json.loads(await lake.read_file(lake.layout.forecast_run(run_id), forecasting.OUTPUT_MANIFEST))
+        assert inventory.SEGMENTS in {table["name"] for table in listed["tables"]}  # verified with the others (#111)
         assert run.status == "completed" and (await forecasting.published_run(work, acme, "default")).id == run_id  # type: ignore[union-attr]
-        assert [event["payload"]["run_id"] for event in await events(work, acme)] == [str(run_id)]  # once
+        [event] = await events(work, acme)  # once, with the user who asked
+        assert (event["payload"]["run_id"], event["payload"]["requested_by"]) == (str(run_id), "user-ana")
 
     with_worker(tenants, Flaky, scenario)
 

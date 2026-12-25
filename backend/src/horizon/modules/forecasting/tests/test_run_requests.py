@@ -3,17 +3,31 @@ request survives the trip through the workflow's input."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date
+from typing import Any
 
 import pytest
 
+from horizon.core.tenancy import TenantContext
 from horizon.ml.backtest import BacktestSettings
+from horizon.modules.audit import api as audit
+from horizon.modules.forecasting.application import run_requests
 from horizon.modules.forecasting.application.runs import RunSettings, manifest_of
 from horizon.modules.forecasting.domain.runs import RunRequest
-from horizon.modules.forecasting.workflows.run_input import manifest_json, parse_manifest, parse_request, request_json
+from horizon.modules.forecasting.workflows.run_input import (
+    COMPUTE_WINDOW,
+    RUN_BUDGET,
+    SEGMENT_WINDOW,
+    RunInput,
+    manifest_json,
+    parse_manifest,
+    parse_request,
+    request_json,
+)
 
 REQUEST = RunRequest(
     scope="default",
@@ -77,3 +91,29 @@ def test_a_request_that_cannot_make_a_run_is_refused(change: dict[str, object]) 
     fields = {**{name: getattr(REQUEST, name) for name in RunRequest.__dataclass_fields__}, **change}
     with pytest.raises(ValueError):  # noqa: PT011 - the domain's validation
         RunRequest(**fields)
+
+
+@pytest.mark.parametrize(
+    ("actor", "requested_by"), [(audit.Actor.user("ana"), "ana"), (audit.Actor.api_key("a-key"), None)]
+)
+def test_a_run_is_started_for_the_user_who_asks(
+    monkeypatch: pytest.MonkeyPatch, actor: audit.Actor, requested_by: str | None
+) -> None:
+    async def record(*_: object, **__: object) -> None: ...
+
+    async def start(_: TenantContext, __: RunRequest, run_id: uuid.UUID, user: str | None) -> uuid.UUID:
+        assert user == requested_by
+        return run_id
+
+    monkeypatch.setattr(audit, "record", record)
+    acme, run_id, connection = TenantContext(uuid.uuid4()), uuid.uuid4(), object()
+    asked: Any = run_requests.request_run(connection, start, acme, REQUEST, run_id, actor=actor)  # type: ignore[arg-type]
+
+    assert asyncio.run(asked) == run_id
+
+
+def test_a_run_started_before_the_segments_goes_on_without_them() -> None:
+    """Its input has no `segments`, and its grant no time for them (#111)."""
+    default = {field.name: field.default for field in fields(RunInput)}["segments"]
+    assert default is False
+    assert RUN_BUDGET > COMPUTE_WINDOW + SEGMENT_WINDOW

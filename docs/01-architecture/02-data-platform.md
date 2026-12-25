@@ -234,6 +234,7 @@ s3://horizon-lake-{env}-{region}/
         backtest_scores/part-*.parquet  # WAPE, bias, MASE per window, model, scope and lag range; holdout coverage and pinball
         profiles/part-*.parquet    # one row per series: keys, demand class, ADI, CV², counts (04 §3)
         corrections/part-*.parquet # one row per corrected period: recorded, corrected, reason (04 §4)
+        segments/part-*.parquet    # one row per item-location: ABC, XYZ, default service level (06 §5)
         items_not_sold/part-*.parquet # with an inventory snapshot: items no longer sold, last day sold (04 §4.2)
         models/                    # serialised global models (LightGBM, NN)
         manifest.json              # code version, config hash, snapshot, timings
@@ -449,7 +450,7 @@ The first production cell is sized from the result of this test ([infrastructure
 - **Row-level security** on every tenant-scoped table, keyed on `current_setting('app.tenant_id')`, set per transaction by the application ([security §4](08-multi-tenancy-and-security.md#4-tenant-isolation)).
 - Migrations with **Alembic**, forward-only in production, with expand → migrate → contract for breaking changes.
 - Large tenant tables are **partitioned**: `planning.adjustment` by `tenant_id` hash (16 partitions), `audit.events` by month. The audit months are created by migration, five years ahead, and the first and last are open-ended, so an insert always finds one and no job needs DDL rights. A migration adds the next months before the last one starts (November 2031).
-- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID. A module writes an event with `horizon.core.outbox.write_event` on the connection of its change; the event id is derived from what it is about, so a repeated step writes it once. The first event is `forecasting.run_completed`.
+- Outbox table (`core.outbox`) for domain events, dispatched by a worker with at-least-once delivery. Consumers are idempotent by event ID. A module writes an event with `horizon.core.outbox.write_event` on the connection of its change; the event id is derived from what it is about, so a repeated step writes it once. The events are `forecasting.run_completed` and `forecasting.run_failed`; the notifications module consumes both ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)).
 - **Delivery** (`horizon.core.workflows.outbox_dispatch`):
   - **Start.** Writing an event makes its tenant's `outbox-dispatch` row of `core.due_work` due: a trigger on `core.outbox` writes it, so no writer needs a grant on that table. The scheduler then starts the tenant's dispatcher workflow, one at a time per tenant under a fixed workflow id. While events are pending, it looks again every minute.
   - **Delivery.** The dispatcher reads the tenant's pending events oldest first, 100 at a time and at most 2,000 per run. It hands each one to the consumers of its topic (`horizon.core.outbox.Consumer`), in order, then marks it delivered. Delivery is at least once, so every consumer must record what it took with `first_delivery` in the transaction of its effect: a repeated delivery then has one effect. That record lasts as long as the event (7 days after delivery); the same event id written again after that is a new event.

@@ -8,6 +8,7 @@ export function meFixture(change: Partial<Me> = {}): Me {
     tenant: { id: "9a1b2c3d-0000-4000-8000-000000000001", name: "Acme Foods" },
     roles: ["viewer"],
     permissions: ["data.read"],
+    locale: null,
     ...change,
   };
 }
