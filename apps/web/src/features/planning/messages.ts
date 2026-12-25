@@ -21,6 +21,10 @@ const ERRORS = [
   "unauthenticated",
   "forbidden",
   "unreachable",
+  "nothing_to_spread",
+  "invalid_adjustment",
+  "adjustment_built_on",
+  "adjustments_pending",
 ] as const;
 
 /** The message for an API problem code; codes without their own message get the generic one. */
@@ -47,4 +51,12 @@ export function levelLabel(intl: IntlShape, { hierarchy, level }: Level, levels:
       level: name ?? intl.formatMessage({ id: `planning.members.${hierarchy}` }),
     },
   );
+}
+
+const REFUSALS = ["nothing_to_spread", "invalid_adjustment"] as const;
+
+/** Why an edit that was accepted changed nothing in the end. */
+export function refusalMessage(code: string | null): MessageId {
+  const known = REFUSALS.find((one) => one === code);
+  return known === undefined ? "planning.edits.notApplied" : `planning.error.${known}`;
 }

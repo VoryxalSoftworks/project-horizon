@@ -74,13 +74,13 @@ class ScopeIn(LevelIn):
     codes: list[Code | None] = Field(
         min_length=1,
         max_length=200,
-        description="Any of them; null, alone, for the series under no node. The codes of a scope have a limit of "
-        "about 30,000 characters",
+        description="Any of them; null, alone, for the series with no code at this level. The codes of a scope have a "
+        "limit of about 30,000 characters",
     )
 
     def filter(self) -> Filter:
-        if None in self.codes and (len(self.codes) > 1 or self.level == 1):
-            raise InvalidAdjustment("null stands alone, at level 2 or above")
+        if None in self.codes and len(self.codes) > 1:
+            raise InvalidAdjustment("null stands alone")
         return Filter(self.level_of(), tuple(code or OUTSIDE for code in self.codes))
 
 
