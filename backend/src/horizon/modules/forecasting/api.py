@@ -25,7 +25,8 @@ Where ClickHouse is configured, a completed run is loaded into it before it is p
 operations (issue #281): `PROJECTION_WORKFLOWS`, the weekly retention pass and the re-drive of one run's load.
 
 The inventory module adds a step to every run between compute and verify (issue #111): `ForecastRunWorkflow` runs
-the activity `SEGMENT` on the compute queue. `run_history` and `RunTables` are what that step reads and writes with.
+the activity `SEGMENT` on the compute queue. `run_history` and `RunTables` are what that step reads and writes with,
+and the inventory policies it adds (issue #33) come from `read_forecast` and `read_forecast_errors`.
 
 All of it needs the `ml` dependency group, which the API's image does not have.
 """
@@ -49,6 +50,7 @@ from horizon.modules.forecasting.application.backtesting import (
     SELECTION_SCHEMA,
     BacktestInputs,
     backtest_series,
+    errors_of,
     origin_schema,
     read_backtest,
     read_backtest_scores,
@@ -58,6 +60,7 @@ from horizon.modules.forecasting.application.backtesting import (
 )
 from horizon.modules.forecasting.application.calendar import CALENDAR, read_calendar_features
 from horizon.modules.forecasting.application.export_files import PlanRows
+from horizon.modules.forecasting.application.forecast import ERRORS as FORECAST_ERRORS
 from horizon.modules.forecasting.application.forecast import (
     FORECAST,
     ForecastInputs,
@@ -181,6 +184,8 @@ __all__ = [
     "FAILED_TOPIC",
     "DEFAULT_SCOPE",
     "FORECAST",
+    "FORECAST_ERRORS",
+    "errors_of",
     "FORECAST_COMPUTE_QUEUE",
     "FORECAST_TASK_QUEUE",
     "GridSeries",

@@ -245,7 +245,9 @@ class Admin:
                         "enabled": True,
                         "emailVerified": email_verified,
                         "credentials": credentials,
-                        "realmRoles": [f"default-roles-{REALM}"],  # what POST /users gives; an import does not
+                        # what POST /users gives; an import does not
+                        "realmRoles": [f"default-roles-{REALM}"],
+                        "groups": [group["path"] for group in self._http.get("/default-groups").json()],
                     }
                 ],
             },

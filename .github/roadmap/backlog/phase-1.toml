@@ -899,6 +899,35 @@ acceptance = [
 ]
 prereqs = ["p1-abc-xyz"]
 
+# #454, split from #33
+[[issue]]
+key = "p1-item-location-master-data"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: lead times from master data"
+outcome = "A tenant loads its item-locations' lead times from a file, as the rest of its master data. Inventory policies need them, and since #33 they can only be set through `PUT /v1/inventory/policies` or as the tenant's default: `ItemLocation` (01-domain-model §2.1) has no canonical dataset, no catalog table and no import."
+acceptance = [
+  "An `item_location` master dataset with a canonical contract is uploaded, mapped, checked and committed as `item` and `location` are, with lead time, its standard deviation and review period in days",
+  "A forecast run uses the item-location's own policy first, then its master data, then the tenant's default, and each row of `inventory_policies` says which one it used",
+  "A row naming an item or a location that master data does not have is handled as the referential-integrity check does for facts",
+  "The new tenant table has forced RLS and a cross-tenant test",
+]
+prereqs = ["p1-inventory"]
+
+# #455, split from #33
+[[issue]]
+key = "p1-inventory-policy-reads"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: read the inventory policies of a run"
+outcome = "Planners and API clients read the inventory policies of a forecast run, with every number that explains them. Since #33 each run stores them in the lake table `inventory_policies`, which the API may not read: its identity reads only exports there. As the series of a run do, they need a projection in ClickHouse."
+acceptance = [
+  "A completed run's `inventory_policies` are loaded into ClickHouse with its other projections, for the tenant's users only, and leave with them in retention",
+  "`GET /v1/forecast-runs/{run_id}/inventory-policies` lists them by page and by item, each with the numbers and the `*_basis` fields that explain it",
+  "A run that is not loaded yet answers `409 run_not_projected`, one made before #33 says it has none, and another tenant's run answers 404",
+]
+prereqs = ["p1-inventory"]
+
 [[issue]]
 key = "p1-inventory-health"
 milestone = "m1-inventory"
@@ -909,7 +938,7 @@ acceptance = [
   "Dashboard flags excess and stockout risk",
   "Drill-down to item-location",
 ]
-prereqs = ["p1-inventory", "p1-forecast-ui"]
+prereqs = ["p1-inventory", "p1-inventory-policy-reads", "p1-forecast-ui"]
 
 
 # =========================================================================== M1.5 Customer platform
@@ -1307,7 +1336,7 @@ acceptance = [
   "The web app shows the reason in words, and a code it does not know as a general failure",
   "The code holds no data of the tenant and no internal message",
 ]
-prereqs = ["p0-forecast-ci"]
+prereqs = ["p0-start-run-screen"]
 
 # #435, found in #425
 [[issue]]

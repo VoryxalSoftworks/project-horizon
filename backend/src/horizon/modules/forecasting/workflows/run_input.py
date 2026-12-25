@@ -34,7 +34,7 @@ SEGMENT_WINDOW = COMPUTE_WINDOW  # it waits for a compute worker too
 # More attempts than other steps, about half an hour of them: during a deploy, a compute worker of the version before
 # may take the step and does not have it.
 SEGMENT_ATTEMPTS = 30
-# 12 h 40 min: the grant's TTL.
+# 12 h 40 min: the grant's TTL. `domain.runs.RUN_LIFETIME` says the same, for who reads a run; a test keeps them equal.
 RUN_BUDGET = COMPUTE_WINDOW + SEGMENT_WINDOW + LOAD_WINDOW + PUBLISH_WINDOW + 5 * STEP_WINDOW + timedelta(minutes=20)
 
 

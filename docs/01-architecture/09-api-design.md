@@ -55,7 +55,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
-├── /inventory/segmentation-settings
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
@@ -132,6 +132,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
 | `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
+| `history_too_short` | 422 | Not enough history for a forecast run | `modules.forecasting.domain.errors` |
 | `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
@@ -236,10 +237,12 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
 | `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
+| `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
 | `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
+| `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
@@ -318,6 +321,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 4. `PUT /v1/members/{id}/roles` with `If-Match` replaces the roles and ends the member's sessions. `DELETE /v1/members/{id}` removes a member, or cancels an invitation. On oneself both are `409 own_membership`. A change that would leave the tenant without a tenant admin ends as `failed` with `last_tenant_admin`.
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
+
+A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
 
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 

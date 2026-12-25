@@ -536,7 +536,7 @@ def refuse_job_credentials(settings: Settings, *, manages_members: bool = False,
     """Refuse a runtime (api, gateway, worker) that holds a secret that is not its own, outside the local
     environments. Tenant provisioning's service account manages every organization, and an organization's
     `tenant_id` is what the API binds a request to, so only the operator job (horizon.entrypoints.admin) holds it
-    (08 §2). The members client's reaches every user, so only the identity worker holds it (`manages_members`,
+    (08 §2). The members client's reaches every user, so of these only the identity worker holds it (`manages_members`,
     ADR-0023). The mail server's password is the notifications worker's (`sends_mail`). The policy of tenant keys is
     only for what creates them (08 §6)."""
     if settings.is_local:
