@@ -32,6 +32,7 @@ _KEPT_PT = {
     "tenancy.erasures": "Registro da eliminação",
     "tenancy.retention_holds": "Registro de um bloqueio de eliminação",
 }
+_SHARED = "users_of_other_tenants"  # as the record of an erasure names them
 _STORES_PT = {
     "postgresql": "Banco de dados (PostgreSQL)",
     "clickhouse": "Banco analítico (ClickHouse)",
@@ -108,6 +109,8 @@ def certificate(tenant: Tenant, closing: Closing, erasure: Erasure, facts: Facts
         ],
         "addresses_and_browsers_until": None if facts.addresses_until is None else _at(facts.addresses_until),
         "kept_longer_by_the_hold": facts.held_by,
+        "deletion_of_what_is_kept": "Once a month, after these dates. The audit log goes by whole months, for every "
+        "tenant at once, and a hold of any tenant delays it",
         "backups_until": (erasure.erased_at.astimezone(UTC).date() + timedelta(days=BACKUP_DAYS + 1)).isoformat(),
         "does_not_prove": list(NOT_PROVED),
         "issued_at": _at(issued_at),
@@ -134,6 +137,10 @@ def in_portuguese(body: bytes, sha256: str) -> str:
     for store, held in found["held_when_it_began"].items():
         lines.append(f"- {_STORES_PT[store]}:")
         rows = {name: count for name, count in held.items() if count and name not in kept}
+        if store == "identity_provider":  # who is of another tenant too kept the account
+            lines.append(f"    contas excluídas: {rows.get('users', 0)}")
+            lines.append(f"    contas de usuários de outros clientes, só desvinculadas: {rows.get(_SHARED, 0)}")
+            continue
         lines += [f"    {name}: {_quanto(count)}" for name, count in rows.items()] or ["    nada"]
     lines += [
         "A verificação final procurou de novo em todos esses lugares e não encontrou nada além do que segue.",
@@ -150,6 +157,8 @@ def in_portuguese(body: bytes, sha256: str) -> str:
     if found["kept_longer_by_the_hold"]:
         lines.append(f"- Um bloqueio ({found['kept_longer_by_the_hold']}) mantém esses registros por mais tempo.")
     lines += [
+        "A exclusão desses registros roda uma vez por mês, depois dessas datas. A do registro de auditoria é feita por "
+        "mês inteiro, e um bloqueio de qualquer cliente a adia.",
         "Base legal: Código Civil, arts. 1.194 e 206, §5º, I; LGPD, arts. 6º, X, 16, I e 37; Marco Civil da Internet, "
         "art. 15.",
         "",

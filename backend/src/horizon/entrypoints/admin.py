@@ -1053,8 +1053,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         try:
             settings = _admin_settings()
-            if settings.database_configured:  # it would make again the loading user that an erasure dropped
-                asyncio.run(_refuse_erased(settings, tenant_ids))
+            if not settings.database_configured:
+                raise SettingsError("set HORIZON_PG_*: the database says whether a tenant was erased")
+            asyncio.run(_refuse_erased(settings, tenant_ids))  # an erased one's users are not made again
             asyncio.run(_provision(settings, tenant_ids, keep_previous=not arguments.retire_previous))
         except tenancy.TenantErased as error:
             print(f"{error.code}: {error}", file=sys.stderr)

@@ -34,7 +34,7 @@ from temporalio.common import SearchAttributePair, TypedSearchAttributes
 from test_clickhouse_projections import Serving, serving
 from test_tenant_erasure_stores import bucket, fingerprints, purge, put, versions  # noqa: F401 - `bucket` is a fixture
 
-from horizon.core.clickhouse import provision_tenant
+from horizon.core.clickhouse import batch_name, provision_tenant, reader_name
 from horizon.core.db_roles import ADMIN, OFFBOARD
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.retention import KEPT_AFTER_ERASURE
@@ -154,8 +154,8 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
             "clickhouse": await fingerprints(s, tables, globex),
             "users": await s.clickhouse.query(
                 s.admin,
-                "SELECT name FROM system.users WHERE name LIKE {like:String} ORDER BY name",
-                {"like": f"%{str(globex.tenant_id).replace('-', '%')}%"},
+                "SELECT name FROM system.users WHERE name IN {names:Array(String)} ORDER BY name",
+                {"names": [reader_name(globex.tenant_id), batch_name(globex.tenant_id)]},
             ),
             "objects": versions(lake, f"tenant={globex.tenant_id}/"),
             "organization": keycloak.get(f"/organizations/{theirs}"),
@@ -221,8 +221,14 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
                 await address_rule(admin)
                 issued = await certify()
                 assert (await certify()).sha256 == issued.sha256
+                named = await s.clickhouse.query(
+                    s.admin,
+                    "SELECT name FROM system.users WHERE name IN {names:Array(String)}",
+                    {"names": [reader_name(acme.tenant_id), batch_name(acme.tenant_id)]},
+                )
+                assert named == []
                 [(key, version, _)] = versions(audit_bucket, "")
-                assert key.startswith(f"audit/tenant={acme.tenant_id}/certificate-")
+                assert key == f"audit/tenant={acme.tenant_id}/certificate-{issued.sha256}.json"
                 assert hashlib.sha256(await audit_bucket.get_version(key, version)).hexdigest() == issued.sha256
                 lock = await audit_bucket.retention(key, version)
                 assert lock is not None and lock.mode == "COMPLIANCE"

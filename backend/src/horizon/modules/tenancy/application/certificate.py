@@ -23,7 +23,6 @@ from horizon.modules.tenancy.application.erasure import (
     the_closing,
 )
 from horizon.modules.tenancy.domain.certificate import Facts, certificate, in_portuguese
-from horizon.modules.tenancy.domain.erasure import Erasure
 from horizon.modules.tenancy.domain.errors import ErasureRefused
 from horizon.modules.tenancy.infrastructure import erasures_table
 
@@ -31,11 +30,11 @@ ERASED_RECORDS_KIND = "erased-records"  # the due work that `tenancy.certify_era
 
 
 class CertificateStore(Protocol):
-    """Where certificates are locked. Both return what is locked."""
+    """Where certificates are locked, each under its hash."""
 
-    async def keep(self, tenant_id: UUID, erased_at: datetime, body: bytes) -> bytes: ...
+    async def keep(self, tenant_id: UUID, sha256: str, body: bytes) -> None: ...
 
-    async def read(self, tenant_id: UUID, erased_at: datetime) -> bytes: ...
+    async def read(self, tenant_id: UUID, sha256: str) -> bytes: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,11 +59,14 @@ async def certify_tenant(
     certificates: CertificateStore,
 ) -> Certificate:
     """Issue the certificate of the context's tenant, or give again the one that was issued. Raises TenantNotFound, or
-    ErasureRefused with what is still missing. The certificate is locked before the database keeps its hash: a command
-    that stops in between is completed by the same command, with the certificate it locked."""
+    ErasureRefused with what is still missing. The document is locked before the database keeps its hash, and only then
+    counts: the same command, after one that stopped in between, makes another."""
     tenant, closing, erasure = await tenant_state(unit_of_work, context)
     if erasure is not None and erasure.certified_at is not None:
-        return await _issued(context, erasure, slug, reference, certificates)
+        issued = await _issued(context, erasure.certificate_sha256 or "", slug, reference, certificates)
+        for store in stores:  # what a command that stopped right after the commit left
+            await store.forget()
+        return issued
     closing = the_closing(tenant, closing, slug, reference)
     await nothing_held(stores, workflows)
     if traces := [each for store in stores for each in await store.traces()]:
@@ -74,9 +76,9 @@ async def certify_tenant(
         found = await erasures_table.certificate_facts(connection, clock=datetime.now(UTC))
         erasure = await erasures_table.select_erasure(connection, context.tenant_id)
         assert erasure is not None and erasure.erased_at is not None, "the database refuses otherwise"
-        made = certificate(tenant, closing, erasure, Facts.of(found), issued_at=datetime.now(UTC))
-        body = await certificates.keep(context.tenant_id, erasure.erased_at, made)
+        body = certificate(tenant, closing, erasure, Facts.of(found), issued_at=datetime.now(UTC))
         issued = Certificate(body, hashlib.sha256(body).hexdigest())
+        await certificates.keep(context.tenant_id, issued.sha256, body)
         await erasures_table.certify(connection, issued.sha256, clock=datetime.now(UTC))
         await record(
             connection,
@@ -86,16 +88,17 @@ async def certify_tenant(
             target=("tenant", context.tenant_id),
             details={"sha256": issued.sha256, "closing_id": str(closing.id)},
         )
+    for store in stores:
+        await store.forget()
     return issued
 
 
 async def _issued(
-    context: TenantContext, erasure: Erasure, slug: str, reference: str, certificates: CertificateStore
+    context: TenantContext, sha256: str, slug: str, reference: str, certificates: CertificateStore
 ) -> Certificate:
-    assert erasure.erased_at is not None
-    body = await certificates.read(context.tenant_id, erasure.erased_at)
+    body = await certificates.read(context.tenant_id, sha256)
     found = Certificate(body, hashlib.sha256(body).hexdigest())
-    if found.sha256 != erasure.certificate_sha256:
+    if found.sha256 != sha256:
         raise ErasureRefused("the locked certificate is not the one that was issued: treat it as tampering")
     named = json.loads(body)
     if (named["tenant"]["slug"], named["closing"]["reference"]) != (slug, reference):

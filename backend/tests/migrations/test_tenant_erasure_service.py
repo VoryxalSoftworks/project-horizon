@@ -4,7 +4,6 @@ database, with the other stores in memory. The real stores are in test_tenant_er
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -47,6 +46,7 @@ class Store:
     refuses: tuple[str, ...] = ()
     fails: list[str] = field(default_factory=list)  # calls that fail, once each
     after: Callable[[], Awaitable[None]] | None = None  # runs after each piece went
+    forgotten: int = 0
     left: tuple[str, ...] = ()  # what `held` does not count
     refill: int = 0  # written again right after the store was emptied, once
 
@@ -61,6 +61,9 @@ class Store:
 
     async def traces(self) -> Sequence[str]:
         return self.left
+
+    async def forget(self) -> None:
+        self.forgotten += 1
 
     async def held(self) -> Held:
         self._call("held")
@@ -464,13 +467,13 @@ def test_an_erased_tenant_takes_no_more_writes_of_operators(
 class Locked:
     """The locked certificates, in memory."""
 
-    kept: dict[tuple[UUID, datetime], bytes] = field(default_factory=dict)
+    kept: dict[str, bytes] = field(default_factory=dict)
 
-    async def keep(self, tenant_id: UUID, erased_at: datetime, body: bytes) -> bytes:
-        return self.kept.setdefault((tenant_id, erased_at), body)
+    async def keep(self, tenant_id: UUID, sha256: str, body: bytes) -> None:
+        self.kept[sha256] = body
 
-    async def read(self, tenant_id: UUID, erased_at: datetime) -> bytes:
-        return self.kept[tenant_id, erased_at]
+    async def read(self, tenant_id: UUID, sha256: str) -> bytes:
+        return self.kept[sha256]
 
 
 async def certify(case: Case, locked: Locked, **given: str) -> tenancy.Certificate:
@@ -517,7 +520,8 @@ def test_the_certificate_says_what_went_and_what_stays(
             await certify(case, locked, slug="globex")
         assert (locked.kept, await status(case.api, case.acme)) == ({}, "erasing")
 
-        # The certificate is locked and the database does not learn it: the next command finishes with the same one.
+        # A document is locked and the database does not learn it: it counts for nothing, and the next one says what is
+        # true by then, a hold made since too.
         with monkeypatch.context() as patch:
 
             async def fail(*_: object, **__: object) -> datetime:
@@ -526,9 +530,13 @@ def test_the_certificate_says_what_went_and_what_stays(
             patch.setattr(erasures_table, "certify", fail)
             with pytest.raises(Broken):
                 await certify(case, locked)
-        [first] = locked.kept.values()
+        [stale] = locked.kept
+        assert case.clickhouse.forgotten == 0
+        await tenancy.hold_retention(case.api, case.acme, "CASE-1", actor=ACTOR)
         issued = await certify(case, locked)
-        assert (issued.body, issued.sha256) == (first, hashlib.sha256(first).hexdigest())
+        assert set(locked.kept) == {stale, issued.sha256} and stale != issued.sha256
+        assert json.loads(locked.kept[stale])["kept_longer_by_the_hold"] is None
+        assert case.clickhouse.forgotten == 1
         assert (await certify(case, locked)).sha256 == issued.sha256  # given again
         with pytest.raises(tenancy.ErasureRefused, match="not both"):
             await certify(case, locked, reference="REQ-2")
@@ -540,13 +548,16 @@ def test_the_certificate_says_what_went_and_what_stays(
         assert said["held_when_it_began"]["clickhouse"] == {"things": 3}
         assert said["held_when_it_began"]["postgresql"]["billing.subscriptions"] == 1
         kept = {each["what"]: each for each in said["kept"]}
-        assert set(kept) == {"audit.events", "tenancy.closings", "tenancy.erasures"}
+        assert set(kept) == {"audit.events", "tenancy.closings", "tenancy.erasures", "tenancy.retention_holds"}
+        assert said["kept_longer_by_the_hold"] == "CASE-1"
         now = datetime.now(UTC)
         assert kept["audit.events"]["until"] >= f"{now.year + 5}-{now.month:02d}-28"
         assert said["backups_until"] == (now - timedelta(days=8) + timedelta(days=36)).date().isoformat()
         assert said["does_not_prove"]
         text = issued.for_the_customer
         assert "CERTIFICADO DE ELIMINAÇÃO DE DADOS" in text and issued.sha256 in text
+        assert "contas excluídas: 1" in text and "outros clientes, só desvinculadas: 1" in text
+        assert "users" not in text and "organizations" not in text
         assert "billing.subscriptions: 1" in text and "Registro de auditoria" in text
 
         found, _ = await audit.list_events(case.api, case.acme, audit.EventFilter(), PageParams(limit=1, cursor=None))

@@ -51,6 +51,10 @@ class ErasedStore(Protocol):
         """What `held` does not count and a certificate may not leave, once all is erased."""
         ...
 
+    async def forget(self) -> None:
+        """Remove what names the tenant and was needed until its certificate was issued. Safe to repeat."""
+        ...
+
     async def erase(self, before_each: BeforeEach) -> int:
         """Erase it all and return how much there was. `before_each` runs before each piece and stops it by raising."""
         ...
@@ -123,6 +127,9 @@ class IdentityStore:
             for each in await self.known_users()
             if await self._in_none(each)
         ]
+
+    async def forget(self) -> None:
+        """The organization and its members went with the erasure."""
 
     async def held(self) -> Held:
         organization = await self.directory.organization_of_tenant(self.tenant_id)

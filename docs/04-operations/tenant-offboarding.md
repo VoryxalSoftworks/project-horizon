@@ -116,8 +116,9 @@ The tenant's audit log has each step: `tenant.closed`, `tenant.reopened`, `tenan
 
 ## 8. After a restore from a backup
 
-Before users come back:
+**Before the restore**, list what the restored database will not know: the tenants erased since the moment it goes back to. Their certificates are in the audit bucket (`audit/tenant=<id>/certificate-*.json`), but a tenant that was erased and not certified yet has none. For those, take the ids from the database about to be replaced (`tenant.erasure_begun` in the audit log, tenant by tenant) or, when it is lost, from the requests and the logs of the operator jobs since that moment.
 
-1. List the certificates in the audit bucket (`audit/tenant=<id>/certificate-*.json`) and the tenants with a `tenant.erasure_begun` event since the restored moment.
-2. For each tenant that the restored database still has, run `tenant-close` if it is active, then `tenant-erase`. A database restored from before the closing makes a new waiting period of 14 days: the tenant stays closed meanwhile, and the runbook of the restore says so to whoever asks.
-3. The certificate that was issued stays valid once the erasure ended again. Keep a note of it with the request.
+Then, before users come back, for each tenant of the list that the restored database has:
+
+1. Run `tenant-close` if it is active. A database from before the closing makes a new waiting period of 14 days, and the tenant stays closed meanwhile.
+2. Run `tenant-erase`, and `tenant-certify` a week later. A certificate that was issued before stays true for the day it was issued: keep the new one with it.
