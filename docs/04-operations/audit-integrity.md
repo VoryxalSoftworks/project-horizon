@@ -23,7 +23,7 @@ The audit worker does both every day at 01:15 UTC for every enrolled tenant: it 
 
 A tenant's first day is the earlier of its first event's day and its first digest's day.
 
-**Months past their retention.** A month is dropped 5 years after it ended ([data retention §6](data-retention.md#6-the-audit-log-and-usage-records)). `audit-check` does not compare it, and says so on stderr: `<tenant> <month> not checked: dropped, more than 5 years old`. That is no finding. A month dropped before its time, or events deleted from an old month that is still there, are `missing`.
+**Months past their retention.** A month is dropped 5 years after it ended ([data retention §6](data-retention.md#6-the-audit-log-and-usage-records)). `audit-check` does not compare it, and says so on stderr: `<tenant> <month> not checked: dropped, more than 5 years old`. That is no finding. `not all checked: digests of it have expired` names a month over 6 years old that a hold kept without its digests: nothing can prove those days. A month dropped before its time, or events deleted from an old month that is still there, are `missing`.
 
 ## 2. Findings
 

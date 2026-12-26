@@ -13,6 +13,9 @@ CHECKED_DAYS = 35  # what the daily check compares again: more than a month, so 
 
 RETENTION_YEARS = 5  # of a month of the log, from its end (02-data-platform §6); the database's functions say the same
 
+# From its seal, by the audit bucket's lifecycle (infra/lake/retention.json): a year more than the log keeps the day.
+DIGEST_LIFE = timedelta(days=2192)
+
 
 def kept_from(now: datetime) -> date:
     """The first day whose month ended less than `RETENTION_YEARS` ago: the log must still have it and all after it."""

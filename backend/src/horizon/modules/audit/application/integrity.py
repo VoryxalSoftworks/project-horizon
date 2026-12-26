@@ -25,7 +25,7 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.domain.chain import DayChain, genesis, seal_day
 from horizon.modules.audit.domain.event import Event
 from horizon.modules.audit.domain.integrity import Finding, FindingKind, compare_day
-from horizon.modules.audit.domain.schedule import kept_from
+from horizon.modules.audit.domain.schedule import DIGEST_LIFE, kept_from
 from horizon.modules.audit.infrastructure.digests import DigestStore
 from horizon.modules.audit.infrastructure.events_table import first_event_at, has_partition, read_between
 
@@ -49,6 +49,7 @@ class SealResult:
 class CheckResult:
     findings: tuple[Finding, ...]
     dropped: tuple[date, ...]  # the months (their first day) not compared: older than 5 years, and gone from the log
+    unproved: tuple[date, ...] = ()  # the months still in the log with days whose digests may have expired
 
 
 def last_closed_day(now: datetime) -> date:
@@ -96,6 +97,8 @@ async def check_period(
     dropped is not compared at all."""
     kept = kept_from(now)
     dropped: set[date] = set()
+    unproved: set[date] = set()
+    digests_from = now.astimezone(UTC).date() - DIGEST_LIFE  # an earlier day's digest may have expired
     end = min(end, last_closed_day(now))
     first = await _first_day(unit_of_work, digests, context)
     findings: list[Finding] = []
@@ -103,8 +106,8 @@ async def check_period(
     if before is not None:
         expected = before.chain.digest if before.chain is not None else None
     else:
-        # Past the log's retention the earliest digests expire, so the first one left need not be the tenant's first.
-        expected = genesis(context.tenant_id) if first is not None and start <= first and first >= kept else None
+        # Once digests expire, the first one left need not be the tenant's first.
+        expected = genesis(context.tenant_id) if first is not None and start <= first and first > digests_from else None
     for day in _days(start, end):
         stored = await digests.read(context.tenant_id, day)
         month, unknown = day.replace(day=1), stored is None and (first is None or day < first)
@@ -116,7 +119,9 @@ async def check_period(
             dropped.add(month)
             expected = None if stored is None or stored.chain is None else stored.chain.digest
             continue
-        if unknown:
+        if unknown:  # before the tenant, or its digest expired and its events are gone: nothing can tell
+            if day < digests_from:
+                unproved.add(month)
             continue
         if stored is not None and stored.chain is None:
             findings.append(Finding(context.tenant_id, day, FindingKind.CHAIN))
@@ -132,7 +137,7 @@ async def check_period(
             versions=0 if stored is None else stored.versions,
         )
         expected = None if stored is None or stored.chain is None else stored.chain.digest
-    return CheckResult(tuple(findings), tuple(sorted(dropped)))
+    return CheckResult(tuple(findings), tuple(sorted(dropped)), tuple(sorted(unproved)))
 
 
 def _days(start: date, end: date) -> Iterator[date]:

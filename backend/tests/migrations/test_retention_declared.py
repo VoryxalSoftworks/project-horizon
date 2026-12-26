@@ -23,6 +23,7 @@ from horizon.core.retention import BUCKETS, CLICKHOUSE, POSTGRESQL, EnforcedBy, 
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.entrypoints import scheduler, worker
+from horizon.modules.audit.domain.schedule import DIGEST_LIFE
 from horizon.modules.forecasting.application import run_retention
 from horizon.modules.planning.application import plan_retention
 
@@ -197,6 +198,7 @@ def test_the_lifecycle_rules_are_the_ones_declared() -> None:
     for prefix, rule in declared.items():
         spec = rules["classes"].get(rule) or rules[rule]
         assert spec["delete_after_days"] == days[BUCKETS[prefix].kept], prefix
+    assert rules["audit_digests"]["delete_after_days"] == DIGEST_LIFE.days
     assert BUCKETS["tenant=*/outputs/forecast_runs/"].name in scheduled_kinds()
 
 

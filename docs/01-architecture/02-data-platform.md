@@ -533,7 +533,8 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
 | PostgreSQL: `core.due_work` | technical | While the work is due again | foreign key `tenancy.tenants` |
 | PostgreSQL: `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `tenancy.closings` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
-| PostgreSQL: `forecasting.exports`, `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs`, `planning.grid_loads` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
+| PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
+| PostgreSQL: `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.run_pins`, `planning.adjustment_folds`, `planning.adjustments`, `planning.grid_load_failures`, `planning.plan_version_hierarchies`, `planning.plan_versions` | business | Frozen: 2 or 5 years, or the contract's | database function `planning.expire_frozen_plans` |
 | PostgreSQL: `identity.user_preferences`, `notifications.preferences`, `tenancy.members` | personal | Until the user is deleted or the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
@@ -542,6 +543,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `ingestion.retention_sweeps` | technical | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
 | PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
+| PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
 | PostgreSQL: `tenancy.member_changes` | personal | Until the tenant is erased | erasure of the tenant (#462) |

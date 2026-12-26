@@ -17,7 +17,8 @@
   lets a row go only when its month ended 5 years ago and its tenant is not on hold.
 
 Both functions work like those of #463: `SECURITY DEFINER`, refused without a bound tenant, for an owner that row-level
-security would not bind, and for a caller whose clock is more than a day away from the database's.
+security would not bind, and for a caller whose clock is more than a day away from the database's. They also refuse a
+transaction that is not read committed: it might not see a hold made since it began.
 
 Revision ID: e2b7f4a91c60
 Revises: 4c7e2a9d5b13
@@ -55,6 +56,10 @@ GUARDS = """
     IF caller_clock IS NULL OR caller_clock NOT BETWEEN now() - interval '1 day' AND now() + interval '1 day' THEN
         RAISE EXCEPTION 'the clocks of the caller and the database differ: nothing is deleted'
             USING ERRCODE = '22023';
+    END IF;
+    -- Any other level reads as of the transaction's start, and would not see a hold made since.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'the transaction must be read committed' USING ERRCODE = '25001';
     END IF;
 """
 
@@ -180,6 +185,7 @@ BEGIN
             month := OLD.month;
         END IF;
         IF month < date_trunc('month', now() - interval '5 years')::date AND OLD.tenant_id = {TENANT}
+           AND current_setting('transaction_isolation') = 'read committed'
            AND NOT EXISTS (SELECT 1 FROM tenancy.retention_holds h WHERE h.tenant_id = OLD.tenant_id) THEN
             RETURN OLD;
         END IF;

@@ -98,7 +98,9 @@ POSTGRESQL: Mapping[str, Retention] = {
     "core.outbox": _EVENTS,
     "forecasting.events": _BUSINESS,
     "forecasting.expired_runs": _until_erased(RecordClass.EVIDENCE),
-    "forecasting.exports": _RUN,
+    "forecasting.exports": Retention(  # a plan's export: planning.expire_frozen_plans
+        RecordClass.DERIVED, "With its run or its plan", EnforcedBy.FUNCTION, _RUN.name
+    ),
     "forecasting.pruned_projections": _RUN,
     "forecasting.published_runs": _CONFIGURATION,
     "forecasting.run_accuracy": _RUN,
@@ -133,7 +135,12 @@ POSTGRESQL: Mapping[str, Retention] = {
     "planning.adjustments": _PLAN,
     "planning.expired_plans": _until_erased(RecordClass.EVIDENCE),
     "planning.grid_load_failures": _PLAN,
-    "planning.grid_loads": _RUN,
+    "planning.grid_loads": Retention(
+        RecordClass.TECHNICAL,
+        "A run's: with it. A hierarchy's: until the tenant is erased",
+        EnforcedBy.FUNCTION,
+        _RUN.name,
+    ),
     "planning.plan_version_hierarchies": _PLAN,
     "planning.plan_versions": _PLAN,
     "platform.grant_runs": Retention(

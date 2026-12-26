@@ -25,9 +25,11 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.entrypoints import admin
 from horizon.modules.audit.application.integrity import CheckResult, check_period, last_closed_day, seal_pending
 from horizon.modules.audit.application.retention import MonthDrop, drop_expired_month
+from horizon.modules.audit.domain.chain import seal_day
 from horizon.modules.audit.domain.integrity import Finding, FindingKind
 from horizon.modules.audit.domain.schedule import kept_from
 from horizon.modules.audit.infrastructure.digests import DigestStore
+from horizon.modules.audit.infrastructure.events_table import read_between
 from horizon.modules.tenancy.application.retention_hold import hold_retention, release_retention
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("local_lake")]
@@ -417,3 +419,60 @@ def test_a_downgrade_that_would_lose_something_is_refused(
     asyncio.run(scenario())
     with pytest.raises(DBAPIError, match="months that a downgrade would lose"):
         command.downgrade(alembic_config(), "4c7e2a9d5b13")
+
+
+def test_a_first_digest_that_does_not_start_at_genesis_is_named_past_five_years(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme, old = await new_tenant(tenants, "acme"), month(3)
+        await with_months(connect, migrated, 3)
+        event_id, sql = insert(acme, datetime.combine(old, time(12), UTC))
+        await as_owner(connect, migrated, acme, sql)
+        async with runtime(AUDITOR) as (work, storage):
+            async with work.transaction(acme) as connection:
+                events = await read_between(
+                    connection, datetime.combine(old, time(), UTC), datetime.combine(old + ONE_DAY, time(), UTC)
+                )
+            await DigestStore(storage, lock_days=1).write(seal_day(acme.tenant_id, old, bytes(32), events))
+        assert [event.id for event in events] == [event_id]
+        assert (await check(acme, old, old)).findings == (Finding(acme.tenant_id, old, FindingKind.CHAIN),)
+
+    asyncio.run(scenario())
+
+
+def test_an_old_month_whose_digests_expired_is_never_silent(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme, old = await new_tenant(tenants, "acme"), month(15)  # over 6 years: only a hold can keep it
+        await with_months(connect, migrated, 15)
+        assert await check(acme, old, old) == CheckResult((), (), (old,))
+        await event_on(connect, migrated, acme, old)
+        assert await check(acme, old, old) == CheckResult((Finding(acme.tenant_id, old, FindingKind.NO_DIGEST),), ())
+
+    asyncio.run(scenario())
+
+
+def test_a_transaction_that_may_not_see_a_hold_is_refused(
+    migrated: str, tenants: list[TenantContext], connect: Connect
+) -> None:
+    async def scenario() -> None:
+        acme = await new_tenant(tenants, "acme")
+        await with_months(connect, migrated, 0)
+        calls = {AUDITOR: "audit.drop_expired_month(now())", WORKER: "billing.expire_usage(now())"}
+        for role, call in calls.items():
+            connection = await connect(role, migrated)
+            try:
+                for isolation in ("repeatable_read", "serializable"):
+                    with pytest.raises(asyncpg.PostgresError, match="must be read committed"):
+                        async with connection.transaction(isolation=isolation):  # type: ignore[arg-type]
+                            await connection.execute(
+                                "SELECT set_config('app.tenant_id', $1, true)", str(acme.tenant_id)
+                            )
+                            await connection.execute(f"SELECT * FROM {call}")  # noqa: S608
+            finally:
+                await connection.close()
+        assert len(await fetch(connect, migrated, MONTHS)) == 1
+
+    asyncio.run(scenario())
