@@ -29,7 +29,7 @@ from uuid import UUID
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, TenantIdentities, Value
+from horizon.core.clickhouse import ClickHouse, Credentials, TenantIdentities, Value
 from horizon.core.clickhouse_loads import (
     COLUMNS,
     KEY_VALUES,
@@ -40,7 +40,6 @@ from horizon.core.clickhouse_loads import (
     one_block,
     structure,
 )
-from horizon.core.errors import HorizonError
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -130,10 +129,10 @@ async def _load_balances(
     beat: Beat,
 ) -> None:
     """The newest stock balances, which the run's policies are compared with (#489), when their own load at commit did
-    not leave them there. They are not the run's: a failure is logged and does not hold the run back."""
+    not leave them there. They are not the run's: any failure is logged and does not hold the run back."""
     try:
         await ingestion.load_newest_balances(unit_of_work, storage, clickhouse, identities, context, beat)
-    except (HorizonError, ClickHouseError) as error:
+    except Exception as error:  # an unreadable file of them would otherwise stop every run of the tenant
         logger.warning("inventory balances not loaded", extra={"run_id": str(run_id), "reason": type(error).__name__})
 
 

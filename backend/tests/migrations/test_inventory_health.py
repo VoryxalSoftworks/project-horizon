@@ -259,7 +259,7 @@ def test_item_locations_are_listed_the_worst_first_by_page(
 
 
 def test_newer_balances_replace_the_ones_before_but_not_in_a_list_being_read(
-    migrated: str, clickhouse_database: str, tenants: list[TenantContext]
+    migrated: str, clickhouse_database: str, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def scenario(r: Review) -> None:
         run_id = await run_with_locations(r)
@@ -291,14 +291,31 @@ def test_newer_balances_replace_the_ones_before_but_not_in_a_list_being_read(
         assert second["balances"] == first["balances"]
         assert [row["state"] for row in first["items"] + second["items"]] == ["out_of_stock"] * 2
 
+        # Retention unlists the old balances and deletes them while a page of them is read, then before one is.
         await provision_retention(s.clickhouse, s.admin, s.identities)
-        await s.clickhouse.execute(
-            await s.identities.retention(s.clickhouse.database),
-            "DELETE FROM inventory_balance_snapshots WHERE tenant_id = {t:UUID} AND snapshot_id = {s:UUID}",
-            {"t": r.acme.tenant_id, "s": old.id},
-        )
-        gone = await r.get(path, limit="1", cursor=first["next_cursor"])
-        assert (gone.status_code, gone.json()["code"]) == (400, "invalid_cursor")
+        retention = await s.identities.retention(s.clickhouse.database)
+        read = health_reads.item_locations
+
+        async def overtaken(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+            for table in ("inventory_balance_snapshots", "inventory_balances"):
+                await s.clickhouse.execute(
+                    retention,
+                    f"DELETE FROM {table} WHERE tenant_id = {{t:UUID}} AND snapshot_id = {{s:UUID}}",  # noqa: S608
+                    {"t": r.acme.tenant_id, "s": args[3]},
+                )
+            return await read(*args, **kwargs)
+
+        with monkeypatch.context() as during:
+            during.setattr(health_reads, "item_locations", overtaken)
+            gone = await r.get(path, limit="1", cursor=first["next_cursor"])
+            assert (gone.status_code, gone.json()["code"]) == (400, "invalid_cursor")
+        again = await r.get(path, limit="1", cursor=first["next_cursor"])
+        assert (again.status_code, again.json()["code"]) == (400, "invalid_cursor")
+        assert (await r.get(path)).status_code == 200
+        with monkeypatch.context() as during:  # the newest themselves, replaced as they are read
+            during.setattr(health_reads, "item_locations", overtaken)
+            busy = await r.get(path)
+            assert (busy.status_code, busy.json()["code"]) == (503, "serving_busy")
 
     reviewing(tenants, scenario)
 

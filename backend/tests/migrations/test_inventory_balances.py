@@ -17,6 +17,7 @@ from test_upload_routes import Api, ingested, uploaded
 
 from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_tenant
 from horizon.core.clickhouse_loads import ProjectionMismatch
+from horizon.core.platform.object_storage import ObjectStorageError
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.forecasting.application.retention import Pruned
@@ -112,11 +113,14 @@ def test_a_run_loads_the_newest_balances_and_does_not_wait_for_them(
         run_id = await x.completed_run()
         real = ingestion.load_newest_balances
 
+        failures = [ClickHouseError(UNREACHABLE, "ConnectError"), ObjectStorageError("the file cannot be read")]
+
         async def fails(*args: Any) -> int:  # noqa: ANN401
-            raise ClickHouseError(UNREACHABLE, "ConnectError")
+            raise failures.pop()
 
         monkeypatch.setattr(ingestion, "load_newest_balances", fails)
         first = await x.project(run_id)  # the run is loaded all the same
+        assert await x.project(run_id) == first and not failures
         assert first.forecast_rows > 0 and await held(x, newest) == (0, 0)
 
         monkeypatch.setattr(ingestion, "load_newest_balances", real)

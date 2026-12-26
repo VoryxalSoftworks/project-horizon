@@ -7,7 +7,7 @@ import math
 from uuid import UUID
 
 from horizon.core.clickhouse import Serving
-from horizon.core.http.errors import InvalidCursor
+from horizon.core.http.errors import InvalidCursor, ServingBusy
 from horizon.core.http.pagination import KeyValue, PageParams, decode_cursor, encode_cursor, query_digest
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -25,6 +25,8 @@ from horizon.modules.forecasting.domain.run_policies import RunWithoutPolicies
 from horizon.modules.forecasting.infrastructure import health_reads, serving_reads
 from horizon.modules.forecasting.infrastructure.health_reads import After
 from horizon.modules.ingestion import api as ingestion
+
+_GONE = "the balances of this list are gone; read it again from the start"
 
 
 async def read_groups(
@@ -50,6 +52,7 @@ async def read_groups(
     total, groups = await health_reads.groups(
         serving, context, run_id, balances.snapshot_id, by, only, after, page.limit + 1, locations=locations
     )
+    await _still_listed(serving, context, balances, first=page.cursor is None)
     if len(groups) <= page.limit:
         return balances, total, groups, None
     groups = groups[: page.limit]
@@ -79,6 +82,7 @@ async def list_item_locations(
     rows = await health_reads.item_locations(
         serving, context, run_id, balances.snapshot_id, only, after, page.limit + 1, locations=locations
     )
+    await _still_listed(serving, context, balances, first=page.cursor is None)
     listed = [row for row, _ in rows[: page.limit]]
     if len(rows) <= page.limit:
         return balances, listed, None
@@ -124,10 +128,16 @@ async def _has_locations(
     return locations
 
 
+async def _still_listed(serving: Serving, context: TenantContext, balances: Balances, *, first: bool) -> None:
+    """Checked again after a read: retention unlists a snapshot before it deletes rows, so these were all there."""
+    if await health_reads.balances(serving, context, balances.snapshot_id) is None:
+        raise ServingBusy("newer balances replaced these meanwhile; try again") if first else InvalidCursor(_GONE)
+
+
 async def _balances(serving: Serving, context: TenantContext, snapshot_id: UUID | None) -> Balances:
     found = await health_reads.balances(serving, context, snapshot_id)
     if found is not None:
         return found
-    if snapshot_id is not None:  # deleted since, a week or more after newer ones came
-        raise InvalidCursor("the balances of this list are gone; read it again from the start")
+    if snapshot_id is not None:  # newer ones replaced them, and retention deleted them
+        raise InvalidCursor(_GONE)
     raise NoInventoryBalances("no stock balances are loaded; send an inventory file")
