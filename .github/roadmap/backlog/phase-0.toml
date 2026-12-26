@@ -2031,3 +2031,17 @@ acceptance = [
   "The longest of the three has at least 2 minutes to spare, reported on the pull request",
 ]
 prereqs = []
+
+# #486
+[[issue]]
+key = "p0-calendar-colours"
+milestone = "m0-local"
+area = "platform"
+title = "platform: calendar levels that are easy to tell apart"
+outcome = "The levels of the contribution calendar on the status site are easy to tell apart, in the light and the dark theme, also in a browser with a dark-mode extension."
+acceptance = [
+  "In each theme, every level is clearly lighter (dark theme) or darker (light theme) than the one before: at least 15 points of OKLab lightness from one level to the next. A test measures it from the page's own colours",
+  "The page tells Dark Reader to leave it alone (`darkreader-lock`), since it has a dark theme of its own. That extension darkens light colours, so the busiest level came out darker than the one before it",
+  "The grid, the legend and the week bars are checked in a browser in both themes",
+]
+prereqs = []

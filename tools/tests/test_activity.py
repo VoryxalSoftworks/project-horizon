@@ -224,6 +224,31 @@ def test_page_draws_the_calendar() -> None:
         assert fact in page
 
 
+def lightness(colour: str) -> float:
+    """OKLab lightness of `#rrggbb`, 0 to 100: equal steps look equal."""
+    r, g, b = (
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        for c in (int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    )
+    long = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    medium = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    short = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    return 100 * (0.2104542553 * long + 0.7936177850 * medium - 0.0040720468 * short)
+
+
+def test_levels_are_easy_to_tell_apart() -> None:
+    page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
+    light, dark = zip(*(re.findall(rf"--l{level}: (#[0-9a-f]{{6}});", page) for level in range(1, 5)), strict=True)
+    for colours, direction in ((light, -1), (dark, 1)):  # busier days are darker on light, lighter on dark
+        steps = [direction * (lightness(b) - lightness(a)) for a, b in zip(colours, colours[1:], strict=False)]
+        assert min(steps) >= 15, (colours, steps)
+
+
+def test_page_keeps_its_colours_under_dark_reader() -> None:
+    # The extension darkens light colours, so the busiest level came out darker than the one before it.
+    assert '<meta name="darkreader-lock">' in (STATUS_DIR / "index.html").read_text(encoding="utf-8")
+
+
 def test_page_names_no_contributor_itself() -> None:
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
     data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))["activity"]

@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="darkreader-lock">
 <title>Horizon roadmap progress</title>
 <!--
   Static dashboard: no build step and no network requests. tools/governance/roadmap_progress.py
   rewrites only the JSON between the roadmap-data markers below; everything else is hand-written.
+  darkreader-lock: the page has a dark theme of its own, and the extension would reorder the calendar's greens.
   The same data is in roadmap-progress.json and the report in roadmap-progress.md.
 -->
 <style>
@@ -15,14 +17,14 @@
     --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --card: #f6f8fa; --track: #e6eaef;
     --done: #1a7f37; --in_review: #0969da; --in_progress: #8250df; --ready: #9a6700; --blocked: #cf222e;
     --untracked: #8c959f;
-    --l1: #aceebb; --l2: #4ac26b; --l3: #1a7f37; --l4: #0b4a1e;
+    --l1: #a6ecb7; --l2: #3fbb62; --l3: #17803a; --l4: #063517;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --card: #151b23; --track: #262c36;
       --done: #3fb950; --in_review: #4493f8; --in_progress: #ab7df8; --ready: #d29922; --blocked: #f85149;
       --untracked: #656c76;
-      --l1: #0f4a22; --l2: #1f7a37; --l3: #34a853; --l4: #7ee787;
+      --l1: #0b4a24; --l2: #168041; --l3: #35c260; --l4: #b4fbc0;
     }
   }
   * { box-sizing: border-box; }
