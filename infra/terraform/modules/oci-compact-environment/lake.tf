@@ -80,10 +80,12 @@ resource "oci_objectstorage_bucket" "lake" {
 resource "oci_identity_policy" "object_storage_service" {
   compartment_id = var.compartment_ocid
   name           = "${local.name}-object-storage-service"
-  description    = "Object Storage encrypts the lake with the environment key and applies its lifecycle"
+  description    = "Object Storage encrypts the lake with the environment key and applies the lifecycles"
   statements = [
     "Allow service objectstorage-${var.region} to use keys in compartment id ${var.compartment_ocid} where target.key.id = '${oci_kms_key.this.id}'",
     "Allow service objectstorage-${var.region} to manage object-family in compartment id ${var.compartment_ocid} where target.bucket.name = '${local.lake_bucket}'",
+    # The audit bucket's lifecycle too (audit.tf). Its retention rule binds the service: nothing goes while it holds.
+    "Allow service objectstorage-${var.region} to manage object-family in compartment id ${var.compartment_ocid} where target.bucket.name = '${local.audit_bucket}'",
   ]
   freeform_tags = local.tags
 }

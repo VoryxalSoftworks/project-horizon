@@ -70,7 +70,8 @@ async def seal(tenant: TenantContext, now: datetime) -> tuple[date, ...]:
 
 async def check(tenant: TenantContext, start: date, end: date, now: datetime) -> list[Finding]:
     async with runtime(AUDITOR) as (work, storage):
-        return await check_period(work, DigestStore(storage, lock_days=1), tenant, start, end, now=now)
+        checked = await check_period(work, DigestStore(storage, lock_days=1), tenant, start, end, now=now)
+    return list(checked.findings)
 
 
 async def digest(tenant: TenantContext, day: date) -> dict[str, object]:

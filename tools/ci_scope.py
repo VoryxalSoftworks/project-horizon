@@ -47,6 +47,7 @@ BACKEND_SKIPS = (*PROSE, *WEB, *TERRAFORM_AND_RUNNER, "tools/*")
 # Files the backend code ships or its tests read, although a pattern above matches them (test_ci_scope.py finds new ones).
 BACKEND_READS = (
     "backend/src/*",
+    "docs/01-architecture/02-data-platform.md",
     "docs/01-architecture/08-multi-tenancy-and-security.md",
     "docs/01-architecture/09-api-design.md",
     "docs/03-engineering/canonical-contracts.md",

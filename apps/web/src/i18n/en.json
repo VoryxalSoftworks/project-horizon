@@ -648,6 +648,7 @@
   "admin.action.upload.requested": "File upload: started",
   "admin.action.upload.inspected": "File upload: checked",
   "admin.action.upload.rejected": "File upload: refused",
+  "admin.action.usage.expired": "Usage: old records deleted",
   "admin.action.usage.limit_warning": "Usage: limit warning",
   "admin.action.user.account_deleted": "Account: deleted",
   "admin.action.user.corrected": "Account: data corrected",

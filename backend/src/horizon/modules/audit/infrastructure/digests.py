@@ -21,8 +21,7 @@ from uuid import UUID
 
 from horizon.core.platform.object_storage import ObjectAlreadyExists, ObjectNotFound, ObjectStorage
 from horizon.modules.audit.domain.chain import DIGEST_SIZE, FORMAT_VERSION, ChainEntry, DayChain
-
-RETENTION_YEARS = 5  # the audit log's (02-data-platform §6), which drops whole months
+from horizon.modules.audit.domain.schedule import RETENTION_YEARS
 
 
 @dataclass(frozen=True, slots=True)

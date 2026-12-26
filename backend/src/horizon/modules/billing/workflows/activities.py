@@ -4,7 +4,7 @@ what is counted: the worker wires in forecasting's active series count (`horizon
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import UTC, date, datetime
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -15,9 +15,9 @@ from horizon.core.errors import HorizonError
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor
-from horizon.modules.billing.application.usage import record_daily_usage
+from horizon.modules.billing.application.usage import expire_usage, record_daily_usage
 from horizon.modules.billing.domain.usage import Meter
-from horizon.modules.billing.workflows.daily_usage import RECORD, UsageInput
+from horizon.modules.billing.workflows.daily_usage import EXPIRE, RECORD, UsageInput
 
 type CountActiveSeries = Callable[[TenantContext, date], Awaitable[int]]
 
@@ -56,3 +56,11 @@ class UsageActivities:
             actor=Actor.system(activity.info().workflow_id or "unknown"),
         )
         return recorded.quantity
+
+    @activity.defn(name=EXPIRE)
+    @audited("usage.expired")
+    async def expire(self, arg: UsageInput) -> int:
+        """Delete the tenant's usage of the months that ended 5 years ago; how many days went."""
+        actor = Actor.system(activity.info().workflow_id or "unknown")
+        days, _ = await expire_usage(self._unit_of_work, _tenant(), clock=datetime.now(UTC), actor=actor)
+        return days

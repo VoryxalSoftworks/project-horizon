@@ -192,7 +192,7 @@ def test_the_runtimes_cannot_alter_the_log(migrated: str, tenants: list[TenantCo
 
     allowed, partitions, events = asyncio.run(scenario())
     assert allowed == [f"{API}: SELECT id FROM audit.events"]  # noqa: S608
-    assert len(partitions) == 60
+    assert len(partitions) == 121
     assert events == 1
 
 
@@ -233,12 +233,19 @@ def test_any_date_has_a_partition(migrated: str, connect: Connect) -> None:
                     """,
                     at,
                 )
-                for at in ("2020-01-01Z", "2026-12-31 23:59:59Z", "2027-01-01Z", "2031-11-30Z", "2040-01-01Z")
+                for at in (
+                    "2020-01-01Z",
+                    "2026-12-31 23:59:59Z",
+                    "2027-01-01Z",
+                    "2031-11-30Z",
+                    "2031-12-01Z",
+                    "2040-01-01Z",
+                )
             ]
         finally:
             await admin.close()
 
-    months = ("2026_12", "2026_12", "2027_01", "2031_11", "2031_11")
+    months = ("2026_12", "2026_12", "2027_01", "2031_11", "2031_12", "2036_12")
     assert asyncio.run(scenario()) == [f"audit.events_{month}" for month in months]
 
 

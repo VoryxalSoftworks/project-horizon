@@ -24,10 +24,11 @@ from horizon.core.auditing import not_audited
 from horizon.core.tenancy import TENANT_ID_ATTRIBUTE, TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.application.integrity import SealBlocked, check_period, last_closed_day, seal_pending
+from horizon.modules.audit.application.retention import drop_expired_month
 from horizon.modules.audit.domain.integrity import FindingKind
 from horizon.modules.audit.domain.schedule import CHECKED_DAYS
 from horizon.modules.audit.infrastructure.digests import DigestStore
-from horizon.modules.audit.workflows.daily_audit import CHECK, SEAL, AuditInput
+from horizon.modules.audit.workflows.daily_audit import CHECK, DROP_MONTH, SEAL, AuditInput
 
 logger = logging.getLogger("horizon.audit")
 
@@ -75,7 +76,8 @@ class AuditActivities:
         context, now = _tenant(), datetime.now(UTC)
         end = last_closed_day(now)
         start = end - timedelta(days=CHECKED_DAYS - 1)
-        findings = await check_period(self._unit_of_work, self._digests, context, start, end, now=now)
+        checked = await check_period(self._unit_of_work, self._digests, context, start, end, now=now)
+        findings = checked.findings
         for finding in findings:
             self._findings.add(1, {"kind": finding.kind.value})
             logger.error(
@@ -90,7 +92,16 @@ class AuditActivities:
         self._checked.set(now.timestamp(), {TENANT_ID_ATTRIBUTE: str(context.tenant_id)})
         return len(findings)
 
+    @activity.defn(name=DROP_MONTH)
+    @not_audited("a month belongs to every tenant: audit.dropped_months records it")
+    async def drop_month(self, arg: AuditInput) -> str:
+        """Drop the log's oldest month once it ended 5 years ago; what was done."""
+        done = await drop_expired_month(self._unit_of_work, _tenant(), clock=datetime.now(UTC))
+        if done.month is not None:
+            logger.info("audit month dropped", extra={"month": done.month.isoformat()})
+        return done.outcome
+
 
 def worker_activities(unit_of_work: UnitOfWork, digests: DigestStore) -> Sequence[Callable[..., Any]]:
     activities = AuditActivities(unit_of_work, digests)
-    return [activities.seal, activities.check]
+    return [activities.seal, activities.check, activities.drop_month]

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, func, insert, select
+from sqlalchemy import Column, DateTime, MetaData, Row, Table, Text, Uuid, func, insert, select, text
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -118,6 +118,22 @@ async def first_event_at(connection: AsyncConnection) -> datetime | None:
     """When the bound tenant's first event happened: its `tenant.created`, for a tenant made since #10."""
     value: datetime | None = (await connection.execute(select(func.min(events.c.occurred_at)))).scalar_one()
     return value
+
+
+async def has_partition(connection: AsyncConnection, at: datetime) -> bool:
+    """Whether the log still has the month of `at`."""
+    query = text(
+        "SELECT EXISTS (SELECT 1 FROM audit.event_months() m "
+        "WHERE coalesce(m.from_at <= :at, true) AND coalesce(m.until_at > :at, true))"
+    )
+    return bool((await connection.execute(query, {"at": at})).scalar_one())
+
+
+async def drop_expired_month(connection: AsyncConnection, clock: datetime) -> tuple[str, date | None]:
+    """Drop the oldest month past its retention (migration e2b7f4a91c60). What it did, and the month that went."""
+    query = text("SELECT outcome, month FROM audit.drop_expired_month(:clock)")
+    row = (await connection.execute(query, {"clock": clock})).one()
+    return str(row.outcome), row.month
 
 
 def _event(row: Row[Any]) -> Event:

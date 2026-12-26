@@ -64,6 +64,39 @@ resource "aws_s3_bucket_object_lock_configuration" "audit" {
   depends_on = [aws_s3_bucket_versioning.audit]
 }
 
+# Digests go 6 years after the seal (infra/lake/retention.json), a year after their lock ends: the chain's start is
+# still there when the log drops a month, and a drop that is late can still be checked. S3 deletes no locked version.
+# Turn the rule off while a retention hold keeps months of the log longer than that (docs/04-operations/data-retention.md).
+resource "aws_s3_bucket_lifecycle_configuration" "audit" {
+  bucket     = aws_s3_bucket.audit.id
+  depends_on = [aws_s3_bucket_versioning.audit]
+
+  rule {
+    id     = "digests"
+    status = "Enabled"
+    filter {
+      prefix = "audit/"
+    }
+    expiration {
+      days = local.lake_retention.audit_digests.delete_after_days
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1 # what the expiration leaves behind; a digest that was written again stays while it is locked
+    }
+  }
+
+  rule {
+    id     = "delete-markers"
+    status = "Enabled"
+    filter {
+      prefix = "audit/"
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+}
+
 resource "aws_s3_bucket_server_side_encryption_configuration" "audit" {
   bucket = aws_s3_bucket.audit.id
   rule {

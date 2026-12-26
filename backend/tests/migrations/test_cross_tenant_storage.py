@@ -294,6 +294,7 @@ def test_a_new_table_is_swept_without_a_change_here(migrated: str, connect: Conn
 # They keep the newest 26 snapshots of a grain, so 27 leave one to remove.
 GRAIN = '{"keys": ["item_code"], "bucket": "week"}'
 DEFINERS = {
+    "billing.expire_usage": "SELECT days FROM billing.expire_usage(now())",
     "forecasting.expire_runs": "SELECT expired FROM forecasting.expire_runs(10, now())",
     "planning.expire_frozen_plans": "SELECT expired FROM planning.expire_frozen_plans(10, now())",
     "core.redrive_outbox": "SELECT coalesce(sum(redriven), 0) FROM core.redrive_outbox(NULL)",
@@ -304,6 +305,9 @@ DEFINERS = {
         f"SELECT count(*) FROM ingestion.remove_inventory_snapshots('{GRAIN}'::jsonb, 26, 10)"  # noqa: S608 - a constant
     ),
 }
+# A month of the audit log belongs to every tenant and goes for all at once (08 §10): no tenant, month or date can be
+# named, and any tenant's hold stops it (test_audit_retention.py).
+FOR_EVERY_TENANT = {"audit.drop_expired_month"}
 
 
 def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrated: str, connect: Connect) -> None:
@@ -315,7 +319,7 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
             "AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1",
             list(RUNTIME_ROLES),
         )
-        assert {row["name"] for row in listed} == set(DEFINERS), (
+        assert {row["name"] for row in listed} == set(DEFINERS) | FOR_EVERY_TENANT, (
             "add how to call the new SECURITY DEFINER function to DEFINERS, with one row it takes from acme"
         )
         await admin.execute("SET session_replication_role = replica")
@@ -339,12 +343,13 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
         for change in (
             "forecasting.runs SET status = 'completed', finished_at = now() - interval '500 days'",
             "planning.plan_versions SET status = 'frozen', frozen_at = now() - interval '3 years', based_on = NULL",
+            "billing.usage_daily SET day = current_date - 3000",
             "billing.subscriptions SET plan = 'essencial', updated_at = now() - interval '60 days'",
         ):
             await admin.execute(f"UPDATE {change} WHERE tenant_id = $1", ACME)  # noqa: S608 - the changes above
         await admin.execute("SET session_replication_role = origin")
 
-        for name, role in ((row["name"], row["role"]) for row in listed):
+        for name, role in ((row["name"], row["role"]) for row in listed if row["name"] in DEFINERS):
             connection = await connect(role, migrated)
             try:
                 as_globex = await attempt(connection, GLOBEX, DEFINERS[name])
