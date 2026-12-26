@@ -414,8 +414,14 @@ def test_no_tenant_user_reaches_another_tenants_projection(clickhouse_database: 
         acme, globex = await s.tenant(), await s.tenant()
         tables = await serving_tables(s, clickhouse_database)
         assert tables
+        merged = await s.clickhouse.query(
+            s.admin,
+            "SELECT name FROM system.tables WHERE database = {db:String} AND engine = 'Merge'",
+            {"db": clickhouse_database},
+        )
+        read_only = {str(row["name"]) for row in merged}  # their rows are those of the tables they read
         for table in tables:
-            assert await writes(s, table, await s.identities.batch(acme), acme), table
+            assert await writes(s, table, await s.identities.batch(acme), acme) is (table not in read_only), table
 
         assert await sweep_serving(s, tables, acme, globex) == []
 
