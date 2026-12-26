@@ -101,11 +101,11 @@ STATUS_BY_LABEL = {v: k for k, v in STATUS.items()}
 ROLE_RANK = {"none": 0, "read": 1, "triage": 2, "write": 3, "maintain": 4, "admin": 5}
 EVIDENCE_KINDS = ("merged-pr", "workflow-run", "acceptance")
 BOT_LOGINS = {"github-actions[bot]", "github-actions"}
-# Workbot's own job. Its check runs are bookkeeping, not evidence: one merge starts a
-# pull_request_target run whose check lands on the PR head while the issues run reads it.
-OWN_WORKFLOW = ".github/workflows/workbot.yml"
-OWN_JOB = "handle"
+# The robots' own jobs, by their workflow: workbot's and the merge robot's. Their check runs are bookkeeping, not
+# evidence: one merge starts runs of both whose checks land on the PR head while the issues run reads it.
+ROBOT_JOBS = {".github/workflows/workbot.yml": "handle", ".github/workflows/merge-when-ready.yml": "merge"}
 CI_WORKFLOW = ".github/workflows/ci.yml"  # a push to main runs every one of its jobs (tools/ci_scope.py)
+CLOSING_MINUTES = 30  # the sweep leaves an item closed this recently to the run that its closing started
 
 CARD_MARK = "<!-- workbot:card "
 REMINDER_MARK = "<!-- workbot:reminder "
@@ -561,6 +561,23 @@ class Bot:
         data = self.gh.graphql(q, o=self.gh.owner, n=self.gh.name, i=number)
         return data["repository"]["issue"]["closedByPullRequestsReferences"]["nodes"]
 
+    def reopened_by_workbot(self, issue: dict) -> bool:
+        """Whether an open issue is open because workbot found no evidence, and not because a person wants it so."""
+        if issue["state"] != "open" or issue.get("state_reason") != "reopened":
+            return False
+        events = self.gh.paginate(f"{self.gh.r}/issues/{issue['number']}/events")
+        by = [((e.get("actor") or {}).get("login")) for e in events if e["event"] == "reopened"]
+        return bool(by) and by[-1] in BOT_LOGINS
+
+    def waits_for_evidence(self, issue: dict) -> bool:
+        """Whether the work of an open issue is merged, and only its evidence or a maintainer's `/accept` is missing."""
+        if not self.reopened_by_workbot(issue):
+            return False
+        q = """query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){
+               closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{merged}}}}}"""
+        found = self.gh.graphql(q, o=self.gh.owner, n=self.gh.name, i=issue["number"])["repository"]["issue"]
+        return any(pr["merged"] for pr in found["closedByPullRequestsReferences"]["nodes"])
+
     def desired_status(self, issue: dict, claim: Claim | None, unmet: list[Prereq]) -> str | None:
         if issue["state"] == "closed":
             return None
@@ -571,6 +588,8 @@ class Bot:
             if "in_progress" in current and not unmet:
                 return "in_progress"
             return "claimed"
+        if self.waits_for_evidence(issue):
+            return "in_review"
         return "blocked" if unmet else "ready"
 
     def set_status(self, issue: dict, status: str | None) -> None:
@@ -848,9 +867,9 @@ class Bot:
                 return True, f"accepted by @{c['user']['login']} ({c['html_url']})"
         return False, "needs `/accept` from a maintainer (completion evidence: `acceptance`)"
 
-    def is_own_check_run(self, run: dict, workflow_of: dict[str, str]) -> bool:
-        """Whether a check run is workbot's own ``handle`` job; ``workflow_of`` caches run id -> workflow path."""
-        if run.get("name") != OWN_JOB or (run.get("app") or {}).get("slug") != "github-actions":
+    def is_robot_check_run(self, run: dict, workflow_of: dict[str, str]) -> bool:
+        """Whether a check run is one of ``ROBOT_JOBS``; ``workflow_of`` caches run id -> workflow path."""
+        if run.get("name") not in ROBOT_JOBS.values() or (run.get("app") or {}).get("slug") != "github-actions":
             return False
         m = re.search(r"/actions/runs/(\d+)", run.get("details_url") or "")
         if not m:
@@ -861,12 +880,12 @@ class Bot:
                 workflow_of[run_id] = self.gh.get(f"{self.gh.r}/actions/runs/{run_id}").get("path", "")
             except GitHubError:
                 return False  # unknown: count it, and don't cache the failure
-        return workflow_of[run_id] == OWN_WORKFLOW
+        return ROBOT_JOBS.get(workflow_of[run_id]) == run["name"]
 
     def checks_green(self, sha: str) -> tuple[bool, str]:
         workflow_of: dict[str, str] = {}
         runs = [r for r in self.gh.paginate(f"{self.gh.r}/commits/{sha}/check-runs")
-                if not self.is_own_check_run(r, workflow_of)]
+                if not self.is_robot_check_run(r, workflow_of)]
         bad = [r["name"] for r in runs if r["status"] != "completed" or r["conclusion"] not in ("success", "neutral", "skipped")]
         status = self.gh.get(f"{self.gh.r}/commits/{sha}/status")
         bad += [s["context"] for s in status.get("statuses", []) if s["state"] != "success"]
@@ -985,13 +1004,7 @@ class Bot:
             return
         ok, why = self.verify_evidence(issue)
         if ok:
-            if not self.dry_run:
-                self.gh.post(f"{self.gh.r}/issues/{number}/labels", {"labels": [VERIFIED_LABEL]})
-                if claim:
-                    self.write_card(number, claim, state="done", note=f"Completion evidence verified: {why}")
-                    self.drop_lock(number)
-                self.gh.comment(number, f"✅ **Completion evidence verified** — {why}. Dependent issues are being re-evaluated.")
-            self.set_status(issue, None)
+            self.mark_done(issue, claim, why)
         else:
             if not self.dry_run:
                 self.gh.patch(f"{self.gh.r}/issues/{number}", {"state": "open"})
@@ -1002,6 +1015,16 @@ class Bot:
                 self.gh.comment(number, f"↩️ **Reopened: completion evidence is missing** — {why}.\n\nClose the issue again once the evidence exists (see `Completion evidence` in the description).")
             self.refresh(number)
         self.refresh_dependents(number)
+
+    def mark_done(self, issue: dict, claim: Claim | None, why: str) -> None:
+        number = issue["number"]
+        if not self.dry_run:
+            self.gh.post(f"{self.gh.r}/issues/{number}/labels", {"labels": [VERIFIED_LABEL]})
+            if claim:
+                self.write_card(number, claim, state="done", note=f"Completion evidence verified: {why}")
+                self.drop_lock(number)
+            self.gh.comment(number, f"✅ **Completion evidence verified** — {why}. Dependent issues are being re-evaluated.")
+        self.set_status(issue, None)
 
     def on_reopened(self, issue: dict) -> None:
         number = issue["number"]
@@ -1181,7 +1204,61 @@ class Bot:
 
     # ---- sweep ---------------------------------------------------------- #
 
+    def unsettled(self, only: int | None = None) -> list[dict]:
+        """The items whose evidence was missing when it was read, and those that were closed while workbot did not run."""
+        if only:
+            listed = [self.gh.issue(only)]
+        else:
+            listed = list(self.gh.paginate(f"{self.gh.r}/issues?state=all&labels={urllib.parse.quote(WORK_LABEL)}"))
+        found = []
+        for issue in listed:
+            if "pull_request" in issue or not is_work_item(issue):
+                continue
+            if issue["state"] == "open":
+                if self.reopened_by_workbot(issue):
+                    found.append(issue)
+            elif VERIFIED_LABEL not in labels_of(issue) and issue.get("state_reason") != "not_planned":
+                closed = issue.get("closed_at")
+                if not closed or self.now() - parse_time(closed) > dt.timedelta(minutes=CLOSING_MINUTES):
+                    found.append(issue)
+        return found
+
+    def read_evidence_again(self, only: int | None = None) -> None:
+        """Settle what one reading at closing left open. An open item is closed once its evidence exists, and nothing is
+        said while it does not. A closed one is verified, or reopened with the reason, as at closing."""
+        left = {issue["number"] for issue in self.unsettled(only)}
+        proven = True
+        while proven:  # what one item proves may be the prerequisite that another one waited for
+            proven = False
+            for number in sorted(left):
+                issue = self.gh.issue(number)
+                if VERIFIED_LABEL in labels_of(issue) and issue["state"] == "closed":  # settled meanwhile
+                    left.discard(number)
+                    continue
+                try:
+                    ok, why = self.verify_evidence(issue)
+                except GitHubError as exc:  # one that cannot be read does not stop the sweep
+                    self.say(f"#{number}: evidence not read: {exc}")
+                    left.discard(number)
+                    continue
+                self.say(f"#{number}: {'verified' if ok else 'not verified'}: {why}")
+                if not ok:
+                    continue
+                proven = proven or not self.dry_run
+                left.discard(number)
+                claim = self.read_claim(number)
+                if issue["state"] == "open" and not self.dry_run:
+                    self.gh.patch(f"{self.gh.r}/issues/{number}", {"state": "closed", "state_reason": "completed"})
+                    issue = self.gh.issue(number)
+                self.mark_done(issue, claim, why)
+                self.refresh_dependents(number)
+        for number in sorted(left):
+            issue = self.gh.issue(number)
+            if issue["state"] == "closed":
+                self.on_closed(issue)
+
     def sweep(self, only: int | None = None) -> None:
+        self.read_evidence_again(only)
         simulated = f" (simulated time {fmt_time(self.now())})" if self.clock else ""
         issues = [self.gh.issue(only)] if only else list(
             self.gh.paginate(f"{self.gh.r}/issues?state=open&labels={urllib.parse.quote(WORK_LABEL)}"))
@@ -1205,7 +1282,8 @@ class Bot:
                 since = fmt_time(parse_time(last["created_at"])) if last else f"the claim at {fmt_time(claim.claimed_at)}"
                 status = self.release(issue, claim, "expired",
                                       f"Expired at {fmt_time(deadline)}: no progress update since {since}{simulated}.")
-                back = "Ready" if status == "ready" else "Blocked (prerequisites not done)"
+                back = {"ready": "Ready", "in_review": "In review (merged, its evidence is missing)"}.get(
+                    status or "", "Blocked (prerequisites not done)")
                 self.reply(number, None, f"⏰ @{claim.owner} your claim expired at {fmt_time(deadline)}{simulated}: "
                                          f"no progress update since {since}. The issue is unassigned and back to **{back}**.")
                 continue
@@ -1377,7 +1455,7 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("event", help="handle the GitHub Actions event in GITHUB_EVENT_PATH")
     ev.add_argument("--name", default=os.environ.get("GITHUB_EVENT_NAME"))
     ev.add_argument("--path", default=os.environ.get("GITHUB_EVENT_PATH"))
-    sw = sub.add_parser("sweep", help="remind and expire claims; reconcile statuses")
+    sw = sub.add_parser("sweep", help="read missing evidence again; remind and expire claims; reconcile statuses")
     sw.add_argument("--now", help="simulated current time (ISO 8601), for verification only")
     sw.add_argument("--issue", type=int, help="limit to one issue (required with --now)")
     sw.add_argument("--dry-run", action="store_true")
