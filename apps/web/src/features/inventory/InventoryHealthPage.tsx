@@ -104,8 +104,12 @@ function Health({ run, view, onView }: InventoryHealthPageProps & { run: Run }) 
     before.current = narrowed;
     heading.current?.focus(); // what narrowed the groups, a link or a button, is gone
   }, [narrowed]);
-  const again = () => {
+  const recount = () => {
     setAttempt((last) => last + 1);
+  };
+  const again = () => {
+    recount();
+    heading.current?.focus(); // the button that asked for it goes with the groups
   };
   const [head] = groups.items;
   const picked = pickedOf(view);
@@ -153,11 +157,13 @@ function Health({ run, view, onView }: InventoryHealthPageProps & { run: Run }) 
           </p>
         </Card>
       )}
-      <FindItem key={view.item ?? ""} view={view} onView={onView} />
+      <FindItem view={view} onView={onView} />
       {picked !== undefined && groups.state !== "failed" && (
         <ItemLocations
           runId={run.id}
           picked={picked}
+          counted={head?.balances}
+          onRecount={recount}
           onClose={() => {
             onView(groupsOf(view));
             heading.current?.focus();
@@ -256,6 +262,12 @@ function Controls({ view, by, onView }: InventoryHealthPageProps & { by: By }) {
 function FindItem({ view, onView }: InventoryHealthPageProps) {
   const intl = useIntl();
   const [code, setCode] = useState(view.item ?? "");
+  const [shown, setShown] = useState(view.item);
+  if (shown !== view.item) {
+    // The address changed: the field says what is shown, and keeps the focus.
+    setShown(view.item);
+    setCode(view.item ?? "");
+  }
   const find = (event: SyntheticEvent) => {
     event.preventDefault();
     const item = code.trim();

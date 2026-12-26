@@ -46,25 +46,25 @@ export async function listGroups(
   return { items: items.map((group) => ({ group, total, balances })), next_cursor };
 }
 
+/** An item-location, with the balances that its page was made from. */
+export interface ItemRow {
+  row: ItemLocation;
+  balances: Balances;
+}
+
 /** The item-locations behind a count, or those of an item, the worst first. */
-export function listItemLocations(
+export async function listItemLocations(
   runId: string,
   { state, segment, location, item }: Picked,
   cursor?: string,
-): Promise<Page<ItemLocation>> {
-  return body(
+): Promise<Page<ItemRow>> {
+  const { items, balances, next_cursor } = await body(
     api.GET("/v1/forecast-runs/{run_id}/inventory-health/item-locations", {
       params: {
         path: { run_id: runId },
-        query: {
-          state,
-          segment,
-          location_code: location,
-          item_code: item,
-          limit: PAGE,
-          cursor,
-        },
+        query: { state, segment, location_code: location, item_code: item, limit: PAGE, cursor },
       },
     }),
   );
+  return { items: items.map((row) => ({ row, balances })), next_cursor };
 }

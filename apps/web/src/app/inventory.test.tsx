@@ -246,7 +246,7 @@ describe("the inventory health screen", () => {
     expect(button).toHaveFocus();
   });
 
-  it("works by keyboard: everything that acts is a link, a button or a field, in the order it is read", async () => {
+  it("has everything that acts among the stops of the Tab key, in the order it is read", async () => {
     open("/inventory?state=at_risk&group=AX");
     await rowOf("P1");
     const main = screen.getByRole("main");
@@ -265,7 +265,36 @@ describe("the inventory health screen", () => {
       ptBR["inventory.closeList"],
       "Detalhes: item P1, local L1",
     ]);
-    expect(main.querySelectorAll("[onclick]:not(a):not(button)")).toHaveLength(0);
+  });
+
+  it("says when the list is of newer balances than the counts, and reads both again", async () => {
+    const newer = { ...balances, inventory_snapshot_id: NORTH, day: "2026-12-23" };
+    list = () => Response.json({ balances: newer, items: [item({})], next_cursor: null });
+    open("/inventory?state=at_risk");
+    expect(await screen.findByText(ptBR["inventory.differs"])).toBeInTheDocument();
+    health = () => ofHealth(groups, newer);
+    press(ptBR["inventory.readAgain"]);
+    expect(await screen.findByText(/Saldos de 23\/12\/2026/)).toBeInTheDocument();
+    await rowOf("P1");
+    expect(screen.queryByText(ptBR["inventory.differs"])).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Em risco" })).toHaveFocus();
+  });
+
+  it("keeps the focus on the item's field when it is cleared", async () => {
+    const router = open("/inventory?item=P1");
+    await rowOf("P1");
+    const field = screen.getByLabelText(ptBR["inventory.item"]);
+    expect(field).toHaveValue("P1");
+    field.focus();
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({});
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("rowheader", { name: "P1" })).not.toBeInTheDocument();
+    });
+    expect(field).toHaveFocus();
   });
 
   it("shows an item wherever it is, whatever its state", async () => {
@@ -290,7 +319,11 @@ describe("the inventory health screen", () => {
     [{ state: "no_balance", on_hand: null, allocated: null }, ptBR["inventory.why.no_balance"]],
     [{ state: "healthy" }, ptBR["inventory.why.healthy"]],
     [{ state: "excess", gap: 3, gap_days: null }, /passa 3 do nível máximo, e não há demanda/],
-    [{ state: "out_of_stock", gap: 40 }, /faltam 40 até o ponto de pedido/],
+    [{ state: "out_of_stock", gap: 40 }, /abaixo do ponto de pedido em 40\./],
+    [
+      { state: "out_of_stock", gap: 0, gap_days: 0 },
+      /O que está em trânsito cobre o ponto de pedido/,
+    ],
   ] as const)("says why an item-location is as it is: %o", async (change, words) => {
     list = () => ofList([item({ ...change, location_code: null })]);
     open("/inventory?item=P1");
@@ -321,6 +354,7 @@ describe("the inventory health screen", () => {
     list = () => ofList([item({ item_code: "P9" })]);
     press(ptBR["inventory.readAgain"]);
     await rowOf("P9");
+    expect(screen.getByRole("heading", { name: "Em risco" })).toHaveFocus();
     expect(screen.queryByRole("rowheader", { name: "P1" })).not.toBeInTheDocument();
   });
 

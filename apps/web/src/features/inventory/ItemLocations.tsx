@@ -7,7 +7,7 @@ import { Failure } from "../../lib/Failure";
 import { useFormat, type Formatters } from "../../lib/format";
 import { MoreButton } from "../../lib/MoreButton";
 import { usePages } from "../../lib/usePages";
-import { listItemLocations, type ItemLocation } from "./api";
+import { listItemLocations, type Balances, type ItemLocation } from "./api";
 import { daysOf, errorMessage, reasonMessage, stateName, stateTone } from "./messages";
 import { ReadAgain } from "./ReadAgain";
 import type { Picked } from "./view";
@@ -15,11 +15,15 @@ import type { Picked } from "./view";
 export interface ItemLocationsProps {
   runId: string;
   picked: Picked;
+  /** The balances that the counts were made from, once they are read. */
+  counted?: Balances;
+  /** Reads the counts again. */
+  onRecount: () => void;
   onClose: () => void;
 }
 
 /** The item-locations behind a count, or those of an item, the worst first. Takes the focus as it opens. */
-export function ItemLocations({ runId, picked, onClose }: ItemLocationsProps) {
+export function ItemLocations({ runId, picked, counted, onRecount, onClose }: ItemLocationsProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
   const what = JSON.stringify(picked);
@@ -33,7 +37,13 @@ export function ItemLocations({ runId, picked, onClose }: ItemLocationsProps) {
   }, [what]);
   const again = () => {
     setAttempt((before) => before + 1);
+    heading.current?.focus(); // the button that asked for it goes with the list
   };
+  const [first] = pages.items;
+  const differs =
+    first !== undefined &&
+    counted !== undefined &&
+    first.balances.inventory_snapshot_id !== counted.inventory_snapshot_id;
   return (
     <section aria-labelledby="inventory-list" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -62,9 +72,20 @@ export function ItemLocations({ runId, picked, onClose }: ItemLocationsProps) {
           })}
         </p>
       )}
+      {differs && (
+        <div>
+          <p role="status">{intl.formatMessage({ id: "inventory.differs" })}</p>
+          <ReadAgain
+            onClick={() => {
+              onRecount();
+              again();
+            }}
+          />
+        </div>
+      )}
       {pages.items.length > 0 && (
         <Card>
-          <Table rows={pages.items} />
+          <Table rows={pages.items.map(({ row }) => row)} />
           <MoreButton pages={pages} message={errorMessage} />
           {pages.code === "invalid_cursor" && <ReadAgain onClick={again} />}
         </Card>
@@ -228,6 +249,7 @@ function Details({ row }: { row: ItemLocation }) {
               { id: `inventory.why.${row.state}` },
               {
                 gap: quantity(format, row.gap),
+                covered: quantity(format, row.gap) === quantity(format, 0) ? "yes" : "no",
                 days: row.gap_days === null ? "none" : inDays(intl, row.gap_days),
               },
             )}
