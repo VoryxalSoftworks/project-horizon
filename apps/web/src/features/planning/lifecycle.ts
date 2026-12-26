@@ -4,7 +4,7 @@ import type { components } from "@horizon/api-client-ts";
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
 import { body } from "../../lib/apiError";
-import { isLater } from "../../lib/runs";
+import { currentByScope } from "../../lib/runs";
 import type { Plan } from "./api";
 
 export type Run = components["schemas"]["RunOut"];
@@ -93,13 +93,7 @@ export async function currentRuns(): Promise<Run[]> {
   const { items } = await body(
     api.GET("/v1/forecast-runs", { params: { query: { status: "completed", limit: RUNS } } }),
   );
-  const current = new Map<string, Run>();
-  for (const run of items) {
-    if (run.published_at === null) continue;
-    const other = current.get(run.scope);
-    if (other === undefined || isLater(run, other)) current.set(run.scope, run);
-  }
-  return [...current.values()].sort((one, other) => one.scope.localeCompare(other.scope));
+  return currentByScope(items);
 }
 
 /** The plans on a run that are still being worked on. */
