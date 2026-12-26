@@ -965,7 +965,7 @@
   "notifications.error.unreachable": "The server cannot be reached.",
   "notifications.error.generic": "Something went wrong. Try again.",
   "planning.ranges.show": "Show ranges",
-  "planning.ranges.about": "About 8 in 10 weeks should fall between the two values. The range is of the statistical forecast. Ranges cannot be added up. For the largest groups, such as the whole company, there is too little data to check it.",
+  "planning.ranges.about": "About 8 in 10 weeks should fall between the two values. The range is of the statistical forecast. Where a number was edited, the range is still that of the forecast. Ranges cannot be added up. For the largest groups, such as the whole company, there is too little data to check it.",
   "planning.ranges.weeks_only": "Only weeks have ranges. The numbers below are right.",
   "planning.ranges.run_without_errors": "The forecast of this plan did not keep what ranges need. A plan made from a newer forecast has them.",
   "planning.ranges.untested": "The forecast was not tested as far ahead as the weeks marked “not tested”: their ranges are probably too narrow.",
@@ -973,5 +973,7 @@
   "planning.ranges.measured": "{measured} of {series} measured",
   "planning.ranges.none": "no range",
   "planning.ranges.spoken": "{value}, from {low} to {high}",
+  "planning.ranges.forecast": "forecast {low} – {high}",
+  "planning.ranges.spokenEdited": "{value}, edited. The forecast is {forecast}, from {low} to {high}",
   "planning.ranges.failed": "The ranges could not be read. The numbers are not affected."
 }

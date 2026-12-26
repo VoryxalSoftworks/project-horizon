@@ -22,7 +22,7 @@ import { pathKey, type Bucket, type Level, type Path } from "./view";
 const NAME_WIDTH = 260;
 /** The cells, and those with a second line under the number. */
 const ONE_LINE = { height: 36, width: 112 };
-const TWO_LINES = { height: 52, width: 160 };
+const TWO_LINES = { height: 52, width: 208 };
 /** The columns before the periods: the row's name, and how many series it adds up. */
 const NAME = 0;
 const SERIES = 1;
@@ -32,9 +32,11 @@ const INDENT = 16;
 /** Deeper rows are no further in, or their names would not fit; `aria-level` has the depth. */
 const MAX_INDENTS = 7;
 
-interface Cell {
+/** What a cell shows: its number and, with ranges, the line under it. */
+interface Content {
   value: string;
   note?: string;
+  /** Both, for who cannot see them. */
   spoken?: string;
 }
 
@@ -131,14 +133,15 @@ export function GridTable({
     const before = sized.current;
     sized.current = size;
     if (before === size) return;
-    rowsShown.measure();
     columnsShown.measure();
     const box = scroller.current;
     if (box === null) return;
-    box.scrollTop *= size.height / before.height;
-    box.scrollLeft *= size.width / before.width;
+    // From where the table was: the browser has already cut the box's own to a smaller table's end.
+    box.scrollTop = ((rowsShown.scrollOffset ?? 0) * size.height) / before.height;
+    box.scrollLeft = ((columnsShown.scrollOffset ?? 0) * size.width) / before.width;
   }, [size, rowsShown, columnsShown]);
-  const width = columnsShown.getTotalSize();
+  // Not from `columnsShown`, which has the new size only after the effect: the scroll would stop at the old end.
+  const width = NAME_WIDTH + (columns - 1) * size.width;
   const visible = columnsShown.getVirtualItems();
 
   const [typing, setTyping] = useState<Typing>();
@@ -294,8 +297,7 @@ export function GridTable({
       value,
       Math.abs(value) >= 100 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 3 },
     );
-  /** What a cell shows: its number and, with ranges, the line under it. `spoken`: both, for who cannot see them. */
-  const cellOf = (line: Line & { kind: "row" }, column: number): Cell => {
+  const contentOf = (line: Line & { kind: "row" }, column: number): Content => {
     const { row } = line;
     const range = ranges?.rows.get(line.key);
     if (column === SERIES) {
@@ -318,6 +320,17 @@ export function GridTable({
     if (low === undefined || high === undefined)
       return { value, note: intl.formatMessage({ id: "planning.ranges.none" }) };
     const between = { value, low: quantity(low), high: quantity(high) };
+    const forecast = quantity(row.values[place] ?? 0);
+    // The range is the forecast's: under a number that an edit changed, it says so.
+    if (forecast !== value)
+      return {
+        value,
+        note: intl.formatMessage({ id: "planning.ranges.forecast" }, between),
+        spoken: intl.formatMessage(
+          { id: "planning.ranges.spokenEdited" },
+          { ...between, forecast },
+        ),
+      };
     return {
       value,
       note: `${between.low} – ${between.high}`,
@@ -491,8 +504,11 @@ export function GridTable({
                   )}
                 </div>
                 {visible.map(({ index: place, start: left }) => {
-                  const { value, note, spoken } = cellOf(line, place + 1);
-                  const hidden = spoken !== undefined || undefined;
+                  const { value, note, spoken } = contentOf(line, place + 1);
+                  const typed =
+                    index === activeRow && place + 1 === activeColumn ? field : undefined;
+                  const hidden = spoken !== undefined || typed !== undefined || undefined;
+                  const noteId = `${cellId(index, place + 1)}-note`;
                   return (
                     <div
                       key={place}
@@ -500,7 +516,7 @@ export function GridTable({
                       {...cell(index, place + 1, "flex-col items-end justify-center tabular-nums")}
                       style={atColumn(left)}
                     >
-                      {field !== undefined && index === activeRow && place + 1 === activeColumn ? (
+                      {typed !== undefined && (
                         <CellField
                           label={intl.formatMessage(
                             { id: "planning.edit.field" },
@@ -509,28 +525,35 @@ export function GridTable({
                               period: period(periods[place + 1 - BEFORE_PERIODS] ?? ""),
                             },
                           )}
-                          typing={field}
+                          typing={typed}
                           wrongId={wrongId}
+                          noteId={ranges === undefined ? undefined : noteId}
                           onText={(text) => {
-                            setTyping({ ...field, text, wrong: false });
+                            setTyping({ ...typed, text, wrong: false });
                           }}
                           onSend={() => {
-                            send(field);
+                            send(typed);
                           }}
                           onStop={stopTyping}
                           onLeave={() => {
                             setTyping(undefined);
                           }}
                         />
-                      ) : (
+                      )}
+                      {(typed === undefined || ranges !== undefined) && (
+                        <span aria-hidden={hidden}>{value}</span>
+                      )}
+                      {ranges !== undefined && (
                         <>
-                          <span aria-hidden={hidden}>{value}</span>
-                          {ranges !== undefined && (
-                            <span aria-hidden={hidden} className="h-4 text-xs text-fg-muted">
-                              {note}
-                            </span>
-                          )}
-                          {spoken !== undefined && <span className="sr-only">{spoken}</span>}
+                          <span
+                            aria-hidden={hidden}
+                            className="h-4 whitespace-nowrap text-xs text-fg-muted"
+                          >
+                            {note}
+                          </span>
+                          <span id={noteId} className="sr-only">
+                            {spoken}
+                          </span>
                         </>
                       )}
                     </div>
@@ -560,6 +583,8 @@ interface CellFieldProps {
   typing: Typing;
   /** The element that says what is wrong. */
   wrongId: string;
+  /** The element that says the number and its range, whose line stays in sight under the field. */
+  noteId?: string;
   onText: (text: string) => void;
   onSend: () => void;
   /** Gives up, and the grid takes the focus. */
@@ -569,7 +594,16 @@ interface CellFieldProps {
 }
 
 /** The field over a cell. It takes the focus as it opens: with the number selected, or after the digit that opened it. */
-function CellField({ label, typing, wrongId, onText, onSend, onStop, onLeave }: CellFieldProps) {
+function CellField({
+  label,
+  typing,
+  wrongId,
+  noteId,
+  onText,
+  onSend,
+  onStop,
+  onLeave,
+}: CellFieldProps) {
   const field = useRef<HTMLInputElement>(null);
   const [selected] = useState(typing.text === typing.before);
   useLayoutEffect(() => {
@@ -583,9 +617,10 @@ function CellField({ label, typing, wrongId, onText, onSend, onStop, onLeave }: 
       autoComplete="off"
       aria-label={label}
       aria-invalid={typing.wrong || undefined}
-      aria-describedby={typing.wrong ? wrongId : undefined}
+      aria-describedby={cx(typing.wrong && wrongId, noteId) || undefined}
       className={cx(
-        "absolute inset-0 w-full border-2 bg-surface px-3 text-right tabular-nums focus:outline-none",
+        "absolute inset-x-0 top-0 w-full border-2 bg-surface px-3 text-right tabular-nums focus:outline-none",
+        noteId === undefined ? "h-full" : "h-7",
         typing.wrong ? "border-danger" : "border-accent",
       )}
       value={typing.text}
