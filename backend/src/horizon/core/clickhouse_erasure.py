@@ -15,7 +15,15 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, TenantIdentities, batch_name, identifier
+from horizon.core.clickhouse import (
+    ClickHouse,
+    ClickHouseError,
+    Credentials,
+    TenantIdentities,
+    batch_name,
+    identifier,
+    reader_name,
+)
 from horizon.core.tenancy import TenantContext
 
 NO_TENANT = frozenset({"schema_migrations"})  # which migrations ran
@@ -84,6 +92,12 @@ async def _delete(clickhouse: ClickHouse, admin: Credentials, context: TenantCon
 async def end_loads(clickhouse: ClickHouse, admin: Credentials, context: TenantContext) -> None:
     """Drop the tenant's loading user, so that no late workflow inserts a row."""
     user = identifier(batch_name(context.tenant_id))
+    await clickhouse.execute(admin, f"DROP USER IF EXISTS {user}", in_database=False)
+
+
+async def end_reads(clickhouse: ClickHouse, admin: Credentials, context: TenantContext) -> None:
+    """Drop the tenant's reading user: the last thing here that names it. `check_sight` needs it until then."""
+    user = identifier(reader_name(context.tenant_id))
     await clickhouse.execute(admin, f"DROP USER IF EXISTS {user}", in_database=False)
 
 
