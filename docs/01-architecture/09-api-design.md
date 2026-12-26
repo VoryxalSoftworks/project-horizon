@@ -39,7 +39,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
 │   └── /{v}, /{v}/nodes, /{v}/leaves
 ├── /connectors, /connectors/{id}/runs
-├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+├── /agents                         (GET list; POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+│   └── /{id}:revoke                (POST, tenant admins)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /demand-snapshots/{id}/rows, /inventory-snapshots
@@ -298,7 +299,7 @@ One Lua script checks and spends both buckets atomically with the server's clock
 
 ## 4. Bulk data endpoints
 
-The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
+The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX, Parquet; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
 1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`; a replay returns the same URL, so after the expiry ask for a new upload.
 2. The client sends the file to the URL with one `PUT` (no API bottleneck).

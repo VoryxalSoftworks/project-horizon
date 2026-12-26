@@ -74,6 +74,18 @@ class Agent:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentInfo:
+    """An agent as its tenant sees it: never a certificate's hash or an enrolment code's."""
+
+    id: UUID
+    name: str
+    status: AgentStatus
+    version: str | None
+    last_seen_at: datetime | None
+    certificate_expires_at: datetime | None  # of the current certificate; None while pending
+
+
+@dataclass(frozen=True, slots=True)
 class EnrolmentCode:
     """A one-time enrolment code: the tenant it enrols into and a random secret. The text form is what a tenant
     admin copies to the agent; only `secret_sha256` is stored."""

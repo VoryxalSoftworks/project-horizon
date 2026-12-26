@@ -14,7 +14,7 @@ After a batch commits a snapshot, its workflow runs `retain_snapshots` for the t
   most once a day per tenant (`SWEEP_EVERY`), one sweep of both datasets, whichever committed: each attempt's
   prefix under `curated/<dataset>/` whose id is not a snapshot and whose uuid7 time is older than `ORPHAN_AGE`
   loses the keys that no snapshot lists. A commit
-  attempt lasts at most 15 minutes (`STAGE_TIMEOUT`), so none can still record such a prefix.
+  attempt lasts at most 30 minutes (`BATCH_TIMEOUT`), so none can still record such a prefix.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ logger = logging.getLogger("horizon.ingestion")
 
 KEEP = 26  # newest versions per tenant and grain (02-data-platform §6); the database refuses fewer
 MAX_REMOVED = 50  # versions per commit
-ORPHAN_AGE = timedelta(hours=24)  # far beyond a commit attempt's 15 minutes
+ORPHAN_AGE = timedelta(hours=24)  # far beyond a commit attempt's 30 minutes
 SWEEP_EVERY = timedelta(days=1)
 SWEEP_LEASE = timedelta(minutes=30)  # beyond the activity's 15 minutes: a failed sweep is taken again after it
 MAX_SWEPT = 5_000  # files deleted per sweep and dataset

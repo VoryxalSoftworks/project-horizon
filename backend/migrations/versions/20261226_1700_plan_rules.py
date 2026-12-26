@@ -6,8 +6,8 @@
 - `grid_loads.history`: how many of the run's series have their last year in ClickHouse's `history_series_by_code`.
 
 Revision ID: 7c3e9a1d5f84
-Revises: e2b7f4a91c60
-Create Date: 2026-12-26 07:00:00
+Revises: 7d3a5c81be24
+Create Date: 2026-12-26 17:00:00
 """
 
 from collections.abc import Sequence
@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "7c3e9a1d5f84"
-down_revision: str | Sequence[str] | None = "e2b7f4a91c60"
+down_revision: str | Sequence[str] | None = "7d3a5c81be24"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

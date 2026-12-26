@@ -139,12 +139,18 @@ Agent traffic comes from inside customer networks, from machines Horizon does no
 | Agent CA | The gateway signs agents' certificates with the agent CA key (`HORIZON_GATEWAY_AGENT_CA_KEY`, a secret of the gateway only): at enrolment, for the pending agent the code matched; at rotation, for the agent of the verified certificate. Only the CSR's ECDSA P-256 key is used; names, usage and the 30-day validity are the gateway's. Rotation keeps the old certificate working until the agent first uses the new one ([ADR-0022](../02-adr/0022-agent-enrolment-and-agent-ca.md)). |
 | Plan signing | Job plans are signed by the core platform when a tenant admin approves them, with a KMS key the gateway **cannot use**. The gateway only serves plans that are already signed, so a compromised gateway cannot push new SQL to customer agents. |
 | Tenant context | At enrolment, from the tenant the one-time code names, trusted only once the code's hash matches a pending agent of that tenant under RLS. Otherwise taken only from the verified client certificate: its one `urn:horizon:agent:<tenant_id>:<agent_id>` URI SAN, which enrolment signs. Inside that context the agent's record (`ingestion.agents`) must be active and name the certificate's SHA-256, so a revoked agent or a replaced certificate acts for nobody ([security §4.1](08-multi-tenancy-and-security.md#41-where-the-tenant-context-comes-from)). |
+| Revocation | A tenant admin revokes an agent with `POST /v1/agents/{id}:revoke`; `GET /v1/agents` lists them for every role (#329). The gateway reads the agent's record on every request and caches nothing, so from the next request the agent's certificate, the next one a rotation signed and an unused enrolment code get `401 agent_refused`. An enrolment or a rotation at the same moment ends revoked too. What was accepted before stays: a batch finishes, and an upload URL already issued takes its one file until it expires (15 minutes), which the agent can no longer complete or ingest. A revocation is final; the server comes back as a new agent. |
 | Backpressure and quotas | Per tenant, counted in PostgreSQL under a per-tenant lock (the gateway has no Valkey): 4 open uploads (a file awaited while its URL works, or a batch still staging) and 20 GiB of declared upload bytes a UTC day; over either, `429 quota_exceeded` with `Retry-After`, and nothing is recorded. Per gateway process: 120 requests a minute per agent (`429 rate_limited`), and at most 32 requests at once; the next gets `503 gateway_overloaded` with `Retry-After: 5` before any work, and the agent keeps the extract in its local buffer. All are settings (`HORIZON_GATEWAY_*`). |
 | Scaling and release | Scales on connected agents and upload rate; can be released and rolled back independently of the monolith. Its deployment (chart, hostname, load balancer mTLS, NetworkPolicy, cloud identities) is a follow-up of #103. |
 
 Customer pushes through the public API (`/v1/imports`) use user or API-key tokens and stay on the main `api`. They are authenticated like any other API call.
 
-The agent converts query results to **Parquet** locally (columnar, compressed). This cuts upload size by 5 to 20 times compared with CSV, which matters on the slow links common at plants and distribution centres.
+The agent converts query results to **Parquet** locally (columnar, compressed). This cuts upload size by 5 to 20 times compared with CSV, which matters on the slow links common at plants and distribution centres. Ingestion reads it as described in the [data platform](02-data-platform.md#23-file-upload). What a connector must send:
+
+- a flat table, not encrypted, without nested columns;
+- a day as a date, not as a timestamp. Parquet keeps the instant in UTC, so midnight in São Paulo becomes 03:00 there, and is refused rather than moved to another day;
+- codes as text or whole numbers, never as floats;
+- a missing value as null, never as NaN.
 
 ## 4. Outbound integrations
 

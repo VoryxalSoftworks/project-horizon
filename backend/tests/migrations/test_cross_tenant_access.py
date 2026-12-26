@@ -119,6 +119,7 @@ REFUSE_KEYS = {
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
+    "POST /v1/agents/{agent_id}:revoke": {},
     "POST /v1/events": EVENT,
     "POST /v1/forecast-runs": {
         "snapshot_id": "{snapshot_id}",
@@ -623,7 +624,7 @@ async def fill(world: World) -> None:
     async with world.work.transaction(acme) as connection:
         await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
     await run("billing.usage.record")
-    await ask("POST /v1/agents", 201)
+    world.ids["agent_id"] = (await ask("POST /v1/agents", 201))["agent_id"]
     world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
     await ask(
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}

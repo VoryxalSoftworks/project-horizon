@@ -17,7 +17,7 @@ from uuid import UUID
 from horizon.modules.ingestion.domain.errors import UnsupportedFile
 
 MAX_FILENAME = 255
-MAX_ROWS = 2_000_000  # data rows per file; larger extracts come through connectors or the Bridge Agent
+MAX_ROWS = 2_000_000  # data rows of a CSV or XLSX file, which is parsed whole, and of any master data file
 SNIFF_BYTES = 8192
 # How long an upload URL works. Until it expires the file may still arrive, so a missing file is waited for;
 # after it, the upload is rejected as not received.
@@ -27,11 +27,13 @@ UPLOAD_URL_TTL = timedelta(minutes=15)
 class FileFormat(StrEnum):
     CSV = "csv"
     XLSX = "xlsx"
+    PARQUET = "parquet"
 
 
 CONTENT_TYPES = {
     "text/csv": FileFormat.CSV,
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": FileFormat.XLSX,
+    "application/vnd.apache.parquet": FileFormat.PARQUET,
 }
 CONTENT_TYPE_OF = {fmt: content_type for content_type, fmt in CONTENT_TYPES.items()}
 
@@ -77,6 +79,9 @@ class Rejection(StrEnum):
     EMPTY = "empty"  # a header and no data rows
     INVALID_HEADER = "invalid_header"
     TOO_MANY_ROWS = "too_many_rows"
+    ENCRYPTED = "encrypted"
+    UNSUPPORTED_COLUMNS = "unsupported_columns"  # nested, or too many
+    LIMITS_EXCEEDED = "limits_exceeded"  # reading it takes more memory or time than a file may use
     CHANGED = "changed"  # the stored file is no longer the one inspected
 
 
@@ -84,7 +89,7 @@ def format_of(content_type: str) -> FileFormat:
     try:
         return CONTENT_TYPES[content_type]
     except KeyError:
-        raise UnsupportedFile("uploads accept CSV (text/csv) and XLSX files only") from None
+        raise UnsupportedFile("uploads accept CSV (text/csv), XLSX and Parquet files only") from None
 
 
 def stored_name(fmt: FileFormat) -> str:
@@ -105,10 +110,13 @@ def check_upload(filename: str, size: int, max_bytes: int) -> str:
 
 
 def sniff(head: bytes) -> FileFormat | None:
-    """The file's type from its first bytes, whatever its name or declared type: XLSX is a ZIP package; CSV is
-    text without NUL bytes. None for anything else."""
+    """The file's type from its first bytes, whatever its name or declared type: XLSX is a ZIP package;
+    Parquet starts with its magic bytes and has NUL bytes, which a CSV whose first column is named `PAR1` has not;
+    CSV is text without NUL bytes. None for anything else."""
     if head.startswith(b"PK\x03\x04"):
         return FileFormat.XLSX
+    if head.startswith((b"PAR1", b"PARE")) and b"\x00" in head:  # PARE: its footer is encrypted
+        return FileFormat.PARQUET
     if not head or b"\x00" in head:
         return None
     for encoding in ("utf-8", "cp1252"):
