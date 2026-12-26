@@ -359,7 +359,8 @@
         "realm-management": [
           "manage-organizations",
           "view-organizations",
-          "query-users"
+          "query-users",
+          "view-identity-providers"
         ]
       }
     },
@@ -398,7 +399,8 @@
         "roles": [
           "manage-organizations",
           "view-organizations",
-          "query-users"
+          "query-users",
+          "view-identity-providers"
         ]
       },
       {
