@@ -76,6 +76,13 @@ A plan's life is on the same pages (#415), with the steps of [planning engine §
 - **A lost answer:** the screen reads the plan to know whether the step was taken.
 - Each step shows its date, and "you" when the reader took it: the API has no names for the others.
 
+**A new version from an earlier one** (#474) keeps its edits ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)). Whoever has `consensus.edit` makes it on the page of a version in any state.
+
+- **The forecast.** When the scope has published another run since, the form offers it, chosen beforehand, and the version's own. When it has not, or that cannot be read, the new version stays on the same run, and the form says why. As for a new plan, an `Idempotency-Key` makes a repeated request one version.
+- **Made from.** The new version links to the earlier one, and says whether both are on the same run. Retention can delete the earlier version: `based_on` is then empty, and the page says nothing of it.
+- **While the edits are applied,** the page asks for `carried-adjustments`, which answers `409 adjustments_pending` until all of them have ended: every 3 s, every 10 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again. Until the answer, a line says that the table does not have all the edits, and neither the numbers nor the list of edits are read again on their own: a plan can have hundreds of them, and each would read every open row again. Then both are read again. An edit made meanwhile is said to come after them. When the report cannot be read, the line stays, and the reason is shown with a way to ask again.
+- **Edits to look at again:** those that were not applied, with the reason, and those that add over 10 % more or less than in the earlier version, the API's default, with what they added there and add here. One that was undone since is marked. Everyone who may read the plan sees the list.
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).

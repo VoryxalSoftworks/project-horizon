@@ -974,6 +974,22 @@ acceptance = [
 ]
 prereqs = ["p1-inventory"]
 
+# #489, split from #112
+[[issue]]
+key = "p1-inventory-health-api"
+milestone = "m1-inventory"
+area = "inventory"
+title = "inventory: the state of the stock by item-location, in the API"
+outcome = "The API says, for a forecast run and the newest stock balances, which item-locations are out of stock, at risk, in excess or healthy, with their coverage in days. First part of #112, whose screen reads it."
+acceptance = [
+  "The newest balances of a tenant are in the serving store, never half loaded, and old ones are deleted",
+  "Counts by state and the median coverage, by segment and by location",
+  "Item-locations by page, the worst first, filtered by state, segment, location and item",
+  "An item-location without a balance or without levels is counted apart, and never as healthy",
+  "Measured at 200,000 and 2,000,000 item-locations",
+]
+prereqs = ["p1-inventory", "p1-inventory-policy-reads", "p1-forecast-ui"]
+
 [[issue]]
 key = "p1-inventory-health"
 milestone = "m1-inventory"
@@ -984,7 +1000,7 @@ acceptance = [
   "Dashboard flags excess and stockout risk",
   "Drill-down to item-location",
 ]
-prereqs = ["p1-inventory", "p1-inventory-policy-reads", "p1-forecast-ui"]
+prereqs = ["p1-inventory", "p1-inventory-policy-reads", "p1-forecast-ui", "p1-inventory-health-api"]
 
 
 # =========================================================================== M1.5 Customer platform

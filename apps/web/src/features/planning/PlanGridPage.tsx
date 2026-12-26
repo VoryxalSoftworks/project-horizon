@@ -5,6 +5,7 @@ import { useCan } from "../../auth/AuthProvider";
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
 import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
+import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
 import { EditList } from "./EditList";
 import { TotalDialog, UndoDialog } from "./EditForms";
 import { cellOf, type Cell, type Edit } from "./edits";
@@ -13,6 +14,7 @@ import { GridTable, type Typed } from "./GridTable";
 import { readPlan } from "./lifecycle";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
+import { useCarried } from "./useCarried";
 import { useEdits } from "./useEdits";
 import { useGrid } from "./useGrid";
 import { ViewControls } from "./ViewControls";
@@ -33,12 +35,16 @@ export interface PlanGridPageProps {
   search: ViewSearch;
   /** `replace`: not a step to go back to. */
   onSearch: (search: ViewSearch, replace: boolean) => void;
+  /** Goes to the page of another plan. */
+  onOpen: (planId: string) => void;
 }
 
 /** One plan version's numbers at any level of its hierarchies. */
-export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
+export function PlanGridPage({ planId, search, onSearch, onOpen }: PlanGridPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
+  /** The version that was made on this page, which it then shows. */
+  const [copied, setCopied] = useState<string>();
   const found = useLoad(() => getPlan(planId), JSON.stringify([planId, attempt]));
   return (
     <div className="flex flex-col gap-4">
@@ -59,7 +65,17 @@ export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
         />
       )}
       {found.kind === "ready" && (
-        <PlanGrid {...found.value} search={search} onSearch={onSearch} key={planId} />
+        <PlanGrid
+          {...found.value}
+          search={search}
+          onSearch={onSearch}
+          isNew={copied === planId}
+          onCopied={({ id }) => {
+            setCopied(id);
+            onOpen(id);
+          }}
+          key={planId}
+        />
       )}
     </div>
   );
@@ -71,6 +87,9 @@ const UNTYPED = new Set(["demand_type_required", "invalid_grid_query"]);
 interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
   plan: Plan;
   levels: Levels;
+  /** The person has just made it, from another version. */
+  isNew: boolean;
+  onCopied: (plan: Plan) => void;
 }
 
 /** Pages read before and after an edit can take more than one time to be all of after it. */
@@ -81,7 +100,7 @@ type Asked =
   | { kind: "total"; typed: Typed; cell: Cell; seq: number; narrowed: boolean }
   | { kind: "undo"; edit: Edit; button: HTMLElement };
 
-function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
+function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: PlanGridProps) {
   const intl = useIntl();
   const can = useCan();
   const [plan, setPlan] = useState(loaded);
@@ -130,7 +149,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
     return fits;
   };
 
-  const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending });
+  const basedOn = plan.based_on;
+  const carried = useCarried(plan.id, basedOn !== null, grid.pending);
+  const { carrying } = carried;
+  const report = useRef<HTMLElement>(null);
+  const carriedStatus = useRef<HTMLParagraphElement>(null);
+  const lookAgain = () => {
+    carriedStatus.current?.focus();
+    carried.look();
+  };
+  const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
   const [asked, setAsked] = useState<Asked>();
   /** The edits made on this page: how each one ended is said. */
   const [made, setMade] = useState<number[]>([]);
@@ -140,7 +168,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
 
   /** Numbers of before an edit that has ended, or of before and after one, are read again. */
   const newest = Math.max(edits.settled, grid.newest);
-  const behind = grid.state === "ready" && grid.seq < newest;
+  // Not while a whole plan's edits are being applied: each of them would read every open row again.
+  const behind = !carrying && grid.state === "ready" && grid.seq < newest;
   /** How often they were read for the newest edit: numbers that stay behind are not asked for without an end. */
   const refreshed = useRef({ newest: 0, times: 0 });
   const { refresh, busy, refreshCode } = grid;
@@ -178,7 +207,16 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
   };
   return (
     <>
-      <PlanHeader plan={plan} onPlan={setPlan} />
+      <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
+      {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
+      {basedOn !== null && (
+        <CarriedStatus
+          ref={carriedStatus}
+          carried={carried}
+          onLook={lookAgain}
+          onShow={() => report.current?.focus()}
+        />
+      )}
       {canEdit && (
         <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.edit.hint" })}</p>
       )}
@@ -190,7 +228,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
         onView={show}
       />
       {demand !== undefined && <p className="text-sm">{demand}</p>}
-      <EditStatus edits={edits} made={made} grid={grid} behind={behind} />
+      <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
@@ -244,6 +282,15 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
             }
           />
         ))}
+      {basedOn !== null && (
+        <CarriedCard
+          ref={report}
+          carried={carried}
+          onLook={lookAgain}
+          edits={edits.pages.items}
+          levels={levels}
+        />
+      )}
       <EditList
         ref={list}
         edits={edits}
@@ -265,8 +312,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch }: PlanGridProps) {
           narrowed={asked.narrowed}
           settled={edits.settled}
           demand={demand}
-          stopped={edits.stopped}
-          onLook={edits.look}
+          stopped={carrying ? carried.stopped : edits.stopped}
+          onLook={carrying ? carried.look : edits.look}
           onSeen={(seq) => {
             if (seq > (edits.pages.items[0]?.seq ?? 0)) edits.look();
           }}

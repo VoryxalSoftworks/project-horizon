@@ -100,7 +100,7 @@ async def list_series(
     search: str | None = None,
 ) -> tuple[list[SeriesKeys], str | None]:
     """One page of the run's series by id, those whose codes contain `search` (case ignored) when it is given."""
-    await _projected(unit_of_work, context, run_id)
+    await projected_run(unit_of_work, context, run_id)
     key = query_digest("forecast-run-series", str(run_id), search or "")
     start = 0  # the first series id to list; 0 is a valid id
     if page.cursor is not None:
@@ -124,7 +124,7 @@ async def chart(
     """One series of the run: its recorded history before the first forecast period, the forecast with its
     quantiles, and seasonal naive over the forecast's periods. The periods come from the forecast, which starts at
     a period boundary, not from the as-of date, which need not be one."""
-    run = await _projected(unit_of_work, context, run_id)
+    run = await projected_run(unit_of_work, context, run_id)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     bucket = snapshot.grain.bucket
     keys, points = await serving_reads.series_forecast(serving, context, run_id, series_id)
@@ -149,7 +149,7 @@ async def list_ranges(
     """One page of the groups of the run's series that share a key, by code: the sum of their forecasts and its range
     (`horizon.core.ranges`). A group of one series has that series' own range. Raises `UnknownGrouping` for a key the
     series do not have, and `RunWithoutRanges` for a run that stored no errors."""
-    run = await _projected(unit_of_work, context, run_id)
+    run = await projected_run(unit_of_work, context, run_id)
     if by.column is not None:
         snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
         if by.column not in snapshot.grain.keys:
@@ -199,7 +199,7 @@ async def list_policies(
 ) -> tuple[list[RunPolicy], str | None]:
     """One page of the run's inventory policies by item and location, those of `item_code` when it is given. Raises
     `RunWithoutPolicies` for a run that has none; an item it does not have gives an empty page."""
-    await _projected(unit_of_work, context, run_id)
+    await projected_run(unit_of_work, context, run_id)
     key = query_digest("forecast-run-inventory-policies", str(run_id), item_code or "")
     after = None
     if page.cursor is not None:
@@ -217,7 +217,8 @@ async def list_policies(
     return found, encode_cursor(key, [last.item_code, last.location_code or "", last.demand_type or ""])
 
 
-async def _projected(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+async def projected_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+    """The run, when its projections are loaded."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         if run is None:

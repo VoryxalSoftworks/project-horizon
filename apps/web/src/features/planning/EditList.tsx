@@ -72,9 +72,7 @@ export function EditList({ ref, edits: { pages, look }, levels, onUndo }: EditLi
                   <td className="min-w-52 py-2 pr-4">
                     <span className="font-medium">{words.what(edit)}</span>
                     <br />
-                    {[words.where(edit), words.periods(edit), words.demand(edit)]
-                      .filter((one) => one !== undefined)
-                      .join("; ")}
+                    {words.numbers(edit)}
                   </td>
                   <td className="py-2 pr-4 break-words">{edit.reason}</td>
                   <td className="py-2 pr-4">
@@ -126,7 +124,7 @@ function State({ edit, isUndone, added }: StateProps) {
       return (
         <>
           <Badge tone="danger">{intl.formatMessage({ id: "planning.edits.failed" })}</Badge>
-          <p>{intl.formatMessage({ id: refusalMessage(edit.error_code) })}</p>
+          <p>{intl.formatMessage({ id: refusalMessage(edit) })}</p>
         </>
       );
     case "applied":

@@ -49,6 +49,11 @@ from horizon.modules.ingestion.application.agents import (
     revoke_agent,
     rotate_certificate,
 )
+from horizon.modules.ingestion.application.balances import (
+    list_inventory_versions,
+    load_balances,
+    load_newest_balances,
+)
 from horizon.modules.ingestion.application.quality import get_report, get_severity, list_series, set_severity
 from horizon.modules.ingestion.application.readiness import GrainReadiness, get_readiness
 from horizon.modules.ingestion.application.serving import LoadedHistory, load_history
@@ -111,6 +116,7 @@ from horizon.modules.ingestion.domain.snapshots import (
     SnapshotFile,
     SnapshotVersion,
     Window,
+    newest_of_each_grain,
 )
 from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
@@ -170,8 +176,9 @@ def worker_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]
 
 
 def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., Any]]:
-    """The load of a committed demand snapshot, on the queue whose workers hold ClickHouse (`PROJECTION_TASK_QUEUE`
-    of `horizon.core.workflows.projection_queue`). Refuses a worker without ClickHouse: its loads could never run."""
+    """The load of a committed demand or inventory snapshot, on the queue whose workers hold ClickHouse
+    (`PROJECTION_TASK_QUEUE` of `horizon.core.workflows.projection_queue`). Refuses a worker without ClickHouse:
+    its loads could never run."""
     if resources.clickhouse is None or resources.identities is None:
         raise RuntimeError("the projection queue needs ClickHouse: set HORIZON_CH_URL and HORIZON_CH_KEY")
     made = HistoryActivities(resources.unit_of_work, resources.storage, resources.clickhouse, resources.identities)
@@ -260,8 +267,12 @@ __all__ = [
     "latest_inventory_snapshot",
     "get_upload",
     "list_demand_snapshots",
+    "list_inventory_versions",
     "list_series",
+    "load_balances",
     "load_history",
+    "load_newest_balances",
+    "newest_of_each_grain",
     "projection_activities",
     "read_snapshot",
     "request_upload",

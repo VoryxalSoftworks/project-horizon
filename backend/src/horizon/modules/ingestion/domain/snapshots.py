@@ -116,6 +116,10 @@ class Merged:
         return tuple(files), rows_in(base) - rows_in(others) - kept
 
 
+def newest_of_each_grain(versions: Iterable[SnapshotVersion]) -> list[SnapshotVersion]:
+    return list({one.grain: one for one in sorted(versions, key=lambda one: one.version)}.values())
+
+
 def rows_in(files: Iterable[SnapshotFile]) -> int:
     return sum(file.file.rows for file in files)
 
