@@ -11,6 +11,9 @@ stays while it is the newest of its grain, or the newest that is loaded, which u
 and for `GRACE` after its commit. Every other snapshot goes, also one that ingestion's own retention removed meanwhile,
 and then every month file that no kept snapshot has: also files of a load that failed before it listed them.
 
+And the stock balances (issue #489), which no run holds: a snapshot's stay while it is the newest of its grain, or the
+newest that is loaded, and for `GRACE` after its commit.
+
 What is there to delete comes from ClickHouse, read as the tenant's reader; what must stay comes from PostgreSQL, read
 after it. A snapshot is committed before it is loaded, so PostgreSQL knows every snapshot that ClickHouse holds files
 of, unless it was removed. What must stay is read again just before files are deleted: a snapshot committed meanwhile
@@ -50,6 +53,7 @@ class Pruned:
     runs: int
     snapshots: int
     history_files: int
+    balances: int = 0  # the inventory snapshots whose balances went
 
 
 def _chunks(values: Sequence[Value]) -> list[Sequence[Value]]:
@@ -91,9 +95,12 @@ async def prune_projections(
     for chunk in _chunks(sorted(listed - kept_snapshots - set(dropped_snapshots))):
         sql = "SELECT DISTINCT source AS id FROM snapshot_files WHERE snapshot_id IN {ids:Array(UUID)}"
         dropped_files -= await _ids(clickhouse, reader, sql, {"ids": chunk})
-    if not pruned_ids and not dropped_snapshots and not dropped_files:
+    dropped_balances = await _replaced_balances(unit_of_work, clickhouse, reader, context, now)
+    if not pruned_ids and not dropped_snapshots and not dropped_files and not dropped_balances:
         return Pruned(0, 0, 0)
     tenant = context.tenant_id
+    for balances in ("inventory_balance_snapshots", "inventory_balances"):  # the list first, as with the history
+        await _delete(clickhouse, retention, balances, "snapshot_id IN {ids:Array(UUID)}", tenant, dropped_balances)
     await _delete(
         clickhouse, retention, "inventory_policies", "run_id IN {ids:Array(UUID)}", tenant, sorted(pruned_ids)
     )
@@ -108,18 +115,30 @@ async def prune_projections(
     await _delete(
         clickhouse, retention, "demand_history", "source IN {ids:Array(String)}", tenant, sorted(dropped_files)
     )
-    pruned = Pruned(len(pruned_ids), len(dropped_snapshots), len(dropped_files))
+    pruned = Pruned(len(pruned_ids), len(dropped_snapshots), len(dropped_files), len(dropped_balances))
     async with unit_of_work.transaction(context) as connection:
         await projections_table.record_pruned(connection, tenant, sorted(pruned_ids))
         details: dict[str, str | int | None] = {
             "runs": pruned.runs,
             "snapshots": pruned.snapshots,
             "history_files": pruned.history_files,
+            "balances": pruned.balances,
         }
         await audit.record(
             connection, tenant, actor, "projection.pruned", target=(PROJECTIONS, str(tenant)), details=details
         )
     return pruned
+
+
+async def _replaced_balances(
+    unit_of_work: UnitOfWork, clickhouse: ClickHouse, reader: Credentials, context: TenantContext, now: datetime
+) -> list[UUID]:
+    """The inventory snapshots whose balances nothing needs any more, also those a failed load left."""
+    listed = await _ids(clickhouse, reader, "SELECT snapshot_id AS id FROM inventory_balance_snapshots")
+    held = listed | await _ids(clickhouse, reader, "SELECT DISTINCT snapshot_id AS id FROM inventory_balances")
+    versions = await ingestion.list_inventory_versions(unit_of_work, context)
+    kept = _newest(versions, set(map(UUID, listed)))
+    return sorted(one for one in map(UUID, held) if one not in kept and made_at(one) <= now - GRACE)
 
 
 async def _ids(
@@ -147,11 +166,14 @@ async def _kept(
     holds = (RunStatus.COMPLETED, RunStatus.RUNNING)
     kept = {run.snapshot_id for run in every if run.id not in pruned_runs and not run.pruned and run.status in holds}
     kept |= {version.id for version in versions if version.created_at > now - GRACE}
-    ordered = sorted(versions, key=lambda version: version.version)  # the last one of a grain wins
-    kept |= set({version.grain: version.id for version in ordered}.values())
-    # The newest of a grain may not be loaded: until it is, the one before it is all there is to browse.
-    kept |= set({version.grain: version.id for version in ordered if version.id in listed}.values())
-    return kept
+    return kept | _newest(versions, listed)
+
+
+def _newest(versions: list[ingestion.SnapshotVersion], loaded: set[UUID]) -> set[UUID]:
+    """The newest snapshot of each grain, and the newest that is loaded: the first may not be, and until it is, the one
+    before it is all there is to read."""
+    those_loaded = [version for version in versions if version.id in loaded]
+    return {one.id for found in (versions, those_loaded) for one in ingestion.newest_of_each_grain(found)}
 
 
 async def _files(unit_of_work: UnitOfWork, context: TenantContext, snapshots: set[UUID]) -> set[str]:

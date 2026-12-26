@@ -154,6 +154,17 @@ async def demand_snapshot_of(unit_of_work: UnitOfWork, context: TenantContext, b
         return await snapshot_tables.read_snapshot(conn, snapshot_tables.DEMAND, batch.snapshot_id)
 
 
+async def inventory_snapshot_of(
+    unit_of_work: UnitOfWork, context: TenantContext, batch_id: UUID
+) -> InventorySnapshot | None:
+    """The inventory snapshot the batch made; None for a batch of another dataset, or not committed."""
+    async with unit_of_work.transaction(context) as conn:
+        batch = await read_existing_batch(conn, batch_id)
+        if batch.dataset != snapshot_tables.INVENTORY.contract.name or batch.snapshot_id is None:
+            return None
+        return await snapshot_tables.read_snapshot(conn, snapshot_tables.INVENTORY, batch.snapshot_id)
+
+
 async def list_demand_snapshots(unit_of_work: UnitOfWork, context: TenantContext) -> list[SnapshotVersion]:
     """Every demand snapshot the tenant has, of every grain."""
     async with unit_of_work.transaction(context) as conn:

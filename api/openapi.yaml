@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.18.0
+  version: 0.19.0
 paths:
   /v1/agents:
     post:
@@ -9950,6 +9950,442 @@ paths:
       security:
       - bearerAuth: []
       x-permission: data.read
+  /v1/forecast-runs/{run_id}/inventory-health:
+    get:
+      tags:
+      - forecasting
+      summary: Read Inventory Health
+      description: 'How many item-locations are out of stock, at risk, in excess or healthy, and their median coverage, by segment
+
+        or by location: the run''s levels next to the newest stock balances.'
+      operationId: read_inventory_health_v1_forecast_runs__run_id__inventory_health_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: by
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/HealthGroupKey'
+          description: What the item-locations of a group share
+          default: segment
+        description: What the item-locations of a group share
+      - name: segment
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[ABC][XYZ]$
+          - type: 'null'
+          description: Only this segment, such as `AX`
+          title: Segment
+        description: Only this segment, such as `AX`
+      - name: location_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 256
+          - type: 'null'
+          description: Only this code (exact)
+          title: Location Code
+        description: Only this code (exact)
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryHealthOut'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: No inventory balances to compare with; Forecast run is not projected; Forecast run has no inventory policies
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - inventory_balances_missing
+                      - run_not_projected
+                      - run_without_inventory_policies
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Forecast run cannot be grouped by this key; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unknown_grouping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
+  /v1/forecast-runs/{run_id}/inventory-health/item-locations:
+    get:
+      tags:
+      - forecasting
+      summary: List Inventory Health
+      description: 'Each item-location''s stock next to its levels in the run: by state, out of stock first, then the ones that lack
+
+        the most days of demand, or have the most too many. All pages of a list are of the same balances.'
+      operationId: list_inventory_health_v1_forecast_runs__run_id__inventory_health_item_locations_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Run Id
+      - name: state
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/StockState'
+          - type: 'null'
+          title: State
+      - name: segment
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[ABC][XYZ]$
+          - type: 'null'
+          description: Only this segment, such as `AX`
+          title: Segment
+        description: Only this segment, such as `AX`
+      - name: location_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 256
+          - type: 'null'
+          description: Only this code (exact)
+          title: Location Code
+        description: Only this code (exact)
+      - name: item_code
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 256
+          - type: 'null'
+          description: Only this code (exact)
+          title: Item Code
+        description: Only this code (exact)
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryHealthItemsOut'
+        '400':
+          description: Invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - invalid_cursor
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unauthenticated
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - forbidden
+        '404':
+          description: Forecast run not found
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - run_not_found
+        '409':
+          description: No inventory balances to compare with; Forecast run is not projected; Forecast run has no inventory policies
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - inventory_balances_missing
+                      - run_not_projected
+                      - run_without_inventory_policies
+        '413':
+          description: Request body too large
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - request_too_large
+        '422':
+          description: Forecast run cannot be grouped by this key; Request validation failed
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - unknown_grouping
+                      - validation_failed
+        '429':
+          description: Too many requests
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - rate_limited
+        '500':
+          description: Tenant context missing
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - tenant_context_missing
+        '503':
+          description: Identity provider unavailable; Serving store busy; Serving store unavailable
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Problem'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                      enum:
+                      - identity_unavailable
+                      - serving_busy
+                      - serving_unavailable
+      security:
+      - bearerAuth: []
+      x-permission: data.read
   /v1/inventory/segmentation-settings:
     get:
       tags:
@@ -19542,6 +19978,113 @@ components:
       - series
       - periods
       title: GroupRangeOut
+    HealthCountsOut:
+      properties:
+        item_locations:
+          type: integer
+          title: Item Locations
+          description: The sum of the states below
+        out_of_stock:
+          type: integer
+          title: Out Of Stock
+          description: Nothing available, and demand is expected
+        at_risk:
+          type: integer
+          title: At Risk
+          description: The stock position is below the reorder point
+        excess:
+          type: integer
+          title: Excess
+          description: The stock position is above the order-up-to level
+        healthy:
+          type: integer
+          title: Healthy
+        no_balance:
+          type: integer
+          title: No Balance
+          description: The balances do not have them. Some systems leave out items without stock
+        no_levels:
+          type: integer
+          title: No Levels
+          description: The run has no levels for them
+        median_coverage_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Median Coverage Days
+          description: Of the ones with a balance, a lead time and expected demand; null when there are none
+      additionalProperties: false
+      type: object
+      required:
+      - item_locations
+      - out_of_stock
+      - at_risk
+      - excess
+      - healthy
+      - no_balance
+      - no_levels
+      - median_coverage_days
+      title: HealthCountsOut
+    HealthGroupKey:
+      type: string
+      enum:
+      - segment
+      - location
+      title: HealthGroupKey
+    HealthGroupOut:
+      properties:
+        item_locations:
+          type: integer
+          title: Item Locations
+          description: The sum of the states below
+        out_of_stock:
+          type: integer
+          title: Out Of Stock
+          description: Nothing available, and demand is expected
+        at_risk:
+          type: integer
+          title: At Risk
+          description: The stock position is below the reorder point
+        excess:
+          type: integer
+          title: Excess
+          description: The stock position is above the order-up-to level
+        healthy:
+          type: integer
+          title: Healthy
+        no_balance:
+          type: integer
+          title: No Balance
+          description: The balances do not have them. Some systems leave out items without stock
+        no_levels:
+          type: integer
+          title: No Levels
+          description: The run has no levels for them
+        median_coverage_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Median Coverage Days
+          description: Of the ones with a balance, a lead time and expected demand; null when there are none
+        code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code
+          description: The segment (`AX` to `CZ`) or the location. Null for item-locations with stock that the run does not have, which have no segment
+      additionalProperties: false
+      type: object
+      required:
+      - item_locations
+      - out_of_stock
+      - at_risk
+      - excess
+      - healthy
+      - no_balance
+      - no_levels
+      - median_coverage_days
+      - code
+      title: HealthGroupOut
     Hierarchy:
       type: string
       enum:
@@ -19613,6 +20156,54 @@ components:
       required:
       - dataset
       title: IngestRequest
+    InventoryHealthItemsOut:
+      properties:
+        balances:
+          $ref: '#/components/schemas/StockBalancesOut'
+        items:
+          items:
+            $ref: '#/components/schemas/ItemLocationHealthOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+          description: Null on the last page
+      additionalProperties: false
+      type: object
+      required:
+      - balances
+      - items
+      - next_cursor
+      title: InventoryHealthItemsOut
+    InventoryHealthOut:
+      properties:
+        balances:
+          $ref: '#/components/schemas/StockBalancesOut'
+        total:
+          $ref: '#/components/schemas/HealthCountsOut'
+        items:
+          items:
+            $ref: '#/components/schemas/HealthGroupOut'
+          type: array
+          title: Items
+          description: The groups with the most out of stock or at risk first
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+          description: Null on the last page
+      additionalProperties: false
+      type: object
+      required:
+      - balances
+      - total
+      - items
+      - next_cursor
+      title: InventoryHealthOut
     InventorySnapshotOut:
       properties:
         id:
@@ -19752,6 +20343,142 @@ components:
       - uom
       - item_code
       title: ItemIn
+    ItemLocationHealthOut:
+      properties:
+        item_code:
+          type: string
+          title: Item Code
+        location_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Location Code
+          description: 'Null when the run has no locations: the stock of all is added up'
+        demand_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Demand Type
+          description: The one the levels were made from; null when the demand has none
+        segment:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Segment
+          description: '`AX` to `CZ`; null when the run does not have the item-location'
+        state:
+          $ref: '#/components/schemas/StockState'
+        on_hand:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: On Hand
+          description: Null without a balance
+        in_transit:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: In Transit
+          description: Null when the balances do not say, which counts as 0
+        allocated:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Allocated
+          description: Reserved for orders; as `in_transit`
+        blocked:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Blocked
+          description: Held, for example by quality; as `in_transit`
+        available:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Available
+          description: '`on_hand` less `allocated` and `blocked`'
+        position:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Position
+          description: '`available` plus `in_transit`'
+        daily_demand:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Daily Demand
+          description: Expected over the lead time and the review period, by day; null without a lead time
+        coverage_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Coverage Days
+          description: '`available` over `daily_demand`; null without expected demand'
+        lead_time_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lead Time Days
+        review_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Review Days
+        reorder_point:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Reorder Point
+        order_up_to:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Order Up To
+        gap:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Gap
+          description: 'Out of stock or at risk: what the position lacks to the reorder point. In excess: what it has over the order-up-to level. Null otherwise'
+        gap_days:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Gap Days
+          description: '`gap` in days of demand; null without expected demand'
+        uncomputed:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Uncomputed
+          description: 'Why there are no levels, such as `no_lead_time`, `horizon_too_short`, `no_forecast`, or `not_in_run`: it has stock and the run does not have it'
+      additionalProperties: false
+      type: object
+      required:
+      - item_code
+      - location_code
+      - demand_type
+      - segment
+      - state
+      - on_hand
+      - in_transit
+      - allocated
+      - blocked
+      - available
+      - position
+      - daily_demand
+      - coverage_days
+      - lead_time_days
+      - review_days
+      - reorder_point
+      - order_up_to
+      - gap
+      - gap_days
+      - uncomputed
+      title: ItemLocationHealthOut
+      description: An item-location's stock next to its levels in the run. Quantities are in the item's unit.
     ItemLocationPolicyBody:
       properties:
         lead_time_days:
@@ -22260,6 +22987,57 @@ components:
       - CZ
       title: ServiceLevels
       description: 'The default service level of each segment, 0 to 1: `AX` is high value and steady demand.'
+    StockBalancesOut:
+      properties:
+        inventory_snapshot_id:
+          type: string
+          format: uuid
+          title: Inventory Snapshot Id
+        day:
+          type: string
+          format: date
+          title: Day
+          description: The day of the balances
+        bucket:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          title: Bucket
+          description: How often the tenant sends them
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+          description: When they were committed
+        old:
+          type: boolean
+          title: Old
+          description: 'The next ones are late: one period and 7 days went by since their day'
+      additionalProperties: false
+      type: object
+      required:
+      - inventory_snapshot_id
+      - day
+      - bucket
+      - created_at
+      - old
+      title: StockBalancesOut
+      description: 'The stock balances a run''s levels are compared with: the last day of an inventory snapshot.'
+    StockState:
+      type: string
+      enum:
+      - out_of_stock
+      - at_risk
+      - excess
+      - no_balance
+      - no_levels
+      - healthy
+      title: StockState
+      description: 'One per item-location, the first that applies in this order of checks: `NO_BALANCE`, `NO_LEVELS`,
+
+        `OUT_OF_STOCK`, `AT_RISK`, `EXCESS`, `HEALTHY`. Lists show them in the order below.'
     TotalsOut:
       properties:
         series:

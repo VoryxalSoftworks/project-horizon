@@ -180,7 +180,9 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         )
         assert await x.rows("SELECT count() AS n FROM demand_history", {}) == sum(kept_files.values())
         assert (await forecasting.published_run(x.work, x.acme, "default")).id == new  # type: ignore[union-attr]
-        assert await events(api, x, "projection.pruned") == [{"runs": 1, "snapshots": 1, "history_files": len(dropped)}]
+        assert await events(api, x, "projection.pruned") == [
+            {"runs": 1, "snapshots": 1, "history_files": len(dropped), "balances": 0}
+        ]
         with pytest.raises(ProjectionPruned):
             await x.project(old)
         assert not await forecasting.projection_ready(x.work)(x.acme, old)  # never published again
@@ -260,7 +262,9 @@ def test_a_replaced_snapshot_that_no_run_used_goes_after_the_grace(
         assert early == Pruned(0, 0, 0) and still == whole(x.snapshot)
         assert done == Pruned(0, 1, len(gone)) and gone
         assert await held(x, x.snapshot) == {} and await held(x, newest) == whole(newest)
-        assert await events(api, x, "projection.pruned") == [{"runs": 0, "snapshots": 1, "history_files": len(gone)}]
+        assert await events(api, x, "projection.pruned") == [
+            {"runs": 0, "snapshots": 1, "history_files": len(gone), "balances": 0}
+        ]
 
     with_retention(tenants, scenario)
 

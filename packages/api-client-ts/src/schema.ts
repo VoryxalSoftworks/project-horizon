@@ -1004,6 +1004,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/forecast-runs/{run_id}/inventory-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Inventory Health
+         * @description How many item-locations are out of stock, at risk, in excess or healthy, and their median coverage, by segment
+         *     or by location: the run's levels next to the newest stock balances.
+         */
+        get: operations["read_inventory_health_v1_forecast_runs__run_id__inventory_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/forecast-runs/{run_id}/inventory-health/item-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Inventory Health
+         * @description Each item-location's stock next to its levels in the run: by state, out of stock first, then the ones that lack
+         *     the most days of demand, or have the most too many. All pages of a list are of the same balances.
+         */
+        get: operations["list_inventory_health_v1_forecast_runs__run_id__inventory_health_item_locations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inventory/segmentation-settings": {
         parameters: {
             query?: never;
@@ -3532,6 +3574,96 @@ export interface components {
             /** Periods */
             periods: components["schemas"]["GroupPeriodOut"][];
         };
+        /** HealthCountsOut */
+        HealthCountsOut: {
+            /**
+             * Item Locations
+             * @description The sum of the states below
+             */
+            item_locations: number;
+            /**
+             * Out Of Stock
+             * @description Nothing available, and demand is expected
+             */
+            out_of_stock: number;
+            /**
+             * At Risk
+             * @description The stock position is below the reorder point
+             */
+            at_risk: number;
+            /**
+             * Excess
+             * @description The stock position is above the order-up-to level
+             */
+            excess: number;
+            /** Healthy */
+            healthy: number;
+            /**
+             * No Balance
+             * @description The balances do not have them. Some systems leave out items without stock
+             */
+            no_balance: number;
+            /**
+             * No Levels
+             * @description The run has no levels for them
+             */
+            no_levels: number;
+            /**
+             * Median Coverage Days
+             * @description Of the ones with a balance, a lead time and expected demand; null when there are none
+             */
+            median_coverage_days: number | null;
+        };
+        /**
+         * HealthGroupKey
+         * @enum {string}
+         */
+        HealthGroupKey: "segment" | "location";
+        /** HealthGroupOut */
+        HealthGroupOut: {
+            /**
+             * Item Locations
+             * @description The sum of the states below
+             */
+            item_locations: number;
+            /**
+             * Out Of Stock
+             * @description Nothing available, and demand is expected
+             */
+            out_of_stock: number;
+            /**
+             * At Risk
+             * @description The stock position is below the reorder point
+             */
+            at_risk: number;
+            /**
+             * Excess
+             * @description The stock position is above the order-up-to level
+             */
+            excess: number;
+            /** Healthy */
+            healthy: number;
+            /**
+             * No Balance
+             * @description The balances do not have them. Some systems leave out items without stock
+             */
+            no_balance: number;
+            /**
+             * No Levels
+             * @description The run has no levels for them
+             */
+            no_levels: number;
+            /**
+             * Median Coverage Days
+             * @description Of the ones with a balance, a lead time and expected demand; null when there are none
+             */
+            median_coverage_days: number | null;
+            /**
+             * Code
+             * @description The segment (`AX` to `CZ`) or the location. Null for item-locations with stock that the run does not have, which have no segment
+             */
+            code: string | null;
+        };
         /**
          * Hierarchy
          * @enum {string}
@@ -3572,6 +3704,32 @@ export interface components {
              * @description Default: the mapping saved for the file's columns
              */
             mapping_id?: string | null;
+        };
+        /** InventoryHealthItemsOut */
+        InventoryHealthItemsOut: {
+            balances: components["schemas"]["StockBalancesOut"];
+            /** Items */
+            items: components["schemas"]["ItemLocationHealthOut"][];
+            /**
+             * Next Cursor
+             * @description Null on the last page
+             */
+            next_cursor: string | null;
+        };
+        /** InventoryHealthOut */
+        InventoryHealthOut: {
+            balances: components["schemas"]["StockBalancesOut"];
+            total: components["schemas"]["HealthCountsOut"];
+            /**
+             * Items
+             * @description The groups with the most out of stock or at risk first
+             */
+            items: components["schemas"]["HealthGroupOut"][];
+            /**
+             * Next Cursor
+             * @description Null on the last page
+             */
+            next_cursor: string | null;
         };
         /** InventorySnapshotOut */
         InventorySnapshotOut: {
@@ -3659,6 +3817,93 @@ export interface components {
              * @description The code in the source system
              */
             item_code: string;
+        };
+        /**
+         * ItemLocationHealthOut
+         * @description An item-location's stock next to its levels in the run. Quantities are in the item's unit.
+         */
+        ItemLocationHealthOut: {
+            /** Item Code */
+            item_code: string;
+            /**
+             * Location Code
+             * @description Null when the run has no locations: the stock of all is added up
+             */
+            location_code: string | null;
+            /**
+             * Demand Type
+             * @description The one the levels were made from; null when the demand has none
+             */
+            demand_type: string | null;
+            /**
+             * Segment
+             * @description `AX` to `CZ`; null when the run does not have the item-location
+             */
+            segment: string | null;
+            state: components["schemas"]["StockState"];
+            /**
+             * On Hand
+             * @description Null without a balance
+             */
+            on_hand: number | null;
+            /**
+             * In Transit
+             * @description Null when the balances do not say, which counts as 0
+             */
+            in_transit: number | null;
+            /**
+             * Allocated
+             * @description Reserved for orders; as `in_transit`
+             */
+            allocated: number | null;
+            /**
+             * Blocked
+             * @description Held, for example by quality; as `in_transit`
+             */
+            blocked: number | null;
+            /**
+             * Available
+             * @description `on_hand` less `allocated` and `blocked`
+             */
+            available: number | null;
+            /**
+             * Position
+             * @description `available` plus `in_transit`
+             */
+            position: number | null;
+            /**
+             * Daily Demand
+             * @description Expected over the lead time and the review period, by day; null without a lead time
+             */
+            daily_demand: number | null;
+            /**
+             * Coverage Days
+             * @description `available` over `daily_demand`; null without expected demand
+             */
+            coverage_days: number | null;
+            /** Lead Time Days */
+            lead_time_days: number | null;
+            /** Review Days */
+            review_days: number | null;
+            /** Reorder Point */
+            reorder_point: number | null;
+            /** Order Up To */
+            order_up_to: number | null;
+            /**
+             * Gap
+             * @description Out of stock or at risk: what the position lacks to the reorder point. In excess: what it has over the order-up-to level. Null otherwise
+             */
+            gap: number | null;
+            /**
+             * Gap Days
+             * @description `gap` in days of demand; null without expected demand
+             */
+            gap_days: number | null;
+            /**
+             * Uncomputed
+             * @description Why there are no levels, such as `no_lead_time`, `horizon_too_short`, `no_forecast`, or `not_in_run`: it has stock and the run does not have it
+             */
+            uncomputed: string | null;
         };
         /**
          * ItemLocationPolicyBody
@@ -5245,6 +5490,47 @@ export interface components {
             /** Cz */
             CZ: number;
         };
+        /**
+         * StockBalancesOut
+         * @description The stock balances a run's levels are compared with: the last day of an inventory snapshot.
+         */
+        StockBalancesOut: {
+            /**
+             * Inventory Snapshot Id
+             * Format: uuid
+             */
+            inventory_snapshot_id: string;
+            /**
+             * Day
+             * Format: date
+             * @description The day of the balances
+             */
+            day: string;
+            /**
+             * Bucket
+             * @description How often the tenant sends them
+             * @enum {string}
+             */
+            bucket: "day" | "week" | "month";
+            /**
+             * Created At
+             * Format: date-time
+             * @description When they were committed
+             */
+            created_at: string;
+            /**
+             * Old
+             * @description The next ones are late: one period and 7 days went by since their day
+             */
+            old: boolean;
+        };
+        /**
+         * StockState
+         * @description One per item-location, the first that applies in this order of checks: `NO_BALANCE`, `NO_LEVELS`,
+         *     `OUT_OF_STOCK`, `AT_RISK`, `EXCESS`, `HEALTHY`. Lists show them in the order below.
+         * @enum {string}
+         */
+        StockState: "out_of_stock" | "at_risk" | "excess" | "no_balance" | "no_levels" | "healthy";
         /**
          * TotalsOut
          * @description Periods of every series, between its first and last row. observed + censored + missing = periods.
@@ -13926,6 +14212,309 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         /** @enum {string} */
                         code?: "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    read_inventory_health_v1_forecast_runs__run_id__inventory_health_get: {
+        parameters: {
+            query?: {
+                /** @description What the item-locations of a group share */
+                by?: components["schemas"]["HealthGroupKey"];
+                /** @description Only this segment, such as `AX` */
+                segment?: string | null;
+                /** @description Only this code (exact) */
+                location_code?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryHealthOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description No inventory balances to compare with; Forecast run is not projected; Forecast run has no inventory policies */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "inventory_balances_missing" | "run_not_projected" | "run_without_inventory_policies";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Forecast run cannot be grouped by this key; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unknown_grouping" | "validation_failed";
+                    };
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "rate_limited";
+                    };
+                };
+            };
+            /** @description Tenant context missing */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "tenant_context_missing";
+                    };
+                };
+            };
+            /** @description Identity provider unavailable; Serving store busy; Serving store unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "identity_unavailable" | "serving_busy" | "serving_unavailable";
+                    };
+                };
+            };
+        };
+    };
+    list_inventory_health_v1_forecast_runs__run_id__inventory_health_item_locations_get: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["StockState"] | null;
+                /** @description Only this segment, such as `AX` */
+                segment?: string | null;
+                /** @description Only this code (exact) */
+                location_code?: string | null;
+                /** @description Only this code (exact) */
+                item_code?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryHealthItemsOut"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "invalid_cursor";
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unauthenticated";
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "forbidden";
+                    };
+                };
+            };
+            /** @description Forecast run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "run_not_found";
+                    };
+                };
+            };
+            /** @description No inventory balances to compare with; Forecast run is not projected; Forecast run has no inventory policies */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "inventory_balances_missing" | "run_not_projected" | "run_without_inventory_policies";
+                    };
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "request_too_large";
+                    };
+                };
+            };
+            /** @description Forecast run cannot be grouped by this key; Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        /** @enum {string} */
+                        code?: "unknown_grouping" | "validation_failed";
                     };
                 };
             };

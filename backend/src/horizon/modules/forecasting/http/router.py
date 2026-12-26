@@ -7,8 +7,9 @@ the tenant's events for the calendar features (#98).
 - Any role of the tenant reads forecasts, so any role exports and downloads them (08 §3, until the identity
   module's policy engine).
 - A tenant admin or a planning admin saves or deletes a scope's schedule; any role reads them.
-- A run's series, charts and inventory policies are read from its projections in ClickHouse, as the tenant's reader:
-  `409 run_not_projected` until they are loaded, `503 serving_unavailable` where ClickHouse is not configured.
+- A run's series, charts, inventory policies and inventory health are read from its projections in ClickHouse,
+  as the tenant's reader: `409 run_not_projected` until they are loaded, `503 serving_unavailable` where
+  ClickHouse is not configured.
 - Starting a run needs `tenant-admin` or `planning-admin`. The run appears in the run's reads once the worker
   registers it, seconds later; `Idempotency-Key` makes a retried start return the same run.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
@@ -25,7 +26,7 @@ import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
-from typing import Annotated, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
@@ -46,7 +47,7 @@ from horizon.core.permissions import Permission
 from horizon.core.recurrence import Every, Recurrence
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
-from horizon.modules.forecasting.application import comparison, review, run_requests, schedules
+from horizon.modules.forecasting.application import comparison, inventory_health, review, run_requests, schedules
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
 from horizon.modules.forecasting.domain.errors import (
@@ -66,6 +67,15 @@ from horizon.modules.forecasting.domain.exports import (
     ExportRecord,
     ExportTooLarge,
     RunExportKind,
+)
+from horizon.modules.forecasting.domain.inventory_health import (
+    Balances,
+    HealthFilter,
+    HealthGroup,
+    HealthGroupKey,
+    ItemLocationHealth,
+    NoInventoryBalances,
+    StockState,
 )
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
@@ -819,6 +829,104 @@ class RunPolicyOut(_Model):
         return cls(**dataclasses.asdict(policy))
 
 
+class StockBalancesOut(_Model):
+    """The stock balances a run's levels are compared with: the last day of an inventory snapshot."""
+
+    inventory_snapshot_id: UUID
+    day: date = Field(description="The day of the balances")
+    bucket: Literal["day", "week", "month"] = Field(description="How often the tenant sends them")
+    created_at: datetime = Field(description="When they were committed")
+    old: bool = Field(description="The next ones are late: one period and 7 days went by since their day")
+
+    @classmethod
+    def of(cls, balances: Balances) -> StockBalancesOut:
+        return cls(
+            inventory_snapshot_id=balances.snapshot_id,
+            day=balances.day,
+            bucket=balances.bucket,
+            created_at=balances.created_at,
+            old=balances.old(datetime.now(UTC).date()),
+        )
+
+
+class HealthCountsOut(_Model):
+    item_locations: int = Field(description="The sum of the states below")
+    out_of_stock: int = Field(description="Nothing available, and demand is expected")
+    at_risk: int = Field(description="The stock position is below the reorder point")
+    excess: int = Field(description="The stock position is above the order-up-to level")
+    healthy: int
+    no_balance: int = Field(description="The balances do not have them. Some systems leave out items without stock")
+    no_levels: int = Field(description="The run has no levels for them")
+    median_coverage_days: float | None = Field(
+        description="Of the ones with a balance, a lead time and expected demand; null when there are none"
+    )
+
+    @classmethod
+    def values(cls, group: HealthGroup) -> dict[str, Any]:
+        counts = {state.value: count for state, count in group.states.items()}
+        return counts | {
+            "item_locations": group.item_locations,
+            "median_coverage_days": group.median_coverage_days,
+        }
+
+
+class HealthGroupOut(HealthCountsOut):
+    code: str | None = Field(
+        description="The segment (`AX` to `CZ`) or the location. Null for item-locations with stock that the run does "
+        "not have, which have no segment"
+    )
+
+
+class InventoryHealthOut(_Model):
+    balances: StockBalancesOut
+    total: HealthCountsOut
+    items: list[HealthGroupOut] = Field(description="The groups with the most out of stock or at risk first")
+    next_cursor: str | None = Field(description="Null on the last page")
+
+
+class ItemLocationHealthOut(_Model):
+    """An item-location's stock next to its levels in the run. Quantities are in the item's unit."""
+
+    item_code: str
+    location_code: str | None = Field(description="Null when the run has no locations: the stock of all is added up")
+    demand_type: str | None = Field(description="The one the levels were made from; null when the demand has none")
+    segment: str | None = Field(description="`AX` to `CZ`; null when the run does not have the item-location")
+    state: StockState
+    on_hand: float | None = Field(description="Null without a balance")
+    in_transit: float | None = Field(description="Null when the balances do not say, which counts as 0")
+    allocated: float | None = Field(description="Reserved for orders; as `in_transit`")
+    blocked: float | None = Field(description="Held, for example by quality; as `in_transit`")
+    available: float | None = Field(description="`on_hand` less `allocated` and `blocked`")
+    position: float | None = Field(description="`available` plus `in_transit`")
+    daily_demand: float | None = Field(
+        description="Expected over the lead time and the review period, by day; null without a lead time"
+    )
+    coverage_days: float | None = Field(description="`available` over `daily_demand`; null without expected demand")
+    lead_time_days: float | None
+    review_days: float | None
+    reorder_point: float | None
+    order_up_to: float | None
+    gap: float | None = Field(
+        description="Out of stock or at risk: what the position lacks to the reorder point. In excess: what it has "
+        "over the order-up-to level. Null otherwise"
+    )
+    gap_days: float | None = Field(description="`gap` in days of demand; null without expected demand")
+    uncomputed: str | None = Field(
+        description="Why there are no levels, such as `no_lead_time`, `horizon_too_short`, `no_forecast`, or "
+        "`not_in_run`: it has stock and the run does not have it"
+    )
+
+    @classmethod
+    def of(cls, one: ItemLocationHealth) -> ItemLocationHealthOut:
+        return cls(**dataclasses.asdict(one))
+
+
+class InventoryHealthItemsOut(_Model):
+    balances: StockBalancesOut
+    items: list[ItemLocationHealthOut]
+    next_cursor: str | None = Field(description="Null on the last page")
+
+
 @router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def list_runs(
@@ -905,3 +1013,66 @@ async def list_run_policies(
     with the numbers that explain them."""
     found, cursor = await review.list_policies(database, serving, identity.tenant, run_id, page, item_code)
     return CursorPage(items=[RunPolicyOut.of(policy) for policy in found], next_cursor=cursor)
+
+
+SegmentQuery = Annotated[str | None, Query(pattern="^[ABC][XYZ]$", description="Only this segment, such as `AX`")]
+CodeQuery = Annotated[str | None, Query(min_length=1, max_length=256, description="Only this code (exact)")]
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-health", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
+async def read_inventory_health(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    by: Annotated[
+        HealthGroupKey, Query(description="What the item-locations of a group share")
+    ] = HealthGroupKey.SEGMENT,
+    segment: SegmentQuery = None,
+    location_code: CodeQuery = None,
+) -> InventoryHealthOut:
+    """How many item-locations are out of stock, at risk, in excess or healthy, and their median coverage, by segment
+    or by location: the run's levels next to the newest stock balances."""
+    only = HealthFilter(segment=segment, location_code=location_code)
+    balances, total, groups, cursor = await inventory_health.read_groups(
+        database, serving, identity.tenant, run_id, by, only, page
+    )
+    return InventoryHealthOut(
+        balances=StockBalancesOut.of(balances),
+        total=HealthCountsOut(**HealthCountsOut.values(total)),
+        items=[HealthGroupOut(code=group.code, **HealthGroupOut.values(group)) for group in groups],
+        next_cursor=cursor,
+    )
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-health/item-locations",
+    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
+async def list_inventory_health(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    state: StockState | None = None,
+    segment: SegmentQuery = None,
+    location_code: CodeQuery = None,
+    item_code: CodeQuery = None,
+) -> InventoryHealthItemsOut:
+    """Each item-location's stock next to its levels in the run: by state, out of stock first, then the ones that lack
+    the most days of demand, or have the most too many. All pages of a list are of the same balances."""
+    only = HealthFilter(segment=segment, location_code=location_code, item_code=item_code, state=state)
+    balances, found, cursor = await inventory_health.list_item_locations(
+        database, serving, identity.tenant, run_id, only, page
+    )
+    return InventoryHealthItemsOut(
+        balances=StockBalancesOut.of(balances),
+        items=[ItemLocationHealthOut.of(one) for one in found],
+        next_cursor=cursor,
+    )
