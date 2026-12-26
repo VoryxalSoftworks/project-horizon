@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 
 import { TextField } from "../../design-system";
 import { ActionForm } from "../../lib/ActionForm";
-import { ApiError } from "../../lib/apiError";
 import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
 import { SelectField } from "../../lib/SelectField";
@@ -12,6 +11,7 @@ import { useLoad } from "../../lib/useLoad";
 import type { Plan } from "./api";
 import { createPlan, currentRuns, openPlansOn, type Run } from "./lifecycle";
 import { errorMessage, statusName } from "./messages";
+import { REPLACED, useMaking } from "./useMaking";
 
 export interface NewPlanProps {
   onMade: (plan: Plan) => void;
@@ -19,9 +19,6 @@ export interface NewPlanProps {
   /** While the plan is being made, which closing would not stop. */
   onSending: (sending: boolean) => void;
 }
-
-/** The run is not its scope's published one any more. */
-const REPLACED = new Set(["run_not_published", "run_not_found"]);
 
 /** Makes a plan from the published forecast of a scope. */
 export function NewPlan({ onMade, onClose, onSending }: NewPlanProps) {
@@ -31,17 +28,7 @@ export function NewPlan({ onMade, onClose, onSending }: NewPlanProps) {
   const [scope, setScope] = useState<string>();
   const [name, setName] = useState("");
   const [missing, setMissing] = useState(false);
-  const [code, setCode] = useState<string>();
-  const [failures, setFailures] = useState(0);
-  // One key for each plan asked for: sent again after an answer that was lost, it makes no second one.
-  const keys = useRef(new Map<string, string>());
-  const here = useRef(false);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
+  const { code, failures, clear, make } = useMaking(onMade, onSending);
 
   if (runs.kind === "loading")
     return <p role="status">{intl.formatMessage({ id: "common.loading" })}</p>;
@@ -58,24 +45,11 @@ export function NewPlan({ onMade, onClose, onSending }: NewPlanProps) {
   async function submit(from: Run | undefined) {
     const given = name.trim();
     setMissing(given === "");
-    setCode(undefined);
+    clear();
     if (given === "" || from === undefined) return;
     setScope(from.scope);
-    const content = JSON.stringify([from.id, given]);
-    const key = keys.current.get(content) ?? crypto.randomUUID();
-    keys.current.set(content, key);
-    onSending(true);
-    try {
-      const plan = await createPlan(from.id, given, key);
-      if (here.current) onMade(plan); // not when the person went to another page meanwhile
-    } catch (error) {
-      const refused = error instanceof ApiError ? error.code : "unexpected";
-      setCode(refused);
-      setFailures((before) => before + 1);
-      if (REPLACED.has(refused)) reload();
-    } finally {
-      onSending(false);
-    }
+    const refused = await make([from.id, given], (key) => createPlan(from.id, given, key));
+    if (refused !== undefined && REPLACED.has(refused)) reload();
   }
 
   return (
