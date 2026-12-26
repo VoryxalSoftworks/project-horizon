@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.19.0
+  version: 0.21.0
 paths:
   /v1/agents:
     post:
@@ -23219,7 +23219,7 @@ components:
           maxLength: 255
           minLength: 1
           title: Content Type
-          description: text/csv or the XLSX media type
+          description: text/csv, or the media type of XLSX or Parquet
         size:
           type: integer
           exclusiveMinimum: 0.0

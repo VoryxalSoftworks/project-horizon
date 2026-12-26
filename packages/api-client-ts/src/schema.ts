@@ -5644,7 +5644,7 @@ export interface components {
             filename: string;
             /**
              * Content Type
-             * @description text/csv or the XLSX media type
+             * @description text/csv, or the media type of XLSX or Parquet
              */
             content_type: string;
             /**
