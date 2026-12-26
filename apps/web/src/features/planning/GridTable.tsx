@@ -13,15 +13,16 @@ import { useIntl } from "react-intl";
 
 import { cx, focusRing } from "../../design-system";
 import { useFormat } from "../../lib/format";
-import type { GridRow } from "./api";
 import { readNumber } from "./edits";
 import { errorMessage } from "./messages";
 import type { Line } from "./useGrid";
+import type { Ranges } from "./useRanges";
 import { pathKey, type Bucket, type Level, type Path } from "./view";
 
-const ROW_HEIGHT = 36;
 const NAME_WIDTH = 260;
-const COLUMN_WIDTH = 112;
+/** The cells, and those with a second line under the number. */
+const ONE_LINE = { height: 36, width: 112 };
+const TWO_LINES = { height: 52, width: 208 };
 /** The columns before the periods: the row's name, and how many series it adds up. */
 const NAME = 0;
 const SERIES = 1;
@@ -30,6 +31,14 @@ const PAGE_ROWS = 10;
 const INDENT = 16;
 /** Deeper rows are no further in, or their names would not fit; `aria-level` has the depth. */
 const MAX_INDENTS = 7;
+
+/** What a cell shows: its number and, with ranges, the line under it. */
+interface Content {
+  value: string;
+  note?: string;
+  /** Both, for who cannot see them. */
+  spoken?: string;
+}
 
 /** A new total that a person typed in a cell. */
 export interface Typed {
@@ -52,6 +61,8 @@ export interface GridTableProps {
   bucket: Bucket | undefined;
   /** The levels of the rows, from the outside in. */
   levels: Level[];
+  /** The second line of the cells; without them, the cells have one. */
+  ranges: Ranges | undefined;
   onToggle: (path: Path) => void;
   /** The next page inside a row, or again what failed. */
   onRead: (path: Path) => void;
@@ -69,6 +80,7 @@ export function GridTable({
   periods,
   bucket,
   levels,
+  ranges,
   onToggle,
   onRead,
   onType,
@@ -85,6 +97,7 @@ export function GridTable({
   if (found >= 0 && found !== active.row) setActive({ ...active, row: found }); // rows opened or closed above it
   const columns = BEFORE_PERIODS + periods.length;
   const activeColumn = Math.min(active.column, columns - 1);
+  const size = ranges === undefined ? ONE_LINE : TWO_LINES;
 
   // The active cell stays in the page when it scrolls away: `aria-activedescendant` names it.
   const withActive = (place: number) => (range: Range) => {
@@ -97,24 +110,38 @@ export function GridTable({
   const rowsShown = useVirtualizer({
     count: lines.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => size.height,
     getItemKey: (place) => lines[place]?.key ?? place,
     overscan: 8,
-    paddingStart: ROW_HEIGHT,
-    scrollPaddingStart: ROW_HEIGHT,
+    paddingStart: size.height,
+    scrollPaddingStart: size.height,
     rangeExtractor: withActive(activeRow),
   });
   const columnsShown = useVirtualizer({
     horizontal: true,
     count: columns - 1, // all but the name, which never scrolls away
     getScrollElement: () => scroller.current,
-    estimateSize: () => COLUMN_WIDTH,
+    estimateSize: () => size.width,
     overscan: 2,
     paddingStart: NAME_WIDTH,
     scrollPaddingStart: NAME_WIDTH,
     rangeExtractor: withActive(activeColumn - 1),
   });
-  const width = columnsShown.getTotalSize();
+  // Cells of another size: the same rows and periods stay in sight.
+  const sized = useRef(size);
+  useLayoutEffect(() => {
+    const before = sized.current;
+    sized.current = size;
+    if (before === size) return;
+    columnsShown.measure();
+    const box = scroller.current;
+    if (box === null) return;
+    // From where the table was: the browser has already cut the box's own to a smaller table's end.
+    box.scrollTop = ((rowsShown.scrollOffset ?? 0) * size.height) / before.height;
+    box.scrollLeft = ((columnsShown.scrollOffset ?? 0) * size.width) / before.width;
+  }, [size, rowsShown, columnsShown]);
+  // Not from `columnsShown`, which has the new size only after the effect: the scroll would stop at the old end.
+  const width = NAME_WIDTH + (columns - 1) * size.width;
   const visible = columnsShown.getVirtualItems();
 
   const [typing, setTyping] = useState<Typing>();
@@ -270,10 +297,50 @@ export function GridTable({
       value,
       Math.abs(value) >= 100 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 3 },
     );
-  const valueAt = (row: GridRow, column: number) => {
-    if (column === SERIES) return number(row.series);
-    const value = row.consensus[column - BEFORE_PERIODS];
-    return value === undefined ? "–" : quantity(value);
+  const contentOf = (line: Line & { kind: "row" }, column: number): Content => {
+    const { row } = line;
+    const range = ranges?.rows.get(line.key);
+    if (column === SERIES) {
+      const value = number(row.series);
+      // One series has a range of its own, measured or not.
+      if (range === undefined || row.series === 1 || range.measured_series >= row.series)
+        return { value };
+      const measured = number(range.measured_series);
+      return {
+        value,
+        note: intl.formatMessage({ id: "planning.ranges.measured" }, { measured, series: value }),
+      };
+    }
+    const place = column - BEFORE_PERIODS;
+    const found = row.consensus[place];
+    const value = found === undefined ? "–" : quantity(found);
+    if (ranges === undefined) return { value };
+    if (range === undefined)
+      return { value, note: ranges.code === undefined ? "…" : "", spoken: value };
+    const [low, high] = [range.low?.[place], range.high?.[place]];
+    if (low === undefined || high === undefined)
+      return {
+        value,
+        note: intl.formatMessage({ id: "planning.ranges.none" }),
+        spoken: intl.formatMessage({ id: "planning.ranges.spokenNone" }, { value }),
+      };
+    const between = { value, low: quantity(low), high: quantity(high) };
+    const forecast = quantity(row.values[place] ?? 0);
+    // The range is the forecast's: under a number that an edit changed, it says so.
+    if (forecast !== value)
+      return {
+        value,
+        note: intl.formatMessage({ id: "planning.ranges.forecast" }, between),
+        spoken: intl.formatMessage(
+          { id: "planning.ranges.spokenEdited" },
+          { ...between, forecast },
+        ),
+      };
+    return {
+      value,
+      note: `${between.low} – ${between.high}`,
+      spoken: intl.formatMessage({ id: "planning.ranges.spoken" }, between),
+    };
   };
   const nameOf = (line: Line & { kind: "row" }) =>
     line.row.code === null
@@ -288,14 +355,14 @@ export function GridTable({
     id: cellId(row, column),
     "aria-colindex": column + 1,
     className: cx(
-      "absolute top-0 flex h-full items-center px-3",
+      "absolute top-0 flex h-full px-3",
       row === activeRow &&
         column === activeColumn &&
         "group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-accent",
       className,
     ),
   });
-  const atColumn = (start: number) => ({ left: start, width: COLUMN_WIDTH });
+  const atColumn = (start: number) => ({ left: start, width: size.width });
   const nameCell = "sticky left-0 z-10 border-r border-line bg-surface";
 
   const wrongId = `${id}-wrong`;
@@ -333,7 +400,7 @@ export function GridTable({
             role="row"
             aria-rowindex={1}
             className="sticky top-0 z-20 border-b border-line bg-surface font-medium text-fg-muted"
-            style={{ height: ROW_HEIGHT }}
+            style={{ height: size.height }}
           >
             <div
               role="columnheader"
@@ -348,12 +415,17 @@ export function GridTable({
                 key={index}
                 role="columnheader"
                 aria-colindex={index + 2}
-                className="absolute top-0 flex h-full items-center justify-end px-3"
+                className="absolute top-0 flex h-full flex-col items-end justify-center px-3"
                 style={atColumn(start)}
               >
                 {index + 1 === SERIES
                   ? intl.formatMessage({ id: "planning.column.series" })
                   : period(periods[index + 1 - BEFORE_PERIODS] ?? "")}
+                {ranges !== undefined && index + 1 - BEFORE_PERIODS >= ranges.measured && (
+                  <span className="text-xs font-normal">
+                    {intl.formatMessage({ id: "planning.ranges.untestedColumn" })}
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -367,7 +439,7 @@ export function GridTable({
               "aria-rowindex": index + 2,
               "aria-level": depth,
               className: "absolute left-0 border-b border-line-subtle",
-              style: { top: start, height: ROW_HEIGHT, width: "100%" },
+              style: { top: start, height: size.height, width: "100%" },
             };
             const press = () => {
               scroller.current?.focus({ preventScroll: true });
@@ -379,7 +451,11 @@ export function GridTable({
                   <div
                     role="gridcell"
                     aria-colspan={columns}
-                    {...cell(index, activeColumn, "sticky left-0 w-max gap-3 text-fg-muted")}
+                    {...cell(
+                      index,
+                      activeColumn,
+                      "sticky left-0 w-max items-center gap-3 text-fg-muted",
+                    )}
                     aria-colindex={1}
                     style={indent}
                   >
@@ -406,7 +482,7 @@ export function GridTable({
               <div key={key} {...row} aria-expanded={line.canOpen ? line.isOpen : undefined}>
                 <div
                   role="rowheader"
-                  {...cell(index, NAME, cx(nameCell, "gap-2"))}
+                  {...cell(index, NAME, cx(nameCell, "items-center gap-2"))}
                   style={{ ...indent, width: NAME_WIDTH }}
                 >
                   {line.canOpen ? (
@@ -433,14 +509,19 @@ export function GridTable({
                   )}
                 </div>
                 {visible.map(({ index: place, start: left }) => {
+                  const { value, note, spoken } = contentOf(line, place + 1);
+                  const typed =
+                    index === activeRow && place + 1 === activeColumn ? field : undefined;
+                  const hidden = spoken !== undefined || typed !== undefined || undefined;
+                  const noteId = `${cellId(index, place + 1)}-note`;
                   return (
                     <div
                       key={place}
                       role="gridcell"
-                      {...cell(index, place + 1, "justify-end tabular-nums")}
+                      {...cell(index, place + 1, "flex-col items-end justify-center tabular-nums")}
                       style={atColumn(left)}
                     >
-                      {field !== undefined && index === activeRow && place + 1 === activeColumn ? (
+                      {typed !== undefined && (
                         <CellField
                           label={intl.formatMessage(
                             { id: "planning.edit.field" },
@@ -449,21 +530,36 @@ export function GridTable({
                               period: period(periods[place + 1 - BEFORE_PERIODS] ?? ""),
                             },
                           )}
-                          typing={field}
+                          typing={typed}
                           wrongId={wrongId}
+                          noteId={ranges === undefined ? undefined : noteId}
                           onText={(text) => {
-                            setTyping({ ...field, text, wrong: false });
+                            setTyping({ ...typed, text, wrong: false });
                           }}
                           onSend={() => {
-                            send(field);
+                            send(typed);
                           }}
                           onStop={stopTyping}
                           onLeave={() => {
                             setTyping(undefined);
                           }}
                         />
-                      ) : (
-                        valueAt(line.row, place + 1)
+                      )}
+                      {(typed === undefined || ranges !== undefined) && (
+                        <span aria-hidden={hidden}>{value}</span>
+                      )}
+                      {ranges !== undefined && (
+                        <>
+                          <span
+                            aria-hidden={hidden}
+                            className="h-4 whitespace-nowrap text-xs text-fg-muted"
+                          >
+                            {note}
+                          </span>
+                          <span id={noteId} className="sr-only">
+                            {spoken}
+                          </span>
+                        </>
                       )}
                     </div>
                   );
@@ -492,6 +588,8 @@ interface CellFieldProps {
   typing: Typing;
   /** The element that says what is wrong. */
   wrongId: string;
+  /** The element that says the number and its range, whose line stays in sight under the field. */
+  noteId?: string;
   onText: (text: string) => void;
   onSend: () => void;
   /** Gives up, and the grid takes the focus. */
@@ -501,7 +599,16 @@ interface CellFieldProps {
 }
 
 /** The field over a cell. It takes the focus as it opens: with the number selected, or after the digit that opened it. */
-function CellField({ label, typing, wrongId, onText, onSend, onStop, onLeave }: CellFieldProps) {
+function CellField({
+  label,
+  typing,
+  wrongId,
+  noteId,
+  onText,
+  onSend,
+  onStop,
+  onLeave,
+}: CellFieldProps) {
   const field = useRef<HTMLInputElement>(null);
   const [selected] = useState(typing.text === typing.before);
   useLayoutEffect(() => {
@@ -515,9 +622,10 @@ function CellField({ label, typing, wrongId, onText, onSend, onStop, onLeave }: 
       autoComplete="off"
       aria-label={label}
       aria-invalid={typing.wrong || undefined}
-      aria-describedby={typing.wrong ? wrongId : undefined}
+      aria-describedby={cx(typing.wrong && wrongId, noteId) || undefined}
       className={cx(
-        "absolute inset-0 w-full border-2 bg-surface px-3 text-right tabular-nums focus:outline-none",
+        "absolute inset-x-0 top-0 w-full border-2 bg-surface px-3 text-right tabular-nums focus:outline-none",
+        noteId === undefined ? "h-full" : "h-7",
         typing.wrong ? "border-danger" : "border-accent",
       )}
       value={typing.text}

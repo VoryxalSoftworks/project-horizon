@@ -14,9 +14,11 @@ import { GridTable, type Typed } from "./GridTable";
 import { readPlan } from "./lifecycle";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
+import { RangeSwitch } from "./RangeSwitch";
 import { useCarried } from "./useCarried";
 import { useEdits } from "./useEdits";
 import { useGrid } from "./useGrid";
+import { useRanges } from "./useRanges";
 import { ViewControls } from "./ViewControls";
 import {
   addressOf,
@@ -107,6 +109,8 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   const [types, setTypes] = useState(() => typesOf(plan));
   const view = viewOf(search, levels, types);
   const grid = useGrid(plan.id, view);
+  const withRanges = view.ranges === true;
+  const ranges = useRanges(plan.id, view, withRanges, grid);
   /** A plan says its demand types only once it was opened: the first answer, or a refusal, means that it was. */
   const canAskTypes =
     types === null && (grid.state === "ready" || UNTYPED.has(grid.code ?? "")) ? grid.state : "no";
@@ -228,6 +232,14 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
         onView={show}
       />
       {demand !== undefined && <p className="text-sm">{demand}</p>}
+      <RangeSwitch
+        on={withRanges}
+        onChange={(on) => {
+          show({ ...latest.current, ranges: on || undefined }, true);
+        }}
+        ranges={ranges}
+        periods={grid.periods.length}
+      />
       <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
@@ -262,6 +274,7 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
             periods={grid.periods}
             bucket={view.bucket}
             levels={view.rows}
+            ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
             }}

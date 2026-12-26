@@ -17,6 +17,9 @@ import {
 export type Plan = components["schemas"]["PlanVersionOut"];
 export type Grid = components["schemas"]["GridOut"];
 export type GridRow = components["schemas"]["GridRowOut"];
+/** Without `levels`, which no screen shows. */
+export type GridRanges = Omit<components["schemas"]["GridRangesOut"], "levels">;
+export type RangeRow = components["schemas"]["RangeRowOut"];
 type GridQuery = components["schemas"]["GridQueryIn"];
 
 const PAGE = 50;
@@ -78,9 +81,8 @@ function ask(planId: string, query: GridQuery): Promise<Grid> {
   );
 }
 
-/** One page of the rows inside `path`; inside nothing, the first level's. */
-export function readRows(planId: string, view: View, path: Path, cursor?: string): Promise<Grid> {
-  return ask(planId, {
+function pageOf(view: View, path: Path, cursor?: string): GridQuery {
+  return {
     rows: view.rows,
     parents: path,
     filters: Object.entries(view.filters).flatMap(([name, codes]) =>
@@ -92,7 +94,27 @@ export function readRows(planId: string, view: View, path: Path, cursor?: string
     demand_type: view.type,
     limit: ROWS,
     cursor,
-  });
+  };
+}
+
+/** One page of the rows inside `path`; inside nothing, the first level's. */
+export function readRows(planId: string, view: View, path: Path, cursor?: string): Promise<Grid> {
+  return ask(planId, pageOf(view, path, cursor));
+}
+
+/** The ranges of the rows that `readRows` gives for the same page. */
+export function readRanges(
+  planId: string,
+  view: View,
+  path: Path,
+  cursor?: string,
+): Promise<GridRanges> {
+  return body(
+    api.POST("/v1/plan-versions/{plan_version_id}/grid:ranges", {
+      params: { path: { plan_version_id: planId } },
+      body: pageOf(view, path, cursor),
+    }),
+  );
 }
 
 /** The first members or nodes of a level that the plan has, to choose a filter from. */

@@ -121,11 +121,11 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 The grid is the most important screen.
 
-**Implemented** (`features/planning`, #30, #432): reading a plan version and editing it. It shows one measure, `consensus`: the forecast with the plan's edits.
+**Implemented** (`features/planning`, #30, #432, #426): reading a plan version, with its ranges, and editing it. It shows one measure, `consensus`: the forecast with the plan's edits.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
 - **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
-- **The view is in the URL:** levels, open rows, filters, period length, dates and the kind of demand. What the plan's hierarchies do not have is left out. A view whose address would be too long to load again (6,000 characters) is refused with a message.
+- **The view is in the URL:** levels, open rows, filters, period length, dates, the kind of demand and whether the ranges show. What the plan's hierarchies do not have is left out. A view whose address would be too long to load again (6,000 characters) is refused with a message.
 - **First opening.** While the API answers `409 grid_not_ready`, the screen says that the plan is being prepared and asks again every 3 s, for 5 minutes at most.
 - **Only the visible cells are in the page.** The table is one stop of the Tab key (`role="treegrid"`), and `aria-activedescendant` names the current cell, which stays in the page when it scrolls away. Arrows, Home, End, Page Up and Page Down move it, with Ctrl to the first and last rows. Right opens a row, Left closes it or goes to the row it is in, and Enter does what the row's button does.
 
@@ -139,6 +139,12 @@ The grid is the most important screen.
 - **Pending, applied, refused.** The cell keeps its number until the edit is applied: a total that can still be refused must not look saved. A status line says where the edits are. The list of edits is read every second, every 5 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again.
 - **Reading the numbers again.** When an edit ended that the grid does not have, or its pages are of before and after one, all its loaded pages are read again and changed at once. Open rows, the scroll and the current cell stay.
 - **The list of edits** has each one's date, author ("you", or another person: the API has no names), scope by code, reason and state. An applied edit can be undone, with a reason. When later edits stand on it, the dialog names those to undo first.
+
+**Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
+
+- **The numbers go first.** Each page of rows on screen is asked for its ranges when no request for numbers waits, from the top down, 2 at a time; until then the line shows "…". Those read stay while the view does, also when they come after the switch was turned off. A failure is one message with a way to ask again, and the numbers stay.
+- **What they do not cover is said in words:** what a range means and that the largest groups cannot be checked, beside the switch; "not tested" in the header of the weeks past the run's backtest; "4 of 12 measured" under the number of series; "no range" in a cell. Months and quarters are not asked for. For a run without ranges the first answer says so, and no other row asks.
+- **Beside edits.** The range is the forecast's, and an edit does not move it. Under a number that an edit changed, the line says "forecast 65,012 – 80,144", and a screen reader hears both numbers. The numbers are read again after an edit, the ranges are not. While a number is typed, its range stays in sight under the field.
 
 Requirements and design of the whole grid, edits included:
 

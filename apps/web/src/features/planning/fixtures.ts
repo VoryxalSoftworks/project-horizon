@@ -115,3 +115,25 @@ export function planApi(path: string, made = plan): Response | undefined {
     levels: LEVELS[name],
   });
 }
+
+type GridRanges = components["schemas"]["GridRangesOut"];
+
+/** The ranges of the rows that `answer` gives: a tenth around each number of the forecast. */
+export function rangesOf(query: GridQuery, pageSize = 200): GridRanges {
+  const { demand_type, periods, rows, next_cursor } = answer(query, pageSize);
+  return {
+    demand_type,
+    unavailable: null,
+    levels: [0.1, 0.9],
+    periods,
+    measured_periods: periods.length,
+    rows: rows.map(({ code, series, values }) => ({
+      code,
+      series,
+      measured_series: series,
+      low: values.map((value) => value * 0.9),
+      high: values.map((value) => value * 1.1),
+    })),
+    next_cursor,
+  };
+}

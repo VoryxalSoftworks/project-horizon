@@ -1,25 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError } from "../../lib/apiError";
 import { readRows, type Grid, type GridRow } from "./api";
-import { pathKey, type Path, type View } from "./view";
+import { codeOf, patiently } from "./patience";
+import { gridKey, pathKey, type Path, type View } from "./view";
 
-/** While a plan is prepared for its first opening: how often it is asked for again, and for how many times. */
-export const PREPARING_MS = 3000;
-export const PREPARING_LIMIT = 100; // five minutes
-/** Failures that pass, with how long to wait and how many times in all. A request that waits keeps its place, so a view
- * with many open rows goes at the pace the API allows. */
-const PASSING: Record<string, { wait: number; tries: number } | undefined> = {
-  grid_not_ready: { wait: PREPARING_MS, tries: PREPARING_LIMIT },
-  rate_limited: { wait: 5000, tries: 24 },
-  serving_busy: { wait: 2000, tries: 5 },
-};
-/** Failures that pass too, once the plan is known to be on its way. */
-const PASSING_WHILE_PREPARING = new Set(["unreachable", "serving_busy", "workflows_unavailable"]);
-function passingOf(code: string, preparing: boolean) {
-  const known = preparing && PASSING_WHILE_PREPARING.has(code) ? "grid_not_ready" : code;
-  return PASSING[known];
-}
+export { PREPARING_MS } from "./patience";
 
 /** Rows read at once: a view opened from its address can have many open rows, and the tenant's readers share a limit. */
 const AT_ONCE = 4;
@@ -27,12 +12,20 @@ const AT_ONCE = 4;
 /** The rows inside one row, a page at a time. */
 interface Inside {
   rows: GridRow[];
+  /** What each page here was asked with. */
+  cursors: (string | undefined)[];
   /** The edits that all of its numbers include, and those that some do: pages can come before and after an edit. */
   seq: number;
   newest: number;
   next: string | null;
   loading: boolean;
   code?: string;
+}
+
+/** A page of rows that is here, as it was asked for. */
+export interface RowsPage {
+  path: Path;
+  cursor: string | undefined;
 }
 
 /** One line of the table, from top to bottom. */
@@ -49,6 +42,8 @@ export interface GridState {
   /** The demand of every number here, as the API says it; null for a plan without types. */
   demand: Grid["demand_type"];
   lines: Line[];
+  /** The pages of the lines, from top to bottom. */
+  pages: RowsPage[];
   /** The edits that every number here includes, and the newest that one of them does. */
   seq: number;
   newest: number;
@@ -85,23 +80,20 @@ const nothing = (key: string): Read => ({
   inside: new Map(),
 });
 
-const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "unexpected");
-
 /** The first page failed: there is nothing to read again, but to try. */
 const isMissing = ({ rows, code }: Inside) => rows.length === 0 && code !== undefined;
 
 /** The rows inside a row with one more page of them. */
-function withPage(before: Inside | undefined, answer: Grid): Inside {
+function withPage(before: Inside | undefined, answer: Grid, cursor?: string): Inside {
   return {
     rows: [...(before?.rows ?? []), ...answer.rows],
+    cursors: [...(before?.cursors ?? []), cursor],
     seq: Math.min(before?.seq ?? Infinity, answer.seq),
     newest: Math.max(before?.newest ?? 0, answer.seq),
     next: answer.next_cursor,
     loading: false,
   };
 }
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Running {
   key: string;
@@ -111,8 +103,8 @@ interface Running {
 
 /** The rows of a view: the first level's, and those inside each open row. An answer for an earlier view is dropped. */
 export function useGrid(planId: string, view: View): GridState {
-  const { open, ...asked } = view;
-  const key = JSON.stringify([planId, asked]);
+  const { open } = view;
+  const key = gridKey(planId, view);
   const [stored, setRead] = useState(() => nothing(key));
   const read = stored.key === key ? stored : nothing(key);
   /** The requests of the view on screen, by the row they are inside of. */
@@ -122,32 +114,23 @@ export function useGrid(planId: string, view: View): GridState {
     setRead((before) => update(before.key === key ? before : nothing(key)));
   };
 
-  const attempt = async (mine: Running, path: Path, cursor?: string): Promise<Grid> => {
-    let preparing = false;
-    for (let tries = 1; ; tries += 1) {
-      try {
-        return await readRows(planId, view, path, cursor);
-      } catch (error) {
-        const code = codeOf(error);
-        preparing ||= code === "grid_not_ready";
-        const passing = passingOf(code, preparing);
-        if (passing === undefined || tries >= passing.tries || running.current !== mine)
-          throw error;
-        if (preparing)
-          change((before) => (before.preparing ? before : { ...before, preparing: true }));
-        await wait(passing.wait);
-        if (running.current !== mine) throw error;
-      }
-    }
-  };
+  const attempt = (mine: Running, path: Path, cursor?: string): Promise<Grid> =>
+    patiently(
+      () => readRows(planId, view, path, cursor),
+      () => running.current === mine,
+      () => {
+        change((before) => (before.preparing ? before : { ...before, preparing: true }));
+      },
+    );
 
   /** What is inside a row, as far down as it was read before. */
   const again = async (mine: Running, path: Path, count: number) => {
     let inside: Inside | undefined;
     let pending: boolean;
     do {
-      const answer = await attempt(mine, path, inside?.next ?? undefined);
-      inside = withPage(inside, answer);
+      const cursor: string | undefined = inside?.next ?? undefined;
+      const answer = await attempt(mine, path, cursor);
+      inside = withPage(inside, answer, cursor);
       ({ pending } = answer);
     } while (inside.next !== null && inside.rows.length < count);
     return { inside, pending };
@@ -227,11 +210,14 @@ export function useGrid(planId: string, view: View): GridState {
     mine.inside.add(name);
     attempt(mine, path, cursor).then(
       (answer) => {
-        settle((before) => withPage(cursor === undefined ? undefined : before, answer), answer);
+        settle(
+          (before) => withPage(cursor === undefined ? undefined : before, answer, cursor),
+          answer,
+        );
       },
       (error: unknown) => {
         settle((before) => ({
-          ...(before ?? { rows: [], seq: Infinity, newest: 0, next: null }),
+          ...(before ?? { rows: [], cursors: [], seq: Infinity, newest: 0, next: null }),
           loading: false,
           code: codeOf(error),
         }));
@@ -239,7 +225,11 @@ export function useGrid(planId: string, view: View): GridState {
     );
   };
 
-  const { lines, missing } = linesOf(read.inside, new Set(open.map(pathKey)), view.rows.length);
+  const { lines, pages, missing } = linesOf(
+    read.inside,
+    new Set(open.map(pathKey)),
+    view.rows.length,
+  );
 
   useEffect(() => {
     running.current = { key, inside: new Set(), refreshing: false };
@@ -263,6 +253,7 @@ export function useGrid(planId: string, view: View): GridState {
     periods: read.periods,
     demand: read.demand,
     lines,
+    pages,
     seq: Math.min(...here.map(({ seq }) => seq)), // Infinity without any: nothing to read again
     newest: Math.max(0, ...here.map(({ newest }) => newest)),
     pending: read.pending,
@@ -294,10 +285,12 @@ function stateOf(first: Inside | undefined, preparing: boolean): GridState["stat
 function linesOf(inside: Read["inside"], open: ReadonlySet<string>, depth: number) {
   const lines: Line[] = [];
   const missing: Path[] = [];
+  const pages: RowsPage[] = [];
   const add = (path: Path) => {
     const name = pathKey(path);
     const found = inside.get(name);
     if (found === undefined) missing.push(path);
+    pages.push(...(found?.cursors ?? []).map((cursor) => ({ path, cursor })));
     for (const row of found?.rows ?? []) {
       const at = [...path, row.code];
       const key = pathKey(at);
@@ -313,5 +306,5 @@ function linesOf(inside: Read["inside"], open: ReadonlySet<string>, depth: numbe
     else if (found.next !== null) lines.push({ kind: "more", ...rest });
   };
   add([]);
-  return { lines, missing };
+  return { lines, pages, missing };
 }

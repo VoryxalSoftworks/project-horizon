@@ -964,5 +964,18 @@
   "notifications.preferences.saved": "Preferencias guardadas.",
   "notifications.error.unauthenticated": "Inicie sesión para continuar.",
   "notifications.error.unreachable": "No se pudo contactar el servidor.",
-  "notifications.error.generic": "Algo salió mal. Intente de nuevo."
+  "notifications.error.generic": "Algo salió mal. Intente de nuevo.",
+  "planning.ranges.show": "Mostrar rangos",
+  "planning.ranges.about": "Cerca de 8 de cada 10 semanas deberían quedar entre los dos valores. El rango es del pronóstico estadístico. Donde un número fue ajustado, el rango sigue siendo el del pronóstico. Los rangos no se pueden sumar. Para los grupos más grandes, como toda la empresa, hay pocos datos para comprobarlo.",
+  "planning.ranges.weeks_only": "Solo las semanas tienen rango. Los números de abajo son correctos.",
+  "planning.ranges.run_without_errors": "El pronóstico de este plan no guardó lo que los rangos necesitan. Un plan hecho con un pronóstico más nuevo los tiene.",
+  "planning.ranges.untested": "El pronóstico no se probó tan adelante como las semanas marcadas “no probada”: sus rangos probablemente son demasiado estrechos.",
+  "planning.ranges.untestedColumn": "no probada",
+  "planning.ranges.measured": "{measured} de {series} medidas",
+  "planning.ranges.none": "sin rango",
+  "planning.ranges.spoken": "{value}, de {low} a {high}",
+  "planning.ranges.forecast": "pronóstico {low} – {high}",
+  "planning.ranges.spokenEdited": "{value}, ajustado. El pronóstico es {forecast}, de {low} a {high}",
+  "planning.ranges.spokenNone": "{value}, sin rango",
+  "planning.ranges.failed": "No se pudieron leer los rangos. Los números no se ven afectados."
 }

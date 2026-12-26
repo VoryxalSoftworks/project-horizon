@@ -4,6 +4,7 @@ import {
   addressOf,
   defaultRows,
   fitsAddress,
+  gridKey,
   levelName,
   levelsInside,
   searchOf,
@@ -33,9 +34,23 @@ describe("the view in the address", () => {
       bucket: "month" as const,
       first: "2027-01-04",
       last: "2027-06-30",
+      ranges: true as const,
     };
     expect(searchOf(search)).toEqual(search);
     expect(addressOf(viewOf(search, levels, []), levels, [])).toEqual(search);
+  });
+
+  it("shows the ranges only when it says so", () => {
+    expect(viewOf(searchOf({}), levels, []).ranges).toBeUndefined();
+    for (const other of [false, "true", 1]) expect(searchOf({ ranges: other })).toEqual({});
+  });
+
+  it("depends on neither the open rows nor the ranges for its numbers", () => {
+    const view = viewOf({ bucket: "week" }, levels, []);
+    const key = gridKey("plan", view);
+    expect(gridKey("plan", { ...view, open: [["A"]], ranges: true })).toBe(key);
+    expect(gridKey("plan", { ...view, bucket: "month" })).not.toBe(key);
+    expect(gridKey("other", view)).not.toBe(key);
   });
 
   it("says nothing of the default view: the products from the top down", () => {
