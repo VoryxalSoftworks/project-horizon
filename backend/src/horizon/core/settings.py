@@ -292,7 +292,7 @@ class Settings(BaseSettings):
                     defaults.update(_LOCAL_ONLY_DEFAULTS)
                 role = _local_database_role.get()
                 defaults |= {"pg_user": role, "pg_password": local_password(role)}
-                if role == ADMIN:
+                if role in (ADMIN, OFFBOARD):  # the job that erases a tenant deletes as the administrator
                     defaults |= {
                         "ch_admin_user": LOCAL_CLICKHOUSE_ADMIN[0],
                         "ch_admin_password": LOCAL_CLICKHOUSE_ADMIN[1],

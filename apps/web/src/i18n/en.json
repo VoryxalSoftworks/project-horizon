@@ -641,6 +641,8 @@
   "admin.action.snapshot.created": "Data version: created",
   "admin.action.subscription.changed": "Subscription: changed",
   "admin.action.tenant.closed": "Organization: closed",
+  "admin.action.tenant.erased": "Organization: erased",
+  "admin.action.tenant.erasure_begun": "Organization: erasure begun",
   "admin.action.tenant.created": "Organization: created",
   "admin.action.tenant.reopened": "Organization: reopened",
   "admin.action.tenant.retention_held": "Organization: deletion of old runs and plans on hold",

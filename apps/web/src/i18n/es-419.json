@@ -641,6 +641,8 @@
   "admin.action.snapshot.created": "Versión de los datos: creada",
   "admin.action.subscription.changed": "Suscripción: modificada",
   "admin.action.tenant.closed": "Organización: cerrada",
+  "admin.action.tenant.erased": "Organización: borrada",
+  "admin.action.tenant.erasure_begun": "Organización: borrado iniciado",
   "admin.action.tenant.created": "Organización: creada",
   "admin.action.tenant.reopened": "Organización: reabierta",
   "admin.action.tenant.retention_held": "Organización: eliminación de pronósticos y planes antiguos suspendida",

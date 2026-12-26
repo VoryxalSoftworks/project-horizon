@@ -21,6 +21,9 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
     python -m horizon.entrypoints.admin tenant-close --tenant <id> --slug acme --reference <request id>
     python -m horizon.entrypoints.admin tenant-reopen --tenant <id> --slug acme
+    python -m horizon.entrypoints.admin tenant-erase-preview --tenant <id>
+    python -m horizon.entrypoints.admin tenant-erase --tenant <id> --slug acme --reference <request id>
+        --closing <closing id>
     python -m horizon.entrypoints.admin user-export --user <id> --reference <request id> --output <new file>
     python -m horizon.entrypoints.admin user-correct --user <id> --reference <request id> --changes <JSON file>
     python -m horizon.entrypoints.admin user-delete --user <id> --reference <request id> --email-file <file>
@@ -86,6 +89,10 @@ the user enrols again at their next sign-in, so the operator first confirms who 
 `tenant-close` ends the access of a tenant that leaves, and starts the 14 days after which its data may be erased;
 `tenant-reopen` undoes it (ADR-0026, docs/04-operations/tenant-offboarding.md). Neither deletes anything. They ask for
 the tenant's slug besides its id, and run with the database role `offboard_rt`, which no running process holds.
+`tenant-erase` erases a closed tenant once the 14 days are over, FOR GOOD, in ClickHouse, the lake, Keycloak and
+PostgreSQL (ADR-0028). It wants the id of the closing too, which `tenant-erase-preview` prints with what each store
+holds and every reason to refuse. The same command goes on after a stop, and once done looks for what was written since.
+It needs the settings of every store, the ClickHouse administrator's included, and the lake identity `offboard`.
 `user-export`, `user-correct` and `user-delete` answer a user who asks for their data, its correction or its deletion
 (ADR-0027, docs/04-operations/data-subject-requests.md), in Keycloak and in every tenant, with the database role
 `subject_rt`, which no running process holds either. Personal data goes in and out through files, never through the
@@ -109,13 +116,15 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 import httpx
+from temporalio.service import RPCError
 
 from horizon.core import model_weights
 from horizon.core.clickhouse import (
@@ -136,7 +145,9 @@ from horizon.core.platform.key_service import KeyServiceError, tenant_key_creato
 from horizon.core.platform.object_storage import ObjectStorage, ObjectStorageError
 from horizon.core.settings import Settings, SettingsError, load_settings
 from horizon.core.temporal import connect
+from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.ending import WorkflowsStillOpen
 from horizon.core.workflows.outbox_dispatch import parked_count, redrive_parked
 from horizon.core.workflows.runs import StartedRuns
 from horizon.ml.foundation import PRETRAINED
@@ -155,6 +166,8 @@ from horizon.modules.tenancy import api as tenancy
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
 # Commands that end or restore a tenant's access, with a database role of their own (ADR-0026).
 _CLOSING = frozenset({"tenant-close", "tenant-reopen"})
+# Commands that erase a closed tenant, with the same role (ADR-0028).
+_ERASING = frozenset({"tenant-erase-preview", "tenant-erase"})
 # Commands that answer a data subject, with a database role of their own (ADR-0027).
 _SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
@@ -193,6 +206,7 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
 
 async def _enroll_retention_of(unit_of_work: UnitOfWork, tenant_id: UUID) -> None:
     context, now = operator_context(tenant_id), datetime.now(UTC)
+    await tenancy.refuse_erased(unit_of_work, context)
     await enroll_retention(unit_of_work, context, now=now)
     await planning.enroll_plan_retention(unit_of_work, context, now=now)
     await enroll_run_retention(unit_of_work, context, now=now)
@@ -206,10 +220,12 @@ async def _set_plan(
     frozen_plan_years: int | Literal["plan"] | None,
 ) -> None:
     engine = create_database_engine(settings)
+    unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
     try:
+        await tenancy.refuse_erased(unit_of_work, context)
         await billing.set_plan(
-            UnitOfWork(engine),
-            operator_context(tenant_id),
+            unit_of_work,
+            context,
             plan,
             active_series_limit=active_series_limit,
             frozen_plan_years=frozen_plan_years,
@@ -224,7 +240,9 @@ async def _enroll(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await billing.enroll(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+            unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+            await tenancy.refuse_erased(unit_of_work, context)
+            await billing.enroll(unit_of_work, context, now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -268,7 +286,9 @@ async def _enroll_audit(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await audit.enroll(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+            unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+            await tenancy.refuse_erased(unit_of_work, context)
+            await audit.enroll(unit_of_work, context, now=datetime.now(UTC))
     finally:
         await engine.dispose()
 
@@ -280,9 +300,10 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
         raise SettingsError("a re-drive issues a tenant grant; set HORIZON_KEY_SERVICE and HORIZON_GRANT_KEY")
     engine = create_database_engine(settings)
     try:
-        client = await connect(settings)
         context = operator_context(tenant_id)
         unit_of_work = UnitOfWork(engine)
+        await tenancy.refuse_erased(unit_of_work, context)
+        client = await connect(settings)
         runs = StartedRuns.in_postgres(unit_of_work)
         return await request_redrive(
             unit_of_work,
@@ -298,9 +319,10 @@ async def _redrive(settings: Settings, tenant_id: UUID, run_id: UUID) -> str:
 async def _redrive_outbox(settings: Settings, tenant_id: UUID, topic: str | None) -> dict[str, int]:
     """Re-drive the tenant's parked outbox events, audited per topic in the same transaction."""
     engine = create_database_engine(settings)
-    context = operator_context(tenant_id)
+    unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
     try:
-        async with UnitOfWork(engine).transaction(context) as connection:
+        await tenancy.refuse_erased(unit_of_work, context)
+        async with unit_of_work.transaction(context) as connection:
             redriven = await redrive_parked(connection, context, topic)
             for name, count in redriven.items():
                 await audit.record(
@@ -429,6 +451,63 @@ async def _reopen_tenant(settings: Settings, tenant_id: UUID, slug: str) -> bool
             )
     finally:
         await engine.dispose()
+
+
+@asynccontextmanager
+async def _erasure(
+    settings: Settings, tenant_id: UUID
+) -> AsyncIterator[tuple[UnitOfWork, TenantContext, list[tenancy.ErasedStore], tenancy.TemporalWorkflows]]:
+    """The stores that an erasure reaches, in the order it empties them. Raises `SettingsError` when one is not set: an
+    erasure never skips a store."""
+    clickhouse, identities = ClickHouse.from_settings(settings), TenantIdentities.from_settings(settings)
+    administrator = admin_credentials(settings)
+    if clickhouse is None or identities is None or administrator is None:
+        raise SettingsError("set HORIZON_CH_URL, HORIZON_CH_KEY, HORIZON_CH_ADMIN_USER and HORIZON_CH_ADMIN_PASSWORD")
+    if settings.s3_bucket is None:
+        raise SettingsError("set HORIZON_S3_BUCKET")
+    engine, storage, context = (
+        create_database_engine(settings),
+        ObjectStorage.from_settings(settings),
+        operator_context(tenant_id),
+    )
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            directory = tenancy.KeycloakOrganizations.from_settings(settings, http)
+            stores: list[tenancy.ErasedStore] = [
+                tenancy.ClickHouseStore(clickhouse, administrator, identities, context),
+                tenancy.LakeStore(storage, context),
+                tenancy.IdentityStore(directory, tenant_id),
+            ]
+            workflows = tenancy.TemporalWorkflows(await connect(settings), context)
+            yield UnitOfWork(engine), context, stores, workflows
+    finally:
+        storage.close()
+        await clickhouse.aclose()
+        await engine.dispose()
+
+
+async def _preview_erasure(settings: Settings, tenant_id: UUID) -> tenancy.ErasurePreview:
+    async with _erasure(settings, tenant_id) as (unit_of_work, context, stores, workflows):
+        return await tenancy.preview_erasure(
+            unit_of_work, context, stores=stores, workflows=workflows, allowed=[audit.AUDIT_KIND]
+        )
+
+
+async def _erase_tenant(
+    settings: Settings, tenant_id: UUID, slug: str, reference: str, closing_id: UUID
+) -> tenancy.Erased:
+    async with _erasure(settings, tenant_id) as (unit_of_work, context, stores, workflows):
+        return await tenancy.erase_tenant(
+            unit_of_work,
+            context,
+            slug=slug,
+            reference=reference,
+            closing_id=closing_id,
+            actor=Actor.operator("tenant-erase"),
+            stores=stores,
+            workflows=workflows,
+            allowed=[audit.AUDIT_KIND],
+        )
 
 
 async def _export_user(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
@@ -715,12 +794,39 @@ def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _erasure_command(arguments: argparse.Namespace, settings: Settings) -> int:
+    if arguments.command == "tenant-erase":
+        erased = asyncio.run(
+            _erase_tenant(settings, arguments.tenant, arguments.slug, arguments.reference, arguments.closing)
+        )
+        for store, count in erased.now.items():
+            print(f"{store}: {count} erased")
+        if not erased.now:
+            print("nothing of the tenant was left")
+        print(f"nothing is left since {erased.erasure.erased_at:%Y-%m-%d %H:%M} UTC. Run this again tomorrow, to look")
+        return 0
+    found = asyncio.run(_preview_erasure(settings, arguments.tenant))
+    print(f"tenant {found.tenant.id} ({found.tenant.slug}, {found.tenant.name}): {found.tenant.status}")
+    if found.closing is not None:
+        closing = found.closing
+        print(f"closing {closing.id}, reference {closing.reference}, closed {closing.closed_at:%Y-%m-%d %H:%M} UTC")
+    for store, held in found.held.items():
+        print(f"{store}: {json.dumps({name: count for name, count in held.items() if count})}")
+    if found.erasure is not None:
+        print(f"its erasure began {found.erasure.begun_at:%Y-%m-%d %H:%M} UTC: tenant-erase goes on with it")
+        return 0
+    for reason in found.refusals:
+        print(f"refused: {reason}")
+    print("it may not be erased now" if found.refusals else "tenant-erase would erase all of this FOR GOOD")
+    return 1 if found.refusals else 0
+
+
 def _database_role(command: str) -> str:
     if command in _MEMBERS:
         return IDENTITY
     if command in _SUBJECT:
         return SUBJECT
-    return OFFBOARD if command in _CLOSING else API
+    return OFFBOARD if command in _CLOSING | _ERASING else API
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -794,7 +900,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     close = commands.add_parser("tenant-close", help="end a tenant's access and start its waiting period")
     close.add_argument("--reference", required=True, help="the id of the customer's written request, no names")
     reopen = commands.add_parser("tenant-reopen", help="undo a tenant's closing")
-    for command in (close, reopen):
+    preview_erasure = commands.add_parser(
+        "tenant-erase-preview", help="print what a closed tenant holds and why it may not be erased yet"
+    )
+    preview_erasure.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    erase_tenant = commands.add_parser(
+        "tenant-erase",
+        help="erase a closed tenant in every store, for good; run again to go on, or to look once more",
+    )
+    erase_tenant.add_argument("--reference", required=True, help="the reference it was closed with")
+    erase_tenant.add_argument("--closing", type=UUID, required=True, help="the closing's id, from the preview")
+    for command in (close, reopen, erase_tenant):
         command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
         command.add_argument("--slug", required=True, help="the tenant's slug, typed: it must match the id")
     export = commands.add_parser("user-export", help="write what is held about a user to a new file")
@@ -819,12 +935,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     check.add_argument("--to", dest="end", type=date.fromisoformat, help="last day, UTC (default: the last sealed)")
     arguments = parser.parse_args(argv)
 
-    if arguments.command in ("set-plan", "billing-enroll"):
-        return _billing_command(arguments)
-    if arguments.command in ("projection-retention-enroll", "projection-redrive"):
-        return _projection_command(arguments)
-    if arguments.command in ("outbox-parked", "outbox-redrive"):
-        return _outbox_command(arguments)
+    try:
+        if arguments.command in ("set-plan", "billing-enroll"):
+            return _billing_command(arguments)
+        if arguments.command in ("projection-retention-enroll", "projection-redrive"):
+            return _projection_command(arguments)
+        if arguments.command in ("outbox-parked", "outbox-redrive"):
+            return _outbox_command(arguments)
+    except tenancy.TenantErased as error:
+        print(f"{error.code}: {error}", file=sys.stderr)
+        return 1
 
     if arguments.command == "publish-weights":
         try:
@@ -854,7 +974,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"configuration: {error}", file=sys.stderr)
             return 2
         if enrolling:
-            asyncio.run(_enroll_audit(settings, tenant_ids))
+            try:
+                asyncio.run(_enroll_audit(settings, tenant_ids))
+            except tenancy.TenantErased as error:
+                print(f"{error.code}: {error}", file=sys.stderr)
+                return 1
             print(f"daily audit due for {len(tenant_ids)} tenant(s)")
             return 0
         period = None if arguments.command == "audit-seal" else (arguments.start, arguments.end or date.max)
@@ -886,6 +1010,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command in _ERASING:
+            return _erasure_command(arguments, settings)
         if arguments.command in _SUBJECT:
             return _subject_command(arguments, settings)
         if arguments.command == "deactivate-user":
@@ -952,6 +1078,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except KeyServiceError as error:
         print(f"key service: {error}. Once that is solved, run the same command again", file=sys.stderr)
+        return 1
+    except (ClickHouseError, ObjectStorageError, WorkflowsStillOpen, RPCError) as error:  # tenant-erase
+        print(f"{type(error).__name__}: {error}. Once that is solved, run the same command again", file=sys.stderr)
         return 1
     print(f"tenant created: {tenant.id} ({tenant.slug})")
     clickhouse = _admin_settings()

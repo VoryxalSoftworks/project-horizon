@@ -231,6 +231,8 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
 | `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
 | `closing_changed` | 409 | Closing changed meanwhile | `modules.tenancy.domain.errors` |
+| `erasure_refused` | 409 | Erasure refused | `modules.tenancy.domain.errors` |
+| `tenant_erased` | 409 | Tenant erased | `modules.tenancy.domain.errors` |
 | `invalid_reference` | 422 | Invalid reference | `modules.tenancy.domain.errors` |
 | `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
 | `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
