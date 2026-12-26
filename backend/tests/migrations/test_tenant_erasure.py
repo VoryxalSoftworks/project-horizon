@@ -12,7 +12,7 @@ import pytest
 from erasure_support import Bound, Connect, closed, rows_of
 from test_cross_tenant_storage import ACME, GLOBEX, populate
 
-from horizon.core.db_roles import ADMIN, OFFBOARD, OWNER, RUNTIME_ROLES
+from horizon.core.db_roles import ADMIN, API, OFFBOARD, OWNER, RUNTIME_ROLES
 from horizon.core.retention import KEPT_AFTER_ERASURE, POSTGRESQL, EnforcedBy
 
 pytestmark = pytest.mark.integration
@@ -263,7 +263,9 @@ def test_only_the_commands_role_may_and_only_as_it_should(migrated: str, connect
             "AND p.prorettype <> 'trigger'::regtype",
             list(RUNTIME_ROLES),
         )
-        assert len(granted) == 5 and all(row["roles"] == [OFFBOARD] for row in granted)
+        roles = {row["name"]: row["roles"] for row in granted}
+        assert roles.pop("tenancy.expire_erased(timestamp with time zone)") == [API]
+        assert len(roles) == 8 and all(each == [OFFBOARD] for each in roles.values())
         deletes = await admin.fetchval(
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
             "WHERE n.nspname !~ '^pg_' AND c.relkind IN ('r', 'p') "
@@ -287,7 +289,7 @@ def test_the_catalog_says_what_goes(migrated: str, connect: Connect) -> None:
     async def scenario(admin: asyncpg.Connection, _: Bound) -> None:
         tables = await admin.fetch("SELECT * FROM tenancy.tables_of_tenants()")
         assert {row["table_name"] for row in tables if row["kept"]} == set(KEPT_AFTER_ERASURE)
-        assert all(KEPT_AFTER_ERASURE.values()), "a kept table says why"
+        assert all(each.why and each.how_long and each.basis for each in KEPT_AFTER_ERASURE.values())
         assert max(row["height"] for row in tables) < 50, "the foreign keys form a circle: nothing could go first"
         of_nobody = {name for name, each in POSTGRESQL.items() if each.by is EnforcedBy.NOBODY}
         assert {row["table_name"] for row in tables} == set(POSTGRESQL) - of_nobody - {"tenancy.tenants"}

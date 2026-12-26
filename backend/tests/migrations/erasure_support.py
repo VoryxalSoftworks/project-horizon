@@ -34,6 +34,22 @@ async def closed(admin: asyncpg.Connection, tenant: UUID, slug: str, *, days_ago
     return closing
 
 
+async def address_rule(owner: asyncpg.Connection, period: str = "6 months") -> None:
+    """What #498 brings: the function that says how long the audit log keeps addresses and browsers."""
+    await owner.execute(
+        "CREATE OR REPLACE FUNCTION audit.address_retention() RETURNS interval LANGUAGE sql IMMUTABLE "
+        f"AS $$ SELECT interval '{period}' $$"  # noqa: S608 - the tests' own values
+    )
+
+
+async def later(admin: asyncpg.Connection, tenant: UUID, days: int) -> None:
+    """Move the tenant's erasure into the past, as if `days` had gone by since."""
+    moved = ", ".join(
+        f"{at} = {at} - make_interval(days => $2)" for at in ("begun_at", "found_at", "erased_at", "certified_at")
+    )
+    await admin.execute(f"UPDATE tenancy.erasures SET {moved} WHERE tenant_id = $1", tenant, days)  # noqa: S608
+
+
 async def rows_of(admin: asyncpg.Connection, tenant: UUID) -> dict[str, list[str]]:
     """Every row of the tenant in every table, as text."""
     tables = await admin.fetch(

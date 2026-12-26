@@ -5,8 +5,8 @@ the declaration with the databases' catalogs, the lake's layout and the bucket p
 until someone decides how long it stays. The same test checks that what is named does enforce it, and that 02 §6 says
 the same.
 
-`ERASURE` is what is left when nothing else deletes a row: it stays until its tenant is erased, which is issue #462 and
-does not exist yet. It is a statement of what happens, not a period someone chose.
+`ERASURE` is what is left when nothing else deletes a row: it stays until its tenant is erased (ADR-0028). It is a
+statement of what happens, not a period someone chose. `KEPT_AFTER_ERASURE` is what an erasure leaves, and why.
 """
 
 from __future__ import annotations
@@ -66,6 +66,12 @@ _DEMAND = Retention(
     "ingestion.remove_demand_snapshots",
 )
 _STOCK = Retention(_DEMAND.record_class, _DEMAND.kept, EnforcedBy.FUNCTION, "ingestion.remove_inventory_snapshots")
+_ERASED = Retention(
+    RecordClass.EVIDENCE,
+    "5 years after the certificate of the tenant's erasure",
+    EnforcedBy.FUNCTION,
+    "tenancy.expire_erased",
+)
 _EVENTS = Retention(RecordClass.TECHNICAL, "7 days after delivery", EnforcedBy.WORKFLOW, "outbox-dispatch")
 
 POSTGRESQL: Mapping[str, Retention] = {
@@ -148,27 +154,48 @@ POSTGRESQL: Mapping[str, Retention] = {
     ),
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
-    "tenancy.closings": _until_erased(RecordClass.EVIDENCE),
-    "tenancy.erasures": _until_erased(RecordClass.EVIDENCE),
+    "tenancy.closings": _ERASED,
+    "tenancy.erasures": _ERASED,
     "tenancy.feature_flags": _CONFIGURATION,
     "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
     "tenancy.members": _MEMBER,
     "tenancy.retention_holds": _CONFIGURATION,
-    "tenancy.tenants": _until_erased(RecordClass.CONFIGURATION),
+    "tenancy.tenants": Retention(_CONFIGURATION.record_class, _ERASED.kept, _ERASED.by, _ERASED.name),
     "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
     "webhooks.endpoints": _CONFIGURATION,
 }
 
+BACKUP_DAYS = 35  # the longest life of a copy of any store (12-observability-and-reliability §4, #119)
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """A table that stays after its tenant's erasure."""
+
+    why: str
+    how_long: str
+    basis: str  # the law's text; what is a reading of it is in 08-multi-tenancy-and-security §8
+
+
+_PAPERS = "Código Civil, art. 1.194 and art. 206, §5, I"
+_AFTER = "5 years after the certificate"
+
 # The tables that the erasure of a tenant leaves, each with its reason. Every other one with a `tenant_id` is erased,
 # with nothing to declare: the database takes them from its catalog (`tenancy.kept_after_erasure`, which a test compares
 # with this).
-KEPT_AFTER_ERASURE: Mapping[str, str] = {
-    "audit.events": "The record of what was done with the data. Append-only and sealed",
-    "billing.usage_daily": "Supports what was charged",
-    "billing.usage_warnings": "Supports what was charged",
-    "tenancy.closings": "Proves who asked for the end, and when",
-    "tenancy.erasures": "Proves the erasure",
-    "tenancy.retention_holds": "A hold forbids the erasure. Without one it is empty",
+KEPT_AFTER_ERASURE: Mapping[str, Kept] = {
+    "audit.events": Kept(
+        "The record of what was done with the data: ids, never a name. Append-only and sealed",
+        "5 years after the month of each event; its address and browser, 6 months after the event",
+        "LGPD, art. 37 with art. 16, I; Marco Civil, art. 15 for the address and the browser",
+    ),
+    "billing.usage_daily": Kept("Supports what was charged", "5 years after its month", _PAPERS),
+    "billing.usage_warnings": Kept("Supports what was charged", "5 years after its month", _PAPERS),
+    "tenancy.closings": Kept("Proves the request, and when it was made", _AFTER, _PAPERS),
+    "tenancy.erasures": Kept("Proves the erasure", _AFTER, f"{_PAPERS}; LGPD, art. 6, X and art. 37"),
+    "tenancy.retention_holds": Kept(
+        "A hold made after the erasure keeps the records above", "Until it is released", "The order or the lawsuit"
+    ),
 }
 
 _PROJECTION = Retention(

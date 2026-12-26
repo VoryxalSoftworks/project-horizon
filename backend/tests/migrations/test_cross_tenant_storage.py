@@ -311,10 +311,14 @@ FOR_EVERY_TENANT = {"audit.drop_expired_month"}
 # They act only on a tenant whose erasure has begun, and not for another one: test_tenant_erasure.py.
 ERASURE = {
     "tenancy.begin_erasure",
+    "tenancy.certificate_facts",
+    "tenancy.certify_erasure",
     "tenancy.continue_erasure",
     "tenancy.count_tenant_rows",
     "tenancy.end_erasure_look",
     "tenancy.erase_rows",
+    "tenancy.expire_erased",
+    "tenancy.known_users",
 }
 
 
