@@ -151,6 +151,32 @@ data "aws_iam_policy_document" "audit_runtime" {
   }
 }
 
+# The certificates of erasure (infra/lake/policies/certificate.json), for the job that erases a closed tenant: write each
+# once under a lock, and read it back. Attached beside its lake policy.
+data "aws_iam_policy_document" "certificate" {
+  source_policy_documents = [templatefile("${path.module}/../../../lake/policies/certificate.json", {
+    bucket = aws_s3_bucket.audit.id
+  })]
+
+  statement {
+    sid       = "UseTheAuditKey"
+    effect    = "Allow"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [aws_kms_key.audit.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${data.aws_region.current.name}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "certificate" {
+  name        = "${local.name}-erasure-certificates"
+  description = "Certificates of erasure in the audit bucket (infra/lake/policies/certificate.json)"
+  policy      = data.aws_iam_policy_document.certificate.json
+}
+
 resource "aws_iam_policy" "audit_runtime" {
   name        = "${local.name}-audit-digests"
   description = "Audit bucket access of the audit worker (infra/lake/policies/audit.json)"

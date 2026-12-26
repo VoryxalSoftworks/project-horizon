@@ -196,6 +196,7 @@ class Settings(BaseSettings):
     dev_roles: str = "planning-admin"  # comma-separated client roles (08 §3)
 
     s3_bucket: str | None = None
+    audit_bucket: str | None = None  # where the job that erases a tenant locks its certificate
     s3_endpoint: str | None = None  # None: the provider's default endpoint
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None  # None: the workload identity of the pod
@@ -301,6 +302,8 @@ class Settings(BaseSettings):
                 lake = local_lake_credentials(role) if lake_user is None else local_lake_user_credentials(lake_user)
                 if lake is not None:
                     defaults |= {"s3_access_key": lake[0], "s3_secret_key": lake[1]}
+                if role == OFFBOARD:
+                    defaults["audit_bucket"] = LOCAL_AUDIT_BUCKET
                 if role == AUDITOR:
                     defaults["s3_bucket"] = LOCAL_AUDIT_BUCKET
                 if data.get("temporal_address") is not None:

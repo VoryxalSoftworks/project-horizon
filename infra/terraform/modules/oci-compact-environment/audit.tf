@@ -103,3 +103,14 @@ resource "oci_identity_policy" "audit" {
   ]
   freeform_tags = local.tags
 }
+
+# The certificates of erasure (infra/lake/policies/certificate.json), for the job that erases a closed tenant.
+resource "oci_identity_policy" "certificate" {
+  compartment_id = var.compartment_ocid
+  name           = "${local.name}-erasure-certificates"
+  description    = "Certificates of erasure in the audit bucket (infra/lake/policies/certificate.json)"
+  statements = [
+    "Allow group id ${oci_identity_group.lake["offboard"].id} to manage objects in compartment id ${var.compartment_ocid} where all {target.bucket.name = '${local.audit_bucket}', target.object.name = /audit/*/certificate-*/, any {request.permission = 'OBJECT_CREATE', request.permission = 'OBJECT_READ'}}",
+  ]
+  freeform_tags = local.tags
+}

@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadCertificates",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::${bucket}/audit/tenant=*/certificate-*"]
+    },
+    {
+      "Sid": "WriteLockedCertificates",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:PutObjectRetention"],
+      "Resource": ["arn:aws:s3:::${bucket}/audit/tenant=*/certificate-*"],
+      "Condition": {
+        "StringEquals": {"s3:object-lock-mode": "COMPLIANCE"},
+        "Null": {"s3:object-lock-retain-until-date": "false"}
+      }
+    }
+  ]
+}

@@ -127,6 +127,9 @@ def bootstrap(settings: Settings) -> None:
     for name, credentials in users.items():
         _user(admin, name, credentials, policy(name.removeprefix("horizon-lake-"), bucket))
     _audit_bucket(s3)
+    _user(
+        admin, "horizon-certificate", local_lake_credentials(OFFBOARD), policy("certificate", LOCAL_AUDIT_BUCKET)
+    )
     _user(admin, "horizon-lake-audit", local_lake_credentials(AUDITOR), policy("audit", LOCAL_AUDIT_BUCKET))
 
 
