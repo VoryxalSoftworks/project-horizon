@@ -102,14 +102,16 @@ async def enrolled(ca: TestCA, context: TenantContext, name: str = "plant 1") ->
     return certificate
 
 
-async def ask_upload(gateway: Gateway, certificate: x509.Certificate, size: int) -> httpx.Response:
-    body = {"filename": "sd2.csv", "content_type": CSV, "size": size}
+async def ask_upload(
+    gateway: Gateway, certificate: x509.Certificate, size: int, content_type: str = CSV
+) -> httpx.Response:
+    body = {"filename": "sd2.csv", "content_type": content_type, "size": size}
     return await gateway.http.post("/agent/v1/uploads", json=body, headers=gateway.as_agent(certificate))
 
 
-async def sent(gateway: Gateway, certificate: x509.Certificate, body: bytes) -> dict[str, Any]:
+async def sent(gateway: Gateway, certificate: x509.Certificate, body: bytes, content_type: str = CSV) -> dict[str, Any]:
     """Ask for a URL, PUT the file, complete, and wait for the inspection."""
-    ticket = await ask_upload(gateway, certificate, len(body))
+    ticket = await ask_upload(gateway, certificate, len(body), content_type)
     assert ticket.status_code == 201, ticket.text
     out = ticket.json()
     assert await asyncio.to_thread(http_put, out["url"], body, out["headers"]) == 200

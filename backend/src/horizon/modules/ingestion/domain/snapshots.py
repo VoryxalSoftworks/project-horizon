@@ -13,9 +13,11 @@ from one batch, so such a month has at most one group of files per period.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 import pyarrow as pa
@@ -170,16 +172,116 @@ def by_month(table: pa.Table, fact: FactShape) -> list[tuple[date, pa.Table]]:
     time order: readers of one item skip row groups, and equal neighbours compress well."""
     if table.num_rows == 0:
         return []
-    month = pc.cast(pc.floor_temporal(table.column(fact.period), unit="month"), pa.date32())
+    month = _month_column(table, fact)
     order = pc.sort_indices(
         table.select([*fact.keys, fact.period]).append_column(_MONTH, month),
         sort_keys=[(name, "ascending") for name in (_MONTH, *fact.keys, fact.period)],
     )
     ordered = table.take(order)
     # One pass, however many months: where each month ends in the sorted rows.
-    ends = pc.run_end_encode(month.take(order).combine_chunks())  # type: ignore[attr-defined]  # not in the stubs
+    ends = pc.run_end_encode(month.take(order))  # type: ignore[attr-defined]  # not in the stubs
     parts, start = [], 0
     for value, end in zip(ends.values.to_pylist(), ends.run_ends.to_pylist(), strict=True):
         parts.append((value, ordered.slice(start, end - start)))
         start = end
     return parts
+
+
+_SAMPLES = 400_000  # rows of a batch, about, that say where to cut its large months
+_CUT = "__cut"
+
+
+class PieceCutter:
+    """Where to cut a batch too large to hold into pieces of about `part_rows` rows, each a range of months or, within a
+    month larger than that, of series: the order of `by_month`. `count` every table of the batch, `cut`, then ask for
+    the `pieces` of each table again.
+
+    The cuts come from a sample: one row at random of every `step`, so that no order of the rows makes a piece much
+    larger than the others."""
+
+    def __init__(self, fact: FactShape, part_rows: int, rows: int) -> None:
+        self._step = max(1, rows // _SAMPLES)
+        self._fact = fact
+        self._order = [*fact.keys, fact.period]
+        self._part_rows = part_rows
+        self._samples: list[pa.Table] = []
+        self._first: dict[date, int] = {}  # the first piece of each month
+        self._cuts: dict[date, pa.Table] = {}  # of a month in several pieces: the first row of each but the first
+        self.months: dict[date, int] = {}
+        self.window: Window | None = None
+
+    def count(self, table: pa.Table) -> None:
+        window = window_of(table, self._fact)
+        if window is None:
+            return
+        self.window = Window(
+            min(window.first, self.window.first if self.window else window.first),
+            max(window.last, self.window.last if self.window else window.last),
+        )
+        month = _month_column(table, self._fact)
+        counted = pc.value_counts(month)
+        for found, rows in zip(counted.field("values").to_pylist(), counted.field("counts").to_pylist(), strict=True):
+            self.months[found] = self.months.get(found, 0) + rows
+        chosen = pa.array(
+            [
+                random.randrange(start, min(start + self._step, table.num_rows))  # noqa: S311 - a sample, not a secret
+                for start in range(0, table.num_rows, self._step)
+            ],
+            pa.int64(),
+        )
+        self._samples.append(table.select(self._order).take(chosen).append_column(_MONTH, month.take(chosen)))
+
+    def cut(self) -> None:
+        self.months = dict(sorted(self.months.items()))
+        samples = pa.concat_tables(self._samples) if self._samples else None
+        self._samples = []
+        piece, filled = 0, 0
+        for month, rows in self.months.items():
+            if filled and filled + rows > self._part_rows:
+                piece, filled = piece + 1, 0
+            self._first[month] = piece
+            filled += rows
+            if rows > self._part_rows:
+                assert samples is not None
+                self._cuts[month] = self._cuts_of(samples, month, rows)
+                piece, filled = piece + self._cuts[month].num_rows + 1, 0
+
+    def is_cut(self, month: date) -> bool:
+        return month in self._cuts
+
+    def pieces(self, table: pa.Table) -> Any:  # noqa: ANN401 - a pyarrow int64 array
+        """The piece of each row."""
+        month = _month_column(table, self._fact)
+        names = pa.array(list(self._first), pa.date32())
+        pieces: Any = pc.take(pa.array(list(self._first.values()), pa.int64()), pc.index_in(month, value_set=names))
+        for one, cuts in self._cuts.items():
+            here = pc.equal(month, pa.scalar(one, pa.date32()))
+            if pc.any(here).as_py():
+                after = self._cuts_before(table.select(self._order).filter(here), cuts)
+                pieces = pc.replace_with_mask(pieces, here, pc.add(after, pa.scalar(self._first[one], pa.int64())))
+        return pieces
+
+    def _cuts_of(self, samples: pa.Table, month: date, rows: int) -> pa.Table:
+        found = samples.filter(pc.equal(samples.column(_MONTH), pa.scalar(month, pa.date32())))
+        found = found.sort_by([(name, "ascending") for name in self._order])
+        count = -(-rows * 10 // (self._part_rows * 9))  # a little below `part_rows` each: a sample is not exact
+        places = sorted({found.num_rows * n // count for n in range(1, count)} if found.num_rows else ())
+        return found.select(self._order).take(pa.array(places, pa.int64())).combine_chunks()
+
+    def _cuts_before(self, rows: pa.Table, cuts: pa.Table) -> Any:  # noqa: ANN401 - a pyarrow int64 array
+        """How many cuts come at or before each row, in the order of `by_month`."""
+        both = pa.concat_tables(
+            [
+                cuts.append_column(_CUT, pa.repeat(pa.scalar(1, pa.int64()), cuts.num_rows)),
+                rows.append_column(_CUT, pa.repeat(pa.scalar(0, pa.int64()), rows.num_rows)),
+            ]
+        ).combine_chunks()
+        order = pc.sort_indices(both, sort_keys=[*((name, "ascending") for name in self._order), (_CUT, "descending")])
+        passed = pc.cumulative_sum(both.column(_CUT).combine_chunks().take(order))
+        back = pc.sort_indices(order)  # the inverse of the order
+        return pc.take(passed, back).slice(cuts.num_rows)
+
+
+def _month_column(table: pa.Table, fact: FactShape) -> Any:  # noqa: ANN401 - a pyarrow date32 array
+    month: Any = pc.cast(pc.floor_temporal(table.column(fact.period), unit="month"), pa.date32())
+    return month.combine_chunks()
