@@ -1,8 +1,8 @@
 """The edits of a plan version (issue #431, 05-planning-engine §3 to §5, ADR-0025). Pure.
 
-An edit is an append-only event: a scope, its periods, an operation and the `base_seq` its author saw. All operations
-multiply the values of the scope by one factor, so proportions stay, every level still adds up and nothing goes below
-zero. Where the scope's values add up to zero, they start again from the statistical forecast.
+An edit is an append-only event: a scope, its periods, an operation and the `base_seq` its author saw. Its rule says how
+its amount is shared between the series of the scope (issue #107, `effect`). Every level still adds up, and nothing goes
+below zero.
 
 An undo is an edit too (issue #31): it takes away what an earlier one added, and only while nothing is built on that.
 
@@ -30,6 +30,7 @@ MAX_SERIES = 2_000_000  # that one edit changes: the design limit of a tenant (0
 ROUNDING = 1e-13  # of a series's own amounts: a sum of them that is less is what rounding left, over up to 156 periods
 FOLD_ROWS = 10_000  # fewer cost a read nothing
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
+YEAR = {Bucket.DAY: 365, Bucket.WEEK: 52, Bucket.MONTH: 12}  # periods of history that a rule may look at, by the run's
 
 
 class Operation(StrEnum):
@@ -37,6 +38,23 @@ class Operation(StrEnum):
     DELTA = "delta"
     SCALE = "scale"
     UNDO = "undo"  # of an earlier edit, with its scope; the value is what it adds in all
+
+
+class Rule(StrEnum):
+    """How an edit is shared between the series of its scope."""
+
+    PROPORTIONAL = "proportional"  # by what each has
+    EQUAL = "equal"
+    REFERENCE = "reference"  # by what each sold in the last periods before the plan
+
+
+class Basis(StrEnum):
+    """What an edit was shared by."""
+
+    CONSENSUS = "consensus"
+    STATISTICAL = "statistical"
+    HISTORY = "history"
+    EQUAL = "equal"
 
 
 class EditStatus(StrEnum):
@@ -55,6 +73,13 @@ class Change:
     first: date  # the start of its first period, and of its last
     last: date
     demand_type: DemandType | None  # None: the run's series have one at most
+    rule: Rule | None = None  # None: an undo, or an edit from before there were rules, which is applied as it was then
+    reference_periods: int | None = None  # of the rule `reference`
+
+    @property
+    def replaces(self) -> bool:
+        """Whether the values of the scope give way to new ones. If not, the edit adds to them."""
+        return self.operation is Operation.SET_TOTAL
 
     def __post_init__(self) -> None:
         largest = math.inf if self.operation is Operation.UNDO else LARGEST  # an edit may have added more than it asked
@@ -62,6 +87,13 @@ class Change:
             raise InvalidAdjustment("the value is out of range")
         if self.operation in (Operation.SET_TOTAL, Operation.SCALE) and self.value < 0:
             raise InvalidAdjustment("a total and a factor are not below zero")
+        if self.rule in (Rule.EQUAL, Rule.REFERENCE):
+            if self.operation is Operation.SCALE:
+                raise InvalidAdjustment("a factor multiplies what each series has: its rule is proportional")
+            if self.value < 0:
+                raise InvalidAdjustment("only the proportional rule takes away: another would leave less than zero")
+        if (self.rule is Rule.REFERENCE) != (self.reference_periods is not None):
+            raise InvalidAdjustment("the rule reference, and no other, has reference_periods")
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +113,8 @@ class Edit:
     ended_at: datetime | None
     undoes: int | None = None  # the `seq` of the edit that an undo takes back
     carried_from: int | None = None  # its `seq` in the version that this one was made from
+    basis: Basis | None = None  # what it was shared by, and the shares, once applied: only of one with a rule
+    shares: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +146,9 @@ class Totals:
     statistical: float
     selling: int  # the series whose current values are not all zero
     forecast: int  # those whose statistical values are not
+    sold: float = 0.0  # in the periods of the history that were looked at; 0 when nobody looked
+    sellers: int = 0  # the series that sold something there
+    both: int = 0  # those that also have current values
 
     @classmethod
     def of(cls, parts: Sequence[Totals]) -> Totals:
@@ -122,7 +159,26 @@ class Totals:
             math.fsum(one.statistical for one in parts),
             sum(one.selling for one in parts),
             sum(one.forecast for one in parts),
+            math.fsum(one.sold for one in parts),
+            sum(one.sellers for one in parts),
+            sum(one.both for one in parts),
         )
+
+    def changed_by(self, change: Change, basis: Basis, shares: Sequence[float]) -> int:
+        """How many of these series an edit with these shares changes."""
+        if basis is Basis.CONSENSUS:
+            return self.selling
+        if basis is Basis.STATISTICAL:
+            return self.forecast
+        sellers, both = (self.series, self.selling) if basis is Basis.EQUAL else (self.sellers, self.both)
+        if not any(shares):
+            sellers = both = 0
+        return sellers + (self.selling - both if change.replaces else 0)
+
+    @property
+    def at_zero(self) -> bool:
+        """The plan and its forecast both are: the proportional rule needs the history."""
+        return self.current <= ZERO and self.statistical <= ZERO
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,26 +202,45 @@ def span(first: date | None, last: date | None, run_first: date, periods: int, o
     return Span(places[0], len(places))
 
 
-class Basis(StrEnum):
-    CONSENSUS = "consensus"
-    STATISTICAL = "statistical"
-
-
 @dataclass(frozen=True, slots=True)
 class Effect:
-    basis: Basis  # the values that the factor multiplies
-    factor: float
+    """What an edit does. `shares` has one number for a basis of values, `consensus` or `statistical`: the factor that
+    multiplies them. For the others it has one per period: what a series gets there for each unit of its weight, which
+    is what it sold, or 1."""
+
+    basis: Basis
+    shares: tuple[float, ...]
     before: float
     after: float
     changed: int  # series
-    at_zero: int  # series that stay at zero: there is nothing to be proportional to
+    at_zero: int  # series that stay at zero
+    from_zero: int = 0  # series at zero that get something
+    to_zero: int = 0  # series that are left with nothing
+
+    @classmethod
+    def recorded(cls, change: Change, basis: Basis, shares: tuple[float, ...], series: int, delta: float) -> Effect:
+        """That of an applied edit, from the log."""
+        if basis is Basis.CONSENSUS:  # the shares are one factor, of what there was
+            before = 0.0 if shares[0] == 1 else delta / (shares[0] - 1)
+        else:
+            before = change.value - delta if change.replaces else 0.0
+        return cls(basis, shares, before, before + delta, series, 0)
+
+    @property
+    def factor(self) -> float:
+        return self.shares[0]
 
 
-def effect(change: Change, totals: Totals) -> Effect:
-    """What the edit does to these values. Raises NothingToSpread or InvalidAdjustment."""
+def effect(change: Change, totals: Totals, shape: Sequence[float] = ()) -> Effect:
+    """What the edit does to these values. `shape` is what the scope has in each period of the edit, of the plan or,
+    where that is zero, of the forecast: the shares by history, and the equal ones, are between series and keep it.
+    Raises NothingToSpread or InvalidAdjustment.
+
+    - `proportional`: by the plan's values; where they add up to zero, by the forecast's; then by the history of the
+      last year; then equally. An edit from before there were rules stops at the forecast, and so does a factor.
+    - `equal`: every series of the scope has the same weight.
+    - `reference`: the weight of a series is what it sold. Where none sold there is nothing to go by."""
     from_zero = totals.current <= ZERO
-    basis = Basis.STATISTICAL if from_zero else Basis.CONSENSUS
-    source = totals.statistical if from_zero else totals.current
     before = 0.0 if from_zero else totals.current
     match change.operation:
         case Operation.SET_TOTAL:
@@ -180,12 +255,64 @@ def effect(change: Change, totals: Totals) -> Effect:
         after = 0.0
     if after < 0:
         raise InvalidAdjustment("the edit takes away more than there is")
-    if source <= ZERO or (from_zero and after == 0):
-        raise NothingToSpread("the series of this scope are at zero in these periods, and so is their forecast")
-    changed = totals.forecast if from_zero else totals.selling
+    basis = _basis(change, totals)
+    if basis is None or (from_zero and after == 0):
+        raise NothingToSpread("the series of this scope are at zero in these periods, and so is what they go by")
+    if basis is Basis.CONSENSUS:
+        shares: tuple[float, ...] = (after / totals.current,)
+    elif basis is Basis.STATISTICAL:
+        shares = (after / totals.statistical,)
+    else:
+        weight = float(totals.series) if basis is Basis.EQUAL else totals.sold
+        amount = after if change.replaces else change.value
+        shares = tuple(amount * part / weight for part in _parts(shape))
+    changed = totals.changed_by(change, basis, shares)
     if changed > MAX_SERIES:
         raise InvalidAdjustment(f"an edit changes at most {MAX_SERIES} series: name a smaller scope")
-    return Effect(basis, after / source, before, after, changed, totals.series - changed)
+    gaining = losing = 0
+    if any(shares):
+        gaining = {
+            Basis.CONSENSUS: 0,
+            Basis.STATISTICAL: totals.forecast,
+            Basis.HISTORY: totals.sellers - totals.both,
+            Basis.EQUAL: totals.series - totals.selling,
+        }[basis]
+    if after == 0:
+        losing = totals.selling
+    elif basis is Basis.HISTORY and change.replaces:
+        losing = totals.selling - totals.both
+    left = totals.series - totals.selling - gaining
+    return Effect(basis, shares, before, after, changed, left, gaining, losing)
+
+
+def _basis(change: Change, totals: Totals) -> Basis | None:
+    """What the edit is shared by; None when there is nothing."""
+    if totals.series == 0:
+        return None
+    if change.rule is Rule.EQUAL:
+        return Basis.EQUAL
+    if change.rule is Rule.REFERENCE:
+        return Basis.HISTORY if totals.sold > ZERO else None
+    if totals.current > ZERO:
+        return Basis.CONSENSUS
+    if totals.statistical > ZERO:
+        return Basis.STATISTICAL
+    if change.rule is None or change.operation is Operation.SCALE:
+        return None
+    return Basis.HISTORY if totals.sold > ZERO else Basis.EQUAL
+
+
+def _parts(shape: Sequence[float]) -> list[float]:
+    """The part of each period; the same for all when the scope has nothing in any."""
+    values = [max(one, 0.0) for one in shape]
+    total = math.fsum(values)
+    return [one / total for one in values] if total > ZERO else [1 / len(values)] * len(values)
+
+
+def tolerance(before: float, after: float) -> float:
+    """How far the rows of an edit may add up from what it adds: hundredths of a unit, or the last digits of totals so
+    large that a sum of floats has no more. Rows further off are not those of the edit."""
+    return max(0.01, 1e-12 * max(before, after))
 
 
 # ---- which edits meet ---------------------------------------------------------------------------------------- #

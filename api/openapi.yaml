@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Horizon API
-  version: 0.20.0
+  version: 0.22.0
 paths:
   /v1/agents:
     post:
@@ -13590,9 +13590,11 @@ paths:
       summary: List Carried Adjustments
       description: 'Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
 
-        not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
+        not be applied (`failed`), those shared by something else than there (`basis`), and those whose effect, `delta`,
 
-        that was not made from another. `409 adjustments_pending` until all of them are applied.'
+        changed by more than `threshold`. Empty for a version that was not made from another. `409 adjustments_pending`
+
+        until all of them are applied.'
       operationId: list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get
       parameters:
       - name: plan_version_id
@@ -17699,6 +17701,18 @@ components:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
           description: Needed when the plan's series are of several demand types
+        rule:
+          $ref: '#/components/schemas/Rule'
+          description: 'How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year''s history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope''s shape over time and take a `set_total`, or a `delta` that is not below zero'
+          default: proportional
+        reference_periods:
+          anyOf:
+          - type: integer
+            maximum: 365.0
+            minimum: 1.0
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: how many of the plan''s own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out'
         base_seq:
           type: integer
           minimum: 0.0
@@ -17770,6 +17784,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -17815,6 +17845,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -18082,7 +18115,10 @@ components:
       enum:
       - consensus
       - statistical
+      - history
+      - equal
       title: Basis
+      description: What an edit was shared by.
     BatchOut:
       properties:
         id:
@@ -18223,6 +18259,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -18272,6 +18324,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -18504,6 +18559,22 @@ components:
           anyOf:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
+        rule:
+          anyOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+          description: How it is shared between the series of the scope; null for an undo
+        reference_periods:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: the periods before the plan it looks at'
+        basis:
+          anyOf:
+          - $ref: '#/components/schemas/Basis'
+          - type: 'null'
+          description: 'What it was shared by, once applied: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules'
         reason:
           type: string
           title: Reason
@@ -18555,6 +18626,9 @@ components:
       - first
       - last
       - demand_type
+      - rule
+      - reference_periods
+      - basis
       - reason
       - created_by
       - created_at
@@ -22331,6 +22405,18 @@ components:
           - $ref: '#/components/schemas/DemandType'
           - type: 'null'
           description: Needed when the plan's series are of several demand types
+        rule:
+          $ref: '#/components/schemas/Rule'
+          description: 'How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year''s history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope''s shape over time and take a `set_total`, or a `delta` that is not below zero'
+          default: proportional
+        reference_periods:
+          anyOf:
+          - type: integer
+            maximum: 365.0
+            minimum: 1.0
+          - type: 'null'
+          title: Reference Periods
+          description: 'Of the rule `reference`: how many of the plan''s own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out'
       additionalProperties: false
       type: object
       required:
@@ -22357,7 +22443,7 @@ components:
           description: What it adds up to in the forecast, without edits
         basis:
           $ref: '#/components/schemas/Basis'
-          description: 'The values whose proportions the edit keeps: the plan''s own or, when they are all zero, the statistical forecast''s'
+          description: 'What the edit is shared by: `consensus`, the plan''s own values, `statistical`, the forecast''s, `history`, what each series sold before the plan, or `equal`'
         series:
           type: integer
           title: Series
@@ -22368,7 +22454,15 @@ components:
         series_at_zero:
           type: integer
           title: Series At Zero
-          description: 'Those that stay at zero: there is nothing to be proportional to'
+          description: 'Those that stay at zero: they have no part in the edit'
+        series_from_zero:
+          type: integer
+          title: Series From Zero
+          description: Those at zero that get something
+        series_to_zero:
+          type: integer
+          title: Series To Zero
+          description: Those with something now that are left with nothing
         others:
           items:
             $ref: '#/components/schemas/AdjustmentOut'
@@ -22386,6 +22480,8 @@ components:
       - series
       - series_changed
       - series_at_zero
+      - series_from_zero
+      - series_to_zero
       - others
       title: PreviewOut
     Problem:
@@ -22570,6 +22666,14 @@ components:
       required:
       - roles
       title: RolesIn
+    Rule:
+      type: string
+      enum:
+      - proportional
+      - equal
+      - reference
+      title: Rule
+      description: How an edit is shared between the series of its scope.
     RunExportKind:
       type: string
       enum:
@@ -23558,7 +23662,7 @@ components:
           maxLength: 255
           minLength: 1
           title: Content Type
-          description: text/csv or the XLSX media type
+          description: text/csv, or the media type of XLSX or Parquet
         size:
           type: integer
           exclusiveMinimum: 0.0

@@ -14,9 +14,11 @@ from horizon.modules.planning.domain.edits import (
     Change,
     Edit,
     EditStatus,
+    Effect,
     Lines,
     Operation,
     Progress,
+    Rule,
     Span,
     Totals,
     built_on,
@@ -26,6 +28,7 @@ from horizon.modules.planning.domain.edits import (
     overlap,
     span,
     to_carry,
+    tolerance,
 )
 from horizon.modules.planning.domain.errors import InvalidAdjustment, NothingToSpread, PeriodsGone
 from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierarchy, Level
@@ -132,6 +135,77 @@ def test_a_scope_at_zero_starts_from_the_forecast() -> None:
             effect(change(operation=operation, value=value), zeroed)
     with pytest.raises(NothingToSpread):
         effect(change(operation=Operation.SET_TOTAL, value=50), Totals(3, 0, 0, 0, 0))
+
+
+# Three products have 60, 40 and 0, and sold 100, 100 and 200 (05-planning-engine §5.1).
+THREE = Totals(series=3, current=100, statistical=100, selling=2, forecast=2, sold=400, sellers=3, both=2)
+
+
+def by(rule: Rule, operation: Operation = Operation.SET_TOTAL, value: float = 200) -> Change:
+    periods = 13 if rule is Rule.REFERENCE else None
+    return replace(change(operation=operation, value=value), rule=rule, reference_periods=periods)
+
+
+def test_equal_and_reference_share_between_series_and_keep_the_shape() -> None:
+    found = effect(by(Rule.EQUAL), THREE, [75, 25])
+    assert found.basis is Basis.EQUAL and found.shares == pytest.approx((50, 50 / 3))  # what each product gets
+    assert (found.changed, found.from_zero, found.to_zero, found.at_zero) == (3, 1, 0, 0)
+    found = effect(by(Rule.REFERENCE), THREE, [100])
+    assert found.basis is Basis.HISTORY and found.shares == (0.5,)  # 50, 50 and 100
+    assert effect(by(Rule.REFERENCE, Operation.DELTA, 100), THREE, [100]).shares == (0.25,)  # 25, 25 and 50 more
+    assert effect(by(Rule.EQUAL), replace(THREE, current=0, selling=0, both=0, statistical=0), [0, 0]).shares == (
+        pytest.approx((100 / 3, 100 / 3))
+    )
+
+
+def test_what_sold_nothing_goes_to_zero_under_a_total_only() -> None:
+    totals = replace(THREE, sellers=2, both=1)  # one of those that sell now sold nothing then
+    found = effect(by(Rule.REFERENCE), totals, [100])
+    assert (found.changed, found.from_zero, found.to_zero, found.at_zero) == (3, 1, 1, 0)
+    found = effect(by(Rule.REFERENCE, Operation.DELTA, 5), totals, [100])
+    assert (found.changed, found.from_zero, found.to_zero, found.at_zero) == (2, 1, 0, 0)
+    for rule in Rule:
+        found = effect(by(rule, value=0), totals, [100])
+        assert (found.changed, found.from_zero, found.to_zero, found.at_zero) == (2, 0, 2, 1)
+
+
+def test_the_proportional_rule_falls_back_in_order() -> None:
+    asked, zero = by(Rule.PROPORTIONAL), replace(THREE, current=0, selling=0, both=0)
+    assert effect(asked, THREE).basis is Basis.CONSENSUS
+    assert effect(asked, zero).basis is Basis.STATISTICAL
+    zero = replace(zero, statistical=0, forecast=0)
+    assert effect(asked, zero, [0]).basis is Basis.HISTORY
+    never = replace(zero, sold=0, sellers=0)
+    assert effect(asked, never, [0]).basis is Basis.EQUAL
+    for one, totals in (
+        (by(Rule.REFERENCE), never),  # it was chosen by name
+        (by(Rule.PROPORTIONAL, Operation.SCALE, 2), zero),
+        (change(operation=Operation.SET_TOTAL, value=200), zero),  # an edit from before there were rules
+        (by(Rule.EQUAL), Totals(0, 0, 0, 0, 0)),
+    ):
+        with pytest.raises(NothingToSpread):
+            effect(one, totals, [0])
+
+
+@pytest.mark.parametrize("rule", [Rule.EQUAL, Rule.REFERENCE])
+def test_a_rule_between_series_only_gives(rule: Rule) -> None:
+    for operation, value in ((Operation.SCALE, 2), (Operation.DELTA, -1)):
+        with pytest.raises(InvalidAdjustment):
+            by(rule, operation, value)
+    with pytest.raises(InvalidAdjustment, match="reference_periods"):
+        replace(by(rule), reference_periods=None if rule is Rule.REFERENCE else 4)
+
+
+def test_a_replay_knows_how_large_the_totals_were() -> None:
+    down = effect(by(Rule.PROPORTIONAL, value=9e11), replace(THREE, current=1e12), [])
+    again = Effect.recorded(by(Rule.PROPORTIONAL, value=9e11), down.basis, down.shares, 2, down.after - down.before)
+    assert (again.before, again.after) == pytest.approx((1e12, 9e11))
+    assert Effect.recorded(by(Rule.EQUAL, value=5), Basis.EQUAL, (1.0,), 3, -95).before == 100
+
+
+def test_rows_may_be_off_by_what_rounding_leaves() -> None:
+    assert tolerance(0, 1e9) == tolerance(5, 0) == 0.01
+    assert tolerance(1e12, 5) == 1
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), 1e16, -1])

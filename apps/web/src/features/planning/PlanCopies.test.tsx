@@ -77,6 +77,9 @@ function carry(count: number, change: Partial<CarriedEdit> = {}) {
       value: 1000,
       undoes: null,
       carried_from: seq,
+      rule: "proportional",
+      reference_periods: null,
+      basis: "consensus",
       scope: [{ hierarchy: "product", level: 3, codes: ["BEB"] }],
       first: "2027-01-04",
       last: "2027-01-04",
@@ -145,6 +148,8 @@ async function api(request: Request, me: Me): Promise<Response> {
       series: 10,
       series_changed: 10,
       series_at_zero: 0,
+      series_from_zero: 0,
+      series_to_zero: 0,
       others: overlaps ? own : [],
     });
   if (rest === "/adjustments" && request.method === "POST") {

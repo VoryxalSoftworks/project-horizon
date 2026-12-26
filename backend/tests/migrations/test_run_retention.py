@@ -107,7 +107,8 @@ def test_a_run_past_400_days_that_nothing_holds_is_deleted(
         await s.clickhouse.execute(
             await s.identities.batch(globex.tenant_id), SPIKE, {"tenant": globex.tenant_id, "run": old}
         )
-        series = ("forecast_series", "forecast_series_by_code")  # as a run that was loaded again by code
+        # As a run that was loaded again by code.
+        series = ("forecast_series", "forecast_series_by_code", "history_series_by_code")
         for table in series:
             await s.clickhouse.execute(
                 await s.identities.batch(x.acme.tenant_id),

@@ -66,6 +66,7 @@ class Ready:
     tested: int  # periods ahead; 0 when nobody asked
     demand_type: DemandType | None  # of every number of the answer
     query: GridQuery  # what to read: it names the type when the run has several
+    since_failure: timedelta | None  # how long ago a load of it last failed for good
 
     @property
     def source(self) -> grid_reads.Run:
@@ -190,7 +191,7 @@ async def ready(
         await ask_for_load(context, version_id, since_failure, start_load)
     demand_type = demand_type_of(run.demand_types, query.demand_type)
     query = replace(query, demand_type=demand_type if len(run.demand_types) > 1 else None)
-    return Ready(version.run_id, version.status, progress, versions, run, tested, demand_type, query)
+    return Ready(version.run_id, version.status, progress, versions, run, tested, demand_type, query, since_failure)
 
 
 async def ask_for_load(

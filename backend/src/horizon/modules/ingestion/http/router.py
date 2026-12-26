@@ -91,7 +91,7 @@ class _Model(BaseModel):
 
 class UploadRequest(_Model):
     filename: Name = Field(description="The file's name, for the tenant's own reference; never a storage key")
-    content_type: Name = Field(description="text/csv or the XLSX media type")
+    content_type: Name = Field(description="text/csv, or the media type of XLSX or Parquet")
     size: int = Field(gt=0, description="Exact size in bytes; the URL accepts this size only")
 
 

@@ -22,8 +22,9 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.catalog.api import read_hierarchy_members_in
 from horizon.modules.planning.domain.demand_types import DemandType
+from horizon.modules.planning.domain.edits import YEAR
 from horizon.modules.planning.domain.errors import PlanVersionNotFound
-from horizon.modules.planning.domain.grid import Bucket
+from horizon.modules.planning.domain.grid import Bucket, step
 from horizon.modules.planning.infrastructure import grid_loads_table, versions_table
 from horizon.modules.planning.infrastructure.grid_loads_table import RunPeriods
 
@@ -51,6 +52,12 @@ class LoadedRun(Protocol):
 # this one also runs, does not have.
 LoadRun = Callable[
     [UnitOfWork, ObjectStorage, ClickHouse, TenantIdentities, TenantContext, UUID, Beat], Awaitable[LoadedRun]
+]
+# `forecasting.api.load_grid_history`: of the run, with its forecast table, the first period to load, the one to stop
+# before and how many they are.
+LoadHistory = Callable[
+    [UnitOfWork, ObjectStorage, ClickHouse, TenantIdentities, TenantContext, UUID, str, date, date, int, Beat],
+    Awaitable[int],
 ]
 
 
@@ -85,6 +92,34 @@ async def load_grid(
         periods = RunPeriods(loaded.first_period, loaded.periods, Bucket(loaded.bucket), types, loaded.by_code)
         async with unit_of_work.transaction(context) as connection:
             await grid_loads_table.record_run(connection, context.tenant_id, version.run_id, loaded.series, periods)
+
+
+async def load_history(
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    clickhouse: ClickHouse,
+    identities: TenantIdentities,
+    context: TenantContext,
+    version_id: UUID,
+    *,
+    load: LoadHistory,
+    beat: Beat = lambda: None,
+) -> None:
+    """Load what the series of the plan version's run sold in the last year before it, unless it is there. After
+    `load_grid`, and apart from it: only the edits that are shared by history need it (issue #107)."""
+    async with unit_of_work.transaction(context) as connection:
+        version = await versions_table.get_version(connection, version_id)
+        run = None if version is None else await grid_loads_table.get_run_periods(connection, version.run_id)
+    if version is None or run is None:
+        raise PlanVersionNotFound("no such plan version, or its run is not loaded")
+    if run.history:
+        return
+    periods = YEAR[run.bucket]
+    since = step(run.first, -periods, run.bucket)
+    asked = (unit_of_work, storage, clickhouse, identities, context, version.run_id)
+    series = await load(*asked, run.forecast_table, since, run.first, periods, beat)
+    async with unit_of_work.transaction(context) as connection:
+        await grid_loads_table.record_history(connection, version.run_id, series)
 
 
 async def _load_members(
