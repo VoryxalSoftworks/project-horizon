@@ -6,7 +6,11 @@ worker:
   envFrom:
     - secretRef: { name: horizon-worker }  # the worker's settings and its own credentials (External Secrets)
   queues:
-    - { name: horizon-ingest }
+    # 4 files at once, each up to 1 GiB of memory and about 4 GB of files in /tmp (02-data-platform §2.3).
+    - name: horizon-ingest
+      resources:
+        requests: { cpu: 250m, memory: 2Gi, ephemeral-storage: 4Gi }
+        limits: { memory: 6Gi, ephemeral-storage: 20Gi }
     - { name: horizon-forecast }
     - { name: horizon-forecast-compute }
     - { name: horizon-projection-load }
