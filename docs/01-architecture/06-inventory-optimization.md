@@ -111,8 +111,44 @@ For networks with central and regional stock, single-echelon policies double-buf
 
 | View | Content |
 |---|---|
-| Inventory health | Cover in periods, excess / obsolete value, stockout risk next N periods, by any hierarchy |
+| Inventory health | Cover in days, excess / obsolete value, stockout risk next N periods, by any hierarchy |
 | Policy table | Current vs. recommended policy per item-location, with impact |
 | Frontier | Investment vs. service across the portfolio |
 | Recommendations inbox | Ranked by value at risk; bulk accept with filters |
 | Projection chart | On hand, planned receipts, demand fan chart, safety stock band for a single item-location |
+
+**Implemented: inventory health in the API** (`forecasting.application.inventory_health`, #489; the screen is #112). It compares the levels of a forecast run (§4) with the newest stock balances, which have a projection of their own ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). ClickHouse works the states out when they are asked for, so new balances count at once, without a new run.
+
+- **Available** is on hand less allocated and blocked. The **position** is available plus in transit. A column that the file does not have counts as zero. Open purchase orders are not in the balances: a tenant whose file has no `in_transit` either sees what is already on order as at risk.
+- **Coverage** is available over the expected demand per day, in days, so that it reads the same for daily, weekly and monthly data. The demand is the one over the lead time and the review period, so an item-location without a lead time has no coverage.
+- **States.** Each item-location has the first that applies:
+
+| State | When |
+|---|---|
+| `no_balance` | The balances do not have it. Some ERPs leave out items without stock, so it can mean "none left" |
+| `no_levels` | The run has no levels for it, and `uncomputed` says why. `not_in_run`: it has stock, and the run does not have it |
+| `out_of_stock` | Nothing is available, and demand is expected |
+| `at_risk` | The position is below the reorder point |
+| `excess` | The position is above the order-up-to level |
+| `healthy` | Anything else |
+
+- **No threshold of their own.** With a periodic review the position is expected to move between the reorder point and the order-up-to level, and both come from the tenant's service level and lead time.
+- **Groups**, by segment or by location, have a count of each state and the median coverage. Quantities are not added up: items have different units.
+- **Lists** put the worst first: out of stock, at risk, excess, then the others. Within a state, those that lack the most days of demand, or have the most too many, come first. Excess without expected demand comes before any other excess.
+- **Allocated stock** is taken off because it is promised to customers. When the history is by invoice, the forecast has that demand too, so a little more is at risk.
+- **A run without locations** is compared with the stock of all locations of each item.
+- **Old balances** are still used, and the answer says so: `old` is true once a period of their grain and 7 days went by since their day.
+- **Not yet:** the value of the excess, stock projected by period, and open purchase orders.
+
+Measured on 2026-12-26 (UTC) on a shared PC, with 2 GiB for ClickHouse, as the tenant's reader (medians of 5, and the memory of the largest):
+
+| Read | 200,000 item-locations | 2,000,000 item-locations |
+|---|---|---|
+| Groups by segment | 0.16 s, 16 MB | 1.18 s, 152 MB |
+| Groups by location | 0.20 s, 15 MB | 1.22 s, 147 MB |
+| A page of the list | 0.29 s, 14 MB | 1.39 s, 140 MB |
+| A later page | 0.30 s, 15 MB | 1.78 s, 140 MB |
+| A page of one location | 0.08 s | 0.51 s, 27 MB |
+| One item | 0.02 s | 0.02 s, 11 MB |
+
+A read takes a row per item-location from each of the two tables, in their common order. Of 20 lists of 2,000,000 at once, 12 found no memory left on that server and answered `503 serving_busy`. The balances of 2,000,000 take 18 MiB, and ClickHouse took them in 0.7 s, without the download from the lake.

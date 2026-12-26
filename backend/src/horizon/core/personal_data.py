@@ -276,6 +276,8 @@ CLICKHOUSE_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "forecast_series": ("source", *_SERIES),
     "forecast_series_by_code": ("source", *_SERIES),
     "hierarchy_members": ("member_code", "nodes"),
+    "inventory_balance_snapshots": ("bucket",),
+    "inventory_balances": ("source", "item_code", "location_code"),
     "inventory_policies": (
         *("source", "item_code", "location_code", "demand_type", "segment", "demand_class", "method", "uncomputed"),
         *("service_level_basis", "lead_time_basis", "lead_time_deviation_basis", "review_basis"),

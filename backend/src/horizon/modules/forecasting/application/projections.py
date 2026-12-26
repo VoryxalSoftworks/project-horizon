@@ -21,6 +21,7 @@ tenant, within the reader's 10 s.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from uuid import UUID
@@ -28,7 +29,7 @@ from uuid import UUID
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from horizon.core.clickhouse import ClickHouse, Credentials, TenantIdentities, Value
+from horizon.core.clickhouse import ClickHouse, ClickHouseError, Credentials, TenantIdentities, Value
 from horizon.core.clickhouse_loads import (
     COLUMNS,
     KEY_VALUES,
@@ -39,6 +40,7 @@ from horizon.core.clickhouse_loads import (
     one_block,
     structure,
 )
+from horizon.core.errors import HorizonError
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -54,6 +56,7 @@ from horizon.modules.ingestion import api as ingestion
 FORECAST_TABLE = "forecast"  # the run's tables in the lake (application.forecast.FORECAST and ERRORS), and those here
 ERRORS_TABLE = "forecast_errors"
 POLICIES_TABLE = "inventory_policies"  # written by the inventory module's step of the run
+logger = logging.getLogger("horizon.forecasting")
 _QUANTILE = re.compile(r"p(\d+(?:\.\d+)?)")
 
 
@@ -91,8 +94,8 @@ async def project_run(
 ) -> Loaded:
     """Load the completed run's forecast and its snapshot's history into ClickHouse, check them there, record it.
     A run already recorded is not loaded again, but for its inventory policies when they are missing: it may have been
-    loaded before they had a projection (#455). Raises `RunNotFound`, `RunNotCompleted`, `ProjectionPruned` or
-    `ProjectionMismatch`."""
+    loaded before they had a projection (#455). The newest stock balances are loaded with either when missing (#489).
+    Raises `RunNotFound`, `RunNotCompleted`, `ProjectionPruned` or `ProjectionMismatch`."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         done = await projections_table.get_loaded(connection, run_id)
@@ -102,6 +105,7 @@ async def project_run(
     if await lake.has_table(lake.layout.forecast_run_table(run.id, POLICIES_TABLE)):  # not in a run before #33
         await _load(clickhouse, identities, lake, context.tenant_id, run, POLICIES_TABLE, beat)
     if done is not None:
+        await _load_balances(unit_of_work, storage, clickhouse, identities, context, run_id, beat)
         return done
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     if await lake.has_table(lake.layout.forecast_run_table(run.id, ERRORS_TABLE)):  # not in a run before #401
@@ -112,7 +116,25 @@ async def project_run(
     loaded = Loaded(rows, history.files, history.rows)
     async with unit_of_work.transaction(context) as connection:
         await projections_table.record_loaded(connection, context.tenant_id, run_id, loaded)
+    await _load_balances(unit_of_work, storage, clickhouse, identities, context, run_id, beat)
     return loaded
+
+
+async def _load_balances(
+    unit_of_work: UnitOfWork,
+    storage: ObjectStorage,
+    clickhouse: ClickHouse,
+    identities: TenantIdentities,
+    context: TenantContext,
+    run_id: UUID,
+    beat: Beat,
+) -> None:
+    """The newest stock balances, which the run's policies are compared with (#489), when their own load at commit did
+    not leave them there. They are not the run's: a failure is logged and does not hold the run back."""
+    try:
+        await ingestion.load_newest_balances(unit_of_work, storage, clickhouse, identities, context, beat)
+    except (HorizonError, ClickHouseError) as error:
+        logger.warning("inventory balances not loaded", extra={"run_id": str(run_id), "reason": type(error).__name__})
 
 
 def _loadable(run: RunRecord | None, pruned: bool) -> RunRecord:
