@@ -39,6 +39,14 @@ def recording(status: int = 200, text: str = "") -> tuple[ClickHouse, list[httpx
     return ClickHouse("http://ch", "horizon", transport=httpx.MockTransport(answer)), sent
 
 
+def test_a_value_with_a_line_separator_stays_in_its_row() -> None:
+    clickhouse, _ = recording(text='{"code":"A\u0085B"}\n{"code":"C\u2028D"}\n')
+
+    rows = asyncio.run(clickhouse.query(WHO, "SELECT code FROM t"))
+
+    assert rows == [{"code": "A\u0085B"}, {"code": "C\u2028D"}]
+
+
 def test_values_travel_as_parameters_never_in_the_sql() -> None:
     clickhouse, sent = recording(text='{"n":"1"}\n')
     run, evil = uuid.uuid4(), "x'); DROP TABLE forecast; --"
