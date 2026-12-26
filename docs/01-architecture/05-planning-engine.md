@@ -57,7 +57,7 @@ stateDiagram-v2
 - **The grid** (#414): `POST /v1/plan-versions/{id}/grid:query` answers the version's numbers at any level of its hierarchies ([API §4](09-api-design.md#4-bulk-data-endpoints), [data platform §4.3](02-data-platform.md#43-grid-query-pattern)). It has two measures: `statistical`, the point forecast of the run, and `consensus`, the same with the version's edits (#431, §3). The web app shows it at `/plans` ([frontend §3](10-frontend.md#3-the-planning-grid), #30).
 - **One demand type** (#427): every number of a plan is of one kind of demand (order, shipment, invoice, pos). A request about a plan whose run has several names one, or gets `422 demand_type_required`. `GET /v1/plan-versions/{id}` lists them in `demand_types`. The edits of #31 follow the same rule (`planning.domain.demand_types`).
 - **Its ranges** (#418): `POST /v1/plan-versions/{id}/grid:ranges` answers the 80 % range of the same rows, by week, from the joint errors of their series ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). They are those of the run's forecast, not of what planners edit.
-- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), copying a version in the web app (#474), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
+- **Not yet:** the automatic freeze with its snapshots (#32), making or undoing an edit in the web app (#432), and archiving. Until #32, an approver freezes a version by hand, and it has no accuracy snapshot.
 
 ## 3. Event-sourced adjustments
 
@@ -164,7 +164,7 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 - **One demand type.** An edit made where the run had one type names it in the copy, so it is not spread over the types that a newer run adds. Where the run had none, and the newer one has several, the edit fails with `demand_type_required`.
 - **The report:** `GET …/carried-adjustments` lists the copied edits that failed, with the reason, and those whose effect, what they add in all, changed by more than `threshold`, 10 % of what they added in the earlier version unless asked otherwise. It waits for all of them (`409 adjustments_pending`).
 
-The screen for this is #474.
+The page of a plan version makes the copy and shows the report ([frontend §2](10-frontend.md#2-application-structure)).
 
 ### 5.5 Undo
 

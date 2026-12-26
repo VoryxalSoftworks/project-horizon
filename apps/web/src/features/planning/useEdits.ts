@@ -46,8 +46,13 @@ export function merged(before: Read | undefined, edits: Edit[], next: string | n
 const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : "unexpected");
 
 /** The edits of a plan, read again while one of them is being applied. `seen`: the newest edit that the grid knows of,
- * which can be one that the list does not have yet. */
-export function useEdits(planId: string, seen: { seq: number; pending: boolean }): Edits {
+ * which can be one that the list does not have yet. `carrying`: the edits of an earlier version are being applied, which
+ * `useCarried` follows; the list is then read when they are done. */
+export function useEdits(
+  planId: string,
+  seen: { seq: number; pending: boolean },
+  carrying = false,
+): Edits {
   const [read, setRead] = useState<Read>();
   /** Answers of the first page come in the order they were asked for, or are dropped. */
   const asked = useRef({ last: 0, shown: 0 });
@@ -80,13 +85,15 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
 
   useEffect(() => {
     void readNewest();
-  }, [readNewest]);
+  }, [readNewest, carrying]);
 
   const edits = read?.edits ?? [];
   const newest = edits[0]?.seq ?? 0;
   const waiting = edits.findLast((edit) => edit.status === "pending");
   const known = read !== undefined && read.code === undefined;
-  const following = known && (waiting !== undefined || seen.pending || seen.seq > newest);
+  const ended = waiting === undefined ? newest : waiting.seq - 1;
+  const following =
+    known && !carrying && (waiting !== undefined || seen.pending || seen.seq > newest);
   useEffect(() => {
     if (!following) return;
     const since = Date.now();
@@ -146,7 +153,7 @@ export function useEdits(planId: string, seen: { seq: number; pending: boolean }
       more: read === undefined || read.next === null || read.loading ? undefined : more,
       loadingMore: read?.loading ?? false,
     },
-    settled: waiting === undefined ? newest : waiting.seq - 1,
+    settled: carrying ? 0 : ended,
     pending: waiting !== undefined || seen.pending,
     stopped: following && stoppedAt === asks,
     look: () => {

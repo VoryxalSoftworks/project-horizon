@@ -45,6 +45,7 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /demand-snapshots/{id}/rows, /inventory-snapshots
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
+│   └── /{id}/inventory-policies, /{id}/inventory-health, /{id}/inventory-health/item-locations
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions                  (POST, GET list; /{id}: GET)
 │   ├── /{id}/grid:query            (POST, read-only query)
@@ -252,6 +253,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
 | `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
 | `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
+| `inventory_balances_missing` | 409 | No inventory balances to compare with | `modules.forecasting.domain.inventory_health` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
@@ -355,8 +357,10 @@ The forecast review reads a run without a file ([forecasting §12.1](04-forecast
 4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
 5. `GET /v1/forecast-runs/{run_id}/ranges?by=total|item|location|customer|channel` returns, for each group of series that share a key, the sum of their forecasts and its range by period, paginated by code ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). A group is of one demand type. Ranges cannot be added: ask for the group. `422 unknown_grouping` for a key the series do not have; `409 run_without_ranges` for a run made before #401 or with the choice rule before #28.
 6. `GET /v1/forecast-runs/{run_id}/inventory-policies` lists the safety stock, reorder point and order-up-to level of each item-location, paginated by item and location, or of one item with `item_code` (exact). Each has the numbers it came from, and a `*_basis` that says where a value was set ([inventory §4](06-inventory-optimization.md)). Clients must accept a basis they do not know: more may be added. `uncomputed` says why there are no levels. `409 run_without_inventory_policies` for a run made before #33, or loaded before #455 and not re-driven since, or whose projections retention deleted.
+7. `GET /v1/forecast-runs/{run_id}/inventory-health` (`by=segment`, the default, or `location`) compares those levels with the newest stock balances: how many item-locations are in each state and their median coverage in days, in total and by group, those with the most out of stock or at risk first ([inventory §9](06-inventory-optimization.md#9-outputs-and-ui) says how a state is worked out). `segment` and `location_code` narrow it. `balances` says which ones were used, their day, and whether they are `old`.
+8. `GET /v1/forecast-runs/{run_id}/inventory-health/item-locations` lists the item-locations with their stock, levels and coverage, the worst first, narrowed by `state`, `segment`, `location_code` and `item_code` (exact). The cursor of either read names the balances, so newer ones do not mix into later pages; `400 invalid_cursor` once newer ones replaced them and the weekly retention pass deleted them. Both answer `409 inventory_balances_missing` while no balances are loaded, `409 run_without_inventory_policies` as read 6, and `422 unknown_grouping` for locations of a run that has none.
 
-Reads 3 to 6 answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
+Reads 3 to 8 answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout, or for reads 7 and 8 no memory left), with `Retry-After`, so the read may be tried again.
 
 The planning grid reads a plan version by levels ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Any role reads it, at 5 rate-limit tokens per call. `POST /v1/plan-versions/{plan_version_id}/grid:query` takes:
 

@@ -208,6 +208,8 @@ def test_every_tenant_table_has_the_row_policy_and_refuses_other_tenants(clickho
             "forecast_series",
             "forecast_series_by_code",
             "hierarchy_members",
+            "inventory_balance_snapshots",
+            "inventory_balances",
             "inventory_policies",
             "plan_edits",
             "plan_edits_by_code",

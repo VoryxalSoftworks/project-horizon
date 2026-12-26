@@ -63,17 +63,19 @@ def body(*rows: tuple[str, str, int]) -> bytes:
     return ("sku,branch,week,qty\n" + "".join(f"{item},01,{week},{qty}\n" for item, week, qty in rows)).encode()
 
 
-async def validated(context: TenantContext, data: bytes) -> ingestion.Batch:
+async def validated(context: TenantContext, data: bytes, mapping: ingestion.ColumnMapping = SMALL) -> ingestion.Batch:
     """A batch that passed its checks and that no workflow commits."""
-    batch = await staged(context, data, SMALL)
+    batch = await staged(context, data, mapping)
     async with runtime(WORKER) as (work, storage):
         batch = await validate_batch(work, storage, context, batch.id, actor=ACTOR)
     assert batch.status is ingestion.BatchStatus.VALIDATED
     return batch
 
 
-async def committed(context: TenantContext, data: bytes) -> ingestion.InventorySnapshot:
-    batch = await validated(context, data)
+async def committed(
+    context: TenantContext, data: bytes, mapping: ingestion.ColumnMapping = SMALL
+) -> ingestion.InventorySnapshot:
+    batch = await validated(context, data, mapping)
     async with runtime(WORKER) as (work, storage):
         batch = await commit_batch(work, storage, context, batch.id, actor=ACTOR)
         assert batch.status is ingestion.BatchStatus.COMMITTED and batch.snapshot_id is not None
