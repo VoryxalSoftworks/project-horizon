@@ -11,11 +11,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 from horizon.core.canonical.contracts import CONTRACTS
-from horizon.core.lake import TenantLake
+from horizon.core.lake import LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectNotFound, ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -34,6 +36,7 @@ from horizon.modules.ingestion.domain.uploads import (
     UPLOAD_URL_TTL,
     Batch,
     BatchStatus,
+    FileFormat,
     Rejection,
     Upload,
     UploadStatus,
@@ -41,6 +44,7 @@ from horizon.modules.ingestion.domain.uploads import (
     stored_name,
 )
 from horizon.modules.ingestion.infrastructure import tables
+from horizon.modules.ingestion.infrastructure.parquet_reader import ParquetRefused, inspect_parquet, stage_parquet
 from horizon.modules.ingestion.infrastructure.parsing import TooManyRows, UnreadableFile, read_header, read_rows
 
 logger = logging.getLogger("horizon.ingestion")
@@ -60,35 +64,19 @@ async def inspect_upload(
         raise UploadNotFound("no such upload")
     if upload.status is not UploadStatus.AWAITING_FILE:
         return upload
-    data = await _file(storage, context, upload)
-    rejection: Rejection | None = None
-    header: tuple[str, ...] = ()
-    if data is None and datetime.now(UTC) < upload.created_at + UPLOAD_URL_TTL:
+    received = await _receive(storage, context, upload)
+    if received is None and datetime.now(UTC) < upload.created_at + UPLOAD_URL_TTL:
         raise FileNotYetReceived("the upload's file has not arrived yet")
-    if data is None:
-        rejection = Rejection.NOT_RECEIVED
-    elif len(data) != upload.size:
-        rejection = Rejection.SIZE_MISMATCH
-    elif sniff(data[:SNIFF_BYTES]) is not upload.file_format:
-        rejection = Rejection.TYPE_MISMATCH
-    else:
-        try:
-            header = normalise_header(await asyncio.to_thread(read_header, data, upload.file_format))
-        except UnreadableFile:
-            rejection = Rejection.UNREADABLE
-        except InvalidHeader:
-            rejection = Rejection.INVALID_HEADER
-        except TooManyRows:
-            rejection = Rejection.TOO_MANY_ROWS
+    if received is None:
+        received = Rejection.NOT_RECEIVED
     target = ("upload", upload_id)
     async with unit_of_work.transaction(context) as conn:
-        if rejection is not None:
-            if await tables.mark_rejected(conn, upload_id, rejection):
-                reason = {"rejection": rejection.value}
+        if isinstance(received, Rejection):
+            if await tables.mark_rejected(conn, upload_id, received):
+                reason = {"rejection": received.value}
                 await record(conn, context.tenant_id, actor, "upload.rejected", target=target, details=reason)
         else:
-            assert data is not None
-            sha256 = hashlib.sha256(data).hexdigest()
+            sha256, header = received
             signature = header_signature(header)
             if await tables.mark_inspected(conn, upload_id, sha256=sha256, header=header, header_signature=signature):
                 await record(
@@ -98,7 +86,7 @@ async def inspect_upload(
     assert inspected is not None
     logger.info(
         "upload inspected",
-        extra={"upload_id": str(upload_id), "status": inspected.status.value, "rejection": rejection},
+        extra={"upload_id": str(upload_id), "status": inspected.status.value, "rejection": inspected.rejection},
     )
     return inspected
 
@@ -122,7 +110,9 @@ async def stage_batch(
     rows: int | None = None
     problems: list[dict[str, object]] = []
     if await lake.has_table(prefix):  # written by an attempt that failed before recording it
-        rows = sum([part.num_rows async for part in lake.read_parts(prefix)])
+        rows = (await lake.table_manifest(prefix)).rows
+    elif upload.file_format is FileFormat.PARQUET:
+        rows, problems = await _stage_parquet(lake, prefix, upload, ColumnMapping.from_dict(content))
     else:
         data = await _file(storage, context, upload)
         if data is None or hashlib.sha256(data).hexdigest() != upload.sha256:
@@ -165,6 +155,76 @@ async def stage_batch(
         },
     )
     return staged
+
+
+async def _receive(
+    storage: ObjectStorage, context: TenantContext, upload: Upload
+) -> tuple[str, tuple[str, ...]] | Rejection | None:
+    """The received file's SHA-256 and header, why it is refused, or None when it is not there."""
+    if upload.file_format is FileFormat.PARQUET:
+        return await _receive_parquet(TenantLake(storage, context), upload)
+    data = await _file(storage, context, upload)
+    if data is None:
+        return None
+    if len(data) != upload.size:
+        return Rejection.SIZE_MISMATCH
+    if sniff(data[:SNIFF_BYTES]) is not upload.file_format:
+        return Rejection.TYPE_MISMATCH
+    try:
+        header = normalise_header(await asyncio.to_thread(read_header, data, upload.file_format))
+    except UnreadableFile:
+        return Rejection.UNREADABLE
+    except InvalidHeader:
+        return Rejection.INVALID_HEADER
+    except TooManyRows:
+        return Rejection.TOO_MANY_ROWS
+    return hashlib.sha256(data).hexdigest(), header
+
+
+async def _receive_parquet(lake: TenantLake, upload: Upload) -> tuple[str, tuple[str, ...]] | Rejection | None:
+    """As `_receive`. The file goes to disk, and a process of its own reads it (`parquet_reader`)."""
+    with tempfile.TemporaryDirectory(prefix="horizon-upload-", ignore_cleanup_errors=True) as directory:
+        path = Path(directory) / stored_name(upload.file_format)
+        try:
+            sha256 = await lake.download_file(lake.layout.uploads(upload.id), path.name, path)
+        except ObjectNotFound:
+            return None
+        if path.stat().st_size != upload.size:
+            return Rejection.SIZE_MISMATCH
+        if sniff(await asyncio.to_thread(_head, path)) is not upload.file_format:
+            return Rejection.TYPE_MISMATCH
+        try:
+            return sha256, await inspect_parquet(path)
+        except ParquetRefused as refused:
+            return refused.rejection
+
+
+async def _stage_parquet(
+    lake: TenantLake, prefix: LakePrefix, upload: Upload, mapping: ColumnMapping
+) -> tuple[int | None, list[dict[str, object]]]:
+    """Stage a Parquet file under `prefix`: its rows, or None and the problems. Neither the file nor its rows are
+    ever whole in memory."""
+    with tempfile.TemporaryDirectory(prefix="horizon-stage-", ignore_cleanup_errors=True) as directory:
+        path = Path(directory) / stored_name(upload.file_format)
+        try:
+            if await lake.download_file(lake.layout.uploads(upload.id), path.name, path) != upload.sha256:
+                raise ParquetRefused(Rejection.CHANGED)
+            staged = await stage_parquet(path, mapping, Path(directory))
+        except ObjectNotFound:
+            return None, [{"rule": "file", "reason": Rejection.CHANGED.value}]
+        except ParquetRefused as refused:
+            return None, [{"rule": "file", "reason": refused.rejection.value}]
+        if staged.problems:
+            return None, list(staged.problems)
+        if not staged.parts:
+            return None, [{"rule": "file", "reason": Rejection.EMPTY.value}]
+        await lake.write_table_files(prefix, staged.parts)
+        return sum(rows for _, rows in staged.parts), []
+
+
+def _head(path: Path) -> bytes:
+    with path.open("rb") as file:
+        return file.read(SNIFF_BYTES)
 
 
 async def _file(storage: ObjectStorage, context: TenantContext, upload: Upload) -> bytes | None:
