@@ -3,8 +3,8 @@
 A downgrade is refused while an upload is a Parquet file.
 
 Revision ID: 7d3a5c81be24
-Revises: e2b7f4a91c60
-Create Date: 2026-12-26 07:00:00
+Revises: 9c4e7b1d3f58
+Create Date: 2026-12-26 16:00:00
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "7d3a5c81be24"
-down_revision: str | Sequence[str] | None = "e2b7f4a91c60"
+down_revision: str | Sequence[str] | None = "9c4e7b1d3f58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -6,8 +6,9 @@ inside that context:
 - `create_agent` (the API, for a tenant admin) records a pending agent and returns its one-time enrolment code.
   `enrol_agent` (the gateway) spends the code: the issuer signs the agent's first certificate and the agent becomes
   active, in one transaction. `rotate_certificate` signs the next one (ADR-0022).
-- `register_agent` records an agent with a certificate's SHA-256 directly (tests and operators), and
-  `revoke_agent` ends it.
+- `register_agent` records an agent with a certificate's SHA-256 directly (tests and operators).
+- `list_agents` and `revoke_agent` (the API) show the tenant its agents and end one. What an agent sent before stays,
+  and a batch that was accepted finishes.
 - `authenticate_agent` is the record check behind every request: the agent exists, is active, and the certificate
   is its current one or the one its last rotation signed. The first request with the latter makes it current.
   Anything else is the same `AgentRefused` (401), so a refusal tells nothing.
@@ -25,6 +26,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
+from horizon.core.http.pagination import PageParams
 from horizon.core.ids import uuid7
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -35,6 +37,7 @@ from horizon.modules.ingestion.domain.agents import (
     ENROLMENT_TTL,
     MAX_VERSION,
     Agent,
+    AgentInfo,
     AgentNotFound,
     AgentQuotas,
     AgentRefused,
@@ -135,13 +138,24 @@ async def rotate_certificate(
     return issued
 
 
-async def revoke_agent(unit_of_work: UnitOfWork, context: TenantContext, agent_id: UUID, *, actor: Actor) -> None:
-    """From now on the agent's certificate acts for nobody. Idempotent; raises `AgentNotFound`."""
+async def list_agents(
+    unit_of_work: UnitOfWork, context: TenantContext, page: PageParams
+) -> tuple[list[AgentInfo], str | None]:
+    """One page of the tenant's agents, the newest first, revoked ones included."""
     async with unit_of_work.transaction(context) as conn:
-        if await agents_table.read_agent(conn, agent_id) is None:
-            raise AgentNotFound("no such agent")
+        return await agents_table.list_info(conn, page)
+
+
+async def revoke_agent(unit_of_work: UnitOfWork, context: TenantContext, agent_id: UUID, *, actor: Actor) -> AgentInfo:
+    """From the next request on the agent's certificates and its unused code act for nobody. It is final: a server
+    comes back as a new agent. Idempotent; raises `AgentNotFound`. Needs the API's role."""
+    async with unit_of_work.transaction(context) as conn:
         if await agents_table.revoke(conn, agent_id):
             await record(conn, context.tenant_id, actor, "agent.revoked", target=(AGENT, agent_id))
+        agent = await agents_table.read_info(conn, agent_id)
+    if agent is None:
+        raise AgentNotFound("no such agent")
+    return agent
 
 
 async def authenticate_agent(
@@ -152,13 +166,15 @@ async def authenticate_agent(
         agent = await agents_table.read_working_agent(conn, agent_id)
         if agent is None or not agent.accepts(certificate_sha256):
             raise AgentRefused("the certificate acts for no active agent")
-        if agent.switches_to(certificate_sha256) and await agents_table.switch_certificate(
-            conn, agent.id, certificate_sha256
-        ):
-            await record(
-                conn, context.tenant_id, agent_actor(agent), "agent.certificate_rotated", target=(AGENT, agent.id)
-            )
-            agent = await agents_table.read_agent(conn, agent_id) or agent
+        if agent.switches_to(certificate_sha256):
+            if await agents_table.switch_certificate(conn, agent.id, certificate_sha256):
+                await record(
+                    conn, context.tenant_id, agent_actor(agent), "agent.certificate_rotated", target=(AGENT, agent.id)
+                )
+            # Not switched: another request did it at the same moment, or the agent was revoked meanwhile.
+            agent = await agents_table.read_agent(conn, agent_id)
+            if agent is None or not agent.accepts(certificate_sha256):
+                raise AgentRefused("the certificate acts for no active agent")
     return agent
 
 

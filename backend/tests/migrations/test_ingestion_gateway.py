@@ -219,7 +219,7 @@ def test_only_a_current_certificate_of_an_active_agent_is_accepted(
             "other_tenant": await gateway.http.post(beat, json={}, headers=gateway.as_agent(other_tenant)),
             "none": await gateway.http.post(beat, json={}),
         }
-        async with runtime(INGEST) as (work, _):
+        async with runtime(API) as (work, _):
             await ingestion.revoke_agent(work, acme, agent_id, actor=OPERATOR)
         found["revoked"] = await gateway.http.post(beat, json={}, headers=gateway.as_agent(certificate))
         return found

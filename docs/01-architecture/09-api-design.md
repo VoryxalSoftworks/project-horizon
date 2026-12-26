@@ -39,7 +39,8 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /hierarchies, /hierarchies/{hierarchy}/versions (GET, POST)
 │   └── /{v}, /{v}/nodes, /{v}/leaves
 ├── /connectors, /connectors/{id}/runs
-├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+├── /agents                         (GET list; POST, tenant admins: a Bridge Agent and its one-time enrolment code)
+│   └── /{id}:revoke                (POST, tenant admins)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
 ├── /demand-snapshots/{id}/rows, /inventory-snapshots
