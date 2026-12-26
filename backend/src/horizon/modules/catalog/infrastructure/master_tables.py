@@ -22,6 +22,7 @@ from sqlalchemy import (
     Float,
     Integer,
     MetaData,
+    Select,
     SmallInteger,
     Table,
     Text,
@@ -189,10 +190,14 @@ def _with_history(dataset: str, change: str) -> str:
     """  # noqa: S608
 
 
+def lock_key(tenant_id: UUID, dataset: str) -> str:
+    return f"catalog.master_data:{tenant_id}:{dataset}"
+
+
 async def lock_entities(connection: AsyncConnection, tenant_id: UUID, dataset: str) -> None:
     """Let one full load of the dataset at a time run, until this transaction ends."""
-    key = f"catalog.master_data:{tenant_id}:{dataset}"
-    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+    key = {"key": lock_key(tenant_id, dataset)}
+    await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), key)
 
 
 async def lock_hierarchies(connection: AsyncConnection, tenant_id: UUID) -> None:
@@ -418,11 +423,23 @@ async def read_ended_items(connection: AsyncConnection, as_of: date) -> pa.Table
         .where(items.c.placeholder.is_(False), or_(ended, stopped))
         .order_by(items.c.item_code)
     )
-    fields: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field("last_day_sold", pa.date32())]
+    return await _item_dates(connection, query, "last_day_sold")
+
+
+async def read_launched_items(connection: AsyncConnection, day: date) -> pa.Table:
+    """The items launched after `day`, by code, with their launch date. Placeholders have none."""
+    items, _ = ENTITY_TABLES["items"]
+    query = select(items.c.item_code, items.c.launch_date).where(items.c.launch_date > day).order_by(items.c.item_code)
+    return await _item_dates(connection, query, "launch_date")
+
+
+async def _item_dates(connection: AsyncConnection, query: Select[Any], name: str) -> pa.Table:
+    """The rows of `query`, an item code and a date, with the date in the column `name`."""
+    fields: list[pa.Field[pa.DataType]] = [pa.field("item_code", pa.string()), pa.field(name, pa.date32())]
     schema = pa.schema(fields)
     result = await connection.stream(query)
     batches = [
-        pa.RecordBatch.from_pylist([{"item_code": row[0], "last_day_sold": row[1]} for row in part], schema=schema)
+        pa.RecordBatch.from_pylist([{"item_code": row[0], name: row[1]} for row in part], schema=schema)
         async for part in result.partitions(BATCH_ROWS)
     ]
     return pa.Table.from_batches(batches, schema=schema)

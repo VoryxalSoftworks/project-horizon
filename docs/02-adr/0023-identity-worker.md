@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted. Amended in [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307): the operator job of `set-member-roles` holds the members client's secret too |
 | **Date** | 2026-12-23 |
 | **Related** | [ADR-0011](0011-keycloak-identity.md) · [ADR-0016](0016-tenant-context-and-least-privilege-credentials.md) · [ADR-0021](0021-operator-tenant-context.md) · [08 §2 to §4](../01-architecture/08-multi-tenancy-and-security.md#2-identity) · issue [#77](https://github.com/VoryxalSoftworks/project-horizon/issues/77) |
 
@@ -16,7 +16,7 @@ ADR-0021 refused a tenant admin route that calls Keycloak from the api pods, and
 
 **A worker of its own makes the changes.** The api checks the caller, records the change in the tenant's tables and starts a workflow on the queue `horizon-identity`. The identity worker, which serves only that queue, makes the change in Keycloak and records how it ended.
 
-- **Credential.** A second confidential client, `horizon-members`, with the same three `realm-management` roles as `horizon-provisioner`. Its secret (`HORIZON_KEYCLOAK_MEMBERS_SECRET`) is mounted in this worker only. The api, the gateway and every other worker refuse to start with it, and this worker refuses the operator's.
+- **Credential.** A second confidential client, `horizon-members`, with the `realm-management` roles `manage-organizations`, `view-organizations` and `manage-users`. Its secret (`HORIZON_KEYCLOAK_MEMBERS_SECRET`) is mounted in this worker and in the operator job of `set-member-roles`, which `horizon-provisioner` may not do since [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307), and nowhere else. The api, the gateway and every other worker refuse to start with it, and this worker refuses the operator's.
 - **Database role.** `identity_rt` writes `tenancy.members`, ends the changes, inserts audit events and records grant runs. It reads nothing else. The api only reads members and inserts changes.
 - **What it trusts.** The workflow's input is a signed tenant grant and a change id. The tenant comes from the grant. Before it writes, the worker checks with Keycloak that the target belongs to that tenant's organization, and to no other when roles change.
 - **Keycloak has the last word.** `tenancy.members` is what the api can show, since it cannot ask Keycloak. No permission is decided from it.
@@ -41,4 +41,4 @@ ADR-0021 refused a tenant admin route that calls Keycloak from the api pods, and
 - **Personal data:** a removed member's row is deleted and a finished change forgets its address. A change whose workflow was lost forgets it at the tenant's next change.
 - **Lockout:** the worker refuses to take a tenant's last tenant admin ([#260](https://github.com/VoryxalSoftworks/project-horizon/issues/260), [08 §3](../01-architecture/08-multi-tenancy-and-security.md#3-authorization)).
 - **Limits:** roles belong to the account, not to the organization (08 §3), so an address with an account in another tenant cannot be invited.
-- **Follow-ups:** narrow the credential with Keycloak's fine-grained admin permissions ([#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307)); the screens ([#86](https://github.com/VoryxalSoftworks/project-horizon/issues/86)). Revisit if roles become a property of the membership.
+- **Follow-ups:** narrow this credential with Keycloak's fine-grained admin permissions, as [#307](https://github.com/VoryxalSoftworks/project-horizon/issues/307) did for `horizon-provisioner`; the screens ([#86](https://github.com/VoryxalSoftworks/project-horizon/issues/86)). Revisit if roles become a property of the membership.

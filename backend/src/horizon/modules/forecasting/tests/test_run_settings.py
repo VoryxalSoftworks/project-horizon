@@ -3,7 +3,7 @@ weights' version (#100)."""
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
@@ -15,6 +15,7 @@ from horizon.ml.foundation import CHRONOS_BOLT_SMALL
 from horizon.modules.forecasting.application.forecast import ForecastInputs
 from horizon.modules.forecasting.application.runs import BEST_MODEL, RunSettings
 from horizon.modules.forecasting.domain.errors import RunInputsChanged
+from horizon.modules.forecasting.domain.runs import MODELS, Json, Pin, RunRecord, RunStatus, Stability, compared_with
 
 SETTINGS = BacktestSettings(horizon=13, step=13, decision_lag=(5, 13))
 
@@ -46,6 +47,19 @@ def test_a_run_names_the_version_of_the_cleansing_method() -> None:
     assert isinstance(methods, dict) and methods["cleansing"] == cleansing.METHOD
     with pytest.raises(RunInputsChanged):  # a finished run of the version before #362
         RunSettings.from_configuration({**configuration, "methods": {**methods, "cleansing": "median-sqrt-2"}})
+
+
+def test_the_settings_of_a_run_made_by_an_older_method_can_be_read_but_not_computed_with() -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS, inventory=True)
+    configuration = settings.configuration()
+    methods = configuration["methods"]
+    assert isinstance(methods, dict)
+    older = {**configuration, "methods": {**methods, "stockouts": "in-stock-1"}}
+    assert RunSettings.recorded(older) == settings
+    with pytest.raises(RunInputsChanged):
+        RunSettings.from_configuration(older)
+    with pytest.raises(RunInputsChanged):
+        RunSettings.recorded({**older, "window": "long"})
 
 
 BACKTEST = BacktestSettings(horizon=4, step=4, decision_lag=(2, 3), origins=2)
@@ -172,3 +186,80 @@ def test_the_forecast_names_inventory_in_its_inputs_only_when_it_has_some() -> N
     given = json.loads(replace(inputs, inventory_snapshot_id=snapshot_id).as_json(["ets"]))
     methods = {**without["methods"], "stockouts": stockouts.METHOD}
     assert given == {**without, "inventory_snapshot_id": str(snapshot_id), "methods": methods}
+
+
+def test_a_run_without_a_comparison_or_pins_keeps_its_configuration() -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS)
+    before = settings.configuration()
+    assert set(before) == {"window", "backtest", "cleansing", "models", "choose", "methods"}
+    previous = uuid4()
+    pins = (Pin(model="ets", item_code="A"), Pin(model="seasonal_naive", item_code="B", location_code="1"))
+    given = replace(settings, stability=Stability(previous), pins=pins)
+    assert given.configuration() == before | {
+        "stability": {"previous_run": str(previous), "margin": 0.05},
+        "pins": [
+            {"model": "ets", "item_code": "A"},
+            {"model": "seasonal_naive", "item_code": "B", "location_code": "1"},
+        ],
+    }
+    assert RunSettings.from_configuration(given.configuration()) == given
+
+
+def test_a_run_pins_only_the_models_it_has() -> None:
+    assert (backtest.BENCHMARK, *CHALLENGERS) == MODELS  # what the API offers, which cannot import `horizon.ml`
+    with pytest.raises(ValueError, match="arima"):
+        RunSettings(window=104, backtest=SETTINGS, pins=(Pin(model="arima", item_code="A"),))
+    with pytest.raises(ValueError, match="at least one"):
+        Pin(model="ets")
+    with pytest.raises(ValueError, match="rule before"):
+        RunSettings(window=104, backtest=SETTINGS, rule=BEST_MODEL, stability=Stability(uuid4()))
+    configuration = RunSettings(window=104, backtest=SETTINGS).configuration()
+    refused: tuple[dict[str, Json], ...] = (
+        {"pins": [{"model": "ets"}]},
+        {"pins": [{"model": "ets", "sku": "A"}]},
+        {"stability": {}},
+    )
+    for wrong in refused:
+        with pytest.raises(RunInputsChanged):
+            RunSettings.from_configuration({**configuration, **wrong})
+
+
+def test_a_repeated_configuration_names_the_run_it_is_compared_with() -> None:
+    settings = RunSettings(window=104, backtest=SETTINGS, stability=Stability(uuid4(), 0.1))
+    following = uuid4()
+    repeated = compared_with(settings.configuration(), following)
+    assert repeated == replace(settings, stability=Stability(following, 0.1)).configuration()  # its margin stays
+    first = replace(settings, stability=None).configuration()
+    assert compared_with(settings.configuration(), None) == first
+    assert compared_with(first, following) == replace(settings, stability=Stability(following)).configuration()
+    older = replace(settings, stability=None, rule=BEST_MODEL).configuration()
+    assert compared_with(older, following) == older
+
+
+@pytest.mark.parametrize(
+    ("as_of", "holdout", "compared"),
+    [
+        (date(2026, 12, 7), 13, True),  # the same day, the same holdout
+        (date(2026, 12, 14), 13, True),
+        (date(2026, 11, 30), 13, False),  # it chose from a week that is in this holdout
+        (date(2026, 12, 7), 14, False),
+        (date(2026, 12, 14), 14, True),
+    ],
+)
+def test_a_run_that_has_seen_the_holdout_is_not_compared_with(as_of: date, holdout: int, compared: bool) -> None:
+    configuration = RunSettings(window=104, backtest=SETTINGS).configuration()
+    before = RunRecord(
+        id=uuid4(),
+        scope="default",
+        snapshot_id=uuid4(),
+        as_of=date(2026, 12, 7),
+        horizon=13,
+        configuration=configuration,
+        configuration_sha256="0" * 64,
+        code_version="test",
+        status=RunStatus.COMPLETED,
+        output_manifest_sha256=None,
+        created_at=datetime(2026, 12, 7, tzinfo=UTC),
+        finished_at=None,
+    )
+    assert before.chose_before(as_of, holdout, "week") is compared

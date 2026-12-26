@@ -6,5 +6,6 @@ The permission matrix is in `horizon.core.permissions`, since every module's rou
 
 from horizon.modules.identity.application.keys import find_key
 from horizon.modules.identity.http.router import router
+from horizon.modules.identity.infrastructure.preferences_table import read_locale as chosen_locale
 
-__all__: list[str] = ["find_key", "router"]
+__all__: list[str] = ["chosen_locale", "find_key", "router"]

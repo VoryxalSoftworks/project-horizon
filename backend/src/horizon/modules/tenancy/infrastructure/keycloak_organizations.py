@@ -2,9 +2,10 @@
 tenant provisioning, of access revocation, of members' roles and invitations, and of second-factor resets.
 
 It is the only code that calls Keycloak's admin API. It authenticates with the client credentials grant as one of two
-confidential clients of the realm, whose service accounts hold only `manage-organizations`, `view-organizations` and
-`manage-users` of `realm-management` (infra/keycloak/horizon-realm.json): `horizon-provisioner` in the operator job
-(`horizon.entrypoints.admin`), and `horizon-members` in the identity worker (ADR-0023). No other process holds either.
+confidential clients of the realm, which both manage organizations (infra/keycloak/horizon-realm.json).
+`horizon-provisioner`, in the operator job (`horizon.entrypoints.admin`), manages existing users through fine-grained
+admin permissions: it creates none, resets no password and maps no role. `horizon-members`, in the identity worker
+(ADR-0023) and for the operator's `set-member-roles`, holds `manage-users`. No other process holds either.
 
 Keycloak that cannot be reached, fails (5xx), times out (408) or limits the rate (429) raises
 `IdentityProviderUnavailable`: a retry completes the command. A user that does not exist raises `UserNotFound`. Any
@@ -28,7 +29,9 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationExists,
     tenant_id_of,
 )
+from horizon.modules.tenancy.domain.data_subjects import Correction
 from horizon.modules.tenancy.domain.errors import (
+    AddressTaken,
     IdentityProviderUnavailable,
     InvitationNotPossible,
     ManagedMember,
@@ -39,11 +42,22 @@ from horizon.modules.tenancy.domain.members import INVITATION_TTL
 
 _FOUND_AT_MOST = 20  # organizations a search returns; the alias is unique, so one matches at most
 # The internal id of the client `horizon-api`, whose client roles are the API's roles. The realm file fixes it: the
-# provisioning client may map its roles but, by design, not list the realm's clients to look the id up.
+# adapter's clients may not, by design, list the realm's clients to look the id up.
 ROLES_CLIENT_ID = "5b0f6f0e-6d0a-4c55-9a5e-0d1f2b7c1a10"
 _WEB_CLIENT = "horizon-web"  # the client an invited user goes on to
 _PAGE = 100  # members a request lists
 _RETRY_LATER = frozenset({408, 429})  # answers a retry can get past, like 5xx
+# What an account holds about its user, as an export shows it. A credential's data and key stay out.
+_ACCOUNT = (
+    *("id", "username", "email", "emailVerified", "firstName", "lastName", "attributes", "enabled"),
+    *("createdTimestamp", "requiredActions"),
+)
+_ACCOUNT_PARTS = {
+    "sessions": ("start", "lastAccess", "ipAddress"),
+    "credentials": ("type", "userLabel", "createdDate"),
+    "federated-identity": ("identityProvider", "userId", "userName"),
+    "consents": ("clientId", "grantedClientScopes", "createdDate"),
+}
 # Credential types of a second factor: a reset deletes these and keeps the password.
 _SECOND_FACTORS = frozenset({"otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes"})
 
@@ -100,7 +114,7 @@ class KeycloakOrganizations:
 
     @classmethod
     def for_members(cls, settings: Settings, http: httpx.AsyncClient) -> KeycloakOrganizations:
-        """As the identity worker's client."""
+        """As the client that may map roles and create users: the identity worker's, and `set-member-roles`'s."""
         if settings.oidc_issuer is None or settings.keycloak_members_secret is None:
             raise SettingsError("set HORIZON_OIDC_ISSUER and HORIZON_KEYCLOAK_MEMBERS_SECRET")
         return cls(
@@ -135,6 +149,14 @@ class KeycloakOrganizations:
 
     async def delete(self, organization_id: str) -> None:
         await self._request("DELETE", f"/organizations/{organization_id}", allowed=(404,))
+
+    async def enable_organization(self, organization_id: str, *, enabled: bool) -> None:
+        # An update replaces the whole organization, `tenant_id` included: send back what is there.
+        found = _json(await self._request("GET", f"/organizations/{organization_id}"))
+        if not isinstance(found, dict) or tenant_id_of(found.get("attributes")) is None:
+            raise IdentityProviderRefused("the identity provider answered with no organization of a tenant")
+        if found.get("enabled") is not enabled:
+            await self._request("PUT", f"/organizations/{organization_id}", json={**found, "enabled": enabled})
 
     async def organization_of_tenant(self, tenant_id: UUID) -> Organization | None:
         response = await self._request(
@@ -307,6 +329,62 @@ class KeycloakOrganizations:
         for credential_id in second:
             await self._request("DELETE", f"{credentials}/{credential_id}", allowed=(404,))
         return len(second)
+
+    async def tenant_organizations(self) -> list[Organization]:
+        found: list[Organization] = []
+        first = 0
+        while True:
+            params = {"briefRepresentation": "false", "first": str(first), "max": str(_PAGE)}
+            answer = _json(await self._request("GET", "/organizations", params=params))
+            found += _organizations(answer)
+            assert isinstance(answer, list)  # `_organizations` refused anything else
+            if len(answer) < _PAGE:
+                return [each for each in found if each.tenant_id is not None]
+            first += _PAGE
+
+    async def account_data(self, user_id: UUID) -> dict[str, object]:
+        user = await self._user(user_id)
+        data: dict[str, object] = {name: user[name] for name in _ACCOUNT if user.get(name) is not None}
+        for part, shown in _ACCOUNT_PARTS.items():
+            found = _json(await self._request("GET", f"/users/{user_id}/{part}"))
+            if not isinstance(found, list):
+                raise IdentityProviderRefused("the identity provider answered a list request with something else")
+            data[part] = [{name: each[name] for name in shown if name in each} for each in found]
+        data["roles"] = sorted(await self.roles_of(user_id))
+        return data
+
+    async def correct_account(self, user_id: UUID, correction: Correction) -> None:
+        user = await self._user(user_id)
+        # As in `set_locale`: the profile and the attributes are replaced as a whole.
+        profile = {name: user[name] for name in ("username", "email", "firstName", "lastName") if user.get(name)}
+        profile |= {
+            name: value
+            for name, value in (("firstName", correction.first_name), ("lastName", correction.last_name))
+            if value is not None
+        }
+        if correction.email is not None and correction.email != user.get("email"):
+            # The realm keeps the user name equal to the address (`registrationEmailAsUsername`). It is sent too, so
+            # that a realm imported before that refuses, rather than keep the old address as the user name.
+            profile |= {"email": correction.email, "username": correction.email, "emailVerified": False}
+        body = {**profile, "attributes": user.get("attributes") or {}}
+        response = await self._request("PUT", f"/users/{user_id}", json=body, allowed=(400, 409))
+        if response.status_code == 409:
+            raise AddressTaken("another account has this address")
+        if response.status_code == 400:
+            raise IdentityProviderRefused(
+                "the identity provider does not take the correction: a value it refuses, or a realm without "
+                "registrationEmailAsUsername (infra/keycloak/README.md)"
+            )
+
+    async def delete_account(self, user_id: UUID) -> None:
+        await self._request("DELETE", f"/users/{user_id}", allowed=(404,))
+
+    async def _user(self, user_id: UUID) -> dict[str, object]:
+        response = await self._request("GET", f"/users/{user_id}", allowed=(404,))
+        user = _json(response)
+        if response.status_code == 404 or not isinstance(user, dict):
+            raise UserNotFound("the identity provider has no user with this id")
+        return user
 
     async def _request(
         self,

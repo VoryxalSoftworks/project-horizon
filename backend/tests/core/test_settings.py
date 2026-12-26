@@ -289,6 +289,30 @@ def test_only_the_identity_worker_starts_with_the_members_secret(
         refuse_job_credentials(load_settings(), manages_members=True)
 
 
+def test_only_the_notifications_worker_starts_with_the_mail_password(
+    deployed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert not load_settings().mail_configured  # a deployed role never falls back to the local mail catcher
+    for name, value in {"HOST": "smtp.example.test", "FROM": "a@example.test", "USER": "u", "STARTTLS": "true"}.items():
+        monkeypatch.setenv(f"HORIZON_SMTP_{name}", value)
+    with pytest.raises(SettingsError, match="or neither"):
+        load_settings()
+    monkeypatch.setenv("HORIZON_SMTP_PASSWORD", "synthetic")
+    with pytest.raises(SettingsError, match="notifications worker only"):
+        refuse_job_credentials(load_settings())
+    refuse_job_credentials(load_settings(), sends_mail=True)
+
+
+def test_mail_leaves_a_deployed_environment_over_tls_only(deployed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HORIZON_SMTP_HOST", "smtp.example.test")
+    with pytest.raises(SettingsError, match="over TLS"):
+        load_settings()
+    monkeypatch.setenv("HORIZON_SMTP_SSL", "true")
+    monkeypatch.setenv("HORIZON_SMTP_STARTTLS", "true")
+    with pytest.raises(SettingsError, match="not both"):
+        load_settings()
+
+
 def test_the_local_stack_keeps_the_provisioners_secret_for_its_jobs() -> None:
     settings = load_settings()
     assert settings.is_local and settings.keycloak_provisioner_secret is not None

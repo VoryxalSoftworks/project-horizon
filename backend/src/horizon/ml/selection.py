@@ -12,6 +12,9 @@ From the rolling origins alone, at the decision lag:
 
 Ties go to the order of the models, so the same errors give the same choice.
 
+A run that is compared with an earlier one changes the models of a series only when the new ones are better by a margin
+(`keeps`), and a series can have its model pinned (`pin_of`) (#402).
+
 The interval of the average is calibrated on its own residuals (`horizon.ml.calibration`). The residuals of an origin
 come from weights learned without that origin (`weights_without`): an average judged by the errors that chose it looks
 better than it is, and its interval would be too narrow.
@@ -19,10 +22,11 @@ better than it is, and its interval would be too narrow.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import numpy as np
 import numpy.typing as npt
+import pyarrow as pa
 
 from horizon.ml.backtest import (
     BENCHMARK,
@@ -69,6 +73,54 @@ def errors_by_series(origins: Sequence[Origin], without: Sequence[Matrix], serie
         found[origin.series] = np.where(origin.scored & usable[:, None], error / unit, np.nan)
         missed.append(found)
     return np.concatenate(missed, axis=1)
+
+
+def average_error(
+    origins: Sequence[Origin], weights: Sequence[Matrix], series: int, settings: BacktestSettings
+) -> npt.NDArray[np.float64]:
+    """The absolute error of the average of each series at the decision lag over the rolling origins, each origin with
+    its own of `weights`."""
+    first, last = settings.decision_lag
+    total: npt.NDArray[np.float64] = np.zeros(series)
+    for origin, used in zip(origins, weights, strict=True):
+        point = blend(origin.point, used[origin.series])[:, first - 1 : last]
+        scored = origin.scored[:, first - 1 : last]
+        recorded = np.where(scored, origin.recorded[:, first - 1 : last], 0.0)
+        total[origin.series] += np.where(scored, np.abs(point - recorded), 0.0).sum(axis=1)
+    return total
+
+
+def keeps(
+    before: Matrix, without: Sequence[Matrix], origins: Sequence[Origin], settings: BacktestSettings, margin: float
+) -> npt.NDArray[np.bool_]:
+    """The series that keep the weights `before` of an earlier run (series, model; a row of zeros for a series without
+    any): those whose new choice is not better by `margin`, a share of the old error, over the rolling origins. The new
+    choice is judged with the weights learned `without` each origin, as an average is everywhere else. A series with
+    nothing scored keeps what it had."""
+    count = len(before)
+    old = average_error(origins, [before] * len(origins), count, settings)
+    new = average_error(origins, without, count, settings)
+    kept: npt.NDArray[np.bool_] = before.any(axis=1) & ~(new < (1 - margin) * old)
+    return kept
+
+
+def pin_of(series: pa.Table, pins: Sequence[Mapping[str, str]]) -> Indices:
+    """The position in `pins` of the one each of `series` has, or -1. A pin has the series whose keys are all as it
+    says. The one with the most keys wins, then the first."""
+    found: Indices = np.full(series.num_rows, -1, dtype=np.int64)
+    if not pins:
+        return found
+    codes = {
+        key: np.array(series.column(key).to_pylist(), dtype=object)
+        for key in {key for pin in pins for key in pin}
+        if key in series.column_names
+    }
+    # From the weakest to the strongest, so the last one written is the one that wins.
+    for number in sorted(range(len(pins)), key=lambda number: (len(pins[number]), -number)):
+        if set(pins[number]) <= set(codes):
+            masks = [codes[key] == code for key, code in pins[number].items()]
+            found[np.logical_and.reduce(masks)] = number
+    return found
 
 
 def one_model(choice: Indices, models: int) -> Matrix:

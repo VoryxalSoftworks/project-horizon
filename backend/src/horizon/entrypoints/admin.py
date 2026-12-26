@@ -11,11 +11,20 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
+        [--frozen-plan-years N|plan]
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
+    python -m horizon.entrypoints.admin retention-preview --tenant <id>
+    python -m horizon.entrypoints.admin retention-hold --tenant <id> (--reference <request id> | --release)
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
     python -m horizon.entrypoints.admin outbox-parked --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
+    python -m horizon.entrypoints.admin tenant-close --tenant <id> --slug acme --reference <request id>
+    python -m horizon.entrypoints.admin tenant-reopen --tenant <id> --slug acme
+    python -m horizon.entrypoints.admin user-export --user <id> --reference <request id> --output <new file>
+    python -m horizon.entrypoints.admin user-correct --user <id> --reference <request id> --changes <JSON file>
+    python -m horizon.entrypoints.admin user-delete --user <id> --reference <request id> --email-file <file>
+        [--leave-without-admin]
     python -m horizon.entrypoints.admin publish-weights chronos_bolt_small --from <directory>
     python -m horizon.entrypoints.admin audit-seal --tenant <id> [...] [--tenants-file F]
     python -m horizon.entrypoints.admin audit-enroll --tenant <id> [...] [--tenants-file F]
@@ -44,9 +53,13 @@ for an enrolled tenant: creating a tenant enrols it, and `audit-enroll` does it 
 `clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
 
 Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
-before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given.
-Creating a tenant also enrols it in the weekly projection retention pass (issue #281);
-`projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
+before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given,
+and the years its contract keeps frozen plans (`plan`: the plan's own period; not given: as recorded).
+Creating a tenant also enrols it in the weekly retention passes: of the projections (issue #281), and of old forecast
+runs and frozen plans (issue #463); `projection-retention-enroll` does it for tenants made before them. The last two
+delete for good: `retention-preview` first lists what they would delete and what holds the rest, one line each, as
+`<run|plan> <id> <since> <due|what holds it>`, and deletes nothing. `retention-hold` stops both for a tenant, until
+`--release`. `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
 
@@ -58,7 +71,8 @@ due; a consumer that took an event before makes no second effect. It is audited 
 end every session of the user, which revokes their refresh tokens, so their API access ends within 5 minutes, and
 record it in the audit log of each tenant concerned (`tenancy.deactivate_user`, `tenancy.remove_member`). The user
 is Keycloak's user id, the `sub` of their tokens. `set-member-roles` gives a member of a tenant exactly the roles
-named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`). `remove-member` and
+named, ends their sessions and records the roles before and after (`tenancy.set_member_roles`); it is the one command
+that runs as the client `horizon-members` (HORIZON_KEYCLOAK_MEMBERS_SECRET, ADR-0023). `remove-member` and
 `set-member-roles` refuse to take a tenant's last tenant admin (`last_tenant_admin`): make someone else one first.
 `deactivate-user` is never refused, and names the tenants it leaves without one.
 `members-sync` makes a tenant's list of members (`tenancy.members`, what `GET /v1/members` answers) the identity
@@ -68,6 +82,13 @@ provider's, for members who came before user invitations or without them (`tenan
 `reset-second-factor` deletes the OTP and WebAuthn credentials of a
 local account that lost them, ends its sessions and records it in each of its tenants (`tenancy.reset_second_factor`):
 the user enrols again at their next sign-in, so the operator first confirms who is asking (infra/keycloak/README.md).
+`tenant-close` ends the access of a tenant that leaves, and starts the 14 days after which its data may be erased;
+`tenant-reopen` undoes it (ADR-0026, docs/04-operations/tenant-offboarding.md). Neither deletes anything. They ask for
+the tenant's slug besides its id, and run with the database role `offboard_rt`, which no running process holds.
+`user-export`, `user-correct` and `user-delete` answer a user who asks for their data, its correction or its deletion
+(ADR-0027, docs/04-operations/data-subject-requests.md), in Keycloak and in every tenant, with the database role
+`subject_rt`, which no running process holds either. Personal data goes in and out through files, never through the
+command line or the output, which shells, job definitions and logs keep. `user-delete` cannot be undone.
 Every command here makes the context of a tenant it acts for with `horizon.core.operator.operator_context` (ADR-0021).
 
 `publish-weights` uploads a pretrained model's weights to `models/` in the lake, once per version the code pins
@@ -83,10 +104,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import json
+import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -101,7 +126,7 @@ from horizon.core.clickhouse import (
     provision_tenant,
 )
 from horizon.core.database import create_database_engine
-from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY
+from horizon.core.db_roles import ADMIN, API, AUDITOR, IDENTITY, OFFBOARD, SUBJECT
 from horizon.core.grants import tenant_grants_from_settings
 from horizon.core.operator import operator_context
 from horizon.core.outbox import TOPIC
@@ -119,12 +144,18 @@ from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
 from horizon.modules.forecasting.application.retention import enroll_retention
+from horizon.modules.forecasting.application.run_retention import enroll_run_retention, preview_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
+from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
 _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "members-sync"})
+# Commands that end or restore a tenant's access, with a database role of their own (ADR-0026).
+_CLOSING = frozenset({"tenant-close", "tenant-reopen"})
+# Commands that answer a data subject, with a database role of their own (ADR-0027).
+_SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
 _IDENTITY_TIMEOUT = 10.0  # seconds per call to Keycloak's admin API
 
@@ -152,14 +183,27 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 create_key=create_key,
             )
         await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await _enroll_retention_of(unit_of_work, tenant.id)
         await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         return tenant
     finally:
         await engine.dispose()
 
 
-async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_series_limit: int | None) -> None:
+async def _enroll_retention_of(unit_of_work: UnitOfWork, tenant_id: UUID) -> None:
+    context, now = operator_context(tenant_id), datetime.now(UTC)
+    await enroll_retention(unit_of_work, context, now=now)
+    await planning.enroll_plan_retention(unit_of_work, context, now=now)
+    await enroll_run_retention(unit_of_work, context, now=now)
+
+
+async def _set_plan(
+    settings: Settings,
+    tenant_id: UUID,
+    plan: str,
+    active_series_limit: int | None,
+    frozen_plan_years: int | Literal["plan"] | None,
+) -> None:
     engine = create_database_engine(settings)
     try:
         await billing.set_plan(
@@ -167,6 +211,7 @@ async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_serie
             operator_context(tenant_id),
             plan,
             active_series_limit=active_series_limit,
+            frozen_plan_years=frozen_plan_years,
             actor=Actor.operator("set-plan"),
             now=datetime.now(UTC),
         )
@@ -187,7 +232,33 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await enroll_retention(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+            await _enroll_retention_of(UnitOfWork(engine), tenant_id)
+    finally:
+        await engine.dispose()
+
+
+async def _preview_retention(settings: Settings, tenant_id: UUID) -> list[str]:
+    """One line for each frozen plan and run past its retention: what it is, since when, and what holds it."""
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+        plans = await planning.preview_plans(unit_of_work, context)
+        runs = await preview_runs(unit_of_work, context)
+    finally:
+        await engine.dispose()
+    found = [("plan", one.plan_version_id, one.frozen_at, one.held_by) for one in plans]
+    found += [("run", one.run_id, one.ended_at, one.held_by) for one in runs]
+    return [f"{kind} {item} {since:%Y-%m-%d} {held_by or 'due'}" for kind, item, since, held_by in found]
+
+
+async def _hold_retention(settings: Settings, tenant_id: UUID, reference: str | None) -> bool:
+    """Make the hold, or end it without a `reference`; whether that changed anything."""
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context, actor = UnitOfWork(engine), operator_context(tenant_id), Actor.operator("retention-hold")
+        if reference is None:
+            return await tenancy.release_retention(unit_of_work, context, actor=actor)
+        return await tenancy.hold_retention(unit_of_work, context, reference, actor=actor)
     finally:
         await engine.dispose()
 
@@ -293,7 +364,8 @@ async def _set_member_roles(settings: Settings, tenant_id: UUID, user_id: UUID, 
                 user_id=user_id,
                 roles=roles,
                 actor=Actor.operator("set-member-roles"),
-                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                # The provisioner may not map roles (08 §2)
+                directory=tenancy.KeycloakOrganizations.for_members(settings, http),
             )
     finally:
         await engine.dispose()
@@ -320,6 +392,92 @@ async def _reset_second_factor(settings: Settings, user_id: UUID) -> tenancy.Sec
                 UnitOfWork(engine),
                 user_id=user_id,
                 actor=Actor.operator("reset-second-factor"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _close_tenant(settings: Settings, tenant_id: UUID, slug: str, reference: str) -> tenancy.Closed:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.close_tenant(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                slug=slug,
+                reference=reference,
+                actor=Actor.operator("tenant-close"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _reopen_tenant(settings: Settings, tenant_id: UUID, slug: str) -> bool:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.reopen_tenant(
+                UnitOfWork(engine),
+                operator_context(tenant_id),
+                slug=slug,
+                actor=Actor.operator("tenant-reopen"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _export_user(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.export_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                reference=reference,
+                actor=Actor.operator("user-export"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _correct_user(
+    settings: Settings, user_id: UUID, reference: str, correction: tenancy.Correction
+) -> list[UUID]:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.correct_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                correction=correction,
+                reference=reference,
+                actor=Actor.operator("user-correct"),
+                directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
+                contexts=operator_context,
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _delete_user(
+    settings: Settings, user_id: UUID, reference: str, email: str, *, leave_without_admin: bool
+) -> tenancy.Deletion:
+    engine = create_database_engine(settings)
+    try:
+        async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
+            return await tenancy.delete_user(
+                UnitOfWork(engine),
+                user_id=user_id,
+                email=email,
+                reference=reference,
+                leave_without_admin=leave_without_admin,
+                actor=Actor.operator("user-delete"),
                 directory=tenancy.KeycloakOrganizations.from_settings(settings, http),
                 contexts=operator_context,
             )
@@ -405,7 +563,15 @@ def _billing_command(arguments: argparse.Namespace) -> int:
         return 2
     try:
         if arguments.command == "set-plan":
-            asyncio.run(_set_plan(settings, arguments.tenant, arguments.plan, arguments.active_series_limit))
+            asyncio.run(
+                _set_plan(
+                    settings,
+                    arguments.tenant,
+                    arguments.plan,
+                    arguments.active_series_limit,
+                    arguments.frozen_plan_years,
+                )
+            )
             print(f"tenant {arguments.tenant} is on {arguments.plan}")
         else:
             asyncio.run(_enroll(settings, tenant_ids))
@@ -438,7 +604,7 @@ def _projection_command(arguments: argparse.Namespace) -> int:
         return 2
     if arguments.command == "projection-retention-enroll":
         asyncio.run(_enroll_retention(settings, tenant_ids))
-        print(f"projection retention due for {len(tenant_ids)} tenant(s)")
+        print(f"retention of projections, runs and frozen plans due for {len(tenant_ids)} tenant(s)")
         return 0
     try:
         workflow_id = asyncio.run(_redrive(settings, arguments.tenant, arguments.run))
@@ -450,6 +616,10 @@ def _projection_command(arguments: argparse.Namespace) -> int:
         return 1
     print(f"re-drive started: {workflow_id}")
     return 0
+
+
+def _years(value: str) -> int | Literal["plan"]:
+    return "plan" if value == "plan" else int(value)
 
 
 def _topic(value: str) -> str:
@@ -488,6 +658,66 @@ def _outbox_command(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
+    """Personal data is read from files and written to one, and never printed."""
+    if arguments.command == "user-export":
+        try:  # before the export is made and recorded; readable by its owner only
+            output = os.open(arguments.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError as error:
+            print(f"user-export: the output must be a new file ({type(error).__name__})", file=sys.stderr)
+            return 2
+        written = False
+        try:
+            with os.fdopen(output, "wb") as file:
+                made = asyncio.run(_export_user(settings, arguments.user, arguments.reference))
+                content = json.dumps(made.document, default=str, ensure_ascii=False, indent=2).encode()
+                file.write(content)
+            written = True
+        finally:
+            if not written:
+                arguments.output.unlink(missing_ok=True)
+        print(f"exported; audited in {len(made.tenants)} tenant(s); SHA-256 {hashlib.sha256(content).hexdigest()}")
+        return 0
+    try:
+        given = (arguments.changes if arguments.command == "user-correct" else arguments.email_file).read_text("utf-8")
+        values = json.loads(given) if arguments.command == "user-correct" else {}
+    except (OSError, ValueError) as error:  # never the text itself: it is personal data
+        print(f"{arguments.command}: the file cannot be read ({type(error).__name__})", file=sys.stderr)
+        return 2
+    if arguments.command == "user-correct":
+        correction = tenancy.correction_of(values if isinstance(values, dict) else {})
+        tenants = asyncio.run(_correct_user(settings, arguments.user, arguments.reference, correction))
+        print(f"corrected: {', '.join(correction.fields)}; audited in {len(tenants)} tenant(s)")
+        return 0
+    print("the user is locked out first; the deletion goes on about 6 minutes later", file=sys.stderr)
+    deleted = asyncio.run(
+        _delete_user(
+            settings,
+            arguments.user,
+            arguments.reference,
+            given,
+            leave_without_admin=arguments.leave_without_admin,
+        )
+    )
+    print(
+        f"account deleted, {deleted.deleted} row(s) deleted and {deleted.cleared} cleared; "
+        f"audited in {len(deleted.tenants)} tenant(s). What is kept, and why:"
+    )
+    for what, how_long, why in tenancy.kept_after_deletion():
+        print(f"- {what}. {how_long}. {why}")
+    for tenant_id in deleted.without_admin:
+        print(f"warning: tenant {tenant_id} has no tenant admin now: {_NEW_ADMIN}", file=sys.stderr)
+    return 0
+
+
+def _database_role(command: str) -> str:
+    if command in _MEMBERS:
+        return IDENTITY
+    if command in _SUBJECT:
+        return SUBJECT
+    return OFFBOARD if command in _CLOSING else API
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m horizon.entrypoints.admin", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -504,12 +734,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     plan.add_argument("--plan", required=True, choices=sorted(billing.PLANS), help="the plan (pricing §3)")
     plan.add_argument("--active-series-limit", type=int, help="a negotiated limit in place of the plan's")
+    plan.add_argument(
+        "--frozen-plan-years",
+        type=_years,
+        help="how long the contract keeps frozen plans, or `plan` for the plan's own period; left out, nothing changes",
+    )
     enroll = commands.add_parser("billing-enroll", help="make tenants' daily usage job due")
     enroll.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     enroll.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
-    retention = commands.add_parser("projection-retention-enroll", help="make tenants' projection retention due")
+    retention = commands.add_parser("projection-retention-enroll", help="make tenants' weekly retention passes due")
     retention.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     retention.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    preview = commands.add_parser(
+        "retention-preview", help="list the runs and frozen plans past their retention, and what holds them"
+    )
+    preview.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    hold = commands.add_parser("retention-hold", help="delete none of a tenant's old runs and frozen plans")
+    hold.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    either = hold.add_mutually_exclusive_group(required=True)
+    either.add_argument("--reference", help="the id of the request to hold them, no names")
+    either.add_argument("--release", action="store_true", help="end the hold")
     redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
     redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
@@ -539,6 +783,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
     sync = commands.add_parser("members-sync", help="make a tenant's list of members the identity provider's")
     sync.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    close = commands.add_parser("tenant-close", help="end a tenant's access and start its waiting period")
+    close.add_argument("--reference", required=True, help="the id of the customer's written request, no names")
+    reopen = commands.add_parser("tenant-reopen", help="undo a tenant's closing")
+    for command in (close, reopen):
+        command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+        command.add_argument("--slug", required=True, help="the tenant's slug, typed: it must match the id")
+    export = commands.add_parser("user-export", help="write what is held about a user to a new file")
+    export.add_argument("--output", type=Path, required=True, help="a file that does not exist yet")
+    correct = commands.add_parser("user-correct", help="correct a user's e-mail or name")
+    correct.add_argument(
+        "--changes", type=Path, required=True, help="a JSON file with email, first_name or last_name, the new values"
+    )
+    erase = commands.add_parser("user-delete", help="delete a user's data and account; it cannot be undone")
+    erase.add_argument("--email-file", type=Path, required=True, help="a file with the user's e-mail: it must match")
+    erase.add_argument("--leave-without-admin", action="store_true", help="go on for the last tenant admin of a tenant")
+    for command in (export, correct, erase):
+        command.add_argument("--user", type=UUID, required=True, help="the user's Keycloak id (`sub`)")
+        command.add_argument("--reference", required=True, help="the id of the request in the register, no names")
     seal = commands.add_parser("audit-seal", help="seal the tenants' closed audit days into locked digests")
     check = commands.add_parser("audit-check", help="compare a period of the tenants' audit log with its digests")
     due = commands.add_parser("audit-enroll", help="make tenants' daily audit seal and check due")
@@ -608,7 +870,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        settings = load_settings(local_database_role=IDENTITY if arguments.command in _MEMBERS else API)
+        settings = load_settings(local_database_role=_database_role(arguments.command))
     except SettingsError as error:
         print(f"configuration: {error}", file=sys.stderr)
         return 2
@@ -616,6 +878,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("configuration: the database is not configured (HORIZON_PG_*)", file=sys.stderr)
         return 2
     try:
+        if arguments.command in _SUBJECT:
+            return _subject_command(arguments, settings)
         if arguments.command == "deactivate-user":
             ended = asyncio.run(_deactivate_user(settings, arguments.user))
             print(f"user deactivated, sessions ended; audited in {len(ended.tenants)} tenant(s)")
@@ -636,6 +900,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments.command == "members-sync":
             print(f"{asyncio.run(_sync_members(settings, arguments.tenant))} member(s) listed")
+            return 0
+        if arguments.command == "tenant-close":
+            closed = asyncio.run(_close_tenant(settings, arguments.tenant, arguments.slug, arguments.reference))
+            print(
+                f"tenant closed, sessions of {closed.members} member(s) ended; nothing was deleted. "
+                f"Its data may be erased from {closed.closing.erase_after:%Y-%m-%d %H:%M} UTC; "
+                "until then tenant-reopen undoes this"
+            )
+            return 0
+        if arguments.command == "tenant-reopen":
+            reopened = asyncio.run(_reopen_tenant(settings, arguments.tenant, arguments.slug))
+            print("tenant reopened; audited" if reopened else "the tenant was reopened before; its users can sign in")
+            return 0
+        if arguments.command == "retention-preview":
+            for line in asyncio.run(_preview_retention(settings, arguments.tenant)):
+                print(line)
+            return 0
+        if arguments.command == "retention-hold":
+            changed = asyncio.run(_hold_retention(settings, arguments.tenant, arguments.reference))
+            state = "released" if arguments.release else "held"
+            print(f"retention {state}; audited" if changed else f"retention was {state} before; nothing changed")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))

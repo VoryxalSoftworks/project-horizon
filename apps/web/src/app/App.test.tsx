@@ -49,6 +49,60 @@ describe("App", () => {
     expect(document.documentElement).toHaveAttribute("lang", "en");
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
   });
+
+  it("applies the language of the profile over the browser's copy, and refreshes the copy", async () => {
+    fakeProvider().api = apiFor(meFixture({ locale: "en" }));
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: en["home.title"] }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
+  });
+
+  it("saves each change of the language to the profile, one at a time and in order", async () => {
+    const saved: unknown[] = [];
+    const answers: (() => void)[] = [];
+    const others = apiFor(meFixture({ locale: "pt-BR" }));
+    vi.spyOn(appSession, "fetch").mockImplementation(async (request) => {
+      if (request.method !== "PUT") return others(request);
+      expect(new URL(request.url).pathname).toBe("/api/v1/me/locale");
+      const body: unknown = await request.json();
+      saved.push(body);
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return Response.json(body);
+    });
+    render(<App />);
+    const select = await screen.findByRole("combobox", { name: ptBR["shell.language"] });
+    fireEvent.change(select, { target: { value: "en" } });
+    fireEvent.change(select, { target: { value: "es-419" } });
+
+    await vi.waitFor(() => {
+      expect(saved).toEqual([{ locale: "en" }]);
+    });
+    answers[0]?.();
+    await vi.waitFor(() => {
+      expect(saved).toEqual([{ locale: "en" }, { locale: "es-419" }]);
+    });
+    expect(document.documentElement).toHaveAttribute("lang", "es-419");
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the new language on the page when saving it fails", async () => {
+    vi.spyOn(appSession, "fetch").mockImplementation((request) =>
+      request.method === "PUT"
+        ? Promise.reject(new TypeError("no network"))
+        : Promise.resolve(apiFor(meFixture({ locale: "pt-BR" }))(request)),
+    );
+    render(<App />);
+    const select = await screen.findByRole("combobox", { name: ptBR["shell.language"] });
+    fireEvent.change(select, { target: { value: "en" } });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: en["home.title"] }),
+    ).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
 });
 
 describe("switching organization", () => {

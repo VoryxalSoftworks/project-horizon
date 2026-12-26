@@ -39,6 +39,11 @@ class Actor:
         if not self.id:
             raise ValueError("an actor has an id")
 
+    @property
+    def user_id(self) -> str | None:
+        """The user's id, None for an actor that is no user."""
+        return self.id if self.type is ActorType.USER else None
+
     @classmethod
     def user(cls, user_id: str, *, host: str | None = None, user_agent: str | None = None) -> Actor:
         return cls(ActorType.USER, user_id, _ip(host), _clean(user_agent))

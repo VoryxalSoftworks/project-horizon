@@ -11,7 +11,7 @@ import { apiFor, meFixture } from "../../test/me";
 import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import { answer, plan, planApi, PLAN_ID, STATUS, type GridQuery } from "./fixtures";
-import { PREPARING_MS } from "./patience";
+import { PREPARING_MS } from "./useGrid";
 import { pathKey } from "./view";
 
 const PAGE = `/plans/${PLAN_ID}`;
@@ -104,7 +104,7 @@ describe("the grid", () => {
     expect(within(first).getByText("0,05")).toBeInTheDocument(); // small, not zero
     expect(screen.getByRole("columnheader", { name: "04/01/2027" })).toBeInTheDocument();
     expect(await row(new RegExp(ptBR["planning.outside"]))).toBeInTheDocument();
-    expect(screen.getByText(ptBR["planning.noEdits"])).toBeInTheDocument();
+    expect(await screen.findByText(ptBR["planning.noEdits"])).toBeInTheDocument();
     expect(queries[0]).toMatchObject({
       rows: [
         { hierarchy: "product", level: 3 },

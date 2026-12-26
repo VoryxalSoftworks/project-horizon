@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 import pyarrow as pa
@@ -12,13 +12,14 @@ import pyarrow.compute as pc
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES
+from horizon.core.canonical.contracts import CONTRACTS, HIERARCHIES, ITEM_LOCATIONS
 from horizon.core.canonical.validation import arrow_schema, validate
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.domain.errors import InvalidDataset, MasterDataRejected
 from horizon.modules.catalog.domain.hierarchy import check_hierarchy
+from horizon.modules.catalog.infrastructure import item_locations_table
 from horizon.modules.catalog.infrastructure.master_tables import (
     ENTITY_TABLES,
     add_placeholders,
@@ -31,12 +32,12 @@ from horizon.modules.catalog.infrastructure.master_tables import (
     read_ended_items,
     read_entities,
     read_hierarchy,
+    read_launched_items,
     read_places,
     unknown_location_codes,
     upsert_entities,
 )
 
-ENTITY_DATASETS = tuple(ENTITY_TABLES)
 HIERARCHY_DATASETS = ("hierarchy_levels", "hierarchy_nodes", "hierarchy_leaves")
 
 
@@ -116,6 +117,40 @@ async def replace_master_data_in(
     await record(
         connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
     )
+
+
+async def replace_item_locations_in(
+    connection: AsyncConnection,
+    context: TenantContext,
+    rows: pa.Table,
+    *,
+    batch_id: UUID,
+    placeholders: Mapping[str, int],
+    actor: Actor,
+) -> None:
+    """A full load of the item-locations, in the caller's transaction, under `lock_master_data_in`: a version of every
+    one that changed, and an inactive one of every one that is not among `rows`. The audit event also names the
+    `placeholders` the caller added for it, by dataset. Raises InvalidDataset or MasterDataRejected."""
+    name = ITEM_LOCATIONS.name
+    check_contract(name, rows)
+    try:
+        written, deactivated = await item_locations_table.replace_item_locations(
+            connection, context.tenant_id, rows, batch_id=batch_id
+        )
+    except DBAPIError as error:
+        raise rejected(error) from None
+    details: dict[str, str | int | None] = {name: written, "deactivated": deactivated}
+    details |= {f"placeholders_{dataset}": count for dataset, count in placeholders.items()}
+    await record(
+        connection, context.tenant_id, actor, "master_data.loaded", target=("batch", batch_id), details=details
+    )
+
+
+async def read_item_locations(unit_of_work: UnitOfWork, context: TenantContext, *, before: datetime) -> pa.Table:
+    """The tenant's item-locations as its last load before `before` left them, in the contract's shape. The same
+    whenever it is asked."""
+    async with unit_of_work.transaction(context) as connection:
+        return await item_locations_table.read_item_locations(connection, context.tenant_id, before)
 
 
 async def find_missing_codes(
@@ -260,6 +295,12 @@ async def read_items_no_longer_sold(unit_of_work: UnitOfWork, context: TenantCon
     discontinued without a date. One that is discontinued from a later day on is still sold."""
     async with unit_of_work.transaction(context) as connection:
         return await read_ended_items(connection, as_of)
+
+
+async def read_items_launched_after(unit_of_work: UnitOfWork, context: TenantContext, day: date) -> pa.Table:
+    """The tenant's items with a `launch_date` after `day`: `item_code` and `launch_date`, inactive items included."""
+    async with unit_of_work.transaction(context) as connection:
+        return await read_launched_items(connection, day)
 
 
 async def read_known_codes(

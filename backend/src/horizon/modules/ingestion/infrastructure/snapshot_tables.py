@@ -22,6 +22,7 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    func,
     select,
     text,
 )
@@ -36,8 +37,10 @@ from horizon.core.canonical.contracts import (
     FactShape,
     Grain,
 )
+from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.lake_files import LakeFile
 from horizon.modules.ingestion.domain.snapshots import (
+    DatedVersion,
     DemandSnapshot,
     InventorySnapshot,
     Snapshot,
@@ -188,6 +191,36 @@ async def list_versions[S: Snapshot](conn: AsyncConnection, store: SnapshotStore
     table = store.snapshots
     found = await conn.execute(select(table.c.id, table.c.grain, table.c.version, table.c.created_at))
     return [SnapshotVersion(row.id, _grain(row.grain), row.version, row.created_at) for row in found]
+
+
+async def page_versions[S: Snapshot](
+    conn: AsyncConnection, store: SnapshotStore[S], page: PageParams
+) -> tuple[list[DatedVersion], str | None]:
+    """One page of the tenant's snapshots (RLS), of every grain, newest first: their ids are ordered by time."""
+    table, files = store.snapshots, store.files
+    of_snapshot = (files.c.tenant_id == table.c.tenant_id, files.c.snapshot_id == table.c.id)
+    query = select(
+        table.c.id,
+        table.c.grain,
+        table.c.version,
+        table.c.created_at,
+        select(func.min(files.c.first_period)).where(*of_snapshot).scalar_subquery().label("first"),
+        select(func.max(files.c.last_period)).where(*of_snapshot).scalar_subquery().label("last"),
+    )
+    rows, cursor = await paginate(
+        conn, query, [table.c.id], page, query_id=query_digest(store.snapshots.name), descending=True
+    )
+    found = [
+        DatedVersion(
+            row.id,
+            _grain(row.grain),
+            row.version,
+            row.created_at,
+            None if row.first is None else Window(row.first, row.last),
+        )
+        for row in rows
+    ]
+    return found, cursor
 
 
 async def read_snapshot[S: Snapshot](conn: AsyncConnection, store: SnapshotStore[S], snapshot_id: UUID) -> S | None:

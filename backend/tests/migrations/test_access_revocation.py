@@ -59,13 +59,18 @@ def admin(local_keycloak: None) -> Iterator[Any]:
 
 
 @asynccontextmanager
-async def operator(role: str = IDENTITY) -> AsyncIterator[tuple[UnitOfWork, tenancy.KeycloakOrganizations]]:
-    """The unit of work and the Keycloak adapter, as the operator's member commands have them."""
+async def operator(
+    role: str = IDENTITY, *, changes_roles: bool = False
+) -> AsyncIterator[tuple[UnitOfWork, tenancy.KeycloakOrganizations]]:
+    """The unit of work and the Keycloak adapter, as the operator's member commands have them: the provisioner's, or
+    the members client's for `set-member-roles` (`changes_roles`)."""
+    keycloak = tenancy.KeycloakOrganizations
+    connect = keycloak.for_members if changes_roles else keycloak.from_settings
     settings = load_settings(local_database_role=role)
     engine = create_database_engine(settings)
     try:
         async with httpx.AsyncClient(timeout=10) as http:
-            yield UnitOfWork(engine), tenancy.KeycloakOrganizations.from_settings(settings, http)
+            yield UnitOfWork(engine), connect(settings, http)
     finally:
         await engine.dispose()
 

@@ -29,7 +29,8 @@ from horizon.modules.forecasting.workflows import export as workflow
 
 NOW = datetime(2026, 12, 13, 12, tzinfo=UTC)
 PERIODS = complete_periods("week", date(2026, 12, 1), 3)
-FUTURE: list[date] = periods_after("week", PERIODS[-1], 2).tolist()
+AHEAD = periods_after("week", PERIODS[-1], 2)
+FUTURE: list[date] = AHEAD.tolist()
 DAYS: list[date] = PERIODS.tolist()
 
 
@@ -132,9 +133,13 @@ def selection_of(codes: list[str]) -> pa.Table:
 
 
 def test_a_forecast_in_the_panels_order_lines_up() -> None:
-    shape = ForecastShape.of(panel(["A", "B"]), forecast_of(["A", "B"]), selection_of(["A", "B"]))
+    history = panel(["A", "B"])
+    shape = ForecastShape.of(["item_code"], 2, forecast_of([]).column_names)
 
-    assert (shape.horizon, shape.quantiles) == (2, ["p10", "p90"])
+    block = shape.block(history, history.quantity, forecast_of(["A", "B"]), selection_of(["A", "B"]), AHEAD)
+
+    assert block.select(shape.header).num_rows == 2 * (len(DAYS) + 2)
+    assert shape.quantiles == ["p10", "p90"]
     assert shape.header[-3:] == ["model", "demand_class", "value_class"]
 
 
@@ -149,8 +154,11 @@ def test_a_forecast_in_the_panels_order_lines_up() -> None:
     ],
 )
 def test_a_forecast_that_does_not_line_up_with_the_panel_is_refused(forecast: pa.Table) -> None:
+    history = panel(["A", "B"])
+    shape = ForecastShape.of(["item_code"], 2, forecast.column_names)
+
     with pytest.raises(RunInputsChanged):
-        ForecastShape.of(panel(["A", "B"]), forecast, selection_of(["A", "B"]))
+        shape.block(history, history.quantity, forecast, selection_of(["A", "B"]), AHEAD)
 
 
 def test_corrections_replace_the_history_the_run_cleansed_and_nothing_else() -> None:
@@ -201,9 +209,10 @@ def test_an_xlsx_holds_text_as_text_and_numbers_as_numbers() -> None:
 
 def test_an_infinite_forecast_is_an_empty_cell() -> None:
     history = panel(["A"])
-    shape = ForecastShape.of(history, forecast_of(["A"], [np.inf, -np.inf]), selection_of(["A"]))
+    forecast = forecast_of(["A"], [np.inf, -np.inf])
+    shape = ForecastShape.of(["item_code"], 2, forecast.column_names)
 
-    block = shape.block(history, history.quantity, 0)
+    block = shape.block(history, history.quantity, forecast, selection_of(["A"]), AHEAD)
 
     assert block.column("forecast").to_pylist()[-2:] == [None, None]
     assert len(written(_write_xlsx, block)) > 0  # a worksheet takes it

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import grid_loads_table
+from horizon.modules.planning.infrastructure.expired_plans_table import expired_plans
 
 _metadata = MetaData(schema="planning")
 plan_versions = Table(
@@ -39,6 +40,7 @@ plan_versions = Table(
     Column("version", Integer, nullable=False),
     Column("name", Text, nullable=False),
     Column("run_id", Uuid, nullable=False),
+    Column("based_on", Uuid),
     Column("created_by", Text, nullable=False),
     Column("created_at", DateTime(timezone=True)),
     Column("status", Text),
@@ -101,9 +103,16 @@ async def lock_scope(connection: AsyncConnection, tenant_id: UUID, scope: str) -
     await connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
 
 
+async def lock_version(connection: AsyncConnection, plan_version_id: UUID) -> None:
+    """Until this transaction ends, no other edits the version or moves it."""
+    await connection.execute(select(plan_versions.c.id).where(plan_versions.c.id == plan_version_id).with_for_update())
+
+
 async def next_number(connection: AsyncConnection, scope: str) -> int:
-    """The number of the scope's next version. Under `lock_scope`."""
-    query = select(func.coalesce(func.max(plan_versions.c.version), 0) + 1).where(plan_versions.c.scope == scope)
+    """The number of the scope's next version, never that of a deleted one. Under `lock_scope`."""
+    kept = select(func.max(plan_versions.c.version)).where(plan_versions.c.scope == scope)
+    deleted = select(func.max(expired_plans.c.version)).where(expired_plans.c.scope == scope)
+    query = select(func.coalesce(func.greatest(kept.scalar_subquery(), deleted.scalar_subquery()), 0) + 1)
     number: int = (await connection.execute(query)).scalar_one()
     return number
 
@@ -141,6 +150,15 @@ async def hierarchy_version_ids(connection: AsyncConnection, plan_version_id: UU
         made_with.c.plan_version_id == plan_version_id
     )
     return {row.hierarchy: row.hierarchy_version_id for row in await connection.execute(query)}
+
+
+async def made_with(connection: AsyncConnection, plan_version_id: UUID) -> dict[str, tuple[UUID, int]]:
+    """The hierarchy versions the plan version was made with, as `insert_hierarchies` takes them."""
+    table = plan_version_hierarchies
+    query = select(table.c.hierarchy, table.c.hierarchy_version_id, table.c.version).where(
+        table.c.plan_version_id == plan_version_id
+    )
+    return {row.hierarchy: (row.hierarchy_version_id, row.version) for row in await connection.execute(query)}
 
 
 async def published_version(connection: AsyncConnection, scope: str) -> PlanVersion | None:

@@ -55,7 +55,7 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
     for method, path, operation in _operations(spec):
         errors = {status: r for status, r in operation["responses"].items() if status[0] in "45"}
         assert {"401", "413", "429", "503"} <= errors.keys(), f"{method} {path}"
-        # every route needs a permission, but the two open to every signed-in user
+        # every route needs a permission, but those open to every signed-in user; the locale refuses API keys
         open_to_all = path in {"/v1/me", "/v1/invitations:accept"}
         assert ("403" in errors) != open_to_all, f"{method} {path}"
         for status, response in errors.items():
@@ -67,7 +67,16 @@ def test_every_error_is_a_problem_with_its_codes() -> None:
 def test_every_operation_names_the_permission_it_needs() -> None:
     spec = _spec()
     open_to_all = {path for _, path, operation in _operations(spec) if "x-permission" not in operation}
-    assert open_to_all == {"/v1/me", "/v1/invitations:accept"}
+    assert open_to_all == {
+        "/v1/me",
+        "/v1/me/locale",
+        "/v1/me/notification-preferences",
+        "/v1/invitations:accept",
+        "/v1/notifications",
+        "/v1/notifications/unread-count",
+        "/v1/notifications/{notification_id}:read",
+        "/v1/notifications:read-all",
+    }
     assert {operation.get("x-permission") for _, _, operation in _operations(spec)} <= {None, *map(str, Permission)}
     assert spec["paths"]["/v1/forecast-runs"]["get"]["x-permission"] == "data.read"
     assert spec["paths"]["/v1/forecast-runs"]["post"]["x-permission"] == "forecast_runs.start"

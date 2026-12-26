@@ -63,8 +63,8 @@ class Panel:
     # (series, periods): what the inventory balances say, in the codes of `horizon.ml.stockouts`; None without them.
     # Only the backtest reads it: each origin finds its stockouts with the periods before it.
     stock: npt.NDArray[np.int8] | None = None
-    # (series, periods): after the end of the item's sales, so a period without stock there is no stockout. None when
-    # nothing says so. It goes with `stock`.
+    # (series, periods): before the item's launch or after the end of its sales, so a period without stock there is no
+    # stockout. None when nothing says so. It goes with `stock`.
     not_sold: npt.NDArray[np.bool_] | None = None
 
     def with_explained(self, explained: npt.NDArray[np.bool_] | None) -> Panel:
@@ -84,7 +84,7 @@ class Panel:
 
     def with_not_sold(self, not_sold: npt.NDArray[np.bool_] | None) -> Panel:
         if not_sold is not None and not_sold.shape != self.quantity.shape:
-            raise ValueError("the periods after the end of sales must have the panel's shape")
+            raise ValueError("the periods the item was not sold in must have the panel's shape")
         return replace(self, not_sold=not_sold)
 
     def rows(self, rows: slice) -> Panel:

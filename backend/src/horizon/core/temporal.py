@@ -85,15 +85,23 @@ def build_runtime(settings: Settings) -> Runtime:
     return Runtime(telemetry=runtime_telemetry(settings))
 
 
+def tenant_keys(settings: Settings) -> TenantKeys | None:
+    """The tenants' data keys, or None when the key service or the tenant key pattern is not configured."""
+    keys = key_service_from_settings(settings)
+    if keys is None or settings.tenant_key_pattern is None:
+        return None
+    return TenantKeys(keys, settings.tenant_key_pattern)
+
+
 def payload_codec(settings: Settings) -> TenantPayloadCodec:
     """The codec of every payload. Raises `SettingsError` when the key service or the tenant key pattern is not
     configured."""
-    keys = key_service_from_settings(settings)
-    if keys is None or settings.tenant_key_pattern is None:
+    keys = tenant_keys(settings)
+    if keys is None:
         raise SettingsError(
             f"workflow payloads are encrypted; set {ENV_PREFIX}KEY_SERVICE and {ENV_PREFIX}TENANT_KEY_PATTERN"
         )
-    return TenantPayloadCodec(TenantKeys(keys, settings.tenant_key_pattern))
+    return TenantPayloadCodec(keys)
 
 
 async def connect(settings: Settings, *, lazy: bool = False, runtime: Runtime | None = None) -> Client:

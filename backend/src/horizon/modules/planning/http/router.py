@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from horizon.core.auditing import audited
 from horizon.core.http.contract import raises
 from horizon.core.http.conventions import api_router
+from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.http.idempotency import IdempotentRequest, idempotency, not_idempotent
 from horizon.core.http.identity import Identity
 from horizon.core.http.pagination import CursorPage, PageParams, page_params
@@ -34,10 +35,16 @@ from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
 from horizon.modules.audit.api import Caller
 from horizon.modules.planning.application import versions as service
+from horizon.modules.planning.application.edits import last_edit
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.errors import PlanVersionNotFound, PlanVersionWrongState
+from horizon.modules.planning.domain.errors import (
+    AdjustmentsPending,
+    PlanVersionNotFound,
+    PlanVersionWrongState,
+    RunOfAnotherScope,
+)
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
-from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+from horizon.modules.planning.workflows.grid_load_starter import start_edits, start_grid_load, try_start_edits
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +65,21 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=NO_NUL)]
+
+
 class PlanVersionIn(_Model):
     run_id: UUID = Field(description="The published forecast run of its scope. The version keeps it")
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=NO_NUL)]
+    name: Name
+
+
+class PlanVersionCopyIn(_Model):
+    name: Name
+    run_id: UUID | None = Field(
+        default=None,
+        description="The published forecast run of the same scope, to apply the edits to it. Without it, the copy "
+        "stays on the earlier version's run",
+    )
 
 
 class PlanVersionOut(_Model):
@@ -69,6 +88,7 @@ class PlanVersionOut(_Model):
     version: int = Field(description="1, 2, 3… within the scope")
     name: str
     run_id: UUID
+    based_on: UUID | None = Field(description="The earlier version whose edits it was made with, if any")
     hierarchies: dict[str, int] = Field(
         description="The version of each hierarchy the plan was made with, by the hierarchy's name"
     )
@@ -95,6 +115,7 @@ class PlanVersionOut(_Model):
             version=version.version,
             name=version.name,
             run_id=version.run_id,
+            based_on=version.based_on,
             hierarchies=dict(version.hierarchies),
             demand_types=None if version.demand_types is None else list(version.demand_types),
             status=version.status.value,
@@ -120,7 +141,7 @@ async def _prepare_grid(workflows: TenantWorkflows | None, context: TenantContex
 
 
 def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
-    """The route that makes a version. `run_pinner` is the forecasting module's dependency (`service.PinRun`)."""
+    """The routes that make a version. `run_pinner` is the forecasting module's dependency (`service.PinRun`)."""
     creation = api_router(tags=["planning"])
 
     @creation.post("/plan-versions", status_code=201, response_model=PlanVersionOut, dependencies=[EDIT])
@@ -150,6 +171,57 @@ def creation_router(run_pinner: Callable[[], service.PinRun]) -> APIRouter:
             await _prepare_grid(workflows, identity.tenant, UUID(json.loads(bytes(response.body))["id"]))
         return response
 
+    @creation.post(
+        "/plan-versions/{plan_version_id}:copy", status_code=201, response_model=PlanVersionOut, dependencies=[EDIT]
+    )
+    @audited("plan_version.created")
+    @raises(PlanVersionNotFound, AdjustmentsPending, RunOfAnotherScope, WorkflowsUnavailable)
+    async def copy_plan_version(
+        plan_version_id: UUID,
+        body: PlanVersionCopyIn,
+        identity: Identity,
+        actor: Caller,
+        idempotent: Annotated[IdempotentRequest, Depends(idempotency)],
+        database: Database,
+        workflows: WorkflowsIfAny,
+        pin_run: service.PinRun = Depends(run_pinner),  # noqa: B008 - as above
+    ) -> Response:
+        """Make a draft from a version in any state, which does not change. The draft gets that version's edits, without
+        those that failed or were undone, as edits of its own (`carried_from`), applied in the background: until then
+        the grid says `pending`. On another run, totals keep their target and relative edits apply to the new
+        forecast; `carried-adjustments` reports what changed. `409 adjustments_pending` while the earlier version's own
+        edits are being applied. Send an `Idempotency-Key`: the same request then makes one draft."""
+        try:
+            async with database.transaction(identity.tenant) as connection:
+
+                async def create() -> Response:
+                    version = await service.copy_version_in(
+                        connection,
+                        identity.tenant,
+                        plan_version_id,
+                        body.run_id,
+                        body.name,
+                        pin_run=pin_run,
+                        actor=actor,
+                    )
+                    location = {"Location": f"/v1/plan-versions/{version.id}"}
+                    return JSONResponse(PlanVersionOut.of(version).model_dump(mode="json"), 201, location)
+
+                response = await idempotent.respond(connection, create)
+        except AdjustmentsPending:  # their workflow may have been lost
+            last = await last_edit(database, identity.tenant, plan_version_id)
+            await start_edits(workflows, identity.tenant, plan_version_id, last)
+            raise
+        if response.status_code == 201:  # after the commit, as above. The worker loads the version before its edits,
+            # and the grid asks again for edits that it could not start.
+            version_id = UUID(json.loads(bytes(response.body))["id"])
+            last = await last_edit(database, identity.tenant, version_id)
+            if last:
+                await try_start_edits(workflows, identity.tenant, version_id, last)
+            else:
+                await _prepare_grid(workflows, identity.tenant, version_id)
+        return response
+
     return creation
 
 
@@ -177,14 +249,25 @@ async def read_plan_version(
 
 @router.post("/plan-versions/{plan_version_id}:submit", responses={200: {"headers": ETAG}}, dependencies=[EDIT, ONCE])
 @audited("plan_version.submitted")
-@raises(PlanVersionNotFound, PlanVersionWrongState)
+@raises(PlanVersionNotFound, PlanVersionWrongState, AdjustmentsPending, WorkflowsUnavailable)
 async def submit_plan_version(
-    plan_version_id: UUID, expected: IfMatch, identity: Identity, actor: Caller, database: Database, response: Response
+    plan_version_id: UUID,
+    expected: IfMatch,
+    identity: Identity,
+    actor: Caller,
+    database: Database,
+    workflows: WorkflowsIfAny,
+    response: Response,
 ) -> PlanVersionOut:
-    """Send a draft to review."""
-    moved = await service.move_version(
-        database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
-    )
+    """Send a draft to review. Its edits are applied first: `409 adjustments_pending` until they are."""
+    try:
+        moved = await service.move_version(
+            database, identity.tenant, plan_version_id, Move.SUBMIT, expected=expected, actor=actor
+        )
+    except AdjustmentsPending:  # their workflow may have been lost
+        last = await last_edit(database, identity.tenant, plan_version_id)
+        await start_edits(workflows, identity.tenant, plan_version_id, last)
+        raise
     return _answer(moved, response)
 
 

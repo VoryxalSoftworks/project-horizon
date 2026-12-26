@@ -15,7 +15,9 @@ from horizon.core.workflows.grant_runs_purge import GrantRunsPurgeWorkflow
 from horizon.core.workflows.sample import SampleWorkflow, greet
 from horizon.entrypoints.worker import LAZY_REGISTRY, REGISTRY, Resources, main, registration_of, serve
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications import api as notifications
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.webhooks import api as webhooks
 
 
 def test_the_default_task_queue_runs_the_sample() -> None:
@@ -33,6 +35,24 @@ def test_only_the_identity_queue_holds_the_members_client() -> None:
     registration = REGISTRY[tenancy.IDENTITY_TASK_QUEUE]
     assert (registration.database_role, registration.uses_lake) == (IDENTITY, False)
     with pytest.raises(RuntimeError, match="members client"):
+        registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
+
+
+def test_only_the_notifications_queue_sends_mail() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+
+    assert [queue for queue in queues if registration_of(queue).sends_mail] == [notifications.NOTIFICATIONS_TASK_QUEUE]
+    with pytest.raises(RuntimeError, match="mail server"):
+        REGISTRY[notifications.NOTIFICATIONS_TASK_QUEUE].activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
+
+
+def test_only_the_webhooks_queue_calls_customers_and_it_holds_nothing_else() -> None:
+    queues = [*REGISTRY, *LAZY_REGISTRY]
+
+    assert [queue for queue in queues if registration_of(queue).sends_webhooks] == [webhooks.WEBHOOKS_TASK_QUEUE]
+    registration = REGISTRY[webhooks.WEBHOOKS_TASK_QUEUE]
+    assert (registration.uses_lake, registration.sends_mail, registration.manages_members) == (False, False, False)
+    with pytest.raises(RuntimeError, match="tenants' keys"):
         registration.activity_factories[0](Resources(None, None))  # type: ignore[arg-type]
 
 
@@ -329,6 +349,7 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     )
     from horizon.modules.forecasting import api as forecasting
     from horizon.modules.ingestion import api as ingestion
+    from horizon.modules.inventory import api as inventory
 
     assert (FORECAST_TASK_QUEUE, FORECAST_COMPUTE_QUEUE, PROJECTION_QUEUE) == (
         forecasting.FORECAST_TASK_QUEUE,
@@ -341,7 +362,8 @@ def test_the_forecast_queues_load_only_when_served() -> None:
     assert projection.max_concurrent_activities == forecasting.LOADS_AT_ONCE
     assert registration_of(FORECAST_TASK_QUEUE).activity_factories == [forecasting.worker_activities]
     compute = registration_of(FORECAST_COMPUTE_QUEUE)
-    assert compute.activity_factories == [forecasting.compute_activities] and compute.max_concurrent_activities == 1
+    assert compute.activity_factories == [forecasting.compute_activities, inventory.compute_activities]
+    assert compute.max_concurrent_activities == 1
     # A worker image without the ml group still imports the worker for its other queues. (pyarrow imports numpy
     # when it is installed, so numpy is not the sign.)
     probe = (
@@ -378,15 +400,31 @@ def test_the_export_queue_runs_two_exports_per_process_with_tenant_scoped_audite
     registration = registration_of(FORECAST_EXPORT_QUEUE)
     assert FORECAST_EXPORT_QUEUE == forecasting.EXPORT_TASK_QUEUE
     assert registration.max_concurrent_activities == 2
-    assert registration.activity_factories == [forecasting.export_activities]
-    for activity in forecasting.export_activities(_ExportResources()):  # type: ignore[arg-type]  # never called
+    (factory,) = registration.activity_factories
+    for activity in factory(_ExportResources()):  # type: ignore[arg-type]  # never called
         hints = typing.get_type_hints(activity)
         first = next(iter(inspect.signature(activity).parameters))
         assert issubclass(hints[first], TenantScoped), activity
         assert audited_actions(activity) is not None, activity
 
 
+def test_the_export_queue_reads_plans_with_the_workers_own_clients() -> None:
+    from horizon.entrypoints.worker import FORECAST_EXPORT_QUEUE, registration_of
+    from horizon.modules.planning import api as planning
+
+    resources = _ExportResources()
+    resources.unit_of_work, resources.clickhouse, resources.identities = object(), object(), object()
+    (factory,) = registration_of(FORECAST_EXPORT_QUEUE).activity_factories
+    make = factory(resources)[0]  # type: ignore[arg-type]  # never called
+    rows = make.__self__._plan_rows
+
+    assert rows.func is planning.read_plan_rows
+    assert rows.args == (resources.unit_of_work, resources.clickhouse, resources.identities)
+
+
 class _ExportResources:
-    unit_of_work = None
+    unit_of_work: object = None
     storage = None
+    clickhouse: object = None
+    identities: object = None
     code_version = "test"

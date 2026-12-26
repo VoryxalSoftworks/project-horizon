@@ -10,7 +10,7 @@ from uuid import UUID
 
 from horizon.modules.tenancy.domain.errors import InvalidSlug, InvalidTenantName
 
-TenantStatus = Literal["active", "suspended"]
+TenantStatus = Literal["active", "suspended", "closing"]
 
 # The same rule is a CHECK constraint on tenancy.tenants; this one gives the caller a typed error first.
 SLUG_PATTERN = re.compile(r"[a-z][a-z0-9-]{2,39}")

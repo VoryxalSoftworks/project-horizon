@@ -2,7 +2,7 @@
 Its name, queue and windows are in `forecast_run`, which imports nothing heavy.
 
 The queue also runs the projections' operations (issue #281, `retention`): the weekly retention pass and the
-re-drive of one run's load.
+re-drive of one run's load; and the weekly pass that deletes old runs (issue #463, `run_retention`).
 
 It runs on its own task queue, `horizon-projection-load`, whose workers take at most four loads at a time (the
 cluster cap of 02-data-platform §4.5); ClickHouse itself runs one load at a time per tenant (its batch profile),
@@ -13,7 +13,7 @@ it.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from temporalio import activity
@@ -25,14 +25,17 @@ from horizon.core.clickhouse_loads import ProjectionMismatch
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.forecasting.application.projections import project_run, redrive_run
 from horizon.modules.forecasting.application.retention import prune_projections
+from horizon.modules.forecasting.application.run_retention import expire_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import PRUNE, REDRIVE, RetentionInput
 from horizon.modules.forecasting.workflows.run_input import PROJECT
+from horizon.modules.forecasting.workflows.run_retention import EXPIRE_RUNS
 from horizon.modules.ingestion.api import IngestionError
 
 LOADS_AT_ONCE = 4  # per process: the cluster-wide cap of 02-data-platform §4.5 with one process
@@ -114,6 +117,26 @@ class ProjectionActivities:
         except (ForecastingError, IngestionError, ClickHouseError) as error:
             raise _final(error) from None
         return pruned.runs
+
+    @activity.defn(name=EXPIRE_RUNS)
+    @audited("forecast_run.expired", "forecast_run.purged")
+    async def expire(self, arg: TenantScoped) -> int:
+        """The runs deleted."""
+        try:
+            async with heartbeats():
+                expired = await expire_runs(
+                    self._unit_of_work,
+                    self._storage,
+                    self._clickhouse,
+                    await self._identities.reader(_tenant().tenant_id),
+                    await self._identities.retention(self._clickhouse.database),
+                    _tenant(),
+                    clock=datetime.now(UTC),
+                    actor=_actor(),
+                )
+        except ClickHouseError as error:
+            raise _final(error) from None
+        return expired.runs
 
 
 def _actor() -> Actor:

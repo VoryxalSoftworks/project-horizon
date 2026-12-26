@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pyarrow as pa
 import pytest
 from test_backtest import CLEANSING, SETTINGS, random_panel
 
@@ -171,3 +172,72 @@ def test_an_origins_residuals_use_weights_learned_without_it() -> None:
     assert SETTINGS.step < SETTINGS.horizon and len(cuts) == 3
     whole_choice = sel.choose_top_k(bt.rolling_errors(known, rolling, scopes, SETTINGS))
     assert any((weights != whole_choice).any() for weights in without)
+
+
+ONE_LAG = bt.BacktestSettings(horizon=2, step=2, decision_lag=(2, 2), origins=2)
+
+
+def origins_with(*misses: list[list[float]]) -> list[bt.Origin]:
+    """Origins where nothing is sold and each model of each series (series, model) forecasts what it misses by at the
+    decision lag. At the lag before, which decides nothing, every model misses by 100."""
+    made = []
+    for number, missed in enumerate(misses):
+        at_lag = np.array(missed, dtype=np.float64).T  # (model, series)
+        count = at_lag.shape[1]
+        point = np.stack([np.full_like(at_lag, 100.0), at_lag], axis=2)
+        shape = (count, 2)
+        made.append(
+            bt.Origin(
+                10 + 2 * number,
+                ("seasonal_naive", "a", "b"),
+                np.arange(count),
+                point,
+                np.empty((*point.shape, 0)),
+                np.zeros(shape),
+                np.ones(shape, dtype=bool),
+                np.ones(count),
+            )
+        )
+    return made
+
+
+def test_a_series_keeps_its_models_unless_the_new_ones_are_better_by_the_margin() -> None:
+    old, new = np.array([0.0, 1, 0]), np.array([0.0, 0, 1])
+    # The errors of a and b over both origins: 95 % of the old error is not better by 5 %, a little less is.
+    missed = [[200.0, 100, 95], [200, 100, 94.9], [200, 100, 100], [200, 100, 300], [200, 100, 1]]
+    rolling = origins_with(missed, missed)
+    before = np.tile(old, (5, 1))
+    before[4] = 0  # the earlier run does not have the last series
+    without = [np.tile(new, (5, 1))] * 2
+
+    kept = sel.keeps(before, without, rolling, ONE_LAG, 0.05)
+    np.testing.assert_array_equal(kept, [True, False, True, True, False])
+    # Without a margin any gain is enough, and a tie is none.
+    np.testing.assert_array_equal(sel.keeps(before, without, rolling, ONE_LAG, 0.0), [False, False, True, True, False])
+
+
+def test_a_series_with_nothing_scored_keeps_its_models() -> None:
+    rolling = origins_with([[9.0, 5, 1]], [[9.0, 5, 1]])
+    for origin in rolling:
+        origin.scored[:] = False
+    kept = sel.keeps(np.array([[0.0, 1, 0]]), [np.array([[0.0, 0, 1]])] * 2, rolling, ONE_LAG, 0.05)
+    assert kept.all()
+
+
+def test_the_new_choice_is_judged_with_the_weights_learned_without_each_origin() -> None:
+    # a is best at the first origin and b at the second. Learned without the origin, each choice is the wrong one.
+    rolling = origins_with([[9.0, 1, 5]], [[9.0, 5, 1]])
+    a, b = np.array([[0.0, 1, 0]]), np.array([[0.0, 0, 1]])
+    np.testing.assert_array_equal(sel.average_error(rolling, [b, a], 1, ONE_LAG), [10])
+    np.testing.assert_array_equal(sel.average_error(rolling, [a, a], 1, ONE_LAG), [6])
+    assert sel.keeps(a, [b, a], rolling, ONE_LAG, 0.05).all()
+
+
+def test_the_pin_with_more_keys_wins() -> None:
+    series = pa.table({"item_code": ["A", "A", "B", "B"], "location_code": ["1", "2", "1", "2"]})
+    a, first, both = {"item_code": "A"}, {"location_code": "1"}, {"item_code": "A", "location_code": "2"}
+    assert sel.pin_of(series, []).tolist() == [-1] * 4
+    assert sel.pin_of(series, [a]).tolist() == [0, 0, -1, -1]  # an item in every location
+    assert sel.pin_of(series, [a, first, both]).tolist() == [0, 2, 1, -1]
+    assert sel.pin_of(series, [first, a, both]).tolist() == [0, 2, 0, -1]  # as many keys: the first in the list
+    assert sel.pin_of(series, [{"item_code": "Z"}, {"item_code": "A", "channel_code": "x"}]).tolist() == [-1] * 4

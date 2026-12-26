@@ -1,1 +1,1 @@
-"""The inventory module. Its template (api, domain, application, ...) arrives with the backend skeleton."""
+"""The inventory module. Other modules import only `horizon.modules.inventory.api`."""

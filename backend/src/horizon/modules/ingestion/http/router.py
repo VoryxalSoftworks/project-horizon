@@ -43,7 +43,7 @@ from horizon.core.http.permissions import require_permission
 from horizon.core.http.resources import Database, Lake, ServingStore, Workflows
 from horizon.core.permissions import Permission
 from horizon.modules.audit.api import Caller
-from horizon.modules.ingestion.application import agents, quality, readiness, serving
+from horizon.modules.ingestion.application import agents, quality, readiness, serving, snapshots
 from horizon.modules.ingestion.application import uploads as service
 from horizon.modules.ingestion.domain.agents import InvalidAgent
 from horizon.modules.ingestion.domain.errors import (
@@ -60,6 +60,7 @@ from horizon.modules.ingestion.domain.errors import (
 )
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
 from horizon.modules.ingestion.domain.quality import SeriesCounts, Severity
+from horizon.modules.ingestion.domain.snapshots import DatedVersion
 from horizon.modules.ingestion.domain.uploads import Batch, Upload
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 from horizon.modules.ingestion.workflows.starter import TemporalStarter
@@ -395,6 +396,26 @@ class GrainOut(_Model):
     bucket: Bucket
 
 
+class InventorySnapshotOut(_Model):
+    id: UUID
+    grain: GrainOut
+    version: int = Field(description="1, 2, 3, … within the grain")
+    created_at: datetime
+    first_day: date | None = Field(description="The day of its first balance; null when it has none")
+    last_day: date | None = Field(description="The day of its last balance; null when it has none")
+
+    @classmethod
+    def of(cls, one: DatedVersion) -> InventorySnapshotOut:
+        return cls(
+            id=one.id,
+            grain=GrainOut(keys=sorted(one.grain.keys), bucket=one.grain.bucket),
+            version=one.version,
+            created_at=one.created_at,
+            first_day=None if one.periods is None else one.periods.first,
+            last_day=None if one.periods is None else one.periods.last,
+        )
+
+
 class ReadinessPartOut(_Model):
     name: str = Field(description="history_length, coverage, gaps or freshness")
     weight: int = Field(description="Its share of 100 points")
@@ -650,6 +671,16 @@ async def list_snapshot_rows(
         ],
         next_cursor=cursor,
     )
+
+
+@router.get("/inventory-snapshots", dependencies=[Depends(require_permission(Permission.DATA_READ))])
+@raises()
+async def list_inventory_snapshots(
+    identity: Identity, database: Database, page: Annotated[PageParams, Depends(page_params)]
+) -> CursorPage[InventorySnapshotOut]:
+    """The tenant's inventory snapshots, newest first. A forecast run may be given one."""
+    found, cursor = await snapshots.list_inventory_snapshots(database, identity.tenant, page)
+    return CursorPage(items=[InventorySnapshotOut.of(one) for one in found], next_cursor=cursor)
 
 
 @router.get("/dq-settings", dependencies=[Depends(require_permission(Permission.DATA_READ))])

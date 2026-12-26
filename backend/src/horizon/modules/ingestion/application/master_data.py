@@ -1,14 +1,19 @@
-"""Commit validated master data batches into the catalog (on the worker): an entity batch as a full load of its
-dataset, or failed when the catalog refuses a row, and hierarchy batches as one set of levels, nodes and leaves."""
+"""Commit validated master data batches into the catalog (on the worker): an entity or item-location batch as a full
+load of its dataset, or failed when the catalog refuses a row, and hierarchy batches as one set of levels, nodes and
+leaves."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from uuid import UUID
 
+import pyarrow as pa
+import pyarrow.compute as pc
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from horizon.core.canonical.contracts import CONTRACTS, ITEM_LOCATIONS
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
@@ -16,24 +21,48 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.api import Actor, record
 from horizon.modules.catalog.api import (
     HIERARCHY_DATASETS,
+    add_placeholders_in,
+    find_missing_codes,
     lock_hierarchies_in,
     lock_master_data_in,
     refused_attributes,
     replace_hierarchies_in,
+    replace_item_locations_in,
     replace_master_data_in,
 )
 from horizon.modules.ingestion.application.quality import read_existing_batch
+from horizon.modules.ingestion.domain.quality import Severity
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
-from horizon.modules.ingestion.infrastructure import tables
+from horizon.modules.ingestion.infrastructure import history_tables, tables
 
 logger = logging.getLogger("horizon.ingestion")
+
+
+async def codes_missing(
+    unit_of_work: UnitOfWork, context: TenantContext, table: pa.Table, keys: Iterable[str]
+) -> dict[str, list[str]]:
+    """The codes of `table`, by key column, that master data lacks: candidates for `add_missing`, found before any
+    lock (02-data-platform §2.2)."""
+    codes = {key: [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()] for key in keys}
+    return await find_missing_codes(unit_of_work, context, codes)
+
+
+async def add_missing(
+    conn: AsyncConnection, context: TenantContext, candidates: Mapping[str, list[str]], *, batch_id: UUID
+) -> dict[str, int]:
+    """Placeholders for the candidates that master data still lacks, when the tenant's unknown codes are a warning as
+    of this commit. Returns how many each dataset got."""
+    if not candidates or await history_tables.read_severity(conn) is not Severity.WARNING:
+        return {}
+    return await add_placeholders_in(conn, context, candidates, batch_id=batch_id)
 
 
 async def commit_master_batch(
     unit_of_work: UnitOfWork, storage: ObjectStorage, context: TenantContext, batch: Batch, *, actor: Actor
 ) -> Batch:
-    """Load `batch`, a validated batch of items, locations, customers or channels, and mark it `committed`. A batch
-    with a row the catalog refuses is marked `failed` with why, in counts and row numbers, and changes nothing.
+    """Load `batch`, a validated batch of items, locations, customers, channels or item-locations, and mark it
+    `committed`. A batch with a row the catalog refuses is marked `failed` with why, in counts and row numbers, and
+    changes nothing.
 
     The lock on the dataset, the batch's state, the catalog's rows with their history and the audit event are one
     transaction: of two loads one applies after the other, and a retry that finds the batch committed does
@@ -43,12 +72,19 @@ async def commit_master_batch(
     refused = refused_attributes(rows)
     if refused.rows:
         return await _refuse(unit_of_work, context, batch, refused.rows, refused.first_rows, actor=actor)
+    candidates = await codes_missing(unit_of_work, context, rows, CONTRACTS[batch.dataset].references)
     async with unit_of_work.transaction(context) as conn:
         await lock_master_data_in(conn, context, batch.dataset)
         found = await read_existing_batch(conn, batch.id)
         if found.status is not BatchStatus.VALIDATED:  # another attempt committed it
             return found
-        await replace_master_data_in(conn, context, batch.dataset, rows, batch_id=batch.id, actor=actor)
+        if batch.dataset == ITEM_LOCATIONS.name:
+            placeholders = await add_missing(conn, context, candidates, batch_id=batch.id)
+            await replace_item_locations_in(
+                conn, context, rows, batch_id=batch.id, placeholders=placeholders, actor=actor
+            )
+        else:
+            await replace_master_data_in(conn, context, batch.dataset, rows, batch_id=batch.id, actor=actor)
         await tables.mark_committed(conn, batch.id)  # last: `finished_at` is after the versions it made
         found = await read_existing_batch(conn, batch.id)
     logger.info("batch committed", extra={"batch_id": str(batch.id), "dataset": batch.dataset})

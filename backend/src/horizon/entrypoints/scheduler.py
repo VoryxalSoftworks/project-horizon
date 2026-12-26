@@ -33,7 +33,7 @@ from horizon.core.db_roles import API
 from horizon.core.grants import TenantGrants, tenant_grants_from_settings
 from horizon.core.logging import configure_logging
 from horizon.core.schedules import Starter, due_lag, run_due
-from horizon.core.settings import Settings, SettingsError, load_settings
+from horizon.core.settings import Settings, SettingsError, load_settings, refuse_job_credentials
 from horizon.core.telemetry import configure_telemetry
 from horizon.core.temporal import connect
 from horizon.core.tenancy import TenantContext
@@ -44,10 +44,14 @@ from horizon.modules.audit import api as audit
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.schedules import start_scheduled_run
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND
+from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_KIND
 from horizon.modules.forecasting.domain.runs import RunManifest
 from horizon.modules.forecasting.domain.schedules import SCHEDULE_KIND
-from horizon.modules.forecasting.workflows.retention_starter import start_due_retention
+from horizon.modules.forecasting.workflows.retention_starter import start_due_retention, start_due_run_retention
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
+from horizon.modules.notifications import api as notifications
+from horizon.modules.planning import api as planning
+from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
 
@@ -59,8 +63,8 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
     """Each kind of due work and what starts it."""
     runs = StartedRuns.in_postgres(unit_of_work)
 
-    async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID) -> None:
-        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id)
+    async def start_run(context: TenantContext, manifest: RunManifest, run_id: UUID, saved_by: str | None) -> None:
+        await start_forecast_run(client, grants, runs, context, manifest, run_id=run_id, requested_by=saved_by)
 
     async def forecast_run(context: TenantContext, scope: str, due_at: datetime, now: datetime) -> datetime | None:
         return await start_scheduled_run(unit_of_work, start_run, context, scope, due_at, now)
@@ -73,18 +77,47 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del item_id  # a tenant has one retention row
         return await start_due_retention(client, grants, runs, context, due_at, now)
 
+    async def run_retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await start_due_run_retention(client, grants, runs, context, due_at, now)
+
+    async def plan_retention(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id  # a tenant has one row
+        return await planning.start_due_plan_retention(client, grants, runs, context, due_at, now)
+
     async def daily_audit(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
         return await audit.start_due_audit(client, grants, runs, context, item_id, due_at, now)
+
+    async def notification_mail(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await notifications.start_due_mail(client, grants, runs, unit_of_work, context, item_id, now)
+
+    async def webhook_delivery(
+        context: TenantContext, item_id: str, due_at: datetime, now: datetime
+    ) -> datetime | None:
+        del due_at  # the starter reads what is due
+        return await webhooks.start_due_webhooks(client, grants, runs, unit_of_work, context, item_id, now)
 
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
         audit.AUDIT_KIND: daily_audit,
         RETENTION_KIND: retention,
+        RUN_RETENTION_KIND: run_retention,
+        planning.PLAN_RETENTION_KIND: plan_retention,
+        notifications.MAIL_KIND: notification_mail,
+        webhooks.WEBHOOK_KIND: webhook_delivery,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
     }
+
+
+# Work that goes on while a tenant is closed: its log is sealed and checked until it is erased. All other work waits,
+# also of a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND})
 
 
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:
@@ -116,7 +149,7 @@ async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -
         while not stop.is_set():
             full = False
             try:
-                tick = await run_due(engine, kinds, stop=stop)  # on the database's clock
+                tick = await run_due(engine, kinds, while_closed=WHILE_CLOSED, stop=stop)  # on the database's clock
                 full = tick.full
                 started.add(tick.started)
                 failed.add(tick.failed)
@@ -139,6 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = load_settings(local_database_role=API)
         if not settings.temporal_configured:
             raise SettingsError("invalid configuration: the scheduler needs Temporal; set HORIZON_TEMPORAL_ADDRESS")
+        refuse_job_credentials(settings)  # secrets of other runtimes
         check_runtime(settings, needs_projections=False)  # it never runs as the ClickHouse administrator
     except SettingsError as exc:
         print(exc, file=sys.stderr)

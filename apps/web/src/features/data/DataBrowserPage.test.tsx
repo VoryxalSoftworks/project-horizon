@@ -50,7 +50,10 @@ describe("DataBrowserPage", () => {
     expect(second).toHaveTextContent("––Sem registro"); // a missing period is never a zero
     expect(screen.getByRole("cell", { name: "A-1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: ptBR["common.more"] })).not.toBeInTheDocument();
-    expect(screen.getByText("Mostrando 2")).toHaveFocus(); // the button it was on is gone
+    // The button it was on is gone, and the focus moves just after the rows are shown.
+    await waitFor(() => {
+      expect(screen.getByText("Mostrando 2")).toHaveFocus();
+    });
   });
 
   it("searches by code after a pause, and says when nothing is found", async () => {

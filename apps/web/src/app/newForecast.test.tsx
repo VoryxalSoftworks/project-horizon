@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../auth/session";
 import { grain } from "../features/data/fixtures";
-import type { Data, Run } from "../features/forecasting/api";
+import type { Data, Inventory, Run } from "../features/forecasting/api";
 import { run as review } from "../features/forecasting/fixtures";
 import type { RunRequest } from "../features/forecasting/newRun";
 import { LATE_MS } from "../features/forecasting/RunsPage";
@@ -27,9 +27,19 @@ let provider: FakeProvider;
 let session: Session;
 let data: Data[];
 let runs: Run[];
+let inventory: Inventory[];
 let sent: { body: RunRequest; key: string | null }[];
 let refusals: string[]; // the codes of the next answers to a start
 
+const balances = (change: Partial<Inventory> = {}): Inventory => ({
+  id: "01a2a000-0000-7000-8000-0000000000bb",
+  grain: { keys: ["item_code", "location_code"], bucket: "week" },
+  version: 3,
+  created_at: "2026-12-20T12:00:00Z",
+  first_day: "2025-01-06",
+  last_day: "2026-12-14",
+  ...change,
+});
 const listed = (change: Partial<Run>): Run => ({ ...review, ...change });
 
 function open(path = PATH, me = planner) {
@@ -37,6 +47,8 @@ function open(path = PATH, me = planner) {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/v1/data-readiness")
       return Response.json({ score: 82, as_of: "2026-12-24", grains: data });
+    if (pathname === "/api/v1/inventory-snapshots")
+      return Response.json({ items: inventory, next_cursor: null });
     if (pathname === "/api/v1/forecast-runs" && request.method === "POST") {
       sent.push({
         body: (await request.json()) as RunRequest,
@@ -72,6 +84,7 @@ beforeEach(() => {
   session = new Session();
   data = [grain()]; // weekly, from 2025-01-06 to 2026-12-14
   runs = [];
+  inventory = [];
   sent = [];
   refusals = [];
 });
@@ -196,6 +209,73 @@ describe("the form", () => {
     fireEvent.click(await button("start"));
     await screen.findByText(ptBR["forecast.asked"]);
     expect(sent).toHaveLength(1);
+  });
+
+  it("offers the newest stock balances that fit, and uses them only when asked", async () => {
+    const later = { first_day: "2027-01-04", last_day: "2027-01-04" }; // of no period it reads
+    inventory = [
+      balances({ id: "later", ...later }),
+      balances(),
+      balances({ id: "older", version: 2 }),
+    ];
+    runs = [
+      listed({ inventory_snapshot_id: "01a2a000-0000-7000-8000-0000000000cc" }),
+      listed({
+        id: "same data",
+        snapshot_id: grain().snapshot_id,
+        as_of: "2026-12-21",
+        horizon: 52,
+      }),
+    ];
+    open();
+    const start = await button("start");
+    const use = screen.getByRole("checkbox", { name: ptBR["forecast.new.inventory"] });
+    expect(use).not.toBeChecked();
+    expect(use).toHaveAccessibleDescription(
+      /: por semana, de 06\/01\/2025 a 14\/12\/2026 \(versão 3\)\./,
+    );
+    fireEvent.click(use);
+    expect(use).toBeChecked();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(start); // the same run without the balances is another one
+    await screen.findByText(ptBR["forecast.asked"]);
+    expect(sent.map(({ body }) => body.inventory_snapshot_id)).toEqual([balances().id]);
+  });
+
+  it("says that the balances are left out until they are chosen", async () => {
+    inventory = [balances()];
+    runs = [listed({ inventory_snapshot_id: balances().id })];
+    open();
+    await button("start");
+    expect(screen.getByText(ptBR["forecast.new.noInventory"])).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.queryByText(ptBR["forecast.new.noInventory"])).not.toBeInTheDocument();
+  });
+
+  it("asks again before it repeats a run with the same balances", async () => {
+    inventory = [balances()];
+    runs = [
+      listed({
+        snapshot_id: grain().snapshot_id,
+        as_of: "2026-12-21",
+        horizon: 52,
+        inventory_snapshot_id: balances().id,
+      }),
+    ];
+    open();
+    const start = await button("start");
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(start);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/previsão com os mesmos dados/);
+    expect(sent).toEqual([]);
+  });
+
+  it("offers no balances when none fits the data", async () => {
+    inventory = [balances({ grain: { keys: ["item_code"], bucket: "week" } })];
+    data = [grain({ grain: { keys: ["item_code", "location_code"], bucket: "week" } })];
+    open();
+    await button("start");
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
   it("says which forecast it replaces, and that it leaves the inventory out", async () => {
@@ -396,6 +476,37 @@ describe("the list", () => {
     expect(reads(NEW)).toBe(before);
   });
 
+  it.each([
+    ["history_too_short", "Envie dados que cubram", false],
+    ["run_timed_out", "Inicie outra", true],
+    ["run_lost", "Inicie outra", true],
+  ] as const)("says why a run failed, and what to do: %s", async (code, todo, forSupport) => {
+    runs = [{ ...started, status: "failed", error_code: code }];
+    open(`/forecast-runs?started=${NEW}`);
+    const reason = ptBR[`forecast.reason.${code}`];
+    await waitFor(() => {
+      expect(screen.getAllByRole("status").map((line) => line.textContent)).toContainEqual(
+        expect.stringContaining(reason),
+      );
+    });
+    expect(rowOf(NEW)).toHaveTextContent(reason);
+    fireEvent.click(within(rowOf(NEW) as HTMLElement).getByRole("link"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(todo);
+    expect(alert.textContent.includes(NEW)).toBe(forSupport);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each([null, "a_code_of_a_later_version"])("shows a general failure for %j", async (code) => {
+    runs = [{ ...started, status: "failed", error_code: code }];
+    open(`/forecast-runs/${NEW}`);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ptBR["forecast.failed"]);
+    expect(alert).toHaveTextContent(NEW);
+    expect(document.body).not.toHaveTextContent("a_code_of");
+  });
+
   it("ignores an address that names no run", async () => {
     open("/forecast-runs?started=whatever");
     expect(await screen.findByText(ptBR["review.runs.empty"])).toBeInTheDocument();
@@ -406,9 +517,12 @@ describe("the list", () => {
     runs = [started];
     open(`/forecast-runs/${NEW}`);
     expect(await screen.findByText(ptBR["forecast.state.running"])).toBeInTheDocument();
-    runs = [{ ...started, status: "failed" }];
+    runs = [{ ...started, status: "failed", error_code: "run_inputs_changed" }];
     await pass(OFTEN_MS);
-    expect(await screen.findByRole("alert")).toHaveTextContent(NEW);
+    // A reason that only support can use: the general text, with the id to give them and not the code.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(NEW);
+    expect(alert).not.toHaveTextContent("run_inputs_changed");
     expect(screen.getByText(ptBR["forecast.state.failed"])).toBeInTheDocument();
   });
 });

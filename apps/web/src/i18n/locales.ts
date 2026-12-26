@@ -11,7 +11,7 @@ export const LOCALES = ["pt-BR", "en", "es-419"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "pt-BR";
 
-/** Where the user's choice is kept: a UI preference, like `horizon.theme`. */
+/** Where the browser keeps a copy of the user's choice, for before the sign-in. The profile has the choice itself. */
 export const LOCALE_STORAGE_KEY = "horizon.locale";
 
 export type MessageId = keyof typeof ptBR;

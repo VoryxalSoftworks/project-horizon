@@ -119,9 +119,11 @@ class ClickHouse:
         *,
         timeout_seconds: float = 30.0,
         max_connections: int = 32,
+        by_code: bool = True,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.database = identifier(database)
+        self.by_code = by_code  # where new rows of the grid's tables go (HORIZON_SERIES_BY_CODE)
         self._http = httpx.AsyncClient(
             base_url=url,
             timeout=httpx.Timeout(timeout_seconds, connect=5.0),
@@ -138,7 +140,12 @@ class ClickHouse:
             settings.ch_database,
             timeout_seconds=settings.ch_timeout_seconds,
             max_connections=settings.ch_max_connections,
+            by_code=settings.series_by_code,
         )
+
+    def target(self, table: str) -> str:
+        """The table that new rows of one of the grid's tables go to (02-data-platform §4.3)."""
+        return f"{table}_by_code" if self.by_code else table
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -146,7 +153,14 @@ class ClickHouse:
     async def query(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> list[Row]:
         """The rows of a `SELECT` (written without `FORMAT`)."""
         response = await self._send(who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True)
-        return [json.loads(line) for line in response.text.splitlines() if line]
+        return [json.loads(line) for line in response.text.split("\n") if line]
+
+    async def parquet(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> bytes:
+        """The rows of a `SELECT` (written without `FORMAT`) as a Parquet file. The server answers when it has all of
+        them, so a query that fails half way is an error and not half a file."""
+        settings = {"wait_end_of_query": 1}
+        response = await self._send(who, f"{sql}\nFORMAT Parquet", params, settings, body_is_query=True)
+        return response.content
 
     async def execute(
         self,

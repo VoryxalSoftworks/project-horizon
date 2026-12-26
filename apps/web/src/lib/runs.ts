@@ -20,3 +20,14 @@ export function currentOf<T extends Run>(runs: readonly T[]): T | undefined {
       undefined,
     );
 }
+
+/** Each scope's published run, by scope. */
+export function currentByScope<T extends Run>(runs: readonly T[]): T[] {
+  const current = new Map<string, T>();
+  for (const run of runs) {
+    if (run.published_at === null) continue;
+    const other = current.get(run.scope);
+    if (other === undefined || isLater(run, other)) current.set(run.scope, run);
+  }
+  return [...current.values()].sort((one, other) => one.scope.localeCompare(other.scope));
+}

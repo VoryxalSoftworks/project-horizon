@@ -1368,7 +1368,7 @@ area = "platform"
 title = "platform: store the user's language on their profile"
 outcome = "A user's language choice follows them to every browser and device: it is stored on their profile, not only in the browser."
 acceptance = [
-  "The API reads and updates the signed-in user's locale; only supported locales (pt-BR, en) are accepted",
+  "The API reads and updates the signed-in user's locale; only supported locales (pt-BR, en, es-419) are accepted",
   "After sign-in the web app applies the stored locale; changing the language saves it to the profile, and local storage only caches it",
   "A user can read and change only their own preference; a cross-tenant test proves it",
 ]
@@ -1987,3 +1987,76 @@ acceptance = [
   "08 §6 states how a tenant key is created, rotated (yearly) and scheduled for deletion at offboarding",
 ]
 prereqs = ["p0-temporal-payload-codec"]
+
+# #453
+[[issue]]
+key = "p0-contribution-calendar"
+milestone = "m0-local"
+area = "platform"
+title = "platform: contribution calendar on the status site"
+outcome = "The status site shows who worked when over the last 30 days: a contribution calendar, one square per day, for everyone together or for one contributor."
+acceptance = [
+  "The dashboard shows one square per day for the last 30 days, laid out by week and weekday, with five intensity levels and a legend that gives the number behind each level. It follows the page's light and dark colours and fits a phone's width",
+  "Each square has a tooltip with the day's commits, pull requests opened, reviews, pull requests merged and work items finished. It opens on hover, on keyboard focus and on tap, and screen readers get the same text",
+  "A switch shows everyone or one contributor. The list comes from the data: people by GitHub login only, bots left out, no email addresses",
+  "The busiest day, the busiest week and each week's total are visible without hovering",
+  "The `roadmap-progress` workflow collects the data at build time with its own token; the page makes no network request",
+  "Work management §10 says what counts, who is credited and which time zone splits the days. Tests cover those rules with fixture data and no network access",
+]
+prereqs = []
+
+[[issue]]
+key = "p0-design-for-scale"
+milestone = "m0-local"
+area = "infra"
+title = "docs: every plan and review considers engineering quality and scale"
+outcome = "Every change is designed and reviewed for the sizes Horizon has to handle. The sizes and the principles exist (00-overview §1.3 and §8), but no plan, review or pull request asks about them, so whether a change was thought through at scale depends on who made it."
+acceptance = [
+  "The coding standards have one short section of engineering and scale rules, which refers to the scale envelope and repeats no number of it",
+  "The plan template has a `Scale:` line: the largest size the change meets, what it costs there, and what bounds it, or `none` with the reason",
+  "The `reviewer` agent checks the diff against those rules, and the pull request template asks for the evidence",
+  "`AGENTS.md` points to the section, so that every area's work reads it",
+  "A test fails when one of these places no longer refers to the section",
+]
+prereqs = []
+
+[[issue]]
+key = "p0-integration-three-parts"
+milestone = "m0-local"
+area = "infra"
+title = "infra: the integration tests end inside their time limit"
+outcome = "The integration tests of a pull request end inside their job's 10 minutes again. The suite runs in two jobs, and part 1 has grown to between 7 and 10 minutes: it was cancelled at the limit once on #479 and twice on #482, whose tests were not at fault, and every pull request that adds database tests will meet it."
+acceptance = [
+  "The suite runs in three jobs, and every test file runs in exactly one of them",
+  "The longest of the three has at least 2 minutes to spare, reported on the pull request",
+]
+prereqs = []
+
+# #486
+[[issue]]
+key = "p0-calendar-colours"
+milestone = "m0-local"
+area = "platform"
+title = "platform: calendar levels that are easy to tell apart"
+outcome = "The levels of the contribution calendar on the status site are easy to tell apart, in the light and the dark theme, also in a browser with a dark-mode extension."
+acceptance = [
+  "In each theme, every level is clearly lighter (dark theme) or darker (light theme) than the one before: at least 15 points of OKLab lightness from one level to the next. A test measures it from the page's own colours",
+  "The page tells Dark Reader to leave it alone (`darkreader-lock`), since it has a dark theme of its own. That extension darkens light colours, so the busiest level came out darker than the one before it",
+  "The grid, the legend and the week bars are checked in a browser in both themes",
+]
+prereqs = []
+
+[[issue]]
+key = "p0-evidence-read-again"
+milestone = "m0-local"
+area = "infra"
+title = "infra: workbot reads the evidence of finished items again"
+outcome = "A finished work item is counted as done without anyone closing it a second time, and what depends on it is unblocked. Today the evidence of an item is read once, when it is closed. If that reading comes too early, or never happens, the item stays open or unverified for good, the roadmap shows it as not done, and its dependents stay blocked."
+acceptance = [
+  "The merge robot's own check run on a pull request's head never counts as a pending check of that pull request",
+  "An item that workbot reopened for missing evidence is closed and verified by the sweep once the evidence exists",
+  "An item that was closed while workbot did not run is verified by the sweep, or reopened with the reason",
+  "An item that a person reopened stays open",
+  "An item whose pull request is merged and that waits for its evidence or for `/accept` shows as in review, and not as ready",
+]
+prereqs = []

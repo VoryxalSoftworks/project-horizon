@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "governance"))
 
+import activity  # noqa: E402
 import leaderboard  # noqa: E402
 import roadmap_progress as rp  # noqa: E402
 import sync_roadmap  # noqa: E402
@@ -37,6 +38,7 @@ def fixture_data(as_of: str = AS_OF) -> dict:
     data = rp.build(phases, milestones, items, by_key, repository="owner/repo", as_of=as_of)
     # No contribution details offline: verified items have no owner, so the leaderboard is empty.
     data["contributors"] = leaderboard.contributors(fixture_issues(), {}, [], workbot.Config.load(), as_of=as_of)
+    data["activity"] = activity.calendar({"prs": [], "main": []}, [], as_of=as_of)
     return data
 
 
@@ -162,8 +164,10 @@ def test_unchanged_data_keeps_previous_as_of(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text((STATUS_DIR / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
     rp.write(tmp_path, fixture_data())
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    rp.write(tmp_path, fixture_data(as_of="2026-12-12T06:00:00Z"))
+    rp.write(tmp_path, fixture_data(as_of="2026-12-11T18:00:00Z"))
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+    rp.write(tmp_path, fixture_data(as_of="2026-12-12T06:00:00Z"))  # the calendar's window moved a day
+    assert json.loads((tmp_path / "roadmap-progress.json").read_text(encoding="utf-8"))["as_of"].startswith("2026-12-12")
 
 
 def test_main_offline_from_files(tmp_path: Path) -> None:
@@ -248,14 +252,14 @@ def test_dashboard_has_no_external_references() -> None:
 
 def test_data_file_carries_contributors() -> None:
     data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
-    assert data["schema"] == 2
+    assert data["schema"] == 3
     assert set(data["contributors"]) == {"window_days", "all_time", "last_30_days"}
     assert data["contributors"]["window_days"] == 30
 
 
 def test_committed_files_are_consistent() -> None:
     data = json.loads((STATUS_DIR / "roadmap-progress.json").read_text(encoding="utf-8"))
-    assert data["schema"] == 2
+    assert data["schema"] == 3
     assert (STATUS_DIR / "roadmap-progress.md").read_text(encoding="utf-8") == rp.render_markdown(data)
     page = (STATUS_DIR / "index.html").read_text(encoding="utf-8")
     assert rp.embed(page, data) == page

@@ -348,8 +348,7 @@ def test_a_member_of_another_tenant_is_not_found_or_changed(migrated: str, admin
 def test_an_address_that_is_another_accounts_name_is_refused(migrated: str, admin: Any, mailbox: Any) -> None:  # noqa: ANN401, F811
     async def scenario(stack: Stack) -> None:
         name = address()
-        admin.post("/users", {"username": name, "email": address(), "enabled": True})
-        admin.track(f"/users/{admin.get('/users', username=name, exact='true')[0]['id']}")
+        admin.user(username=name)  # its own address is another one
         change = await stack.invite(name)
         assert (change["status"], change["error_code"]) == ("failed", "invitation_not_possible")
 

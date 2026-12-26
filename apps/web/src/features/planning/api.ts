@@ -17,7 +17,8 @@ import {
 export type Plan = components["schemas"]["PlanVersionOut"];
 export type Grid = components["schemas"]["GridOut"];
 export type GridRow = components["schemas"]["GridRowOut"];
-export type GridRanges = components["schemas"]["GridRangesOut"];
+/** Without `levels`, which no screen shows. */
+export type GridRanges = Omit<components["schemas"]["GridRangesOut"], "levels">;
 export type RangeRow = components["schemas"]["RangeRowOut"];
 type GridQuery = components["schemas"]["GridQueryIn"];
 

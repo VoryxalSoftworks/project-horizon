@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -23,6 +23,7 @@ from horizon.core.http.resources import Database, ServingStore, WorkflowsIfAny
 from horizon.core.permissions import Permission
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TenantWorkflows
+from horizon.modules.planning.application.edits import lost_edits
 from horizon.modules.planning.application.grid import LEVELS, StartLoad, TestedPeriods, query_grid, query_ranges
 from horizon.modules.planning.domain.demand_types import DemandType
 from horizon.modules.planning.domain.errors import (
@@ -43,7 +44,9 @@ from horizon.modules.planning.domain.grid import (
     NoRanges,
     RangePage,
 )
-from horizon.modules.planning.workflows.grid_load_starter import start_grid_load
+from horizon.modules.planning.workflows.grid_load_starter import start_grid_load, try_start_edits
+
+LOST_AFTER = timedelta(seconds=30)  # edits that wait longer are asked for again, in case they were lost
 
 router = api_router(tags=["planning"])
 
@@ -112,20 +115,31 @@ class GridRowOut(_Model):
     code: str | None = Field(description="null: the series that are under no node of this level's hierarchy")
     name: str | None = Field(description="null where master data has none")
     series: int = Field(description="How many series the row adds up")
-    values: list[float] = Field(description="By period, in the order of `periods`")
+    values: list[float] = Field(description="The `measure`, by period, in the order of `periods`")
+    consensus: list[float] = Field(description="The plan's numbers: the same with its edits up to `seq`")
 
 
 class GridOut(_Model):
-    measure: Literal["statistical"] = Field(description="The point forecast of the run the plan version is built on")
+    measure: Literal["statistical"] = Field(
+        description="What `values` are: the point forecast of the run the plan version is built on"
+    )
     demand_type: DemandType | None = Field(description="Of every number; null when the plan's series have none")
     periods: list[date] = Field(description="The first day of each column's period")
     rows: list[GridRowOut] = Field(description="By code, the row without a code last")
     next_cursor: str | None
+    seq: int = Field(description="The last of the plan's edits that `consensus` includes. An edit's `base_seq`")
+    pending: bool = Field(description="Whether later edits are still being applied: ask again to see them")
 
     @classmethod
     def of(cls, page: GridPage) -> GridOut:
         rows = [
-            GridRowOut(code=row.code or None, name=row.name, series=row.series, values=list(row.values))
+            GridRowOut(
+                code=row.code or None,
+                name=row.name,
+                series=row.series,
+                values=list(row.values),
+                consensus=list(row.consensus),
+            )
             for row in page.rows
         ]
         return cls(
@@ -134,6 +148,8 @@ class GridOut(_Model):
             periods=list(page.periods),
             rows=rows,
             next_cursor=page.next_cursor,
+            seq=page.seq,
+            pending=page.pending,
         )
 
 
@@ -187,7 +203,7 @@ class GridRangesOut(_Model):
         )
 
 
-def _starter(workflows: TenantWorkflows | None) -> StartLoad:
+def starter(workflows: TenantWorkflows | None) -> StartLoad:
     async def start(context: TenantContext, version_id: UUID) -> None:
         await start_grid_load(workflows, context, version_id)
 
@@ -227,11 +243,14 @@ async def query_plan_grid(
     the same rows."""
 
     page = PageParams(body.limit, body.cursor)
-    return GridOut.of(
-        await query_grid(
-            database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=_starter(workflows)
-        )
+    found = await query_grid(
+        database, serving, identity.tenant, plan_version_id, body.query(), page, start_load=starter(workflows)
     )
+    if found.pending:
+        lost = await lost_edits(database, identity.tenant, plan_version_id, after=LOST_AFTER)
+        if lost is not None:
+            await try_start_edits(workflows, identity.tenant, plan_version_id, lost)
+    return GridOut.of(found)
 
 
 def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:
@@ -277,7 +296,7 @@ def ranges_router(tested_periods: Callable[[], TestedPeriods]) -> APIRouter:
             plan_version_id,
             body.query(),
             PageParams(body.limit, body.cursor),
-            start_load=_starter(workflows),
+            start_load=starter(workflows),
             tested_periods=tested,
         )
         return GridRangesOut.of(found)

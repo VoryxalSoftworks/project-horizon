@@ -11,8 +11,10 @@ import pytest
 
 @pytest.mark.slow
 def test_the_api_imports_nothing_from_the_ml_group() -> None:
+    # An import of numpy fails here, as in the image. (pyarrow does without it.)
     probe = (
-        "import sys, horizon.entrypoints.api; heavy = ('polars', 'statsforecast', 'xlsxwriter', 'horizon.ml', "
+        "import sys; sys.modules['numpy'] = None; import horizon.entrypoints.api; "
+        "heavy = ('polars', 'statsforecast', 'xlsxwriter', 'horizon.ml', "
         "'horizon.modules.forecasting.application.export_files', 'horizon.modules.forecasting.api'); "
         "print(sorted(m for m in sys.modules if m.startswith(heavy)))"
     )

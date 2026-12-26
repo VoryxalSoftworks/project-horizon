@@ -206,7 +206,7 @@ class TenantLake:
         self._check(prefix.key)
         return await self._storage.exists(prefix.key + MANIFEST)
 
-    async def read_parts(self, prefix: LakePrefix) -> AsyncIterator[pa.Table]:
+    async def read_parts(self, prefix: LakePrefix) -> AsyncGenerator[pa.Table]:
         """The parts of the table under `prefix`, one at a time: memory holds about two parts, not the table.
 
         Raises `InvalidLakePath` when the prefix holds no finished table, or a part's checksum or row count differs

@@ -32,6 +32,7 @@ STATE_CODES = {
 STATES = tuple(sorted(STATE_CODES))
 MUNICIPALITY_CODE = r"[1-5][0-9]{6}"  # IBGE: the state's two digits, four more and a check digit
 MAX_LEVELS = 8
+MAX_DAYS = 3650.0  # the longest lead time or review period: ten years
 
 
 class InvalidGrain(HorizonError):
@@ -73,6 +74,7 @@ class DatasetContract:
     key: tuple[str, ...] = ()  # business key of a master dataset; unique per upload
     fact: FactShape | None = None
     ordered: tuple[tuple[str, str], ...] = ()  # (earlier, later) date columns: later >= earlier when both set
+    references: tuple[str, ...] = ()  # columns of a master dataset that hold the codes of another one
     places: tuple[str, str] | None = None  # (state, municipality code) columns: the code is in the state when both set
     _by_name: dict[str, Column] = field(init=False, repr=False, compare=False)
 
@@ -181,6 +183,27 @@ CHANNELS = DatasetContract(
     (_code("channel_code", "The channel's code"), _text("name", "Name"), _ATTRIBUTES),
     key=("channel_code",),
 )
+ITEM_LOCATIONS = DatasetContract(
+    "item_locations",
+    1,
+    "How an item is replenished at a location.",
+    (
+        _code("item_code", "Item"),
+        _code("location_code", "Location"),
+        Column("lead_time_days", "float64", False, "Days from an order to its receipt", minimum=0, maximum=MAX_DAYS),
+        Column(
+            "lead_time_deviation_days",
+            "float64",
+            False,
+            "Standard deviation of the lead time, in days",
+            minimum=0,
+            maximum=MAX_DAYS,
+        ),
+        Column("review_days", "float64", False, "Days between two orders", minimum=0, maximum=MAX_DAYS),
+    ),
+    key=("item_code", "location_code"),
+    references=("item_code", "location_code"),
+)
 _HIERARCHY = Column("hierarchy", "string", True, "Which hierarchy", HIERARCHIES)
 HIERARCHY_LEVELS = DatasetContract(
     "hierarchy_levels",
@@ -256,6 +279,15 @@ INVENTORY_SNAPSHOT = DatasetContract(
     fact=FactShape("snapshot_date", ("item_code", "location_code"), ("item_code", "location_code")),
 )
 
-MASTER_DATASETS = (ITEMS, LOCATIONS, CUSTOMERS, CHANNELS, HIERARCHY_LEVELS, HIERARCHY_NODES, HIERARCHY_LEAVES)
+MASTER_DATASETS = (
+    ITEMS,
+    LOCATIONS,
+    CUSTOMERS,
+    CHANNELS,
+    ITEM_LOCATIONS,
+    HIERARCHY_LEVELS,
+    HIERARCHY_NODES,
+    HIERARCHY_LEAVES,
+)
 FACT_DATASETS = (DEMAND_HISTORY, INVENTORY_SNAPSHOT)
 CONTRACTS: dict[str, DatasetContract] = {contract.name: contract for contract in (*MASTER_DATASETS, *FACT_DATASETS)}

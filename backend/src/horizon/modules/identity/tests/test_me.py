@@ -18,6 +18,7 @@ from horizon.core.permissions import MATRIX, ROLES, permissions_for
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.identity.api import router
+from horizon.modules.identity.application import preferences
 from horizon.modules.tenancy import api as tenancy
 
 TENANT = TenantContext(uuid.UUID("7c0d1f5e-0000-4000-8000-000000000253"))
@@ -43,12 +44,16 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
             raise tenancy.TenantNotFound("the tenant of this context does not exist")
         return tenancy.Tenant(context.tenant_id, "acme", "Acme", "active", datetime(2026, 1, 1, tzinfo=UTC))
 
+    async def get_locale(_work: object, _context: TenantContext, _user_id: str) -> str:
+        return "es-419"
+
     monkeypatch.setattr(tenancy, "get_tenant", get_tenant)
+    monkeypatch.setattr(preferences, "get_locale", get_locale)
     app = FastAPI()
     install_problem_handlers(app)
     app.state.rate_limiter = None
     app.include_router(router)
-    app.state.unit_of_work = object.__new__(UnitOfWork)  # never used: get_tenant is the stand-in
+    app.state.unit_of_work = object.__new__(UnitOfWork)  # never used: get_tenant and get_locale are the stand-ins
     return app
 
 
@@ -68,6 +73,7 @@ def test_me_answers_the_caller_and_what_their_roles_grant(app: FastAPI, roles: t
         "tenant": {"id": str(TENANT.tenant_id), "name": "Acme"},
         "roles": sorted(roles),
         "permissions": sorted(set().union(*(MATRIX.get(role, frozenset()) for role in roles))),
+        "locale": "es-419",
     }
     assert set(response.json()["permissions"]) == permissions_for(roles)
 
@@ -98,3 +104,20 @@ def test_a_tenant_without_a_record_is_not_found(app: FastAPI) -> None:
     response = me(app, "viewer", tenant=TenantContext(uuid.uuid4()))
 
     assert (response.status_code, response.json()["code"]) == (404, "tenant_not_found")
+
+
+@pytest.mark.parametrize("body", [{"locale": "fr"}, {"locale": "pt"}, {"locale": None}, {}])
+def test_an_unsupported_locale_is_refused(app: FastAPI, body: dict[str, object]) -> None:
+    app.add_middleware(SignedIn, identity=RequestIdentity(TENANT, "4f1c-user"))
+    response = TestClient(app).put("/v1/me/locale", json=body)
+
+    assert response.status_code == 422
+
+
+def test_an_api_key_has_no_locale(app: FastAPI) -> None:
+    app.add_middleware(SignedIn, identity=RequestIdentity(TENANT, "a-key", key_permissions=frozenset()))
+    client = TestClient(app)
+    refused = client.put("/v1/me/locale", json={"locale": "en"})
+
+    assert client.get("/v1/me").json()["locale"] is None
+    assert (refused.status_code, refused.json()["code"]) == (403, "forbidden")

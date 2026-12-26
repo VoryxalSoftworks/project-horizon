@@ -48,7 +48,9 @@ async def validate_batch(
     lake = TenantLake(storage, context)
     table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
     contract = CONTRACTS[batch.dataset]
-    known = None if contract.fact is None else await catalog.read_known_codes(unit_of_work, context)
+    known = None
+    if contract.fact is not None or contract.references:
+        known = await catalog.read_known_codes(unit_of_work, context)
     severity, earlier = await _context(unit_of_work, context, table, contract, mapping.grain)
     report = await asyncio.to_thread(
         assess,

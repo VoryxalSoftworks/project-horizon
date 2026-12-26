@@ -9,6 +9,7 @@ import { body, type Page } from "../../lib/apiError";
 import type { RunRequest } from "./newRun";
 
 export type Data = components["schemas"]["GrainReadinessOut"];
+export type Inventory = components["schemas"]["InventorySnapshotOut"];
 export type Run = components["schemas"]["RunOut"];
 export type RunReview = components["schemas"]["RunReviewOut"];
 export type Series = components["schemas"]["RunSeriesOut"];
@@ -23,6 +24,12 @@ export function listRuns(cursor?: string): Promise<Page<Run>> {
 /** The newest data of each kind, the one loaded last first. */
 export async function listData(): Promise<Data[]> {
   return (await body(api.GET("/v1/data-readiness"))).grains;
+}
+
+/** The versions of the stock balances, the newest first: as many as one request reads. */
+export async function listInventory(): Promise<Inventory[]> {
+  const query = { limit: 1000 };
+  return (await body(api.GET("/v1/inventory-snapshots", { params: { query } }))).items;
 }
 
 /** The runs of a scope, to compare one with: as many as one request reads, the newest first. */

@@ -8,7 +8,7 @@ import { useFormat } from "../../lib/format";
 import { MoreButton } from "../../lib/MoreButton";
 import { usePages } from "../../lib/usePages";
 import { listRuns } from "./api";
-import { errorMessage, stateMessage, stateTone } from "./messages";
+import { errorMessage, reasonMessage, stateMessage, stateTone } from "./messages";
 import { stateOf } from "./state";
 import { useFollowedRuns } from "./useFollowedRuns";
 
@@ -33,6 +33,8 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
     askedAt: startedAt,
   });
 
+  const askedReason = reasonMessage(asked?.error_code ?? null);
+
   return (
     <div className="flex max-w-5xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -54,7 +56,8 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
               )
             : intl.formatMessage({
                 id: waited < LATE_MS ? "forecast.asked" : "forecast.askedLongAgo",
-              })}
+              })}{" "}
+          {askedReason !== undefined && intl.formatMessage({ id: askedReason })}
         </p>
       )}
       {pages.state === "loading" && (
@@ -86,6 +89,7 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
             <tbody>
               {runs.map((run) => {
                 const state = stateOf(run, runs, now);
+                const reason = reasonMessage(run.error_code);
                 return (
                   <tr key={run.id} className="border-t border-line-subtle">
                     <th scope="row" className="py-2 text-left font-normal">
@@ -102,6 +106,9 @@ export function RunsPage({ started, startedAt, canStart }: RunsPageProps) {
                       <Badge tone={stateTone(state)}>
                         {intl.formatMessage({ id: stateMessage(state) })}
                       </Badge>
+                      {reason !== undefined && (
+                        <p className="mt-1 text-fg-muted">{intl.formatMessage({ id: reason })}</p>
+                      )}
                     </td>
                     <td>{date(new Date(run.created_at))}</td>
                   </tr>

@@ -1,4 +1,5 @@
-"""Exports of a completed forecast run (issue #151): request, read, download, and the worker's end of each.
+"""Exports of a completed forecast run (issue #151) and of a plan version (issue #314): request, read,
+download, and the worker's end of each.
 
 The API's side imports nothing heavy (no polars, no models): the file is made by the worker
 (`export_files.make_export`). Requests and downloads are audited in the transaction that records them.
@@ -10,6 +11,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
+
 from horizon.core.ids import uuid7
 from horizon.core.lake import TenantLake
 from horizon.core.platform.object_storage import ObjectStorage, PresignedGet
@@ -19,6 +22,7 @@ from horizon.modules.audit import api as audit
 from horizon.modules.forecasting.domain.exports import (
     EXPORT_TTL,
     LINK_TTL,
+    ExportedPlan,
     ExportExpired,
     ExportFormat,
     ExportKind,
@@ -54,27 +58,70 @@ async def request_export(
     returned instead while it is made, or being made, and not about to expire: asking twice makes one file.
     Raises `RunNotFound` (another tenant's run too), `RunNotCompleted`, or `ExportTooLarge` once an XLSX of the run
     has failed for its size (the first request learns it from the export's status)."""
-    now = _now()
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         if run is None:
             raise RunNotFound("no such forecast run")
         if run.status is not RunStatus.COMPLETED:
             raise RunNotCompleted("only a completed run is exported")
-        await exports_table.lock_requests(connection, context.tenant_id, run_id, kind, fmt)
-        found = await exports_table.latest_export(connection, run_id, kind, fmt)
-        if found is not None and found.reusable(now):
-            export = found
-        else:
-            export = await exports_table.insert_export(
-                connection, context.tenant_id, uuid7(), run_id, kind, fmt, now=now, expires_at=now + EXPORT_TTL
-            )
-            details: dict[str, str | int | None] = {"run_id": str(run_id), "kind": kind.value, "format": fmt.value}
-            await audit.record(
-                connection, context.tenant_id, actor, "export.requested", target=(EXPORT, export.id), details=details
-            )
+        export = await _find_or_add(connection, context, run_id, kind, fmt, actor=actor)
+    return await _started(start, context, export)
+
+
+async def request_plan_export(
+    unit_of_work: UnitOfWork,
+    start: StartExport,
+    context: TenantContext,
+    run_id: UUID,
+    plan: ExportedPlan,
+    fmt: ExportFormat,
+    *,
+    actor: audit.Actor,
+) -> ExportRecord:
+    """The same for a plan version of the tenant, built on `run_id`, with its edits up to `plan.edits_seq`: the caller
+    found all three. An export with other edits is another export. Raises `ExportTooLarge`."""
+    async with unit_of_work.transaction(context) as connection:
+        export = await _find_or_add(connection, context, run_id, ExportKind.PLAN, fmt, plan, actor=actor)
+    return await _started(start, context, export)
+
+
+async def _find_or_add(
+    connection: AsyncConnection,
+    context: TenantContext,
+    run_id: UUID,
+    kind: ExportKind,
+    fmt: ExportFormat,
+    plan: ExportedPlan | None = None,
+    *,
+    actor: audit.Actor,
+) -> ExportRecord:
+    """The export to reuse, or a new one, audited."""
+    now = _now()
+    await exports_table.lock_requests(connection, context.tenant_id, run_id, kind, fmt, plan)
+    found = await exports_table.latest_export(connection, run_id, kind, fmt, plan)
+    if found is not None and found.reusable(now):
+        return found
+    export = await exports_table.insert_export(
+        connection, context.tenant_id, uuid7(), run_id, kind, fmt, now=now, expires_at=now + EXPORT_TTL, plan=plan
+    )
+    details = {**_source(export), "format": fmt.value}
+    await audit.record(
+        connection, context.tenant_id, actor, "export.requested", target=(EXPORT, export.id), details=details
+    )
+    return export
+
+
+def _source(export: ExportRecord) -> dict[str, str | int | None]:
+    """What the export is of, for the audit log."""
+    source: dict[str, str | int | None] = {"run_id": str(export.run_id), "kind": export.kind.value}
+    if export.plan is not None:
+        source |= {"plan_version_id": str(export.plan.version_id), "edits_seq": export.plan.edits_seq}
+    return source
+
+
+async def _started(start: StartExport, context: TenantContext, export: ExportRecord) -> ExportRecord:
     if export.status is ExportStatus.FAILED:  # it failed in a way asking again repeats
-        raise ExportTooLarge("this run's export does not fit in one worksheet; export it as CSV or Parquet")
+        raise ExportTooLarge("this export does not fit in one worksheet; export it as CSV or Parquet")
     if export.status is ExportStatus.QUEUED:
         await start(context, export.id)  # after the commit: the workflow finds the row. Again if a start was lost.
     return export
@@ -101,9 +148,13 @@ async def download_export(
             raise ExportExpired("this export has expired; request it again")
         if export.status is not ExportStatus.READY:
             raise ExportNotReady(f"this export is {export.status.value}")
-        details: dict[str, str | int | None] = {"run_id": str(export.run_id), "kind": export.kind.value}
         await audit.record(
-            connection, context.tenant_id, actor, "export.downloaded", target=(EXPORT, export.id), details=details
+            connection,
+            context.tenant_id,
+            actor,
+            "export.downloaded",
+            target=(EXPORT, export.id),
+            details=_source(export),
         )
     return TenantLake(storage, context).presign_download(export.id, export.filename, expires=LINK_TTL)
 

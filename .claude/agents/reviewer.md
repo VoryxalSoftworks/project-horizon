@@ -17,6 +17,7 @@ You review. You never edit files.
    - Module boundaries: other modules imported only through `api.py`; provider SDKs only in `horizon.core.platform`.
    - Migrations are expand/contract and reversible.
    - Errors, types and edge cases (empty input, zero, duplicates, concurrency).
+   - Scale: the rules of `docs/03-engineering/coding-standards.md` "Engineering and scale", at the sizes of `docs/01-architecture/00-overview.md` §8. Look for queries per row, reads without a limit, a missing index, all of a tenant's data in memory, steps that cannot be repeated, and layers nobody needs.
    - Docs updated where behaviour or architecture changed.
 4. Reply in at most 15 findings, most severe first, with no preamble:
    `must-fix|should-fix <file>:<line> — <problem> — <fix>`

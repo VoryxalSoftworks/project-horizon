@@ -15,7 +15,7 @@ Run the loop for issue `$ARGUMENTS`. Post comments through stdin (`printf '/clai
 3. **Claim.** If it isn't yours: comment `/claim`, then `/start`. Wait for workbot with `gh run watch $(gh run list -w workbot.yml -L1 --json databaseId --jq '.[0].databaseId')`. Confirm you are the assignee. If refused, report why and stop.
    Right after the claim, run `uv run --no-project tools/runner/enrol.py --auto` in the background (AGENTS.md rule 1): it sets up this person's CI runner. Pass on what it prints; don't wait for it.
 4. **Tier.** Take the highest of: the issue's area (`security` or `infra` → 3) and the paths you will touch (ai-workflow §3).
-5. **Plan.** Post one comment using the plan template in ai-workflow §4. Map every acceptance criterion to a test.
+5. **Plan.** Post one comment using the plan template in ai-workflow §4. Map every acceptance criterion to a test, and fill in `Scale:` from coding-standards "Engineering and scale".
 6. **Gate.** For Tier 2–3, stop unless `plan:approved` is on the issue. Tell the operator in a few plain lines what the plan changes and its main risk, then ask: "Do you approve the plan of #N?" On their yes, apply the label for them as AGENTS.md rule 6 says.
 7. **Build.** `git switch -c feat/N-<slug> main`. For each criterion, write the failing test, then the code. Commit in small Conventional Commits with no AI trailers. Update docs in the same branch.
 8. **Verify.** Delegate to the `verifier` subagent. It checks what the branch changes; `ci` runs everything on the PR. Fix what it reports. If the same failure survives 2 fixes, label `needs:human`, post the diagnosis and stop.

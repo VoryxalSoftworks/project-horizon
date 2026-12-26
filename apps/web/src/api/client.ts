@@ -7,6 +7,7 @@
 import { createApiClient } from "@horizon/api-client-ts";
 
 import { session } from "../auth/session";
+import type { Locale } from "../i18n/locales";
 
 const API_BASE = `${window.location.origin}/api`;
 
@@ -32,5 +33,14 @@ export async function getFeatureFlags(): Promise<ReadonlyMap<string, boolean>> {
     return new Map((data?.flags ?? []).map((flag) => [flag.key, flag.enabled]));
   } catch {
     return new Map();
+  }
+}
+
+/** Saves the language on the user's profile. When it can't, the choice holds in this page and the profile keeps the old one. */
+export async function saveLocale(locale: Locale): Promise<void> {
+  try {
+    await api.PUT("/v1/me/locale", { body: { locale } });
+  } catch {
+    // Nothing to undo: the next page load applies the profile's language.
   }
 }

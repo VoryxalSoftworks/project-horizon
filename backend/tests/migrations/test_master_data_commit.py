@@ -58,8 +58,8 @@ async def commit(context: TenantContext, batch_id: uuid.UUID) -> ingestion.Batch
         return await commit_batch(work, storage, context, batch_id, actor=ACTOR)
 
 
-async def committed(context: TenantContext, body: bytes) -> ingestion.Batch:
-    batch = await commit(context, (await validated(context, body)).id)
+async def committed(context: TenantContext, body: bytes, mapping: ingestion.ColumnMapping = ITEMS) -> ingestion.Batch:
+    batch = await commit(context, (await validated(context, body, mapping)).id)
     assert batch.status is ingestion.BatchStatus.COMMITTED
     return batch
 
@@ -330,5 +330,42 @@ def test_the_items_that_are_no_longer_sold(migrated: str, tenants: list[TenantCo
             "STOPPED ON": date(2026, 2, 1),
         }
         assert await sold_until(globex) == {}
+
+    asyncio.run(scenario())
+
+
+LAUNCHED = ingestion.ColumnMapping(dataset="items", columns={**ITEMS.columns, "launch_date": "launch"})
+
+
+def test_the_items_launched_after_a_day(migrated: str, tenants: list[TenantContext]) -> None:
+    rows = [
+        "GONE,2026-03-01",
+        "LATER,2027-01-01",
+        "NEXT,2026-01-06",
+        "OLD,2020-01-01",
+        "THAT DAY,2026-01-05",
+        "UNKNOWN,",
+    ]
+
+    def body(lines: list[str]) -> bytes:
+        parts = [line.split(",") for line in lines]
+        text_rows = [f"{code},{code},UN,active,{launch}" for code, launch in parts]
+        return ("\n".join(["sku,name,unit,status,launch", *text_rows]) + "\n").encode()
+
+    async def launched(context: TenantContext) -> list[tuple[str, date]]:
+        async with runtime(WORKER) as (work, _):
+            table = await catalog.read_items_launched_after(work, context, date(2026, 1, 5))
+        return list(zip(table["item_code"].to_pylist(), table["launch_date"].to_pylist(), strict=True))
+
+    async def scenario() -> None:
+        acme, globex = await new_tenant(tenants, "acme"), await new_tenant(tenants, "globex")
+        await committed(acme, body(rows), LAUNCHED)
+        await committed(acme, body(rows[1:]), LAUNCHED)  # GONE is missing from the last full load
+        assert await launched(acme) == [
+            ("GONE", date(2026, 3, 1)),
+            ("LATER", date(2027, 1, 1)),
+            ("NEXT", date(2026, 1, 6)),
+        ]
+        assert await launched(globex) == []
 
     asyncio.run(scenario())

@@ -129,7 +129,7 @@ async def forecast_series(
     if any(isinstance(model, GlobalModel) for model in zoo.values()):  # the calendar ahead, for a global model
         panel = panel.with_ahead(await ahead_features(storage, context, run_id, panel, inputs.horizon))
     if inputs.inventory_snapshot_id is not None:
-        panel, ended = await with_balances(
+        panel, ended, launches = await with_balances(
             unit_of_work,
             storage,
             context,
@@ -138,7 +138,7 @@ async def forecast_series(
             inventory_snapshot_id=inputs.inventory_snapshot_id,
             as_of=inputs.as_of,
         )
-        panel = panel.with_not_sold(await asyncio.to_thread(stockouts.not_sold, panel, ended))
+        panel = panel.with_not_sold(await asyncio.to_thread(stockouts.not_sold, panel, ended, launches))
     keys = panel.series.column_names
     if not chosen.select(keys).cast(panel.series.schema).equals(panel.series):
         raise RunInputsChanged("the run's selection is of other series")

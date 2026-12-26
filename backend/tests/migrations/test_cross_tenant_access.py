@@ -65,9 +65,11 @@ from horizon.core.grants import TenantGrant, TenantGrants
 from horizon.core.http.conventions import calls
 from horizon.core.http.permissions import declared_permission, is_open
 from horizon.core.lake import InvalidLakePath, TenantLake
+from horizon.core.outbox import write_event
 from horizon.core.permissions import ROLES
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.settings import load_settings
+from horizon.core.temporal import tenant_keys
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
 from horizon.core.workflows.conventions import TenantScoped, workflow_id
@@ -79,14 +81,17 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.workflows.run_input import manifest_json
 from horizon.modules.identity.domain.keys import GRANTABLE
 from horizon.modules.ingestion import api as ingestion
+from horizon.modules.notifications.infrastructure.mailer import Mail, MailServerDown
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.domain import flags
+from horizon.modules.webhooks.infrastructure.sender import Unanswered
 from horizon_gateway import app as gateway_entrypoint
 
 pytestmark = pytest.mark.integration
 
 ONLY_ACME = "ACME-ONLY-ITEM"  # a code globex does not have; the others are the same in both tenants
 FLAG = tenancy.Flag("planning.scenarios", "planning", date(2099, 1, 1), "a test flag", tenant_choice=True)
+PUBLISHED_EVENT = "0197f2f4-0000-7000-8000-000000000133"
 KIND = "cross-tenant"  # the kind of the workflows the activities run in here
 TENANT_KEY = re.compile(r"t:\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}:")
 FAR = datetime(2099, 1, 1, tzinfo=UTC)
@@ -97,9 +102,20 @@ EVENT = {"kind": "promotion", "name": "Launch", "starts_on": "2026-08-03", "ends
 UPLOAD = {"filename": "sales.csv", "content_type": CSV, "size": 10}
 ITEM = {"description": "Anvil", "uom": "UN"}
 LOCATION = {"name": "Plant 1", "location_type": "plant"}
+EDIT = {"operation": "scale", "value": 2, "scope": []}
 INVITATION = {"email": "ana@example.test", "roles": ["viewer"]}
 # Open to a key, but no key can succeed there: an invitation is a user's.
 FOR_USERS = "POST /v1/invitations:accept"
+# Need no permission, but refuse every key: a key has no profile and is told nothing.
+REFUSE_KEYS = {
+    "PUT /v1/me/locale",
+    "GET /v1/me/notification-preferences",
+    "PUT /v1/me/notification-preferences",
+    "GET /v1/notifications",
+    "GET /v1/notifications/unread-count",
+    "POST /v1/notifications/{notification_id}:read",
+    "POST /v1/notifications:read-all",
+}
 BODIES: dict[str, dict[str, Any]] = {
     "POST /v1/api-keys": {"name": "erp", "permissions": sorted(GRANTABLE)},
     "POST /v1/agents": {"name": "plant 1"},
@@ -120,8 +136,13 @@ BODIES: dict[str, dict[str, Any]] = {
         "leaves": [],
     },
     "POST /v1/plan-versions": {"run_id": "{run_id}", "name": "Plan"},
+    "POST /v1/plan-versions/{plan_version_id}:copy": {"run_id": "{run_id}", "name": "Copy"},
     "POST /v1/plan-versions/{plan_version_id}/grid:query": {"rows": [{"hierarchy": "product", "level": 1}]},
     "POST /v1/plan-versions/{plan_version_id}/grid:ranges": {"rows": [{"hierarchy": "product", "level": 1}]},
+    "POST /v1/plan-versions/{plan_version_id}/exports": {"format": "csv"},
+    "POST /v1/plan-versions/{plan_version_id}/adjustments": {**EDIT, "base_seq": 1, "reason": "A test"},
+    "POST /v1/plan-versions/{plan_version_id}/adjustments:preview": EDIT,
+    "POST /v1/plan-versions/{plan_version_id}/adjustments/{adjustment_id}:undo": {"reason": "A test"},
     **{f"POST /v1/plan-versions/{{plan_version_id}}:{move}": {} for move in ("freeze", "publish", "reopen", "submit")},
     "POST /v1/items": {"item_code": "A", **ITEM},
     "POST /v1/locations": {"location_code": "L1", **LOCATION},
@@ -136,8 +157,31 @@ BODIES: dict[str, dict[str, Any]] = {
     "PUT /v1/members/{member_id}/roles": {"roles": ["approver"]},
     "POST /v1/uploads": UPLOAD,
     "POST /v1/uploads/{upload_id}:ingest": {"dataset": "demand_history", "mapping_id": "{mapping_id}"},
+    "PUT /v1/me/locale": {"locale": "en"},
+    "PUT /v1/me/notification-preferences": {"preferences": [{"kind": "run_failed", "in_app": True, "mail": True}]},
+    "POST /v1/notifications/{notification_id}:read": {},
+    "POST /v1/notifications:read-all": {},
+    "POST /v1/webhooks": {"url": "https://hooks.example.com/in", "events": ["plan_version.published"]},
+    "POST /v1/webhooks/{webhook_id}:rotate-secret": {},
+    "POST /v1/webhooks/{webhook_id}:enable": {},
     "PUT /v1/dq-settings": {"referential_integrity": "warning"},
     "PUT /v1/feature-flags/{key}": {"enabled": False},
+    "PUT /v1/inventory/policy-defaults": {"lead_time_days": 9},
+    "PUT /v1/inventory/policies": {"policies": [{"item_code": "A", "lead_time_days": 9}]},
+    "PUT /v1/inventory/segmentation-settings": {
+        **{"a_share": 0.7, "b_share": 0.9, "x_limit": 0.4, "y_limit": 0.8},
+        "service_levels": {
+            "AX": 0.99,
+            "AY": 0.98,
+            "AZ": 0.96,
+            "BX": 0.95,
+            "BY": 0.94,
+            "BZ": 0.9,
+            "CX": 0.9,
+            "CY": 0.88,
+            "CZ": 0.8,
+        },
+    },
     "PUT /v1/forecast-schedules/{scope}": {"every": "daily", "time": "07:00", "time_zone": "America/Sao_Paulo"},
     "PUT /v1/uploads/{upload_id}/mappings/{dataset}": mapping_body(SMALL),
     "POST /agent/v1/heartbeat": {},
@@ -147,6 +191,7 @@ BODIES: dict[str, dict[str, Any]] = {
 # Query parameters that name a row, by route. Both callers are the user `user-1`, each in its own tenant.
 QUERIES: dict[str, dict[str, str]] = {
     "GET /v1/audit-events": {"actor_id": "user-1", "target_id": "{upload_id}"},
+    "GET /v1/webhook-deliveries": {"webhook_id": "{webhook_id}"},
 }
 # Routes no tenant is signed in to, or that act on the caller's certificate alone, and what covers them.
 NOT_ATTACKED = {
@@ -164,6 +209,20 @@ NO_ROW = {"forecasting.projections": "says whether this worker projects runs"}
 
 def uncovered(what: str, how: str) -> str:
     return f"the cross-tenant suite does not cover the {what} yet: {how} (test_cross_tenant_access.py)"
+
+
+class NoMail:
+    """No attack may reach the mail server."""
+
+    def send(self, mail: Mail) -> None:
+        raise MailServerDown("unreachable")
+
+
+class NoWebhook:
+    """Nor a customer's server."""
+
+    async def send(self, url: str, headers: Mapping[str, str], body: bytes) -> int:
+        raise Unanswered("connection_failed")
 
 
 @dataclass(frozen=True)
@@ -191,7 +250,7 @@ class Surface:
         return sorted(route for route, callable_by_key in self._routes().items() if callable_by_key or not self.by_key)
 
     def closed(self) -> list[str]:
-        """The `/v1` routes that need a permission no key can hold."""
+        """The `/v1` routes that need a permission no key can hold, or refuse every key."""
         return sorted(route for route, by_key in self._routes().items() if not by_key and " /v1/" in route)
 
     def _routes(self) -> dict[str, bool]:
@@ -203,7 +262,8 @@ class Surface:
             by_key = any(is_open(call) or declared_permission(call) in GRANTABLE for call in needs)
             for method in context.methods or ("WEBSOCKET",):
                 if method not in ("HEAD", "OPTIONS"):
-                    found[f"{method} {context.path}"] = by_key
+                    route = f"{method} {context.path}"
+                    found[route] = by_key and route not in REFUSE_KEYS
         return found
 
     def references(self, route: str) -> set[str]:
@@ -415,6 +475,10 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> World:  # noqa: ANN4
             projections.identities,
             audit_lock_days=1,
             members=InMemoryDirectory(acme.tenant_id, globex.tenant_id),
+            mailer=NoMail(),
+            web_url="https://app.example.test",
+            tenant_keys=tenant_keys(settings),
+            webhook_sender=NoWebhook(),
         )
         jobs.update({job.name: job for job in registered(queues, role, resources)})
 
@@ -532,9 +596,9 @@ async def fill(world: World) -> None:
 
     world.ids["run_id"] = str(uuid.uuid4())
     plan = manifest_json(manifest(uuid.UUID(world.ids["snapshot_id"])))
-    world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed"}
+    world.inputs |= {"run_id": world.ids["run_id"], "manifest": plan, "status": "failed", "requested_by": "user-1"}
     await run("forecasting.register")
-    world.inputs["tables"] = await run("forecasting.compute")
+    world.inputs["tables"] = await run("forecasting.compute") + await run("inventory.segment")
     world.inputs["output_manifest_sha256"] = await run("forecasting.verify")
     assert await run("forecasting.complete") == "completed"
     assert await run("forecasting.project") > 0
@@ -549,6 +613,15 @@ async def fill(world: World) -> None:
 
     world.ids["event_id"] = (await ask("POST /v1/events", 201))["id"]
     world.inputs |= {"event_id": (await run("outbox.pending"))[0], "failure": "ConnectionError"}
+    # The run's event tells `user-1`, who also chose what globex's `user-1` did not.
+    assert await run("outbox.deliver") is True
+    notices = await ask("GET /v1/notifications", 200)
+    world.ids["notification_id"] = world.inputs["notice_id"] = notices["items"][0]["id"]
+    chosen = [{"kind": "run_failed", "in_app": True, "mail": False}]
+    await ask("PUT /v1/me/notification-preferences", 200, {"preferences": chosen})
+    world.inputs["event_id"] = str(uuid.uuid4())  # a pending one for the attacks
+    async with world.work.transaction(acme) as connection:
+        await write_event(connection, acme, uuid.UUID(world.inputs["event_id"]), "tests.happened", {})
     await run("billing.usage.record")
     await ask("POST /v1/agents", 201)
     world.ids["key_id"] = (await ask("POST /v1/api-keys", 201))["id"]
@@ -556,6 +629,9 @@ async def fill(world: World) -> None:
         "PUT /v1/forecast-schedules/{scope}", 200, {**BODIES["PUT /v1/forecast-schedules/{scope}"], "time": "06:00"}
     )
     await ask("PUT /v1/feature-flags/{key}", 200, {"enabled": True})
+    await ask("PUT /v1/inventory/segmentation-settings", 200)
+    await ask("PUT /v1/inventory/policy-defaults", 200, {"lead_time_days": 5})
+    await ask("PUT /v1/inventory/policies", 200, {"policies": [{"item_code": "A", "lead_time_days": 6}]})
     await ask("PUT /v1/dq-settings", 200, {"referential_integrity": "blocking"})
     # With the key and body of the sweep, so acme's own request there replays these creations.
     for entity in ("item", "location", "customer", "channel"):
@@ -582,15 +658,42 @@ async def fill(world: World) -> None:
         ("reopen", ("submit",)),
         ("publish", ("submit",)),
         ("freeze", ("submit", "publish")),
+        ("undo", ()),  # and one with an edit to undo
+        ("edit", ()),  # and one to edit
     ):
         made = await ask("POST /v1/plan-versions", 201, {"run_id": world.ids["run_id"], "name": f"Before {last}"})
         world.ids["plan_version_id"] = ready[f"{move}:{last} plan_version_id"] = made["id"]
         for step in steps:
             response = await world.request(api, f"{move}:{step}", acme)
             assert response.status_code == 200, response.text
+    # Exported as it is: an edit that the sweep makes stays pending, and no plan is exported before its edits.
+    ready[f"{move}/exports plan_version_id"] = ready[f"{move}:submit plan_version_id"]
+    ready[f"{move}:copy plan_version_id"] = ready[f"{move}:submit plan_version_id"]  # for the same reason
+    ready[f"{move}/adjustments/{{adjustment_id}}:undo plan_version_id"] = ready[f"{move}:undo plan_version_id"]
     world.ids |= ready
-    world.inputs["plan_version_id"] = world.ids["plan_version_id"]
-    await run("planning.grid.load")
+    # A webhook, and the delivery of an event to it that is due.
+    world.ids["webhook_id"] = (await ask("POST /v1/webhooks", 201))["id"]
+    async with world.work.transaction(acme) as connection:
+        payload = {"plan_version_id": world.ids["plan_version_id"], "version": 1, "run_id": world.ids["run_id"]}
+        topic = "planning.version_published"
+        await write_event(connection, acme, uuid.UUID(PUBLISHED_EVENT), topic, {**payload, "scope": "default"})
+    attacked = world.inputs["event_id"]
+    world.inputs["event_id"] = PUBLISHED_EVENT
+    assert await run("outbox.deliver") is True
+    world.inputs["event_id"] = attacked
+    [due] = await run("webhooks.due")
+    world.inputs["delivery_id"] = due.delivery_id
+    route = "POST /v1/plan-versions/{plan_version_id}/adjustments"
+    body = {**EDIT, "base_seq": 0, "reason": "Before the test"}
+    # An edit to undo in a version of its own: one that the sweep makes over it would stand in the way.
+    undo, edited = f"{route}/{{adjustment_id}}:undo", world.ids["plan_version_id"]
+    for version in (world.ids[f"{undo} plan_version_id"], edited):
+        world.ids["plan_version_id"] = world.inputs["plan_version_id"] = version
+        await run("planning.grid.load")
+        edit = await ask(route, 202, body)
+        world.ids.setdefault("adjustment_id", edit["id"])
+        world.inputs["seq"] = edit["seq"]
+        await run("planning.edits.apply")
 
 
 @pytest.fixture(scope="module")
@@ -672,7 +775,8 @@ def test_a_key_opens_no_route_beyond_what_a_key_can_hold(world: Shared) -> None:
     keys = next(surface for surface in w.surfaces if surface.by_key)
 
     async def scenario() -> None:
-        assert {"POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"} <= set(keys.closed())
+        closed = {*REFUSE_KEYS, "POST /v1/api-keys", "DELETE /v1/api-keys/{key_id}", "GET /v1/audit-events"}
+        assert closed <= set(keys.closed())
         for route in keys.closed():
             answer = await w.request(keys, route, w.acme)
             assert (answer.status_code, answer.json()["code"]) == (403, "forbidden"), route
@@ -691,6 +795,7 @@ def test_viewing_a_run_downloading_an_export_and_publishing_fail_across_tenants(
         for route, code in (
             ("GET /v1/forecast-runs/{run_id}", "run_not_found"),
             ("GET /v1/forecast-runs/{run_id}/series/{series_id}", "run_not_found"),
+            ("GET /v1/forecast-runs/{run_id}/inventory-policies", "run_not_found"),
             ("GET /v1/exports/{export_id}/download", "export_not_found"),
         ):
             refused, own = await w.request(api, route, w.globex), await w.request(api, route, w.acme)

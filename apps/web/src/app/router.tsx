@@ -9,10 +9,12 @@ import {
   type AnyRoute,
   type RouterHistory,
 } from "@tanstack/react-router";
+import { createContext, use } from "react";
 import { useIntl } from "react-intl";
 
 import { useAccount, useCan } from "../auth/AuthProvider";
 import type { Permission } from "../auth/me";
+import { ApiKeysPage } from "../features/admin/ApiKeysPage";
 import { AuditPage } from "../features/admin/AuditPage";
 import { filterOf } from "../features/admin/audit";
 import { MembersPage } from "../features/admin/MembersPage";
@@ -23,15 +25,20 @@ import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
+import { InventoryHealthPage } from "../features/inventory/InventoryHealthPage";
+import { viewOf } from "../features/inventory/view";
+import { NotificationsPage } from "../features/notifications/NotificationsPage";
+import { PreferencesPage } from "../features/notifications/PreferencesPage";
+import { useUnreadCount } from "../features/notifications/useUnreadCount";
 import { PlanGridPage } from "../features/planning/PlanGridPage";
 import { PlansPage } from "../features/planning/PlansPage";
 import { searchOf } from "../features/planning/view";
-import { useLocale } from "../i18n/I18nProvider";
 import type { MessageId } from "../i18n/locales";
 import { AccessDenied } from "./AccessDenied";
 import { AppShell, type NavItem } from "./AppShell";
 import { HomePage } from "./HomePage";
 import { useTheme } from "./theme";
+import { useProfileLocale } from "./useProfileLocale";
 
 /** Who may open a route: the holders of a permission, or everyone who is signed in. */
 type OpenTo = Permission | "everyone";
@@ -53,7 +60,9 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
+  { to: "/inventory", labelId: "inventory.nav" },
   { to: "/admin/members", labelId: "admin.nav" },
+  { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
 ];
 
@@ -65,9 +74,13 @@ function screenOf(fullPath: string): string {
   return fullPath.replace(/\/\$.*$/, "") || "/";
 }
 
+/** Reads the unread count of the header again. */
+const RefreshUnread = createContext<() => void>(() => undefined);
+
 function Root() {
+  const { unread, refresh } = useUnreadCount();
   const { choice, setChoice } = useTheme();
-  const { locale, setLocale } = useLocale();
+  const { locale, changeLocale } = useProfileLocale();
   const intl = useIntl();
   const { me, signOut, switchOrganization } = useAccount();
   const can = useCan();
@@ -89,9 +102,10 @@ function Root() {
       themeChoice={choice}
       onThemeChange={setChoice}
       locale={locale}
-      onLocaleChange={setLocale}
+      onLocaleChange={changeLocale}
       userName={me.display_name}
       organization={me.tenant.name}
+      unread={unread}
       onSignOut={signOut}
       onSwitchOrganization={
         switchOrganization &&
@@ -100,7 +114,9 @@ function Root() {
         })
       }
     >
-      {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
+      <RefreshUnread value={refresh}>
+        {isOpen(openTo) ? <Outlet /> : <AccessDenied />}
+      </RefreshUnread>
     </AppShell>
   );
 }
@@ -251,6 +267,27 @@ const planGridRoute = createRoute({
         onSearch={(search, replace) => {
           void navigate({ search, replace, resetScroll: false });
         }}
+        onOpen={(id) => {
+          void navigate({ to: "/plans/$planId", params: { planId: id }, search: {} });
+        }}
+      />
+    );
+  },
+});
+
+const inventoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory",
+  staticData: { openTo: "data.read" },
+  validateSearch: viewOf, // the view is in the address, to reload and to share
+  component: function InventoryRoute() {
+    const navigate = inventoryRoute.useNavigate();
+    return (
+      <InventoryHealthPage
+        view={viewOf(inventoryRoute.useSearch())} // the router keeps what the validation left out
+        onView={(search) => {
+          void navigate({ search });
+        }}
       />
     );
   },
@@ -261,6 +298,15 @@ const membersRoute = createRoute({
   path: "/admin/members",
   staticData: { openTo: "users.manage" },
   component: MembersPage,
+});
+
+const apiKeysRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/api-keys",
+  staticData: { openTo: "api_keys.manage" },
+  component: function ApiKeysRoute() {
+    return <ApiKeysPage canReadMembers={useCan()("users.manage")} />;
+  },
 });
 
 const auditRoute = createRoute({
@@ -282,6 +328,22 @@ const auditRoute = createRoute({
   },
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications",
+  staticData: { openTo: "everyone" },
+  component: function NotificationsRoute() {
+    return <NotificationsPage onRead={use(RefreshUnread)} />;
+  },
+});
+
+const notificationPreferencesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications/preferences",
+  staticData: { openTo: "everyone" },
+  component: PreferencesPage,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   dataRoute,
@@ -293,8 +355,12 @@ const routeTree = rootRoute.addChildren([
   runReviewRoute,
   plansRoute,
   planGridRoute,
+  inventoryRoute,
   membersRoute,
+  apiKeysRoute,
   auditRoute,
+  notificationsRoute,
+  notificationPreferencesRoute,
 ]);
 
 /** The app's router; tests pass a memory history. */

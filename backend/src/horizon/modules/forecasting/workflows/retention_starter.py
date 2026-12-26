@@ -1,5 +1,6 @@
-"""Starting the projection workflows (issue #281): the scheduler's weekly retention pass and the operator's
-re-drive. Both run under the API's identity, which issues the grant from the tenant context."""
+"""Starting the projection workflows (issue #281): the scheduler's weekly retention pass and the operator's re-drive;
+and the weekly retention pass of the runs themselves (issue #463). All run under the API's identity, which issues the
+grant from the tenant context."""
 
 from __future__ import annotations
 
@@ -11,10 +12,11 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from horizon.core.grants import TenantGrants
 from horizon.core.tenancy import TenantContext
-from horizon.core.workflows.conventions import start_tenant_workflow
+from horizon.core.workflows.conventions import TenantScoped, start_tenant_workflow
 from horizon.core.workflows.projection_queue import PROJECTION_TASK_QUEUE
 from horizon.core.workflows.runs import StartedRuns
 from horizon.modules.forecasting.domain.retention import RETENTION_KIND, next_weekly_start
+from horizon.modules.forecasting.domain.run_retention import RUN_RETENTION_AT, RUN_RETENTION_KIND
 from horizon.modules.forecasting.workflows.forecast_run import ProjectInput
 from horizon.modules.forecasting.workflows.retention import (
     REDRIVE_BUDGET,
@@ -24,6 +26,7 @@ from horizon.modules.forecasting.workflows.retention import (
     ProjectionRetentionWorkflow,
     RetentionInput,
 )
+from horizon.modules.forecasting.workflows.run_retention import RUN_RETENTION_BUDGET, RunRetentionWorkflow
 
 
 async def start_due_retention(
@@ -47,6 +50,28 @@ async def start_due_retention(
     except WorkflowAlreadyStartedError:
         pass
     return next_weekly_start(now)
+
+
+async def start_due_run_retention(
+    client: Client, grants: TenantGrants, runs: StartedRuns, context: TenantContext, due_at: datetime, now: datetime
+) -> datetime:
+    """Start the week's pass, and say when the next one is due. Starting a week again starts nothing."""
+    try:
+        await start_tenant_workflow(
+            client,
+            grants,
+            runs,
+            context,
+            RunRetentionWorkflow.run,
+            lambda grant: TenantScoped(grant=grant),
+            kind=RUN_RETENTION_KIND,
+            key=due_at.date().isoformat(),
+            task_queue=PROJECTION_TASK_QUEUE,
+            ttl=RUN_RETENTION_BUDGET,
+        )
+    except WorkflowAlreadyStartedError:
+        pass
+    return RUN_RETENTION_AT.next_after(now)
 
 
 async def start_redrive(

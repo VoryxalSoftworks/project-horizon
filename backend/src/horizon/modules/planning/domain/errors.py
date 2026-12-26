@@ -1,6 +1,14 @@
 """Typed errors of the planning module. Raise them instead of returning error codes."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from horizon.core.errors import HorizonError, RetryLater
+
+if TYPE_CHECKING:
+    from horizon.modules.planning.domain.edits import Edit
 
 
 class PlanningError(HorizonError):
@@ -58,3 +66,79 @@ class GridNotReady(RetryLater, PlanningError):
     code = "grid_not_ready"
     status = 409
     title = "The grid is being prepared"
+
+
+class InvalidAdjustment(PlanningError):
+    """The edit asks for something the plan version cannot take: a scope, periods or a value out of its range."""
+
+    code = "invalid_adjustment"
+    status = 422
+    title = "Invalid adjustment"
+
+
+class NothingToSpread(PlanningError):
+    """Every series of the edit's scope is at zero, in the plan and in its forecast, or there is none: no proportions
+    to spread a total by."""
+
+    code = "nothing_to_spread"
+    status = 422
+    title = "Nothing to spread the edit over"
+
+
+class PeriodsGone(PlanningError):
+    """An edit of an earlier version whose periods the new version's run does not have, or not all of them where the
+    edit is an amount: put on fewer periods, it would raise them more than its author asked."""
+
+    code = "periods_gone"
+    status = 422
+    title = "The plan no longer has these periods"
+
+
+class RunOfAnotherScope(PlanningError):
+    """A version is made from an earlier one on a run of the same scope only."""
+
+    code = "run_of_another_scope"
+    status = 422
+    title = "The forecast run is of another scope"
+
+
+class AdjustmentStale(PlanningError):
+    """Edits that the author had not seen changed the same scope: a total is not set over them (ADR-0018)."""
+
+    code = "adjustment_stale"
+    status = 409
+    title = "The plan changed since"
+
+    def __init__(self, message: str, *, current: float, seq: int, edits: Sequence[Edit]) -> None:
+        super().__init__(message)
+        self.current = current  # what the scope adds up to after the edits up to `seq`
+        self.seq = seq
+        self.edits = tuple(edits)
+
+
+class AdjustmentNotFound(PlanningError):
+    """No such edit of the plan version."""
+
+    code = "adjustment_not_found"
+    status = 404
+    title = "Edit not found"
+
+
+class AdjustmentBuiltOn(PlanningError):
+    """Later edits changed the same scope and stand on this one: they are undone first, the newest first."""
+
+    code = "adjustment_built_on"
+    status = 409
+    title = "Later edits stand on this one"
+
+    def __init__(self, message: str, *, edits: Sequence[Edit]) -> None:
+        super().__init__(message)
+        self.edits = tuple(edits)
+
+
+class AdjustmentsPending(RetryLater, PlanningError):
+    """Edits of the version are still being applied: nobody reviews half of one, or undoes it."""
+
+    code = "adjustments_pending"
+    status = 409
+    title = "Edits are still being applied"

@@ -12,7 +12,7 @@ from horizon.core.http.errors import WorkflowsUnavailable
 from horizon.core.tenancy import TenantContext
 from horizon.modules.planning.domain.errors import InvalidGridQuery
 from horizon.modules.planning.domain.grid import Bucket, Filter, GridQuery, Hierarchy, Level, columns
-from horizon.modules.planning.infrastructure.grid_reads import compiled
+from horizon.modules.planning.infrastructure.grid_reads import Run, compiled
 from horizon.modules.planning.workflows import grid_load_starter
 
 BRAND, SKU, REGION = Level(Hierarchy.PRODUCT, 3), Level(Hierarchy.PRODUCT, 1), Level(Hierarchy.LOCATION, 2)
@@ -104,7 +104,12 @@ def test_what_the_caller_sends_is_never_in_the_sql() -> None:
     query = asked((BRAND, REGION), (text,), (Filter(SKU, (text,)), Filter(REGION, (text,))))
     versions = {Hierarchy.PRODUCT: VERSION, Hierarchy.LOCATION: VERSION}
     sql, params = compiled(
-        query, RUN, versions, after=text, limit=10, shown=columns(query, date(2026, 1, 5), 4, Bucket.WEEK)
+        query,
+        Run(RUN, "forecast_series_by_code", True),
+        versions,
+        after=text,
+        limit=10,
+        shown=columns(query, date(2026, 1, 5), 4, Bucket.WEEK),
     )
     assert text not in sql
     assert [value for value in params.values() if value in (text, (text,))] == [(text,), (text,), (text,), text]

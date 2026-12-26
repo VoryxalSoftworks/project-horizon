@@ -41,12 +41,17 @@ with workflow.unsafe.imports_passed_through():
         InvalidHierarchy,
         MasterDataRejected,
     )
+    from horizon.modules.ingestion.application.balances import load_balances
     from horizon.modules.ingestion.application.processing import inspect_upload, stage_batch
     from horizon.modules.ingestion.application.quality import validate_batch
     from horizon.modules.ingestion.application.readiness import profile_snapshot
     from horizon.modules.ingestion.application.retention import retain_snapshots
     from horizon.modules.ingestion.application.serving import load_history
-    from horizon.modules.ingestion.application.snapshots import commit_batch, demand_snapshot_of
+    from horizon.modules.ingestion.application.snapshots import (
+        commit_batch,
+        demand_snapshot_of,
+        inventory_snapshot_of,
+    )
     from horizon.modules.ingestion.domain.errors import IngestionError
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
 
@@ -167,16 +172,21 @@ class IngestionActivities:
     @activity.defn(name="ingestion.has_history")
     @not_audited("reads the batch and this worker's configuration")
     async def has_history(self, arg: BatchInput) -> bool:
-        """Whether the batch made a demand snapshot to load into ClickHouse, in an environment that has it."""
+        """Whether the batch made a demand or inventory snapshot to load into ClickHouse, in an environment that has
+        it."""
+        batch_id = UUID(arg.batch_id)
         try:
-            snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
+            snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), batch_id) or (
+                await inventory_snapshot_of(self._unit_of_work, _tenant(), batch_id)
+            )
         except IngestionError as error:
             raise _final(error) from None
         return self._serves and snapshot is not None
 
 
 class HistoryActivities:
-    """The load of a committed demand snapshot, for the workers of the projection queue, which hold ClickHouse."""
+    """The load of a committed demand or inventory snapshot, for the workers of the projection queue,
+    which hold ClickHouse."""
 
     def __init__(
         self, unit_of_work: UnitOfWork, storage: ObjectStorage, clickhouse: ClickHouse, identities: TenantIdentities
@@ -189,15 +199,20 @@ class HistoryActivities:
     @activity.defn(name=LOAD_HISTORY)
     @not_audited("copies a committed snapshot into the serving store; its creation is audited")
     async def load(self, arg: BatchInput) -> int:
-        """The rows of the batch's demand snapshot, loaded and checked; 0 for a batch that made none."""
+        """The rows of the batch's demand snapshot, or the balances of its inventory snapshot's last day (#489), loaded
+        and checked; 0 for a batch that made neither. A worker of the version before does not know the second: it
+        loads nothing, and the next forecast run loads them."""
+        stores = (self._storage, self._clickhouse, self._identities)
         try:
             async with heartbeats():
-                snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), UUID(arg.batch_id))
+                batch_id = UUID(arg.batch_id)
+                inventory = await inventory_snapshot_of(self._unit_of_work, _tenant(), batch_id)
+                if inventory is not None:
+                    return await load_balances(*stores, _tenant(), inventory, activity.heartbeat)
+                snapshot = await demand_snapshot_of(self._unit_of_work, _tenant(), batch_id)
                 if snapshot is None:
                     return 0
-                loaded = await load_history(
-                    self._storage, self._clickhouse, self._identities, _tenant(), snapshot, activity.heartbeat
-                )
+                loaded = await load_history(*stores, _tenant(), snapshot, activity.heartbeat)
         except (IngestionError, ProjectionMismatch) as error:
             raise _final(error) from None
         except ClickHouseError as error:  # busy, or the tenant's earlier load still runs: retried

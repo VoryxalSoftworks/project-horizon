@@ -91,6 +91,16 @@ async def member_of_user(connection: AsyncConnection, user_id: str) -> Member | 
     return await _one(connection, members.c.user_id == user_id)
 
 
+async def contact_of_user(connection: AsyncConnection, user_id: str) -> tuple[str | None, str | None] | None:
+    """The address and the invitation's language of a member who is not disabled. It reads no other column: the worker
+    may not."""
+    query = select(members.c.email, members.c.locale).where(
+        members.c.user_id == user_id, members.c.state != MemberState.DISABLED.value
+    )
+    row = (await connection.execute(query)).first()
+    return None if row is None else (row.email, row.locale)
+
+
 async def member_of_email(connection: AsyncConnection, email: str) -> Member | None:
     return await _one(connection, members.c.email == email)
 

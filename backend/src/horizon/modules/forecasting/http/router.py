@@ -1,13 +1,15 @@
 """HTTP routes of the forecasting module: starting a forecast run (#152), the forecast review (#102), exports of a
-completed run (#151), forecast run schedules (#270, ADR-0020) and the tenant's events for the calendar features (#98).
+completed run (#151) and of a plan version (#314), forecast run schedules (#270, ADR-0020) and
+the tenant's events for the calendar features (#98).
 
 - The tenant comes only from the verified access token (in the local environment, from the development identity
   of a request without one); another tenant's run or export is not found (404).
 - Any role of the tenant reads forecasts, so any role exports and downloads them (08 §3, until the identity
   module's policy engine).
 - A tenant admin or a planning admin saves or deletes a scope's schedule; any role reads them.
-- A run's series and charts are read from its projections in ClickHouse, as the tenant's reader: `409
-  run_not_projected` until they are loaded, `503 serving_unavailable` where ClickHouse is not configured.
+- A run's series, charts, inventory policies and inventory health are read from its projections in ClickHouse,
+  as the tenant's reader: `409 run_not_projected` until they are loaded, `503 serving_unavailable` where
+  ClickHouse is not configured.
 - Starting a run needs `tenant-admin` or `planning-admin`. The run appears in the run's reads once the worker
   registers it, seconds later; `Idempotency-Key` makes a retried start return the same run.
 - The file never passes through the API: the download answers 307 to a link that lasts 60 seconds.
@@ -18,14 +20,16 @@ completed run (#151), forecast run schedules (#270, ADR-0020) and the tenant's e
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
-from typing import Annotated, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from fastapi import Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -43,24 +47,43 @@ from horizon.core.permissions import Permission
 from horizon.core.recurrence import Every, Recurrence
 from horizon.core.tenancy import TenantContext
 from horizon.modules.audit.api import Caller
+from horizon.modules.forecasting.application import comparison, inventory_health, review, run_requests, schedules
 from horizon.modules.forecasting.application import events as event_service
 from horizon.modules.forecasting.application import exports as service
-from horizon.modules.forecasting.application import review, run_requests, schedules
-from horizon.modules.forecasting.domain.errors import EventNotFound, InvalidEvent, TooManyEvents, UnknownLocations
+from horizon.modules.forecasting.domain.errors import (
+    EventNotFound,
+    InvalidEvent,
+    InvalidRunRequest,
+    TooManyEvents,
+    UnknownLocations,
+)
 from horizon.modules.forecasting.domain.events import MAX_LOCATIONS, MAX_NAME, EventKind, EventRecord
 from horizon.modules.forecasting.domain.exports import (
+    ExportedPlan,
     ExportExpired,
     ExportFormat,
-    ExportKind,
     ExportNotFound,
     ExportNotReady,
     ExportRecord,
     ExportTooLarge,
+    RunExportKind,
+)
+from horizon.modules.forecasting.domain.inventory_health import (
+    Balances,
+    HealthFilter,
+    HealthGroup,
+    HealthGroupKey,
+    ItemLocationHealth,
+    NoInventoryBalances,
+    StockState,
 )
 from horizon.modules.forecasting.domain.ranges import GroupKey, GroupRange, RunWithoutRanges, UnknownGrouping
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
+from horizon.modules.forecasting.domain.run_policies import RunPolicy, RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import (
+    MODELS,
     SCOPE_PATTERN,
+    Pin,
     RunAccuracy,
     RunNotCompleted,
     RunNotFound,
@@ -92,9 +115,15 @@ Starter = Annotated[service.StartExport, Depends(_starter)]
 
 
 def _run_starter(workflows: Workflows) -> run_requests.StartRun:
-    async def start(context: TenantContext, request: RunRequest, run_id: UUID) -> UUID:
+    async def start(context: TenantContext, request: RunRequest, run_id: UUID, requested_by: str | None) -> UUID:
         return await start_forecast_run(
-            workflows.client, workflows.grants, workflows.runs, context, request, run_id=run_id
+            workflows.client,
+            workflows.grants,
+            workflows.runs,
+            context,
+            request,
+            run_id=run_id,
+            requested_by=requested_by,
         )
 
     return start
@@ -109,7 +138,7 @@ class _Model(BaseModel):
 
 
 class ExportRequest(_Model):
-    kind: ExportKind = Field(
+    kind: RunExportKind = Field(
         description="`forecast`: history used, point forecast and range per series and period; "
         "`holdout`: error and bias by segment and lag range against seasonal naive"
     )
@@ -118,10 +147,18 @@ class ExportRequest(_Model):
     )
 
 
+class PlanExportRequest(_Model):
+    format: ExportFormat = Field(
+        description="`csv`; `xlsx` for up to 1,048,575 rows under the header; `parquet` with typed columns"
+    )
+
+
 class ExportOut(_Model):
     id: UUID
-    run_id: UUID
-    kind: str
+    run_id: UUID = Field(description="The run, or the one that the exported plan is built on")
+    plan_version_id: UUID | None = Field(description="Of a `plan` export")
+    edits_seq: int | None = Field(description="Of a `plan` export: the last of the plan's edits that the file has")
+    kind: str = Field(description="forecast, holdout or plan")
     format: str
     status: str = Field(description="queued, ready or failed")
     rows: int | None
@@ -137,6 +174,8 @@ class ExportOut(_Model):
         return cls(
             id=export.id,
             run_id=export.run_id,
+            plan_version_id=None if export.plan is None else export.plan.version_id,
+            edits_seq=None if export.plan is None else export.plan.edits_seq,
             kind=export.kind.value,
             format=export.format.value,
             status=export.status.value,
@@ -166,6 +205,30 @@ class BacktestRequest(_Model):
         return self
 
 
+type Code = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class PinModel(_Model):
+    """A model chosen by hand for the series that have every code given: all the keys of the data's grain name one
+    series, fewer name a group, such as an item in every location."""
+
+    model: str = Field(description="The only model of those series", json_schema_extra={"enum": list(MODELS)})
+    item_code: Code | None = None
+    location_code: Code | None = None
+    customer_code: Code | None = None
+    channel_code: Code | None = None
+
+    @model_validator(mode="after")
+    def _names_series(self) -> Self:
+        if self.model not in MODELS:
+            raise ValueError("not a model that a run has")
+        self.pin()
+        return self
+
+    def pin(self) -> Pin:
+        return Pin(**self.model_dump())
+
+
 class RunStartRequest(_Model):
     snapshot_id: UUID = Field(description="The committed demand snapshot to forecast from")
     inventory_snapshot_id: UUID | None = Field(
@@ -178,6 +241,13 @@ class RunStartRequest(_Model):
     horizon: int = Field(ge=1, le=260, description="Periods forecast")
     window: int = Field(ge=1, le=3660, description="Periods of history used, the backtest's holdout included")
     backtest: BacktestRequest
+    pins: list[PinModel] | None = Field(
+        default=None,
+        max_length=1000,
+        description="Models chosen by hand. The pin with the most codes wins, then the first. Without this field the "
+        "run has the pins of its scope's published run; an empty list removes them. A code "
+        "that no series has pins nothing",
+    )
 
 
 class RunStartedOut(_Model):
@@ -196,7 +266,7 @@ class RunStartedOut(_Model):
     dependencies=[Depends(require_permission(Permission.FORECAST_RUNS_START))],
 )
 @audited("forecast_run.requested")
-@raises(SnapshotNotFound, InventorySnapshotNotFound)
+@raises(SnapshotNotFound, InventorySnapshotNotFound, InvalidRunRequest)
 async def start_run(
     body: RunStartRequest,
     identity: Identity,
@@ -207,7 +277,7 @@ async def start_run(
 ) -> Response:
     """Start a forecast run of a committed snapshot. The run computes in the background: poll
     `GET /v1/forecast-runs/{id}` (404 until the worker registers it, then `running`, then `completed` or
-    `failed`)."""
+    `failed`, with its `error_code`). A request that can never make a run of its data is refused."""
     request = RunRequest(
         scope=body.scope,
         snapshot_id=body.snapshot_id,
@@ -219,6 +289,7 @@ async def start_run(
         step=body.backtest.step,
         decision_lag=body.backtest.decision_lag,
         origins=body.backtest.origins,
+        pins=None if body.pins is None else tuple(pin.pin() for pin in body.pins),
     )
     tenant = identity.tenant
     # With a key, a retried start (after a rollback, or once the key has expired) starts the same run, not another;
@@ -227,10 +298,11 @@ async def start_run(
     digest = hashlib.sha256(request_json(request).encode()).hexdigest()
     run_id = uuid.uuid5(_RUN_IDS, f"{tenant.tenant_id}:{key}:{digest}") if key is not None else uuid7()
     await run_requests.check_snapshot(database, tenant, request)
+    resolved = await comparison.with_previous_run(database, tenant, request, run_id)
     async with database.transaction(tenant) as connection:
 
         async def create() -> Response:
-            await run_requests.request_run(connection, starter, tenant, request, run_id, actor=actor)
+            await run_requests.request_run(connection, starter, tenant, resolved, run_id, actor=actor)
             out = RunStartedOut(
                 id=run_id,
                 scope=request.scope,
@@ -263,8 +335,52 @@ async def request_export(
     export = await service.request_export(
         database, starter, identity.tenant, run_id, body.kind, body.format, actor=actor
     )
+    return _accepted(export)
+
+
+def _accepted(export: ExportRecord) -> JSONResponse:
     out = ExportOut.of(export).model_dump(mode="json")
     return JSONResponse(out, status_code=202, headers={"Location": f"/v1/exports/{export.id}"})
+
+
+# The run that a plan version is built on, and the `seq` of its last edit.
+FindPlan = Callable[[TenantContext, UUID], Awaitable[tuple[UUID, int]]]
+
+
+def plan_exports_router(exported_plan: Callable[..., FindPlan]) -> APIRouter:
+    """The route that exports a plan version. `exported_plan` is the planning module's dependency, which finds it."""
+    plans = api_router(tags=["planning"])
+
+    @plans.post(
+        "/plan-versions/{plan_version_id}/exports",
+        status_code=202,
+        response_model=ExportOut,
+        dependencies=[
+            Depends(require_permission(Permission.DATA_READ)),
+            Depends(not_idempotent("safe to repeat: asking again returns the export of the same edits and format")),
+        ],
+    )
+    @audited("export.requested")
+    @raises(ExportTooLarge)
+    async def request_plan_export(
+        plan_version_id: UUID,
+        body: PlanExportRequest,
+        identity: Identity,
+        actor: Caller,
+        database: Database,
+        starter: Starter,
+        find_plan: FindPlan = Depends(exported_plan),  # noqa: B008 - an argument, so not in the annotation
+    ) -> JSONResponse:
+        """Make a file of a plan version in the background: every series and period, with the run's forecast and the
+        plan's number, which has the edits applied by now. Poll the export, then download it."""
+        run_id, edits_seq = await find_plan(identity.tenant, plan_version_id)
+        plan = ExportedPlan(plan_version_id, edits_seq)
+        export = await service.request_plan_export(
+            database, starter, identity.tenant, run_id, plan, body.format, actor=actor
+        )
+        return _accepted(export)
+
+    return plans
 
 
 @router.get("/exports/{export_id}", dependencies=[Depends(require_permission(Permission.DATA_READ))])
@@ -498,6 +614,24 @@ class AccuracyOut(_Model):
         )
 
 
+class PinOut(_Model):
+    model: str
+    item_code: str | None = Field(description="Null when the pin is for every item, as for the other codes")
+    location_code: str | None
+    customer_code: str | None
+    channel_code: str | None
+
+    @classmethod
+    def of(cls, pin: Pin) -> PinOut:
+        return cls(
+            model=pin.model,
+            item_code=pin.item_code,
+            location_code=pin.location_code,
+            customer_code=pin.customer_code,
+            channel_code=pin.channel_code,
+        )
+
+
 class RunOut(_Model):
     id: UUID
     scope: str
@@ -507,8 +641,19 @@ class RunOut(_Model):
     as_of: date = Field(description="The first forecast period")
     horizon: int
     configuration_sha256: str
+    compared_run_id: UUID | None = Field(
+        description="The run whose models each series keeps unless the new ones are better by a margin; null for none"
+    )
+    pins: list[PinOut] = Field(
+        description="The models chosen by hand; the one with the most codes wins, then the first"
+    )
     created_at: datetime
     finished_at: datetime | None
+    error_code: str | None = Field(
+        description="Why it failed: `history_too_short`, `run_timed_out`, `run_lost` (it stopped before its end and "
+        "nobody marked it), `run_inputs_changed`, `run_outputs_invalid`, `model_weights_unavailable`, or `run_failed` "
+        "for anything else. Null for a run that did not fail, or failed before reasons were kept"
+    )
     published_at: datetime | None = Field(
         description="When it first became its scope's published run; kept when a newer run supersedes it"
     )
@@ -525,8 +670,11 @@ class RunOut(_Model):
             as_of=run.as_of,
             horizon=run.horizon,
             configuration_sha256=run.configuration_sha256,
+            compared_run_id=run.compared_run_id,
+            pins=[PinOut.of(pin) for pin in run.pins],
             created_at=run.created_at,
             finished_at=run.finished_at,
+            error_code=run.error_code,
             published_at=summary.published_at,
         )
 
@@ -630,6 +778,155 @@ class GroupRangeOut(_Model):
         )
 
 
+class RunPolicyOut(_Model):
+    """An item-location's levels in this run, with every number they came from. A `*_basis` says where the value was
+    set; more of them may be added."""
+
+    item_code: str
+    location_code: str | None = Field(description="Null when the demand has no locations")
+    demand_type: str | None = Field(description="The one the levels were made from; null when the demand has none")
+    segment: str = Field(description="`AX` to `CZ`: value share, then how steady the demand is")
+    demand_class: str | None = Field(
+        description="Of the series with most of the demand, such as `smooth` or `intermittent`; null without one"
+    )
+    service_level: float = Field(description="Cycle service level, 0 to 1")
+    service_level_basis: str = Field(description="`segment`, or `item_location` when it has its own")
+    lead_time_days: float | None = Field(description="Null when none was set: then there are no levels")
+    lead_time_basis: str | None = Field(
+        description="`item_location`, `master_data` or `default`; null without a lead time"
+    )
+    lead_time_deviation_days: float = Field(description="Standard deviation of the lead time")
+    lead_time_deviation_basis: str = Field(
+        description="`item_location`, `master_data`, `default`, or `constant`: none was set, so it is 0"
+    )
+    review_days: float = Field(description="Days between orders")
+    review_basis: str = Field(
+        description="`item_location`, `master_data`, `default`, or `standard`: none was set, so it is weekly"
+    )
+    expected_demand: float | None = Field(description="Over the lead time and the review period")
+    lead_time_demand: float | None = Field(description="Expected over the lead time")
+    deviation: float | None = Field(
+        description="Standard deviation of the demand over the lead time and the review period"
+    )
+    period_correlation: float = Field(description="Between periods, of the errors of the run's backtest")
+    period_correlation_basis: str = Field(
+        description="What it was measured on: `demand_class`, `all` series, or `none`, for periods taken as independent"
+    )
+    series_correlation: float = Field(description="Between the series of an item-location, of the same errors")
+    series_correlation_basis: str = Field(description="As `period_correlation_basis`")
+    method: str | None = Field(
+        description="How demand over the interval was made: `gamma` or `simulation`; null without levels"
+    )
+    order_up_to: float | None = Field(description="The level an order brings the stock position to")
+    safety_stock: float | None = Field(description="`order_up_to` less `expected_demand`")
+    reorder_point: float | None = Field(description="`lead_time_demand` plus `safety_stock`")
+    uncomputed: str | None = Field(
+        description="Why there are no levels, such as `no_lead_time`, `horizon_too_short` or `no_forecast`"
+    )
+
+    @classmethod
+    def of(cls, policy: RunPolicy) -> RunPolicyOut:
+        return cls(**dataclasses.asdict(policy))
+
+
+class StockBalancesOut(_Model):
+    """The stock balances a run's levels are compared with: the last day of an inventory snapshot."""
+
+    inventory_snapshot_id: UUID
+    day: date = Field(description="The day of the balances")
+    bucket: Literal["day", "week", "month"] = Field(description="How often the tenant sends them")
+    created_at: datetime = Field(description="When they were committed")
+    old: bool = Field(description="The next ones are late: one period and 7 days went by since their day")
+
+    @classmethod
+    def of(cls, balances: Balances) -> StockBalancesOut:
+        return cls(
+            inventory_snapshot_id=balances.snapshot_id,
+            day=balances.day,
+            bucket=balances.bucket,
+            created_at=balances.created_at,
+            old=balances.old(datetime.now(UTC).date()),
+        )
+
+
+class HealthCountsOut(_Model):
+    item_locations: int = Field(description="The sum of the states below")
+    out_of_stock: int = Field(description="Nothing available, and demand is expected")
+    at_risk: int = Field(description="The stock position is below the reorder point")
+    excess: int = Field(description="The stock position is above the order-up-to level")
+    healthy: int
+    no_balance: int = Field(description="The balances do not have them. Some systems leave out items without stock")
+    no_levels: int = Field(description="The run has no levels for them")
+    median_coverage_days: float | None = Field(
+        description="Of the ones with a balance, a lead time and expected demand; null when there are none"
+    )
+
+    @classmethod
+    def values(cls, group: HealthGroup) -> dict[str, Any]:
+        counts = {state.value: count for state, count in group.states.items()}
+        return counts | {
+            "item_locations": group.item_locations,
+            "median_coverage_days": group.median_coverage_days,
+        }
+
+
+class HealthGroupOut(HealthCountsOut):
+    code: str | None = Field(
+        description="The segment (`AX` to `CZ`) or the location. Null for item-locations with stock that the run does "
+        "not have, which have no segment"
+    )
+
+
+class InventoryHealthOut(_Model):
+    balances: StockBalancesOut
+    total: HealthCountsOut
+    items: list[HealthGroupOut] = Field(description="The groups with the most out of stock or at risk first")
+    next_cursor: str | None = Field(description="Null on the last page")
+
+
+class ItemLocationHealthOut(_Model):
+    """An item-location's stock next to its levels in the run. Quantities are in the item's unit."""
+
+    item_code: str
+    location_code: str | None = Field(description="Null when the run has no locations: the stock of all is added up")
+    demand_type: str | None = Field(description="The one the levels were made from; null when the demand has none")
+    segment: str | None = Field(description="`AX` to `CZ`; null when the run does not have the item-location")
+    state: StockState
+    on_hand: float | None = Field(description="Null without a balance")
+    in_transit: float | None = Field(description="Null when the balances do not say, which counts as 0")
+    allocated: float | None = Field(description="Reserved for orders; as `in_transit`")
+    blocked: float | None = Field(description="Held, for example by quality; as `in_transit`")
+    available: float | None = Field(description="`on_hand` less `allocated` and `blocked`")
+    position: float | None = Field(description="`available` plus `in_transit`")
+    daily_demand: float | None = Field(
+        description="Expected over the lead time and the review period, by day; null without a lead time"
+    )
+    coverage_days: float | None = Field(description="`available` over `daily_demand`; null without expected demand")
+    lead_time_days: float | None
+    review_days: float | None
+    reorder_point: float | None
+    order_up_to: float | None
+    gap: float | None = Field(
+        description="Out of stock or at risk: what the position lacks to the reorder point. In excess: what it has "
+        "over the order-up-to level. Null otherwise"
+    )
+    gap_days: float | None = Field(description="`gap` in days of demand; null without expected demand")
+    uncomputed: str | None = Field(
+        description="Why there are no levels, such as `no_lead_time`, `horizon_too_short`, `no_forecast`, or "
+        "`not_in_run`: it has stock and the run does not have it"
+    )
+
+    @classmethod
+    def of(cls, one: ItemLocationHealth) -> ItemLocationHealthOut:
+        return cls(**dataclasses.asdict(one))
+
+
+class InventoryHealthItemsOut(_Model):
+    balances: StockBalancesOut
+    items: list[ItemLocationHealthOut]
+    next_cursor: str | None = Field(description="Null on the last page")
+
+
 @router.get("/forecast-runs", dependencies=[Depends(require_permission(Permission.DATA_READ))])
 @raises()
 async def list_runs(
@@ -698,3 +995,84 @@ async def list_run_ranges(
     or channel. The range of a group is not the sum of its series' ranges, and ranges of groups cannot be added."""
     found, cursor = await review.list_ranges(database, serving, identity.tenant, run_id, by, page)
     return CursorPage(items=[GroupRangeOut.of(group) for group in found], next_cursor=cursor)
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-policies", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, ServingBusy)
+async def list_run_policies(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    item_code: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+) -> CursorPage[RunPolicyOut]:
+    """The safety stock, reorder point and order-up-to level of each item-location of the run, by item and location,
+    with the numbers that explain them."""
+    found, cursor = await review.list_policies(database, serving, identity.tenant, run_id, page, item_code)
+    return CursorPage(items=[RunPolicyOut.of(policy) for policy in found], next_cursor=cursor)
+
+
+SegmentQuery = Annotated[str | None, Query(pattern="^[ABC][XYZ]$", description="Only this segment, such as `AX`")]
+CodeQuery = Annotated[str | None, Query(min_length=1, max_length=256, description="Only this code (exact)")]
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-health", dependencies=[Depends(require_permission(Permission.DATA_READ))]
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
+async def read_inventory_health(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    by: Annotated[
+        HealthGroupKey, Query(description="What the item-locations of a group share")
+    ] = HealthGroupKey.SEGMENT,
+    segment: SegmentQuery = None,
+    location_code: CodeQuery = None,
+) -> InventoryHealthOut:
+    """How many item-locations are out of stock, at risk, in excess or healthy, and their median coverage, by segment
+    or by location: the run's levels next to the newest stock balances."""
+    only = HealthFilter(segment=segment, location_code=location_code)
+    balances, total, groups, cursor = await inventory_health.read_groups(
+        database, serving, identity.tenant, run_id, by, only, page
+    )
+    return InventoryHealthOut(
+        balances=StockBalancesOut.of(balances),
+        total=HealthCountsOut(**HealthCountsOut.values(total)),
+        items=[HealthGroupOut(code=group.code, **HealthGroupOut.values(group)) for group in groups],
+        next_cursor=cursor,
+    )
+
+
+@router.get(
+    "/forecast-runs/{run_id}/inventory-health/item-locations",
+    dependencies=[Depends(require_permission(Permission.DATA_READ))],
+)
+@raises(RunNotFound, RunNotProjected, RunWithoutPolicies, NoInventoryBalances, UnknownGrouping, ServingBusy)
+async def list_inventory_health(
+    run_id: UUID,
+    identity: Identity,
+    database: Database,
+    serving: ServingStore,
+    page: Annotated[PageParams, Depends(page_params)],
+    state: StockState | None = None,
+    segment: SegmentQuery = None,
+    location_code: CodeQuery = None,
+    item_code: CodeQuery = None,
+) -> InventoryHealthItemsOut:
+    """Each item-location's stock next to its levels in the run: by state, out of stock first, then the ones that lack
+    the most days of demand, or have the most too many. All pages of a list are of the same balances."""
+    only = HealthFilter(segment=segment, location_code=location_code, item_code=item_code, state=state)
+    balances, found, cursor = await inventory_health.list_item_locations(
+        database, serving, identity.tenant, run_id, only, page
+    )
+    return InventoryHealthItemsOut(
+        balances=StockBalancesOut.of(balances),
+        items=[ItemLocationHealthOut.of(one) for one in found],
+        next_cursor=cursor,
+    )

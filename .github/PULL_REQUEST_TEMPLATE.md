@@ -18,6 +18,7 @@ Closes #
 - [ ] Tier (ai-workflow §3): 1 / 2 / 3. Tier 2–3 issue has `plan:approved` (the `horizon/approval` check verifies it)
 
 - [ ] Tenant context and permissions are respected (no query without `tenant_id`)
+- [ ] Scale (coding-standards "Engineering and scale"): what bounds the work at the largest size, and the measurement if the path has a time budget; or `none` and why
 - [ ] Migrations are backward-compatible (expand / contract)
 - [ ] Telemetry added; no business values in logs
 - [ ] Docs updated (`docs/01-architecture`, ADR if a significant decision changed)

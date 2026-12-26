@@ -149,7 +149,7 @@ async def authenticate_agent(
 ) -> Agent:
     """The agent this certificate acts for. Raises `AgentRefused` when there is none."""
     async with unit_of_work.transaction(context) as conn:
-        agent = await agents_table.read_agent(conn, agent_id)
+        agent = await agents_table.read_working_agent(conn, agent_id)
         if agent is None or not agent.accepts(certificate_sha256):
             raise AgentRefused("the certificate acts for no active agent")
         if agent.switches_to(certificate_sha256) and await agents_table.switch_certificate(

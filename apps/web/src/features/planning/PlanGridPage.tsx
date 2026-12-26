@@ -1,13 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { useIntl, type IntlShape } from "react-intl";
 
+import { useCan } from "../../auth/AuthProvider";
 import { Failure } from "../../lib/Failure";
 import { useLoad } from "../../lib/useLoad";
 import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
-import { GridTable } from "./GridTable";
+import { CarriedCard, CarriedStatus, MadeFrom } from "./CarriedEdits";
+import { EditList } from "./EditList";
+import { TotalDialog, UndoDialog } from "./EditForms";
+import { cellOf, type Cell, type Edit } from "./edits";
+import { EditStatus } from "./EditStatus";
+import { GridTable, type Typed } from "./GridTable";
+import { readPlan } from "./lifecycle";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
 import { RangeSwitch } from "./RangeSwitch";
+import { useCarried } from "./useCarried";
+import { useEdits } from "./useEdits";
 import { useGrid } from "./useGrid";
 import { useRanges } from "./useRanges";
 import { ViewControls } from "./ViewControls";
@@ -28,12 +37,16 @@ export interface PlanGridPageProps {
   search: ViewSearch;
   /** `replace`: not a step to go back to. */
   onSearch: (search: ViewSearch, replace: boolean) => void;
+  /** Goes to the page of another plan. */
+  onOpen: (planId: string) => void;
 }
 
 /** One plan version's numbers at any level of its hierarchies. */
-export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
+export function PlanGridPage({ planId, search, onSearch, onOpen }: PlanGridPageProps) {
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
+  /** The version that was made on this page, which it then shows. */
+  const [copied, setCopied] = useState<string>();
   const found = useLoad(() => getPlan(planId), JSON.stringify([planId, attempt]));
   return (
     <div className="flex flex-col gap-4">
@@ -54,7 +67,17 @@ export function PlanGridPage({ planId, search, onSearch }: PlanGridPageProps) {
         />
       )}
       {found.kind === "ready" && (
-        <PlanGrid {...found.value} search={search} onSearch={onSearch} key={planId} />
+        <PlanGrid
+          {...found.value}
+          search={search}
+          onSearch={onSearch}
+          isNew={copied === planId}
+          onCopied={({ id }) => {
+            setCopied(id);
+            onOpen(id);
+          }}
+          key={planId}
+        />
       )}
     </div>
   );
@@ -66,10 +89,23 @@ const UNTYPED = new Set(["demand_type_required", "invalid_grid_query"]);
 interface PlanGridProps extends Pick<PlanGridPageProps, "search" | "onSearch"> {
   plan: Plan;
   levels: Levels;
+  /** The person has just made it, from another version. */
+  isNew: boolean;
+  onCopied: (plan: Plan) => void;
 }
 
-function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
+/** Pages read before and after an edit can take more than one time to be all of after it. */
+const REFRESHES = 5;
+
+/** What a dialog is open for. */
+type Asked =
+  | { kind: "total"; typed: Typed; cell: Cell; seq: number; narrowed: boolean }
+  | { kind: "undo"; edit: Edit; button: HTMLElement };
+
+function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: PlanGridProps) {
   const intl = useIntl();
+  const can = useCan();
+  const [plan, setPlan] = useState(loaded);
   const [types, setTypes] = useState(() => typesOf(plan));
   const view = viewOf(search, levels, types);
   const grid = useGrid(plan.id, view);
@@ -116,10 +152,78 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
     }
     return fits;
   };
+
+  const basedOn = plan.based_on;
+  const carried = useCarried(plan.id, basedOn !== null, grid.pending);
+  const { carrying } = carried;
+  const report = useRef<HTMLElement>(null);
+  const carriedStatus = useRef<HTMLParagraphElement>(null);
+  const lookAgain = () => {
+    carriedStatus.current?.focus();
+    carried.look();
+  };
+  const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
+  const [asked, setAsked] = useState<Asked>();
+  /** The edits made on this page: how each one ended is said. */
+  const [made, setMade] = useState<number[]>([]);
+  const canEdit = plan.status === "draft" && can("consensus.edit");
+  const table = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+
+  /** Numbers of before an edit that has ended, or of before and after one, are read again. */
+  const newest = Math.max(edits.settled, grid.newest);
+  // Not while a whole plan's edits are being applied: each of them would read every open row again.
+  const behind = !carrying && grid.state === "ready" && grid.seq < newest;
+  /** How often they were read for the newest edit: numbers that stay behind are not asked for without an end. */
+  const refreshed = useRef({ newest: 0, times: 0 });
+  const { refresh, busy, refreshCode } = grid;
+  useEffect(() => {
+    if (!behind || busy) return;
+    if (refreshed.current.newest !== newest) refreshed.current = { newest, times: 0 };
+    else if (refreshCode !== undefined || refreshed.current.times >= REFRESHES) return;
+    refreshed.current.times += 1;
+    refresh();
+  }, [behind, busy, newest, refresh, refreshCode]);
+
+  const onMade = (edit: Edit) => {
+    setMade((before) => [...before, edit.seq]);
+    edits.add(edit);
+    setAsked(undefined);
+  };
+  /** Someone moved the plan: what can be done with it changed. */
+  const onMoved = () => {
+    readPlan(plan.id).then(
+      (seen) => {
+        setPlan(seen.plan);
+      },
+      () => {}, // the refusal is on screen
+    );
+  };
+  const form = {
+    planId: plan.id,
+    levels,
+    onMade,
+    onMoved,
+    onClose: () => {
+      setAsked(undefined);
+      edits.look(); // an edit whose answer was lost is there
+    },
+  };
   return (
     <>
-      <PlanHeader plan={plan} />
-      <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.noEdits" })}</p>
+      <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
+      {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
+      {basedOn !== null && (
+        <CarriedStatus
+          ref={carriedStatus}
+          carried={carried}
+          onLook={lookAgain}
+          onShow={() => report.current?.focus()}
+        />
+      )}
+      {canEdit && (
+        <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.edit.hint" })}</p>
+      )}
       <ViewControls
         planId={plan.id}
         levels={levels}
@@ -136,6 +240,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
         ranges={ranges}
         periods={grid.periods.length}
       />
+      <EditStatus edits={edits} made={made} grid={grid} behind={behind} carrying={carrying} />
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
@@ -163,6 +268,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
           </p>
         ) : (
           <GridTable
+            ref={table}
             label={intl.formatMessage({ id: "planning.table" }, { name: plan.name })}
             lines={grid.lines}
             periods={grid.periods}
@@ -173,8 +279,69 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
               show(toggled(latest.current, path), true);
             }}
             onRead={grid.read}
+            onType={
+              canEdit
+                ? (typed) => {
+                    const cell = cellOf(view, typed.path, typed.start);
+                    const whole = cellOf(
+                      { ...view, filters: {}, first: undefined, last: undefined },
+                      typed.path,
+                      typed.start,
+                    );
+                    const narrowed = JSON.stringify(cell) !== JSON.stringify(whole);
+                    setAsked({ kind: "total", typed, cell, seq: grid.seq, narrowed });
+                  }
+                : undefined
+            }
           />
         ))}
+      {basedOn !== null && (
+        <CarriedCard
+          ref={report}
+          carried={carried}
+          onLook={lookAgain}
+          edits={edits.pages.items}
+          levels={levels}
+        />
+      )}
+      <EditList
+        ref={list}
+        edits={edits}
+        levels={levels}
+        onUndo={
+          canEdit
+            ? (edit, button) => {
+                setAsked({ kind: "undo", edit, button });
+              }
+            : undefined
+        }
+      />
+      {asked?.kind === "total" && (
+        <TotalDialog
+          {...form}
+          typed={asked.typed}
+          cell={asked.cell}
+          seq={asked.seq}
+          narrowed={asked.narrowed}
+          settled={edits.settled}
+          demand={demand}
+          stopped={carrying ? carried.stopped : edits.stopped}
+          onLook={carrying ? carried.look : edits.look}
+          onSeen={(seq) => {
+            if (seq > (edits.pages.items[0]?.seq ?? 0)) edits.look();
+          }}
+          onReturnFocus={() => table.current?.focus({ preventScroll: true })}
+        />
+      )}
+      {asked?.kind === "undo" && (
+        <UndoDialog
+          {...form}
+          edit={asked.edit}
+          onReturnFocus={() => {
+            (asked.button.isConnected ? asked.button : list.current)?.focus();
+          }}
+        />
+      )}
     </>
   );
 }

@@ -17,7 +17,7 @@
 | Routing | TanStack Router | Type-safe routes and search params (grid state lives in the URL) |
 | Server state | **TanStack Query** | Caching, background refetch, optimistic updates |
 | Client state | Zustand (small, local stores) | Only for UI state that is not server state |
-| Planning grid | A table of our own on **TanStack Virtual**, to read plans (#30). **AG Grid Enterprise** is decided with the edits (#31) | Reading needs a tree, sticky headers and only the visible cells in the page, and a page of rows has at most 200. The paid licence is for range selection, clipboard and fill, which come with the edits. |
+| Planning grid | A table of our own on **TanStack Virtual**, to read plans (#30) and to edit them (#432). No AG Grid for now (#31) | It needs a tree, sticky headers and only the visible cells in the page, and a page of rows has at most 200. An edit is one cell, a preview and a confirmation, which no grid has ready made. A paid licence is for range selection, clipboard and fill, and is looked at again with them. |
 | Charts | Apache ECharts | Fan charts, large time series, good performance |
 | Components | Radix UI primitives + our design system (Tailwind CSS tokens) | Accessible primitives, our own look |
 | Forms | React Hook Form + Zod | Schema shared with generated API types |
@@ -39,6 +39,7 @@ apps/web/src/
 │   ├── sop/          # cycles, stages, decisions
 │   ├── data/         # connectors, imports, DQ reports, mapping wizard
 │   ├── copilot/      # side panel
+│   ├── notifications/ # the user's own notices, and where they want them
 │   ├── developers/   # the developer portal, open without a sign-in
 │   └── admin/        # users, roles, SSO, usage, billing
 ├── lib/              # api client, ws client, formatting, telemetry
@@ -49,7 +50,7 @@ Features import shared code from `design-system` and `lib`, never from each othe
 
 The first feature screen is the forecast review (`features/forecasting`, #102): `/forecast-runs` lists the runs, and `/forecast-runs/$runId` shows a run's manifest, its error at the decision lag, a series picker and the series' fan chart, with the export. ECharts loads with the first chart, not with the app, and every chart also lists its numbers in a table.
 
-`/forecast-runs/new` (#425) starts a run, for users with `forecast_runs.start`. It offers the newest data of each grain, the first period and how far ahead (3, 6 or 12 months; 12 by default, and at most 6 for daily data, since the API takes 260 periods). `newRun.ts` works out the rest from the length of the history, as [04 §6](04-forecasting-engine.md#6-backtesting) describes for weeks and the same way for days and months. The form shows these values and does not let them be changed: the API accepts a combination that cannot make a run, and the run fails later without a reason (#434). It says that the run is published by itself when it completes, and which forecast it replaces, and it asks again before repeating a run with the same data, first period and horizon, or when another run was published since the form was opened.
+`/forecast-runs/new` (#425) starts a run, for users with `forecast_runs.start`. It offers the newest data of each grain, the first period and how far ahead (3, 6 or 12 months; 12 by default, and at most 6 for daily data, since the API takes 260 periods). `newRun.ts` works out the rest from the length of the history, as [04 §6](04-forecasting-engine.md#6-backtesting) describes for weeks and the same way for days and months. The form shows these values and does not let them be changed: the API accepts a combination that cannot make a run, and the run fails later without a reason (#434). It also offers the newest inventory snapshot that fits the data (#435): one with every key that a run finds balances by (the item, and the location when the data has it) and with a balance before the first period to forecast, within the history. It starts unticked, since a run takes none by default ([04 §4.2](04-forecasting-engine.md#42-stockouts-found-from-inventory)). It says that the run is published by itself when it completes, and which forecast it replaces, and it asks again before repeating a run with the same data, inventory, first period and horizon, or when another run was published since the form was opened.
 
 The API keeps `published_at` when a newer run takes over, so both the list and a run's page compare the scope's runs to tell the published run from those it replaced. They read a run that is under way, or done and not yet published, by its id: every 5 seconds, then every 30 after five minutes, and only while the page is visible.
 
@@ -58,6 +59,10 @@ The data browser (`features/data`, #21) at `/data` shows, for each grain of the 
 The members screen (`features/admin`, #413) at `/admin/members` lists a tenant's members and the people invited, and invites, changes roles and removes. It needs `users.manage`. The identity worker makes each change in the background ([ADR-0023](../02-adr/0023-identity-worker.md)): the screen reads its outcome every second, for a minute at most, and then reads the list again. A role change names the version of the member it was decided from (`If-Match`).
 
 The audit log screen (`features/admin`, #86) at `/admin/audit` shows the tenant's [audit log](08-multi-tenancy-and-security.md#10-audit-log), the newest first, and needs `audit.read`. Its filters (days in the browser's time zone, action, person, id of what was changed) are in the address, so a view can be reloaded and shared. Actions are in words: `tools/tests/test_web_labels.py` fails for one without them. A person is shown by address while they are a member, and by id afterwards.
+
+The API keys screen (`features/admin`, #400) at `/admin/api-keys` lists the [API keys](08-multi-tenancy-and-security.md) of a tenant's own systems, makes and revokes them, and needs `api_keys.manage`. A new key's text is shown once and held only in the state of the open page: never in storage, the address, a log or a form field. Making a key cannot be repeated safely, so when the answer is lost the screen reads the list again and says that a key may have been made. As in the audit log, a maker is shown by address while they are a member.
+
+The notifications (`features/notifications`, #444) are open to everyone signed in, like [the API's routes](09-api-design.md#2-resource-overview). The header links to `/notifications` with the unread count; the list opens each one's forecast run, which marks it read, and `/notifications/preferences` turns each kind on or off, in the app and by mail. The count is read when the app opens, after one is marked read, and every 60 seconds while the page is visible and in use. After five minutes without a pointer or a key nothing is read until the user is back, since a read can renew the token and an idle user's session must go idle (§2.1). So the load follows the tabs in use, not the tabs open.
 
 An invitation's mail leads to the home page, where a user without a role can accept it. The roles come with a token issued after the change is done, so the app renews its token and reads `GET /v1/me` at growing intervals, for a minute at most, until it shows them. Accepting takes a click: it is recorded as the invitee's act.
 
@@ -70,6 +75,21 @@ A plan's life is on the same pages (#415), with the steps of [planning engine §
 - **Two people at once.** The confirmation reads the plan again as it opens, and the step names that revision (`If-Match`). When someone else moved the plan, the screen shows its state now. The revision does not cover the version that a publication replaces: the screen reads it again just before it sends, and when it changed it sends nothing and the publication starts again. In the instant that is left, the later publication supersedes the other.
 - **A lost answer:** the screen reads the plan to know whether the step was taken.
 - Each step shows its date, and "you" when the reader took it: the API has no names for the others.
+
+**A new version from an earlier one** (#474) keeps its edits ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)). Whoever has `consensus.edit` makes it on the page of a version in any state.
+
+- **The forecast.** When the scope has published another run since, the form offers it, chosen beforehand, and the version's own. When it has not, or that cannot be read, the new version stays on the same run, and the form says why. As for a new plan, an `Idempotency-Key` makes a repeated request one version.
+- **Made from.** The new version links to the earlier one, and says whether both are on the same run. Retention can delete the earlier version: `based_on` is then empty, and the page says nothing of it.
+- **While the edits are applied,** the page asks for `carried-adjustments`, which answers `409 adjustments_pending` until all of them have ended: every 3 s, every 10 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again. Until the answer, a line says that the table does not have all the edits, and neither the numbers nor the list of edits are read again on their own: a plan can have hundreds of them, and each would read every open row again. Then both are read again. An edit made meanwhile is said to come after them. When the report cannot be read, the line stays, and the reason is shown with a way to ask again.
+- **Edits to look at again:** those that were not applied, with the reason, and those that add over 10 % more or less than in the earlier version, the API's default, with what they added there and add here. One that was undone since is marked. Everyone who may read the plan sees the list.
+
+The inventory health screen (`features/inventory`, #112) at `/inventory` shows, for whoever has `data.read`, the newest stock balances next to the levels of a scope's published forecast ([inventory §9](06-inventory-optimization.md#9-outputs-and-ui)). It has tables only, no chart.
+
+- **Groups.** How many item-locations are out of stock, at risk, in excess, healthy, without a balance or without levels, and their median coverage, by segment or by location. A group's name opens what is in it, by the other grouping.
+- **Lists.** A count opens its item-locations under the groups, the worst first, and an item can be looked up by its exact code. One of them opens with a sentence that says why it is in its state, and the numbers behind it. Stock that is not in the forecast is said to be so.
+- **Reads.** The groups are read once for each grouping. A list is read only when it is opened, since each read takes the whole tenant's item-locations. Both come 50 at a time.
+- **The view is in the address:** scope, grouping, segment, location, and what the list is of.
+- **The day of the balances** is always shown, with their age, and a warning when they are old. Without any, the screen leads to the uploads.
 
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
@@ -86,7 +106,7 @@ The app signs users in at the environment's Keycloak ([security §2](08-multi-te
 |---|---|
 | Tokens | In the tab's memory only: never in localStorage, sessionStorage, a cookie or a URL. sessionStorage holds the sign-in in progress (state, nonce, PKCE verifier, page to return to) until its callback, and the alias of the organization last used. |
 | Reload, new tab | The app goes through Keycloak, whose session cookie answers without a password: 30 minutes idle, 10 hours at most. |
-| Refresh | When a call needs it: 30 s before the token ends, and once after a 401. Also while an invitee waits for the roles of an invitation they accepted (§2). All callers share one refresh, since a refresh token works once. No timer, so an idle user's session goes idle. |
+| Refresh | When a call needs it: 30 s before the token ends, and once after a 401. Also while an invitee waits for the roles of an invitation they accepted (§2). All callers share one refresh, since a refresh token works once. No timer refreshes it, and the one that counts unread notifications stops for an idle user (§2), so their session goes idle. |
 | End of the session | When Keycloak refuses the refresh, or the API a fresh token, the app offers to sign in again and returns to the same page. While Keycloak is only unreachable, the session is kept. |
 | Sign-out | Forgets the tokens in every tab of the app, then ends the Keycloak session. |
 | Several organizations | Each page load asks for the scope `organization:*`. A user of one organization gets the session's token at once. A token that names several is dropped, never sent to the API, and the app asks again, within the Keycloak session, for the organization this tab used last (`organization:<alias>`) or, without one the user still belongs to, for their choice on Keycloak's selection page (`organization`). When that token names none, the app asks once more. A 401 after that is final: the account has no organization here. |
@@ -101,7 +121,7 @@ The issuer is the environment's, not the build's: the app reads it from `/config
 
 The grid is the most important screen.
 
-**Implemented** (`features/planning`, #30): reading a plan version. It has one measure, the statistical forecast, and says that the plan has no edits yet.
+**Implemented** (`features/planning`, #30, #432): reading a plan version and editing it. It shows one measure, `consensus`: the forecast with the plan's edits.
 
 - **Rows.** Any levels of the four hierarchies, each inside the one before; at first, the products from the top down to the items. Opening a row asks `grid:query` for the rows inside it, 200 at a time, and closing it keeps them. A view with many open rows reads 4 of them at a time, and waits when the API is busy or the rate limit is reached.
 - **One kind of demand.** A plan with several shows one at a time, orders first, then shipments, invoices and point of sale. A line above the table always says which one, and a field changes it, keeping the levels, filters and open rows (#427).
@@ -109,13 +129,24 @@ The grid is the most important screen.
 - **First opening.** While the API answers `409 grid_not_ready`, the screen says that the plan is being prepared and asks again every 3 s, for 5 minutes at most.
 - **Only the visible cells are in the page.** The table is one stop of the Tab key (`role="treegrid"`), and `aria-activedescendant` names the current cell, which stays in the page when it scrolls away. Arrows, Home, End, Page Up and Page Down move it, with Ctrl to the first and last rows. Right opens a row, Left closes it or goes to the row it is in, and Enter does what the row's button does.
 
+**Editing** (#432) is for whoever has `consensus.edit`, on a draft. Everyone else sees the same grid, read-only, and the list of edits.
+
+- **Typing.** Enter, F2, a digit or a double click on a number opens a field over it; Enter previews, Esc gives up. The text is a new total (`set_total`), read as the user's language writes numbers. Separators in the wrong place, such as `1.5` in pt-BR, are refused and never guessed.
+- **What it changes.** The series inside the row that pass the filters, in the column's periods that the dates let through (`cellOf` in `edits.ts`). The dialog says when filters or dates narrow it.
+- **The preview** is a dialog with the totals now and after, how many series change and how many stay at zero. It asks for a reason. The edit carries the `seq` of that preview as its `base_seq`.
+- **Two people at once.** On `409 adjustment_stale` the dialog reads a new preview, shows the edits made meanwhile and asks again; the focus goes to that warning, so that a second Enter confirms nothing. Edits newer than the grid's numbers are shown the same way. While an earlier edit of the same numbers is being applied, the dialog waits for it, since the API would refuse the total.
+- **A lost answer:** trying again sends the same request with the same `Idempotency-Key`, and the reason can no longer be changed.
+- **Pending, applied, refused.** The cell keeps its number until the edit is applied: a total that can still be refused must not look saved. A status line says where the edits are. The list of edits is read every second, every 5 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again.
+- **Reading the numbers again.** When an edit ended that the grid does not have, or its pages are of before and after one, all its loaded pages are read again and changed at once. Open rows, the scroll and the current cell stay.
+- **The list of edits** has each one's date, author ("you", or another person: the API has no names), scope by code, reason and state. An applied edit can be undone, with a reason. When later edits stand on it, the dialog names those to undo first.
+
 Requirements and design of the whole grid, edits included:
 
 | Requirement | Design |
 |---|---|
 | Hundreds of thousands of rows | Only the visible cells are in the page; expanding a hierarchy node fetches its children through `grid:query` |
 | Any hierarchy level as rows; week / month / quarter as columns | Grid state (row dimensions, levels, filters, measures, periods) is a typed object serialised in the URL; the backend compiles it to a ClickHouse query |
-| Edit an aggregate and see it spread | Edits produce `set_total` adjustments; the grid applies an **optimistic** value to the edited cell, marks dependent cells as pending, and reconciles when the `plan_version.updated` event with the expected `seq` arrives |
+| Edit an aggregate and see it spread | Edits produce `set_total` adjustments, applied by the worker. The grid shows the new numbers once they are applied, and says until then that an edit is pending. The `plan_version.updated` event replaces reading the list (#109) |
 | Excel-like productivity | Range selection, copy / paste (paste produces a `paste_grid` adjustment), fill handle, keyboard navigation, formulas in edit cells (`=+10%`, `=*1.05`, `=1200`) |
 | Context everywhere | Cell side panel: history (adjustment timeline), comments, explanation, accuracy for that scope, fan chart |
 | Locks and permissions visible | Locked cells hatched; read-only cells greyed; tooltip explains why (role, scope, stage) |
@@ -127,7 +158,6 @@ Requirements and design of the whole grid, edits included:
 |---|---|
 | Initial page load (cached assets) | < 1.5 s to interactive |
 | Expand a node / scroll a block (≤ 200 rows × 52 columns) | < 300 ms |
-| Optimistic cell edit | < 50 ms (local) |
 | Adjustment reflected in all visible cells | < 1 s for small scopes, < 3 s up to 50 k leaves |
 
 ## 4. Real-time collaboration
@@ -139,6 +169,7 @@ Requirements and design of the whole grid, edits included:
 ## 5. Internationalisation and localisation
 
 - Languages: **pt-BR (default)**, en, es-419. Every string goes through the message catalogue; CI fails on missing keys.
+- The user's choice is on their profile, per tenant (`PUT /v1/me/locale`), so it follows them to every browser. After sign-in the app applies it; local storage (`horizon.locale`) is a copy for the pages before sign-in. Until the user chooses, the copy or the browser's language applies.
 - Number and date formats from the user's locale (`1.234,56` in pt-BR); currency from the tenant / measure. es-419 has no single format, so its numbers and dates follow the country in the browser's first Spanish tag (`1,234.56` in es-MX, `1.234,56` in es-AR).
 - Domain terms are translated consistently using the [glossary](../glossary.md) (for example "consensus forecast" → "previsão de consenso").
 - Tenant fiscal calendars (4-4-5, fiscal year start) drive period labels.

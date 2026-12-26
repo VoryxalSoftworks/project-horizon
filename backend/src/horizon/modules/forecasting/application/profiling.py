@@ -6,8 +6,8 @@ A peak a known event explains is kept: its row has the reason `event`, its recor
 and names the event (#231). The run's calendar features must be made first, unless `respect_events` is off.
 
 Given an inventory snapshot, the periods without stock that sold less than expected are censored as well (#230);
-each stockout's row says whether the tenant's file marked it or inventory found it. After the end of an item's sales
-nothing is censored that way: the run records which items master data says are no longer sold (#361).
+each stockout's row says whether the tenant's file marked it or inventory found it. Before an item's launch
+(#388) and after the end of its sales (#361) nothing is censored that way: the run records those dates of master data.
 """
 
 from __future__ import annotations
@@ -33,7 +33,12 @@ from horizon.ml.panel import CENSORED, MISSING, OBSERVED, Panel, PanelBuilder
 from horizon.ml.stockouts import METHOD as STOCKOUT_METHOD
 from horizon.ml.stockouts import Mask, StockBuilder, mark_stockouts, not_sold
 from horizon.modules.forecasting.application.calendar import explained_periods
-from horizon.modules.forecasting.application.items_not_sold import ITEMS_NOT_SOLD, items_not_sold
+from horizon.modules.forecasting.application.items_not_sold import (
+    ITEM_LAUNCHES,
+    ITEMS_NOT_SOLD,
+    item_launches,
+    items_not_sold,
+)
 from horizon.modules.forecasting.application.run_tables import (
     KEYS,
     RunTables,
@@ -42,6 +47,7 @@ from horizon.modules.forecasting.application.run_tables import (
     read_inventory,
     read_run_table,
 )
+from horizon.modules.forecasting.domain.errors import HistoryTooShort
 from horizon.modules.ingestion import api as ingestion
 
 PROFILES, CORRECTIONS = "profiles", "corrections"
@@ -106,26 +112,31 @@ async def profile_series(
 ) -> list[str]:
     """Write the run's `profiles` and `corrections`, and return their names. Repeating it for the same run changes
     nothing; a retry writes only what an attempt before it did not finish. Raises `RunInputsChanged` for other
-    inputs."""
+    inputs, and `HistoryTooShort` when no series has a recorded period."""
     tables = RunTables(TenantLake(storage, context), run_id, inputs.as_json())
     missing = [name for name in (CORRECTIONS, PROFILES) if await tables.finished(name) is None]
-    names = [*([] if inputs.inventory_snapshot_id is None else [ITEMS_NOT_SOLD]), CORRECTIONS, PROFILES]
+    dates = [] if inputs.inventory_snapshot_id is None else [ITEMS_NOT_SOLD, ITEM_LAUNCHES]
+    names = [*dates, CORRECTIONS, PROFILES]
     if not missing:
         return names
     snapshot = await ingestion.get_snapshot(unit_of_work, context, inputs.snapshot_id)
     builder = PanelBuilder(snapshot.grain, as_of=inputs.as_of, window=inputs.window)
     await read_history(storage, context, snapshot, builder)
     panel = await asyncio.to_thread(builder.build)
+    if not np.isfinite(panel.quantity).any():
+        # Without this the run would end well, empty, and take the place of the published one.
+        raise HistoryTooShort("the data has no recorded period in the run's window")
     events = None
     if inputs.cleansing.respect_events:
         events = await explained_periods(storage, context, run_id, panel)
         panel = panel.with_explained(events.mask)
-    stock, ended = StockBuilder(panel), None
+    stock, ended, launches = StockBuilder(panel), None, None
     if inputs.inventory_snapshot_id is not None:
         inventory = await ingestion.get_inventory_snapshot(unit_of_work, context, inputs.inventory_snapshot_id)
         await read_inventory(storage, context, inventory, stock)
         ended = await items_not_sold(unit_of_work, storage, context, run_id, inputs.as_of)
-    results = await asyncio.to_thread(_results, panel, stock, inputs, events, ended)
+        launches = await item_launches(unit_of_work, storage, context, run_id, stock.first_day)
+    results = await asyncio.to_thread(_results, panel, stock, inputs, events, ended, launches)
     for name in missing:
         await tables.write(name, results[name])
     counts = {name: table.num_rows for name, table in results.items()}
@@ -147,10 +158,11 @@ def _results(
     inputs: ProfilingInputs,
     events: Explained | None,
     ended: pa.Table | None = None,
+    launches: pa.Table | None = None,
 ) -> dict[str, pa.Table]:
     recorded = recorded.with_stock(stock.build())
     if ended is not None:
-        recorded = recorded.with_not_sold(not_sold(recorded, ended))
+        recorded = recorded.with_not_sold(not_sold(recorded, ended, launches))
     panel, classes, found = mark_stockouts(recorded, inputs.cleansing)
     corrections = cleanse(panel, classes, inputs.cleansing)
     return {

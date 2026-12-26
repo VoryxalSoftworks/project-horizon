@@ -59,6 +59,46 @@ class TenantNotFound(TenancyError):
     title = "Tenant not found"
 
 
+class TenantSlugMismatch(TenancyError):
+    """The slug typed is not the slug of the tenant named: one of the two is wrong."""
+
+    code = "tenant_slug_mismatch"
+    status = 409
+    title = "Tenant and slug do not match"
+
+
+class TenantNotActive(TenancyError):
+    """Only an active tenant can be closed."""
+
+    code = "tenant_not_active"
+    status = 409
+    title = "Tenant not active"
+
+
+class TenantNotClosed(TenancyError):
+    """The tenant was never closed: there is nothing to reopen."""
+
+    code = "tenant_not_closed"
+    status = 409
+    title = "Tenant not closed"
+
+
+class InvalidReference(TenancyError):
+    """The reference is not the id of a request: 1 to 100 letters, digits and `. _ / # -`, no name or address."""
+
+    code = "invalid_reference"
+    status = 422
+    title = "Invalid reference"
+
+
+class ClosingChanged(TenancyError):
+    """The tenant was closed or reopened by another command while this one ran."""
+
+    code = "closing_changed"
+    status = 409
+    title = "Closing changed meanwhile"
+
+
 class OrganizationConflict(TenancyError):
     """The identity provider's organization for this slug is not this tenant's: it names no tenant id, or one
     whose tenant has another slug. It is never adopted or changed; an operator resolves it."""
@@ -173,3 +213,27 @@ class MemberChangeNotFound(TenancyError):
     code = "member_change_not_found"
     status = 404
     title = "Member change not found"
+
+
+class AccountEmailMismatch(TenancyError):
+    """The e-mail given is not the one of the user named: one of the two is wrong."""
+
+    code = "account_email_mismatch"
+    status = 409
+    title = "User and e-mail do not match"
+
+
+class AddressTaken(TenancyError):
+    """Another account, or another member of one of the user's tenants, has the address."""
+
+    code = "address_taken"
+    status = 409
+    title = "Address taken"
+
+
+class InvalidCorrection(TenancyError):
+    """A correction names an e-mail, a first name or a last name, and each has a valid value."""
+
+    code = "invalid_correction"
+    status = 422
+    title = "Invalid correction"

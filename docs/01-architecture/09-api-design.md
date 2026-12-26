@@ -28,7 +28,9 @@ One API serves our own web app, customer integrations and partners. **The web ap
 
 ```
 /v1
-├── /me, /feature-flags, /feature-flags/{key}
+├── /me, /me/locale (PUT), /feature-flags, /feature-flags/{key}
+├── /me/notification-preferences     (GET, PUT)
+├── /notifications, /notifications/unread-count, /notifications/{id}:read, /notifications:read-all
 ├── /invitations, /invitations:accept (POST)
 ├── /members, /members/{id}           (GET, DELETE; PUT /members/{id}/roles), /member-changes/{id}
 ├── /groups, /api-keys
@@ -40,27 +42,35 @@ One API serves our own web app, customer integrations and partners. **The web ap
 ├── /agents                         (POST, tenant admins: a Bridge Agent and its one-time enrolment code)
 ├── /datasets, /uploads, /uploads/{id}:complete, /uploads/{id}/mappings/{dataset}, /uploads/{id}:ingest
 ├── /batches/{id}, /batches/{id}/dq-report, /batches/{id}/dq-report/series
-├── /demand-snapshots/{id}/rows
+├── /demand-snapshots/{id}/rows, /inventory-snapshots
 ├── /dq-settings, /data-readiness
 ├── /forecast-configs, /forecast-runs, /forecast-runs/{id}/series/{series}, …/explanation
+│   └── /{id}/inventory-policies, /{id}/inventory-health, /{id}/inventory-health/item-locations
 ├── /forecast-schedules/{scope}     (PUT, GET list, DELETE)
 ├── /plan-versions                  (POST, GET list; /{id}: GET)
 │   ├── /{id}/grid:query            (POST, read-only query)
 │   ├── /{id}/grid:ranges           (POST, read-only query)
 │   ├── /{id}/adjustments           (POST create, GET list)
+│   ├── /{id}/carried-adjustments   (GET, report on the edits of a copy)
+│   ├── /{id}/exports               (POST)
 │   ├── /{id}/locks, /{id}/comments
+│   ├── /{id}:copy                  (POST, a new version with its edits)
 │   ├── /{id}:submit, :reopen, :publish, :freeze (POST, custom methods)
 │   └── /{id}/scenarios
 ├── /sop-cycles, /sop-cycles/{id}/stages, /tasks, /decisions
+├── /inventory/segmentation-settings, /inventory/policy-defaults, /inventory/policies
 ├── /inventory-policies, /recommendations, /recommendations:bulk-accept
 ├── /accuracy:query, /fva:query
 ├── /exports, /imports
-├── /webhooks, /webhook-deliveries
+├── /webhooks, /webhooks/{id}          (POST, GET list; GET, DELETE; /{id}:rotate-secret, /{id}:enable)
+├── /webhook-deliveries              (GET list)
 ├── /audit-events                   (GET, tenant admins)
 └── /jobs/{id}
 ```
 
-`GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record.
+`GET /v1/me` answers who is signed in: the user id, their display name, the active tenant (id and name), their roles and the permissions those roles grant ([security §3](08-multi-tenancy-and-security.md#3-authorization)). It needs only a valid access token, whatever the roles. The name comes from the token, which carries it only when the web app signs in with the `profile` scope; without it, `display_name` is null. The answer describes only the token's user in the token's tenant, and is `404 tenant_not_found` when that tenant has no record. `locale` is the language the user chose in this tenant (`pt-BR`, `en` or `es-419`), null until they choose one. `PUT /v1/me/locale` with `{"locale": "en"}` saves it. It takes no user id: the user and the tenant are the token's. An API key has no language: its `locale` is null and the `PUT` answers `403 forbidden`.
+
+`GET /v1/notifications` lists the signed-in user's notifications in their active tenant, the newest first (`?unread=true` for the unread ones): the forecast runs they started or scheduled that finished (`run_completed`) or failed (`run_failed`), for 90 days ([security §9.1](08-multi-tenancy-and-security.md#91-notifications)). `GET /v1/notifications/unread-count` counts the unread ones. `POST /v1/notifications/{id}:read` and `POST /v1/notifications:read-all` mark them read and answer `204`, also when they were read. `GET` and `PUT /v1/me/notification-preferences` say where the user wants each kind, `in_app` and by `mail`. A `PUT` leaves a kind it does not name as it is, and changes nothing that happened before. All need only a valid access token, take no user id, and answer `403 forbidden` to an API key.
 
 `GET /v1/feature-flags` answers every feature flag and whether it is on for the caller's tenant, for any role; the web app reads it at boot. `PUT /v1/feature-flags/{key}` with `{"enabled": true|false}` is a tenant admin's choice, only for a flag defined as a tenant's choice (`409 flag_not_tenant_choice` for one set per environment, `404 flag_not_found` for an unknown key), and is audited as `feature_flag.changed` with the new state and the choice it replaces (`default` when the tenant had made none). How flags are defined: [development workflow §1](../03-engineering/development-workflow.md).
 
@@ -125,6 +135,7 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `gateway_overloaded` | 503 | Gateway busy | `horizon_gateway.limits` |
 | `hierarchy_version_conflict` | 409 | Hierarchy changed meanwhile | `modules.catalog.domain.errors` |
 | `hierarchy_version_not_found` | 404 | Hierarchy version not found | `modules.catalog.domain.errors` |
+| `history_too_short` | 422 | Not enough history for a forecast run | `modules.forecasting.domain.errors` |
 | `identity_error` | 400 | Identity request rejected | `modules.identity.domain.keys` |
 | `identity_provider_unavailable` | 503 | Identity provider unavailable | `modules.tenancy.domain.errors` |
 | `identity_unavailable` | 503 | Identity provider unavailable | `core.http.errors` |
@@ -157,6 +168,13 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `forecast_schedule_not_found` | 404 | Forecast schedule not found | `modules.forecasting.domain.schedules` |
 | `export_not_found` | 404 | Export not found | `modules.forecasting.domain.exports` |
 | `export_not_ready` | 409 | Export not ready | `modules.forecasting.domain.exports` |
+| `notification_not_found` | 404 | Notification not found | `modules.notifications.domain.errors` |
+| `notifications_error` | 400 | Notifications request rejected | `modules.notifications.domain.errors` |
+| `invalid_webhook_url` | 422 | Invalid webhook URL | `modules.webhooks.domain.errors` |
+| `webhook_limit_reached` | 409 | Too many webhooks | `modules.webhooks.domain.errors` |
+| `webhook_not_found` | 404 | Webhook not found | `modules.webhooks.domain.errors` |
+| `webhooks_error` | 400 | Webhooks request rejected | `modules.webhooks.domain.errors` |
+| `webhooks_unavailable` | 503 | Webhooks unavailable | `modules.webhooks.domain.errors` |
 | `roles_shared` | 409 | Roles shared with another tenant | `modules.tenancy.domain.errors` |
 | `schedule_limit_reached` | 409 | Forecast schedule limit reached | `modules.forecasting.domain.schedules` |
 | `invalid_schedule` | 422 | Forecast schedule is not valid | `modules.forecasting.domain.schedules` |
@@ -172,9 +190,16 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `member_not_found` | 404 | Member not found | `modules.tenancy.domain.errors` |
 | `organization_conflict` | 409 | Organization conflict | `modules.tenancy.domain.errors` |
 | `own_membership` | 409 | Own membership | `modules.tenancy.domain.errors` |
+| `adjustment_built_on` | 409 | Later edits stand on this one | `modules.planning.domain.errors` |
+| `adjustment_not_found` | 404 | Edit not found | `modules.planning.domain.errors` |
+| `adjustment_stale` | 409 | The plan changed since | `modules.planning.domain.errors` |
+| `adjustments_pending` | 409 | Edits are still being applied | `modules.planning.domain.errors` |
 | `grid_load_failed` | 409 | The grid could not be prepared | `modules.planning.domain.errors` |
 | `grid_not_ready` | 409 | The grid is being prepared | `modules.planning.domain.errors` |
+| `invalid_adjustment` | 422 | Invalid adjustment | `modules.planning.domain.errors` |
 | `invalid_grid_query` | 422 | Invalid grid query | `modules.planning.domain.errors` |
+| `nothing_to_spread` | 422 | Nothing to spread the edit over | `modules.planning.domain.errors` |
+| `periods_gone` | 422 | The plan no longer has these periods | `modules.planning.domain.errors` |
 | `plan_version_not_found` | 404 | Plan version not found | `modules.planning.domain.errors` |
 | `plan_version_wrong_state` | 409 | Plan version is in another state | `modules.planning.domain.errors` |
 | `planning_error` | 400 | Planning request rejected | `modules.planning.domain.errors` |
@@ -191,7 +216,9 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `run_not_found` | 404 | Forecast run not found | `modules.forecasting.domain.runs` |
 | `run_not_projected` | 409 | Forecast run is not projected | `modules.forecasting.domain.review` |
 | `run_not_published` | 409 | Forecast run is not the published one | `modules.forecasting.domain.errors` |
+| `run_of_another_scope` | 422 | The forecast run is of another scope | `modules.planning.domain.errors` |
 | `run_not_running` | 409 | Forecast run is not running | `modules.forecasting.domain.runs` |
+| `run_without_inventory_policies` | 409 | Forecast run has no inventory policies | `modules.forecasting.domain.run_policies` |
 | `run_without_ranges` | 409 | Forecast run has no ranges for groups | `modules.forecasting.domain.ranges` |
 | `run_outputs_invalid` | 409 | Forecast run outputs failed verification | `modules.forecasting.domain.runs` |
 | `run_projections_not_ready` | 409 | Forecast run projections are not ready | `modules.forecasting.application.runs` |
@@ -203,6 +230,14 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `tenant_context_missing` | 500 | Tenant context missing | `core.unit_of_work` |
 | `tenant_grant_rejected` | 403 | Tenant grant rejected | `core.grants` |
 | `tenant_not_found` | 404 | Tenant not found | `modules.tenancy.domain.errors` |
+| `closing_changed` | 409 | Closing changed meanwhile | `modules.tenancy.domain.errors` |
+| `invalid_reference` | 422 | Invalid reference | `modules.tenancy.domain.errors` |
+| `tenant_not_active` | 409 | Tenant not active | `modules.tenancy.domain.errors` |
+| `tenant_not_closed` | 409 | Tenant not closed | `modules.tenancy.domain.errors` |
+| `tenant_slug_mismatch` | 409 | Tenant and slug do not match | `modules.tenancy.domain.errors` |
+| `account_email_mismatch` | 409 | User and e-mail do not match | `modules.tenancy.domain.errors` |
+| `address_taken` | 409 | Address taken | `modules.tenancy.domain.errors` |
+| `invalid_correction` | 422 | Invalid correction | `modules.tenancy.domain.errors` |
 | `tenant_slug_taken` | 409 | Slug already taken | `modules.tenancy.domain.errors` |
 | `too_many_rows` | 422 | Too many rows | `modules.ingestion.infrastructure.parsing` |
 | `unauthenticated` | 401 | Authentication required | `core.http.errors` |
@@ -215,9 +250,14 @@ The contract declares them (`horizon.core.http.contract`). Each `/v1` operation 
 | `workflows_unavailable` | 503 | Background work unavailable | `core.http.errors` |
 | `event_not_found` | 404 | Event not found | `modules.forecasting.domain.errors` |
 | `invalid_event` | 422 | Invalid event | `modules.forecasting.domain.errors` |
+| `inventory_error` | 400 | Inventory request rejected | `modules.inventory.domain.errors` |
+| `invalid_inventory_policy` | 422 | Invalid inventory policy | `modules.inventory.domain.errors` |
+| `invalid_segmentation_settings` | 422 | Invalid segmentation settings | `modules.inventory.domain.errors` |
+| `inventory_balances_missing` | 409 | No inventory balances to compare with | `modules.forecasting.domain.inventory_health` |
 | `inventory_snapshot_not_found` | 404 | Inventory snapshot not found | `modules.ingestion.domain.errors` |
 | `too_many_events` | 409 | Too many events | `modules.forecasting.domain.errors` |
 | `unknown_grouping` | 422 | Forecast run cannot be grouped by this key | `modules.forecasting.domain.ranges` |
+| `unknown_item_locations` | 422 | Unknown items or locations | `modules.inventory.domain.errors` |
 | `unknown_locations` | 422 | Unknown locations | `modules.forecasting.domain.errors` |
 
 ### 3.4 Idempotency
@@ -236,7 +276,7 @@ Every `POST` declares `idempotency` or `not_idempotent(reason)`, and a test fail
 
 ### 3.5 Concurrency control
 
-Mutable resources expose `ETag`; updates require `If-Match`. Plan adjustments use the version `seq` instead (append-only, no lost updates).
+Mutable resources expose `ETag`; updates require `If-Match`. Plan adjustments name the `base_seq` they were made on instead (§4).
 
 A route that changes a resource takes `IfMatch` (`horizon.core.http.preconditions`) and checks it under a lock on the resource, in the transaction of the change: without the header the answer is `428 precondition_required`, and `412 precondition_failed` when the resource is another version by now. A new hierarchy version names the version it was made from in its body (`base_version`), since versions never change; `409 hierarchy_version_conflict` when there is a newer one.
 
@@ -264,14 +304,15 @@ The ingestion API is built for volume: file bytes never pass through the API. Fi
 2. The client sends the file to the URL with one `PUT` (no API bottleneck).
 3. `POST /v1/uploads/{id}:complete` → `202`; a workflow inspects the file (size, type from its bytes, checksum, header). `GET /v1/uploads/{id}` returns the status, the rejection code, the header and, once it is ingested, its batch. `GET /v1/uploads` lists the uploads the same way, newest first.
 4. `GET /v1/datasets` lists the datasets a file can be mapped to, with their columns, the values a column allows and the keys and buckets of a grain. `GET` / `PUT /v1/uploads/{id}/mappings/{dataset}` read and save the tenant's column mapping for the file's columns. For demand history and inventory the mapping declares the grain (`keys` and `bucket`); without it the answer is `422 invalid_grain`.
-5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `committed`, `quarantined` or `failed`; `staging` and `staged` are still in progress. A batch that passes its checks goes through `validated` on its way to `committed`. For demand history and inventory, `snapshot_id` then names its [snapshot](02-data-platform.md#24-demand-snapshots); items, locations, customers, channels and hierarchies are loaded into the [catalog](02-data-platform.md#25-inventory-and-master-data) and have none. Levels, nodes and leaves load together: until each has a validated batch, a hierarchy batch stays `validated` and `waiting_for` names the missing datasets, so stop polling there too. A hierarchy set whose tree is invalid also stays `validated`. A batch with a row the catalog refuses (`attributes` that are not a JSON object) ends `failed`, and its problems say how many rows and which.
+5. `POST /v1/uploads/{id}:ingest` with the dataset → `202` with the batch; one batch per upload, so asking again returns it. `GET /v1/batches/{id}` returns the status, the row count and the problems (counts and row numbers, never values). Poll it until the status is `committed`, `quarantined` or `failed`; `staging` and `staged` are still in progress. A batch that passes its checks goes through `validated` on its way to `committed`. For demand history and inventory, `snapshot_id` then names its [snapshot](02-data-platform.md#24-demand-snapshots); items, locations, customers, channels, item-locations and hierarchies are loaded into the [catalog](02-data-platform.md#25-inventory-and-master-data) and have none. Levels, nodes and leaves load together: until each has a validated batch, a hierarchy batch stays `validated` and `waiting_for` names the missing datasets, so stop polling there too. A hierarchy set whose tree is invalid also stays `validated`. A batch with a row the catalog refuses (`attributes` that are not a JSON object) ends `failed`, and its problems say how many rows and which.
 6. `GET /v1/batches/{id}/dq-report` returns the data quality findings and totals ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), and `…/dq-report/series` pages through the counts per series. Both are `404 dq_report_not_found` until the batch is checked.
 7. `GET` / `PUT /v1/dq-settings` say whether codes missing from master data warn or block; only `tenant-admin` may change it. `GET /v1/data-readiness` returns the readiness score and its parts ([data platform §2.6](02-data-platform.md#26-data-readiness-score)).
 8. `GET /v1/demand-snapshots/{id}/rows` pages through a demand snapshot's rows, from ClickHouse: the newest month first, by series and period within a file (a month above 1,000,000 rows has several), with an optional `search` in the codes. The id is the batch's `snapshot_id`, or the one that `GET /v1/data-readiness` gives per grain. The rows are there shortly after the commit. Until then, and once the snapshot was replaced and its rows deleted ([data platform §4.4](02-data-platform.md#44-forecast-retention-per-run)), the answer is `409 snapshot_not_projected`.
+9. `GET /v1/inventory-snapshots` pages through the inventory snapshots of every grain, the newest first: id, grain, version, `created_at`, and the days of the first and last balance (null when it has none). A forecast run may be given one.
 
 Request bodies are at most 1 MiB (`413 request_too_large`), checked before the body is read: files never come this way. Writing needs `tenant-admin` or `planning-admin`; reading needs any role of the tenant (08 §3). Without Temporal, the routes that start a workflow answer `503 workflows_unavailable`.
 
-A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, optionally an inventory snapshot whose balances find stockouts ([forecasting §4.2](04-forecasting-engine.md#42-stockouts-found-from-inventory)), the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins. It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, or `404 inventory_snapshot_not_found` for the inventory one, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
+A forecast run starts with `POST /v1/forecast-runs` (`tenant-admin` or `planning-admin`, `Idempotency-Key`): the snapshot, optionally an inventory snapshot whose balances find stockouts ([forecasting §4.2](04-forecasting-engine.md#42-stockouts-found-from-inventory)), the scope, the as-of date, the horizon, the history window and the backtest's horizon, step, decision lag and origins, and optionally `pins`, the models chosen by hand ([forecasting §7](04-forecasting-engine.md#7-model-selection-and-ensembling); without the field the run has those of the scope's published run). It answers `202` with the run's id and `Location`. The worker turns the request into the run's manifest (the models, choice rule and method versions of its code) and registers the run, so `GET /v1/forecast-runs/{id}` answers `404` for the first seconds, then the run as `running`. A snapshot the tenant does not have is `404 demand_snapshot_not_found`, or `404 inventory_snapshot_not_found` for the inventory one, and settings that cannot make a run are `422`: the API checks everything the worker checks when it registers the run, so an accepted request becomes a run. The workflow starts before the request's transaction commits, so a start whose answer was lost may have started a run: a client that retries sends the same `Idempotency-Key`, and the same key with the same settings names the same run, even after the key has expired.
 
 Master data is also managed one entity at a time ([data platform §2.5](02-data-platform.md#25-inventory-and-master-data)). `/v1/items`, `/v1/locations`, `/v1/customers` and `/v1/channels` have the same operations:
 
@@ -296,6 +337,8 @@ Members are managed by tenant admins (`users.manage`), and every change is made 
 
 Each answers `202` with a change and its `Location`. `GET /v1/member-changes/{id}` says `running`, `done` or `failed`, with an `error_code`: one of the table in §3.3, `change_not_made` when the identity provider could not be reached or refused the worker, or `change_lost` when the job was lost. A failed change can be asked for again.
 
+A forecast run that `failed` has an `error_code` too: `history_too_short`, `run_inputs_changed`, `run_outputs_invalid` or `model_weights_unavailable` of the table in §3.3, `run_timed_out`, `run_lost` when it stopped and nobody marked its end, or `run_failed` for anything else ([forecasting engine §12.1](04-forecasting-engine.md)). It is null for a run that failed before reasons were kept.
+
 Exports leave the same way, without passing through the API ([data platform §7](02-data-platform.md#7-data-exports-and-sharing)). Forecast run exports work like this:
 
 1. `POST /v1/forecast-runs/{run_id}/exports` with `kind` (`forecast` or `holdout`) and `format` (`csv`, `xlsx` or `parquet`) → `202` with the export and its `Location`. Only a completed run is exported (`409 run_not_completed`). Asking again for the same run, kind and format returns the export already made or being made, unless it expires within a day, or has been queued for over 3 hours (its job was lost). A failed export is made again, except an XLSX too large for a worksheet: asking again is `422 export_too_large`, and no job starts.
@@ -304,15 +347,20 @@ Exports leave the same way, without passing through the API ([data platform §7]
 
 A `forecast` export has one row per series and period: the history the run used (the recorded quantity, its state, and the quantity after the run's cleansing), then the forecast (the point and its quantiles), with the series' chosen models (`ets+lgbm+tsb`) and classes. A `holdout` export has one row per segment and lag range of the holdout window: WAPE, bias and MASE of the chosen models next to seasonal naive's. Cells are data, never formulas: XLSX text cells are strings, and a CSV text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`. A Parquet file keeps each column's type (text, date, number, boolean) and each value as written, with nulls for empty cells: its readers are BI tools and data lakes, which never evaluate a cell. Any role of the tenant may export, as any role reads forecasts.
 
+`POST /v1/plan-versions/{id}/exports` with `format` exports a plan version (#314), in any state, and any role may. The export's `kind` is `plan`, and it has the `plan_version_id` and `edits_seq`, the last of the plan's edits that the file has. The rest is as above: status, download, expiry, audit and the limit of a worksheet. It may also fail with `projection_mismatch`, when ClickHouse does not hold every series of the plan. The file has one row per series and period: the item, location, customer and channel codes, the demand type, `period_start`, `statistical` (the run's forecast) and `consensus` (the plan's number, with its edits). Nothing is added up, so a plan with several demand types has the rows of each. While edits are being applied, the request is `409 adjustments_pending`; before the plan is loaded for the grid, `409 grid_not_ready`, and the load starts. Asking again returns the same export for the same edits and format; after an edit, a new one.
+
 The forecast review reads a run without a file ([forecasting §12.1](04-forecasting-engine.md#121-run-identity-and-publication-contract)). Any role reads it:
 
 1. `GET /v1/forecast-runs`, paginated and newest first, filtered by `scope` and `status`.
-2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `published_at` (when it first became its scope's published run), `accuracy` at the decision lag, and `projected`.
+2. `GET /v1/forecast-runs/{run_id}` returns the manifest, `compared_run_id` and `pins`, `published_at` (when it first became its scope's published run), `accuracy` at the decision lag, and `projected`.
 3. `GET /v1/forecast-runs/{run_id}/series` lists the run's series by id, paginated, with `search` on the codes.
 4. `GET /v1/forecast-runs/{run_id}/series/{series_id}` returns one chart: the history, the forecast with its quantiles, and seasonal naive. A series id is a 64-bit number, so it travels as a string.
 5. `GET /v1/forecast-runs/{run_id}/ranges?by=total|item|location|customer|channel` returns, for each group of series that share a key, the sum of their forecasts and its range by period, paginated by code ([forecasting §9](04-forecasting-engine.md#9-uncertainty-and-calibration)). A group is of one demand type. Ranges cannot be added: ask for the group. `422 unknown_grouping` for a key the series do not have; `409 run_without_ranges` for a run made before #401 or with the choice rule before #28.
+6. `GET /v1/forecast-runs/{run_id}/inventory-policies` lists the safety stock, reorder point and order-up-to level of each item-location, paginated by item and location, or of one item with `item_code` (exact). Each has the numbers it came from, and a `*_basis` that says where a value was set ([inventory §4](06-inventory-optimization.md)). Clients must accept a basis they do not know: more may be added. `uncomputed` says why there are no levels. `409 run_without_inventory_policies` for a run made before #33, or loaded before #455 and not re-driven since, or whose projections retention deleted.
+7. `GET /v1/forecast-runs/{run_id}/inventory-health` (`by=segment`, the default, or `location`) compares those levels with the newest stock balances: how many item-locations are in each state and their median coverage in days, in total and by group, those with the most out of stock or at risk first ([inventory §9](06-inventory-optimization.md#9-outputs-and-ui) says how a state is worked out). `segment` and `location_code` narrow it. `balances` says which ones were used, their day, and whether they are `old`.
+8. `GET /v1/forecast-runs/{run_id}/inventory-health/item-locations` lists the item-locations with their stock, levels and coverage, the worst first, narrowed by `state`, `segment`, `location_code` and `item_code` (exact). The cursor of either read names the balances, so newer ones do not mix into later pages; `400 invalid_cursor` once newer ones replaced them and the weekly retention pass deleted them. Both answer `409 inventory_balances_missing` while no balances are loaded, `409 run_without_inventory_policies` as read 6, and `422 unknown_grouping` for locations of a run that has none.
 
-Series reads answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout), with `Retry-After`, so the read may be tried again.
+Reads 3 to 8 answer `409 run_not_projected` until the run's projection is loaded, `503 serving_unavailable` without ClickHouse, and `503 serving_busy` when ClickHouse did not answer this time (busy, the tenant's concurrent-query cap, a timeout, or for reads 7 and 8 no memory left), with `Retry-After`, so the read may be tried again.
 
 The planning grid reads a plan version by levels ([data platform §4.3](02-data-platform.md#43-grid-query-pattern)). Any role reads it, at 5 rate-limit tokens per call. `POST /v1/plan-versions/{plan_version_id}/grid:query` takes:
 
@@ -330,6 +378,16 @@ It answers `409 grid_not_ready`, with `Retry-After`, while the version is loaded
 - `measured_periods`: how many of `periods`, from the first, are as near as those the run's backtest tested. Later ones have a range of the same width, which is probably too narrow.
 - `unavailable`: `weeks_only` for months, quarters and days, and for any plan on a run that is not weekly; `run_without_errors` for a plan on a run made before #401 or with the choice rule before #28. Neither is an error: `rows` is empty, and the numbers of `grid:query` stand.
 
+The edits of a plan version ([planning engine §3](05-planning-engine.md#3-event-sourced-adjustments), #431, #31) need `consensus.edit` and a draft; any role lists them:
+
+1. `POST /v1/plan-versions/{plan_version_id}/adjustments:preview` says what an edit would do, and changes nothing: the scope's total `before` and `after`, how many series change and how many stay at zero, the other edits of the same scope, and the `seq` that these numbers have.
+2. `POST …/adjustments` makes it: `operation` (`set_total`, `delta` or `scale`), `value`, `scope` (levels and codes, as the grid's filters; empty for the whole plan), `first` and `last`, `reason`, and `base_seq`, the `seq` its author saw. Send an `Idempotency-Key`. It answers `202` with the edit, `pending`, and `unseen`, the later edits of the same scope that it applies on top of.
+3. A `set_total` over such edits is `409 adjustment_stale`. The problem adds `current`, the scope's total after the edits up to `seq`, and `adjustments`, the later edits.
+4. `POST …/adjustments/{adjustment_id}:undo`, with a `reason`, takes an edit back: `202` with a new edit, `undo`, that names it in `undoes`. While later edits of the same scope stand on it, it is `409 adjustment_built_on`, whose problem adds them as `adjustments`; undo those first. While one is being applied, `409 adjustments_pending`.
+5. `GET …/adjustments` lists the edits, the newest first, with how each ended. `grid:query` answers `consensus` beside `values`, with the `seq` it has and whether later edits are `pending`.
+6. `POST /v1/plan-versions/{plan_version_id}:copy` (#433), with a `name`, makes a new draft with the edits of this version, in any state, and answers `201` with it. A `run_id` puts them on another run: the published one of the same scope, else `409 run_not_published` or `422 run_of_another_scope`. Send an `Idempotency-Key`. The edits are applied in the background, as above. `409 adjustments_pending` while this version has edits to apply.
+7. `GET …/carried-adjustments` reports on the edits of such a draft: those that failed, and those whose effect, `delta`, differs from `delta_before`, that of the earlier version, by more than `threshold` of it (0.1 by default). `409 adjustments_pending` until all of them are applied ([planning engine §5.4](05-planning-engine.md#54-replay-on-a-new-base)).
+
 Later: imports for agents and connectors with load modes (`full` / `incremental` / `append`) and multipart URLs for large files, and small pushes (≤ 10,000 rows) as JSON (`POST /v1/imports:inline`).
 
 ## 5. Events: WebSocket and webhooks
@@ -344,7 +402,30 @@ Later: imports for agents and connectors with load modes (`full` / `incremental`
 | `sop_stage.overdue` | cycle, stage, owners |
 
 - **WebSocket** (`wss://…/v1/events`): authenticated with the access token; clients subscribe to topics they can read (permissions checked at subscription time and per message).
-- **Webhooks**: HTTPS endpoints registered per tenant; payloads signed with HMAC-SHA256 (`Horizon-Signature: t=…, v1=…`); at-least-once delivery with exponential backoff for 24 h; delivery log and manual redelivery in the UI. Webhook targets are validated against SSRF (no private IP ranges, DNS re-resolution check).
+- **Webhooks** ([#133](https://github.com/VoryxalSoftworks/project-horizon/issues/133)): HTTPS endpoints registered per tenant, for `forecast_run.completed`, `forecast_run.failed` and `plan_version.published`. The other events of the table come with the features that write them.
+
+### 5.1 Webhooks
+
+A tenant admin registers a URL with `POST /v1/webhooks` (`url`, `events`). The URL is `https://` in lower case, on port 443, with a public DNS name. The answer carries the signing secret, only there. `GET /v1/webhooks` lists the endpoints, `DELETE /v1/webhooks/{id}` removes one with its log, `POST /v1/webhooks/{id}:rotate-secret` replaces the secret, and `POST /v1/webhooks/{id}:enable` switches on again an endpoint that was switched off because it kept failing. An endpoint is not edited: delete it and make another. An API key can do none of this.
+
+```http
+POST /in HTTP/1.1
+Content-Type: application/json
+Horizon-Signature: t=1798200000,v1=5257a869e7ec…
+
+{"id":"0197f2f4-…","type":"plan_version.published","created_at":"2026-12-25T12:00:00Z","data":{"plan_version_id":"…","run_id":"…","scope":"default","version":3}}
+```
+
+`data` has `run_id` and `scope` for a run, and `plan_version_id`, `version`, `run_id` and `scope` for a plan: ids only, and less than the payloads of the table above. The receiver reads the rest through the API. `forecast_run.completed` comes when the run's results are written, which can be moments before the run is its scope's published one.
+
+A receiver must:
+
+1. **Check the signature.** Take `t` and every `v1` of `Horizon-Signature`. Compute the HMAC-SHA256 of `<t>.<body>`, over the raw bytes of the body, with the whole secret (`whsec_…`) as the key, in lowercase hex. Accept the request if it equals one of the `v1`, compared in constant time. For 24 hours after a rotation there are two.
+2. **Refuse an old request.** Refuse a `t` more than 5 minutes from its own clock. Every attempt is signed with its own time, so a retry passes and a request that somebody recorded does not.
+3. **Handle an event once.** Keep the `id` of the events it handled. The `id` stays the same in every attempt, and an event may come twice.
+4. **Answer 2xx within 10 seconds,** and do slow work afterwards. Anything else is a failure, redirects included.
+
+Delivery is at least once, and events may come out of order. After a failure the next attempts come 1, 5 and 15 minutes, then 1, 3, 6 and 12 hours later: eight in about 22 hours. `GET /v1/webhook-deliveries` (`?webhook_id=`) is the log of the last 90 days: the attempts, the last status and error code, and when the next one is due. How requests are kept from internal addresses, and when an endpoint is switched off: [security §9.2](08-multi-tenancy-and-security.md#92-webhooks). Sending a delivery again by hand is not there yet.
 
 ## 6. Versioning and deprecation
 

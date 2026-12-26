@@ -89,6 +89,13 @@ class SnapshotVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class DatedVersion(SnapshotVersion):
+    """A snapshot without its files, for who chooses one."""
+
+    periods: Window | None  # of its first and last row, from any batch; None for a snapshot without rows
+
+
+@dataclass(frozen=True, slots=True)
 class Merged:
     """A batch merged into the months of its window. It holds for every base whose files in the window's first
     and last month are `edges`: nothing else of the base was read."""
@@ -107,6 +114,10 @@ class Merged:
         kept = rows_in(self.files) - self.batch_rows
         files = sorted((*others, *self.files), key=lambda file: (file.month, file.periods.first, file.file.key))
         return tuple(files), rows_in(base) - rows_in(others) - kept
+
+
+def newest_of_each_grain(versions: Iterable[SnapshotVersion]) -> list[SnapshotVersion]:
+    return list({one.grain: one for one in sorted(versions, key=lambda one: one.version)}.values())
 
 
 def rows_in(files: Iterable[SnapshotFile]) -> int:

@@ -86,6 +86,7 @@ def test_me_describes_only_the_caller_in_their_active_tenant(migrated: str, tena
         "tenant": {"id": str(acme.tenant_id), "name": "Acme"},
         "roles": ["viewer"],
         "permissions": ["data.read"],
+        "locale": None,
     }
     assert at_globex["tenant"] == bruno["tenant"] == {"id": str(globex.tenant_id), "name": "Globex"}
     assert (at_globex["user_id"], at_globex["roles"]) == ("user-ana", ["approver"])

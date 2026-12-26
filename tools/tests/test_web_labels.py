@@ -79,6 +79,19 @@ NOT_OF_MEMBERS = {
     "tenant_not_found",
     "organization_conflict",
 }
+# Codes only operator commands answer, on a terminal: tenant-close and tenant-reopen (ADR-0026), user-export,
+# user-correct and user-delete (ADR-0027). The test checks that no route and no workflow reaches the services that
+# raise them.
+OF_OPERATORS = {
+    "account_email_mismatch",
+    "address_taken",
+    "closing_changed",
+    "invalid_correction",
+    "invalid_reference",
+    "tenant_not_active",
+    "tenant_not_closed",
+    "tenant_slug_mismatch",
+}
 
 
 def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
@@ -88,9 +101,12 @@ def test_the_web_app_has_words_for_why_a_member_change_failed() -> None:
     lost = re.findall(r'^CHANGE_LOST = "(\w+)"', source(f"{tenancy}/domain/members.py"), re.MULTILINE)
     not_made = re.findall(r'^NOT_MADE = "(\w+)"', source(f"{tenancy}/workflows/member_activities.py"), re.MULTILINE)
     assert "last_tenant_admin" in refusals and lost and not_made, "the scan finds every code"
-    assert NOT_OF_MEMBERS <= refusals
+    assert NOT_OF_MEMBERS | OF_OPERATORS <= refusals
+    reached = [path for part in ("http", "workflows") for path in (BACKEND / tenancy / part).rglob("*.py")]
+    closing = re.compile(r"\b(?:closing|data_subjects)\b|\b(?:close|reopen)_tenant\b|\b(?:export|correct|delete)_user\b")
+    assert reached and not [path.name for path in reached if closing.search(path.read_text(encoding="utf-8"))]
 
-    needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS) | {*lost, *not_made}}
+    needed = {f"admin.error.{code}" for code in (refusals - NOT_OF_MEMBERS - OF_OPERATORS) | {*lost, *not_made}}
     assert unlabelled(needed) == set()
 
 
@@ -124,3 +140,31 @@ def test_the_audit_log_screen_has_words_for_every_action_and_kind_of_actor() -> 
     )
     assert kinds
     assert unlabelled({f"admin.actor.{kind}" for kind in re.findall(r'= "(\w+)"', kinds[1])}) == set()
+
+
+# Reasons of a failed run that only support can use: the web app shows the general text and the run's id for them.
+FOR_SUPPORT = {"run_inputs_changed", "run_outputs_invalid", "model_weights_unavailable", "run_failed"}
+
+
+def test_the_web_app_has_words_for_why_a_forecast_run_failed() -> None:
+    """For each reason that is not for support alone: a new one is given words, or is put there (issue #434)."""
+    domain = "modules/forecasting/domain"
+    raised = dict(re.findall(r'^class (\w+)\(ForecastingError\):\n(?:    .*\n|\n)*?    code = "(\w+)"',
+                             source(f"{domain}/errors.py") + source(f"{domain}/runs.py"), re.MULTILINE))
+    body = re.search(r"^class RunFailure\(StrEnum\):\n((?:    .*\n|\n)+)", source(f"{domain}/runs.py"), re.MULTILINE)
+    assert body
+    reasons = {raised[name] for name in re.findall(r"^    [A-Z_]+ = (\w+)\.code", body[1], re.MULTILINE)}
+    reasons |= set(re.findall(r'^    [A-Z_]+ = "(\w+)"', body[1], re.MULTILINE))
+    assert {"history_too_short", "run_lost"} <= reasons and FOR_SUPPORT <= reasons
+    assert unlabelled({f"forecast.reason.{code}" for code in reasons - FOR_SUPPORT}) == set()
+
+
+def test_the_web_app_has_words_for_why_an_item_location_has_no_levels() -> None:
+    """The reasons that the levels of a run give, and the one of stock that no run has (issue #112)."""
+    computed = re.search(r'^NO_FORECAST, .* = (".*")$', source("ml/safety_stock.py"), re.MULTILINE)
+    health = source("modules/forecasting/domain/inventory_health.py")
+    absent = re.search(r'^NOT_IN_RUN = "(\w+)"', health, re.MULTILINE)
+    assert computed and absent, "where the reasons are named"
+    reasons = {absent[1], *re.findall(r'"(\w+)"', computed[1])}
+    assert "no_lead_time" in reasons
+    assert unlabelled({f"inventory.reason.{reason}" for reason in reasons}) == set()

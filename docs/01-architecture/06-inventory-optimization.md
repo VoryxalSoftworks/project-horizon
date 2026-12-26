@@ -23,8 +23,8 @@ Inventory optimization is where a probabilistic forecast pays off in money. It i
 | Input | Source |
 |---|---|
 | Demand distribution over the protection period | Quantile forecasts from the published (or working) plan version; consensus measure scaled by the statistical distribution's shape |
-| Lead time and its variability | `ItemLocation` master data, refined with observed PO receipt history (actual vs. promised) when available |
-| Review period | Policy parameter (for example weekly ordering) |
+| Lead time and its variability | What the tenant sets, or `ItemLocation` master data (§4), refined with observed PO receipt history (actual vs. promised) when available |
+| Review period | The same two (for example weekly ordering) |
 | On hand, in transit, open supply, backorders | Inventory snapshots, open supply facts |
 | Constraints | MOQ, lot multiple, max capacity, shelf life, supplier calendars |
 | Economics | Unit cost, holding cost rate, stockout cost or target service level |
@@ -49,6 +49,19 @@ The protection interval is P = L + R (lead time + review period). Instead of the
 
 This handles skewed, intermittent demand and variable lead times correctly. Those are exactly the cases where rule-of-thumb policies over-stock the long tail and under-stock volatile movers.
 
+**Implemented: safety stock and reorder points** (`horizon.ml.safety_stock`, `inventory.api`, #33). After its segments, every forecast run stores the table `inventory_policies`: a row per item-location with its order-up-to level, safety stock and reorder point, and every number they came from. The run's output manifest covers it. It is loaded into ClickHouse with the run's other projections, and `GET /v1/forecast-runs/{run_id}/inventory-policies` answers from there ([API design](09-api-design.md); #455).
+
+- **What a tenant sets.** `PUT /v1/inventory/policies` gives item-locations their own lead time, its standard deviation, review period and service level, and `PUT /v1/inventory/policy-defaults` the first three for the ones without. Each save is audited, is kept as new rows of `inventory.policies`, and counts from the next run registered. A row says where each value came from (`*_basis`).
+- **From a file.** The master dataset `item_locations` ([data platform §2.5](02-data-platform.md), #454) gives item-locations their lead time, its standard deviation and review period. Each of the three is taken on its own: from the item-location's own policy, then from its master data, then from the tenant's default. The bases are `item_location`, `master_data` and `default`. A run uses the last load before it was registered. Demand without locations has no item-location, so it takes the policy and the default only.
+- **Without a value.** A service level is the segment's (§5), a review period is 7 days, and a lead time without a deviation is constant. Without a lead time there are no levels, and `uncomputed` is `no_lead_time`: none is assumed. It is `horizon_too_short` when P is longer than the forecast, and `no_forecast` for a series that has none.
+- **The interval** starts with the first period forecast. A period partly inside it counts for its share of the mean and of the variance, as if its days were independent.
+- **Smooth and erratic demand, and series without a class:** a gamma with the mean and variance of the sum. A period's deviation comes from its p10 to p90. A variable lead time adds (demand per day)² × its variance.
+- **Intermittent and lumpy demand:** 10,000 paths. Each period keeps its p10, p50 and p90, joined by lines, flat below the p10 and with an exponential tail above the p90. The length of the tail, and if need be a lower curve between the p50 and the p90, make its mean the point forecast, unless that is below 0.3 × p10 + 0.6 × p50 + 0.1 × p90, the lowest mean these quantiles allow: the difference is then part of the safety stock. Demand in fewer than one period of ten, whose p90 is zero, still gets stock: all of it is in the tail. In a period partly inside the interval, the demand of an intermittent or lumpy series comes at one moment, which is inside or not, and series that are correlated tend to share it. The draws are fixed, so a retry gives the same levels. An item-location with more than 16 series takes the gamma, with the deviation of these draws: a sum of many series is smooth.
+- **Simulated lead times** are drawn from a gamma until there is a receipt history. `horizon_too_short` looks at the mean lead time only: a draw longer than the forecast goes on at the forecast's average demand, so a very variable lead time needs a longer horizon to be exact.
+- **Correlation** is measured on the errors of the backtest, between the periods of a forecast and between the series of an item-location, over all the series of a demand class. A class with fewer than 200 pairs of errors takes the value of all, and a negative correlation counts as zero. With too few pairs in all, and in a run that does not average models, there is none and they count as independent. Each has its `*_correlation_basis`, which says which it was. The class of an item-location is that of the series with most of its demand.
+- **Levels.** The target is the cycle service level. Safety stock can be below zero, for very skewed demand at a low level. The reorder point is the expected demand over the lead time plus the safety stock; with a review period of 0 it is the `s` of (s, Q).
+- **Not yet:** fill-rate targets, (s, S), make-to-order, and lot sizes.
+
 ## 5. Service-level optimization
 
 Choosing a target service level per item is itself a decision. Horizon proposes targets by segment:
@@ -56,6 +69,19 @@ Choosing a target service level per item is itself a decision. Horizon proposes 
 - **Default:** a matrix by ABC × XYZ (for example AX 98 %, CZ 85 %), which the tenant can edit.
 - **Optimized (P2):** for a tenant-level budget of inventory investment, maximise expected fill rate (or minimise expected lost margin) across items. This is a separable concave problem solved greedily by marginal value per unit of investment.
 - **Efficient frontier chart:** inventory investment versus expected service for the whole portfolio, with the current position and the recommended position. This is the chart that convinces CFOs.
+
+**Implemented: segments and default levels** (`horizon.ml.segmentation`, `inventory.api`, #111). Every forecast run segments the item-locations of its history and stores one row for each in its table `segments`: the classes, what they were computed from, and the segment's service level. The run's output manifest covers the table, so the segments of a run never change.
+
+- **ABC** is by the recorded value of the last season before the as-of date, or by quantity when no row used of that season has a value, as for class A in [forecasting §6](04-forecasting-engine.md#6-backtesting). Largest first, A goes up to 80 % of the total and B up to 95 %; the item-location that crosses a cut is in the class before it. Master data's price and cost are not used: they are optional, and do not compare with recorded values. An item-location without a value, in a history that has values, is C, and its `worth` is null.
+- **XYZ** is by the coefficient of variation of the de-seasonalised demand over the run's window: X up to 0.5, Y up to 1.0. Only observed periods count, without the stockouts the run found. The season (the mean of each of its positions) is removed from two seasons of history on, and the deviation counts the degrees of freedom that takes. Without demand, or with fewer than 4 observed periods, the class is Z and `unmeasured` says why.
+- **Grain.** Customers and channels are added up. Demand types record the same demand, so an item-location uses only the first it has of order, shipment, invoice and pos. Without locations in the grain, the segment is the item's.
+- **Settings.** `GET` / `PUT /v1/inventory/segmentation-settings` hold the four limits and the matrix, per tenant. Each save is a new row of `inventory.segmentation_settings`, and a run uses the last one saved before it was registered, so a retry gives the same segments.
+
+| Default service level | X | Y | Z |
+|---|---|---|---|
+| **A** | 98 % | 97 % | 95 % |
+| **B** | 96 % | 95 % | 92 % |
+| **C** | 92 % | 90 % | 85 % |
 
 ## 6. Replenishment suggestions (P2)
 
@@ -85,8 +111,44 @@ For networks with central and regional stock, single-echelon policies double-buf
 
 | View | Content |
 |---|---|
-| Inventory health | Cover in periods, excess / obsolete value, stockout risk next N periods, by any hierarchy |
+| Inventory health | Cover in days, excess / obsolete value, stockout risk next N periods, by any hierarchy |
 | Policy table | Current vs. recommended policy per item-location, with impact |
 | Frontier | Investment vs. service across the portfolio |
 | Recommendations inbox | Ranked by value at risk; bulk accept with filters |
 | Projection chart | On hand, planned receipts, demand fan chart, safety stock band for a single item-location |
+
+**Implemented: inventory health in the API** (`forecasting.application.inventory_health`, #489; the [screen](10-frontend.md#2-application-structure) is #112). It compares the levels of a forecast run (§4) with the newest stock balances, which have a projection of their own ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). ClickHouse works the states out when they are asked for, so new balances count at once, without a new run.
+
+- **Available** is on hand less allocated and blocked. The **position** is available plus in transit. A column that the file does not have counts as zero. Open purchase orders are not in the balances: a tenant whose file has no `in_transit` either sees what is already on order as at risk.
+- **Coverage** is available over the expected demand per day, in days, so that it reads the same for daily, weekly and monthly data. The demand is the one over the lead time and the review period, so an item-location without a lead time has no coverage.
+- **States.** Each item-location has the first that applies:
+
+| State | When |
+|---|---|
+| `no_balance` | The balances do not have it. Some ERPs leave out items without stock, so it can mean "none left" |
+| `no_levels` | The run has no levels for it, and `uncomputed` says why. `not_in_run`: it has stock, and the run does not have it |
+| `out_of_stock` | Nothing is available, and demand is expected |
+| `at_risk` | The position is below the reorder point |
+| `excess` | The position is above the order-up-to level |
+| `healthy` | Anything else |
+
+- **No threshold of their own.** With a periodic review the position is expected to move between the reorder point and the order-up-to level, and both come from the tenant's service level and lead time.
+- **Groups**, by segment or by location, have a count of each state and the median coverage. Quantities are not added up: items have different units.
+- **Lists** put the worst first: out of stock, at risk, excess, then the others. Within a state, those that lack the most days of demand, or have the most too many, come first. Excess without expected demand comes before any other excess.
+- **Allocated stock** is taken off because it is promised to customers. When the history is by invoice, the forecast has that demand too, so a little more is at risk.
+- **A run without locations** is compared with the stock of all locations of each item.
+- **Old balances** are still used, and the answer says so: `old` is true once a period of their grain and 7 days went by since their day.
+- **Not yet:** the value of the excess, stock projected by period, and open purchase orders.
+
+Measured on 2026-12-26 (UTC) on a shared PC, with 2 GiB for ClickHouse, as the tenant's reader (medians of 5, and the memory of the largest):
+
+| Read | 200,000 item-locations | 2,000,000 item-locations |
+|---|---|---|
+| Groups by segment | 0.16 s, 16 MB | 1.18 s, 152 MB |
+| Groups by location | 0.20 s, 15 MB | 1.22 s, 147 MB |
+| A page of the list | 0.29 s, 14 MB | 1.39 s, 140 MB |
+| A later page | 0.30 s, 15 MB | 1.78 s, 140 MB |
+| A page of one location | 0.08 s | 0.51 s, 27 MB |
+| One item | 0.02 s | 0.02 s, 11 MB |
+
+A read takes a row per item-location from each of the two tables, in their common order. Of 20 lists of 2,000,000 at once, 12 found no memory left on that server and answered `503 serving_busy`. The balances of 2,000,000 take 18 MiB, and ClickHouse took them in 0.7 s, without the download from the lake.

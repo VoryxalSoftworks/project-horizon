@@ -74,6 +74,14 @@ class MemberChange:
         return self.status, self.error_code
 
 
+@dataclass(frozen=True, slots=True)
+class MailContact:
+    """Where a member's mail goes, and the language they were invited in."""
+
+    email: str
+    locale: str | None
+
+
 def normal_email(email: str) -> str:
     """The form the identity provider keeps an address in. Raises `ValueError` for one that is no address."""
     if len(email) > 254 or re.fullmatch(EMAIL, email) is None:

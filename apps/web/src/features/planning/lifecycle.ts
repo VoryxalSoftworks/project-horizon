@@ -4,7 +4,7 @@ import type { components } from "@horizon/api-client-ts";
 import { api } from "../../api/client";
 import type { Permission } from "../../auth/me";
 import { body } from "../../lib/apiError";
-import { isLater } from "../../lib/runs";
+import { currentByScope } from "../../lib/runs";
 import type { Plan } from "./api";
 
 export type Run = components["schemas"]["RunOut"];
@@ -93,13 +93,7 @@ export async function currentRuns(): Promise<Run[]> {
   const { items } = await body(
     api.GET("/v1/forecast-runs", { params: { query: { status: "completed", limit: RUNS } } }),
   );
-  const current = new Map<string, Run>();
-  for (const run of items) {
-    if (run.published_at === null) continue;
-    const other = current.get(run.scope);
-    if (other === undefined || isLater(run, other)) current.set(run.scope, run);
-  }
-  return [...current.values()].sort((one, other) => one.scope.localeCompare(other.scope));
+  return currentByScope(items);
 }
 
 /** The plans on a run that are still being worked on. */
@@ -114,6 +108,50 @@ export async function openPlansOn(run: Run): Promise<Plan[]> {
     ),
   );
   return found.flatMap(({ items }) => items).filter((plan) => plan.run_id === run.id);
+}
+
+/** What a new version of a plan can stand on. */
+export interface Forecasts {
+  /** The plan's own run; undefined when it could not be read. */
+  own?: Run;
+  /** Its scope's published run, when that is another one. */
+  newer?: Run;
+  /** Whether the scope's published run is known. */
+  known: boolean;
+}
+
+/** Never fails: a copy on the plan's own run needs neither answer. */
+export async function forecastsFor(plan: Plan): Promise<Forecasts> {
+  const [own, published] = await Promise.all([
+    body(
+      api.GET("/v1/forecast-runs/{run_id}", { params: { path: { run_id: plan.run_id } } }),
+    ).catch(() => undefined),
+    currentRuns().then(
+      (runs) => runs.find(({ scope }) => scope === plan.scope),
+      () => undefined,
+    ),
+  ]);
+  return {
+    own,
+    newer: published?.id === plan.run_id ? undefined : published,
+    known: published !== undefined,
+  };
+}
+
+/** A new version with the edits of `planId`, on the run `runId` or, without one, on the same. Sent again with the same
+ * key, it makes one. */
+export function copyPlan(
+  planId: string,
+  name: string,
+  runId: string | undefined,
+  key: string,
+): Promise<Plan> {
+  return body(
+    api.POST("/v1/plan-versions/{plan_version_id}:copy", {
+      params: { path: { plan_version_id: planId }, header: { "Idempotency-Key": key } },
+      body: { name, run_id: runId },
+    }),
+  );
 }
 
 /** Sent again with the same key, it makes one plan. */

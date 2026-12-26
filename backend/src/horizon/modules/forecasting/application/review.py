@@ -5,7 +5,7 @@ API serves it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -25,6 +25,7 @@ from horizon.modules.forecasting.domain.ranges import (
     UnknownGrouping,
 )
 from horizon.modules.forecasting.domain.review import RunNotProjected, SeriesChart, SeriesKeys, SeriesNotFound
+from horizon.modules.forecasting.domain.run_policies import RunPolicy, RunWithoutPolicies
 from horizon.modules.forecasting.domain.runs import RunAccuracy, RunNotFound, RunRecord, RunStatus
 from horizon.modules.forecasting.infrastructure import accuracy_table, projections_table, runs_table, serving_reads
 from horizon.modules.forecasting.infrastructure.runs_table import published_runs, runs
@@ -63,13 +64,16 @@ async def list_runs(
     if scope is not None:
         query = query.where(runs.c.scope == scope)
     if status is not None:
-        query = query.where(runs.c.status == status.value)
+        query = query.where(runs_table.current_status == status.value)
     key = query_digest("forecast-runs", scope or "", status.value if status else "")
     async with unit_of_work.transaction(context) as connection:
         rows, cursor = await paginate(
             connection, query, [runs.c.created_at, runs.c.id], page, query_id=key, descending=True
         )
-    return [RunSummary(runs_table.record(row._mapping), row._mapping["first_published_at"]) for row in rows], cursor
+    now = datetime.now(UTC)
+    return [
+        RunSummary(runs_table.record(row._mapping).seen_at(now), row._mapping["first_published_at"]) for row in rows
+    ], cursor
 
 
 async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunReview:
@@ -84,7 +88,7 @@ async def get_review(unit_of_work: UnitOfWork, context: TenantContext, run_id: U
         ).scalar()
         accuracy = await accuracy_table.get_accuracy(connection, run_id)
         loaded = await projections_table.get_loaded(connection, run_id)
-    return RunReview(RunSummary(run, published), accuracy, loaded is not None)
+    return RunReview(RunSummary(run.seen_at(datetime.now(UTC)), published), accuracy, loaded is not None)
 
 
 async def list_series(
@@ -96,7 +100,7 @@ async def list_series(
     search: str | None = None,
 ) -> tuple[list[SeriesKeys], str | None]:
     """One page of the run's series by id, those whose codes contain `search` (case ignored) when it is given."""
-    await _projected(unit_of_work, context, run_id)
+    await projected_run(unit_of_work, context, run_id)
     key = query_digest("forecast-run-series", str(run_id), search or "")
     start = 0  # the first series id to list; 0 is a valid id
     if page.cursor is not None:
@@ -120,7 +124,7 @@ async def chart(
     """One series of the run: its recorded history before the first forecast period, the forecast with its
     quantiles, and seasonal naive over the forecast's periods. The periods come from the forecast, which starts at
     a period boundary, not from the as-of date, which need not be one."""
-    run = await _projected(unit_of_work, context, run_id)
+    run = await projected_run(unit_of_work, context, run_id)
     snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
     bucket = snapshot.grain.bucket
     keys, points = await serving_reads.series_forecast(serving, context, run_id, series_id)
@@ -145,7 +149,7 @@ async def list_ranges(
     """One page of the groups of the run's series that share a key, by code: the sum of their forecasts and its range
     (`horizon.core.ranges`). A group of one series has that series' own range. Raises `UnknownGrouping` for a key the
     series do not have, and `RunWithoutRanges` for a run that stored no errors."""
-    run = await _projected(unit_of_work, context, run_id)
+    run = await projected_run(unit_of_work, context, run_id)
     if by.column is not None:
         snapshot = await ingestion.get_snapshot(unit_of_work, context, run.snapshot_id)
         if by.column not in snapshot.grain.keys:
@@ -185,7 +189,36 @@ def _group(group: serving_reads.GroupErrors, periods: list[serving_reads.GroupFo
     )
 
 
-async def _projected(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+async def list_policies(
+    unit_of_work: UnitOfWork,
+    serving: Serving,
+    context: TenantContext,
+    run_id: UUID,
+    page: PageParams,
+    item_code: str | None = None,
+) -> tuple[list[RunPolicy], str | None]:
+    """One page of the run's inventory policies by item and location, those of `item_code` when it is given. Raises
+    `RunWithoutPolicies` for a run that has none; an item it does not have gives an empty page."""
+    await projected_run(unit_of_work, context, run_id)
+    key = query_digest("forecast-run-inventory-policies", str(run_id), item_code or "")
+    after = None
+    if page.cursor is not None:
+        item, location, demand_type = decode_cursor(page.cursor, key, [str, str, str])
+        after = str(item), str(location), str(demand_type)
+    found = await serving_reads.list_policies(serving, context, run_id, item_code, after, page.limit + 1)
+    if not found and not await serving_reads.has_policies(serving, context, run_id):
+        raise RunWithoutPolicies(
+            "the run has no inventory policies: it was made or loaded before runs had them, or they were pruned"
+        )
+    if len(found) <= page.limit:
+        return found, None
+    found = found[: page.limit]
+    last = found[-1]
+    return found, encode_cursor(key, [last.item_code, last.location_code or "", last.demand_type or ""])
+
+
+async def projected_run(unit_of_work: UnitOfWork, context: TenantContext, run_id: UUID) -> RunRecord:
+    """The run, when its projections are loaded."""
     async with unit_of_work.transaction(context) as connection:
         run = await runs_table.get_run(connection, run_id)
         if run is None:

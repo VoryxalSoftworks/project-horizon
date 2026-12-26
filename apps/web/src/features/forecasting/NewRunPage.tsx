@@ -1,22 +1,32 @@
 import { Link } from "@tanstack/react-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 
-import { Button, Card } from "../../design-system";
+import { Button, Card, cx, focusRing } from "../../design-system";
 import { ApiError } from "../../lib/apiError";
 import { Failure } from "../../lib/Failure";
 import { useFormat } from "../../lib/format";
 import { currentOf, isLater } from "../../lib/runs";
 import { SelectField } from "../../lib/SelectField";
 import { useLoad } from "../../lib/useLoad";
-import { listData, runsOf, startRun, type Data, type Run } from "./api";
+import {
+  listData,
+  listInventory,
+  runsOf,
+  startRun,
+  type Data,
+  type Inventory,
+  type Run,
+} from "./api";
 import { errorMessage, keyName } from "./messages";
 import {
+  balancesFor,
   firstPeriods,
   later,
   requestOf,
   RULES,
   setupOf,
+  type Balances,
   type History,
   type Months,
 } from "./newRun";
@@ -38,8 +48,12 @@ export function NewRunPage({ onStarted }: { onStarted: (runId: string) => void }
   const intl = useIntl();
   const [attempt, setAttempt] = useState(0);
   const loaded = useLoad(async () => {
-    const [data, runs] = await Promise.all([listData(), runsOf("default")]);
-    return { data: usable(data), runs };
+    const [data, inventory, runs] = await Promise.all([
+      listData(),
+      listInventory(),
+      runsOf("default"),
+    ]);
+    return { data: usable(data), inventory, runs };
   }, String(attempt));
   const reload = () => {
     setAttempt((before) => before + 1);
@@ -79,17 +93,19 @@ export function NewRunPage({ onStarted }: { onStarted: (runId: string) => void }
 
 interface NewRunProps {
   data: Usable[];
+  inventory: Inventory[];
   runs: Run[];
   onStarted: (runId: string) => void;
   onReload: () => void;
 }
 
-function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
+function NewRun({ data, inventory, runs: before, onStarted, onReload }: NewRunProps) {
   const intl = useIntl();
   const { day, date, number } = useFormat();
   const [snapshot, setSnapshot] = useState<string>();
   const [first, setFirst] = useState<string>();
   const [months, setMonths] = useState<Months>(12);
+  const [ticked, setTicked] = useState<string>(); // the balances to use: none until they are asked for
   const [sending, setSending] = useState(false);
   const [code, setCode] = useState<string>();
   const [runs, setRuns] = useState(before);
@@ -111,8 +127,19 @@ function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
   if (length === undefined) return null;
   const [ahead, horizon] = length;
   const setup = setupOf(history, asOf);
+  const balances = balancesFor(chosen.grain, history, asOf, inventory);
+  const withBalances = balances !== undefined && balances.id === ticked;
   const request =
-    "lacking" in setup ? undefined : requestOf(chosen.snapshot_id, bucket, asOf, horizon, setup);
+    "lacking" in setup
+      ? undefined
+      : requestOf(
+          chosen.snapshot_id,
+          bucket,
+          asOf,
+          horizon,
+          setup,
+          withBalances ? ticked : undefined,
+        );
   const content = JSON.stringify(request);
   const repeated = same !== undefined && same.content === content ? same.run : undefined;
   const lastDay = later(later(asOf, horizon, bucket), -1, "day");
@@ -142,7 +169,7 @@ function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
         repeated ??
         latest.find(
           (run) =>
-            run.inventory_snapshot_id === null && // this form never gives one
+            run.inventory_snapshot_id === (request.inventory_snapshot_id ?? null) &&
             run.snapshot_id === request.snapshot_id &&
             run.as_of === request.as_of &&
             run.horizon === request.horizon &&
@@ -239,6 +266,15 @@ function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
               )}
             </p>
           )}
+          {balances !== undefined && (
+            <BalancesChoice
+              balances={balances}
+              checked={withBalances}
+              onChange={(checked) => {
+                setTicked(checked ? balances.id : undefined);
+              }}
+            />
+          )}
         </fieldset>
 
         {"lacking" in setup ? (
@@ -270,7 +306,7 @@ function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
                 )}
               </p>
             </details>
-            <Publication asOf={asOf} current={currentOf(runs)} />
+            <Publication asOf={asOf} current={currentOf(runs)} withBalances={withBalances} />
           </>
         )}
 
@@ -320,8 +356,56 @@ function NewRun({ data, runs: before, onStarted, onReload }: NewRunProps) {
   );
 }
 
+/** Offers the stock balances. Unticked at first: wrong balances raise a forecast (04-forecasting-engine.md §4.2). */
+function BalancesChoice({
+  balances: { grain, version, first_day: first, last_day: last },
+  checked,
+  onChange,
+}: {
+  balances: Balances;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const intl = useIntl();
+  const { day } = useFormat();
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        id={id}
+        type="checkbox"
+        className={cx("mt-1 accent-accent", focusRing)}
+        checked={checked}
+        aria-describedby={`${id}-about`}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+      <div>
+        <label htmlFor={id} className="text-sm font-medium">
+          {intl.formatMessage({ id: "forecast.new.inventory" })}
+        </label>
+        <p id={`${id}-about`} className="text-sm text-fg-muted">
+          {intl.formatMessage(
+            { id: "forecast.new.inventoryAbout" },
+            { bucket: grain.bucket, version, from: day(first), to: day(last) },
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** What the run changes for everyone when it ends: it is published by itself. */
-function Publication({ asOf, current }: { asOf: string; current: Run | undefined }) {
+function Publication({
+  asOf,
+  current,
+  withBalances,
+}: {
+  asOf: string;
+  current: Run | undefined;
+  withBalances: boolean;
+}) {
   const intl = useIntl();
   const { date, day } = useFormat();
   // It would start now, so with the same first period it is the later one.
@@ -339,9 +423,10 @@ function Publication({ asOf, current }: { asOf: string; current: Run | undefined
                 { date: date(new Date(current.published_at ?? current.created_at)) },
               )}
       </p>
-      {current !== undefined && current.inventory_snapshot_id !== null && !kept && (
-        <p>{intl.formatMessage({ id: "forecast.new.noInventory" })}</p>
-      )}
+      {current !== undefined &&
+        current.inventory_snapshot_id !== null &&
+        !withBalances &&
+        !kept && <p>{intl.formatMessage({ id: "forecast.new.noInventory" })}</p>}
     </div>
   );
 }

@@ -27,6 +27,7 @@ from test_data_quality import SMALL
 from test_demand_snapshots import committed
 from test_forecast_runs import ACTOR, manifest
 from test_ingestion import grants, new_tenant, runtime
+from test_run_inventory_policies import COUNT, policy, store
 
 from horizon.core.canonical.contracts import Grain
 from horizon.core.clickhouse import UNREACHABLE, ClickHouse, ClickHouseError, provision_retention, provision_tenant
@@ -145,14 +146,21 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
 ) -> None:
     async def scenario(x: Loading, api: UnitOfWork) -> None:
         old = await x.completed_run()
+        await store(x.storage, x.acme, old, policy("A"))
+        x.serving.clickhouse.by_code = False  # as a run loaded before the errors were ordered by code
         await x.project(old)
+        x.serving.clickhouse.by_code = True
         await published(x, old)
         later = await committed(x.acme, b"sku,week,qty\nA," + str(week(0)).encode() + b",99\n")  # rewrites a month
         new = await x.completed_run(later)
+        await store(x.storage, x.acme, new, policy("A"), policy("B"))
         await x.project(new)
         await published(x, new)
         now = datetime.now(UTC)
 
+        errors = "SELECT count() AS n FROM {} WHERE run_id = {{r:UUID}}"
+        for table, run_id in (("forecast_errors", old), ("forecast_errors_by_code", new)):
+            assert await x.rows(errors.format(table), {"r": run_id}) > 0, table
         assert await prune(x, now) == Pruned(0, 0, 0)  # within the grace: nothing goes
         done = await prune(x, now + LATER)
         again = await prune(x, now + LATER)
@@ -163,15 +171,18 @@ def test_retention_drops_replaced_runs_and_only_the_history_no_kept_run_uses(
         assert again == Pruned(0, 0, 0)
         assert await forecast_rows(x, old) == 0
         assert await forecast_rows(x, new) == await lake_rows(x.storage, x.acme, new)
-        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": old}) == 0
-        assert await x.rows("SELECT count() AS n FROM forecast_errors WHERE run_id = {r:UUID}", {"r": new}) == 3
+        assert await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": old}) == 0
+        assert await x.rows("SELECT count() AS n FROM forecast_errors_all WHERE run_id = {r:UUID}", {"r": new}) == 3
+        assert [await x.rows(COUNT, {"r": run_id}) for run_id in (old, new)] == [0, 2]
         assert (
             await x.rows("SELECT count() AS n FROM snapshot_files WHERE snapshot_id = {s:UUID}", {"s": x.snapshot.id})
             == 0
         )
         assert await x.rows("SELECT count() AS n FROM demand_history", {}) == sum(kept_files.values())
         assert (await forecasting.published_run(x.work, x.acme, "default")).id == new  # type: ignore[union-attr]
-        assert await events(api, x, "projection.pruned") == [{"runs": 1, "snapshots": 1, "history_files": len(dropped)}]
+        assert await events(api, x, "projection.pruned") == [
+            {"runs": 1, "snapshots": 1, "history_files": len(dropped), "balances": 0}
+        ]
         with pytest.raises(ProjectionPruned):
             await x.project(old)
         assert not await forecasting.projection_ready(x.work)(x.acme, old)  # never published again
@@ -251,7 +262,9 @@ def test_a_replaced_snapshot_that_no_run_used_goes_after_the_grace(
         assert early == Pruned(0, 0, 0) and still == whole(x.snapshot)
         assert done == Pruned(0, 1, len(gone)) and gone
         assert await held(x, x.snapshot) == {} and await held(x, newest) == whole(newest)
-        assert await events(api, x, "projection.pruned") == [{"runs": 0, "snapshots": 1, "history_files": len(gone)}]
+        assert await events(api, x, "projection.pruned") == [
+            {"runs": 0, "snapshots": 1, "history_files": len(gone), "balances": 0}
+        ]
 
     with_retention(tenants, scenario)
 

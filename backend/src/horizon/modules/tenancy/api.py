@@ -14,11 +14,28 @@ operator command `reset-second-factor`.
 Invitations and the changes a tenant admin asks for (issue #77, ADR-0023) are requested through `members_router` and
 made by the identity worker: `member_activities` on `IDENTITY_TASK_QUEUE`, with a `MembersDirectory`. `sync_members`
 fills a tenant's list of members for the operator command `members-sync`.
+`close_tenant` and `reopen_tenant` (`ClosingDirectory`, the same adapter) end and restore a tenant's access for the
+operator commands `tenant-close` and `tenant-reopen` (ADR-0026).
+`export_user`, `correct_user` and `delete_user` (`SubjectDirectory`, the same adapter) answer a user who asks for their
+data, for the operator commands `user-export`, `user-correct` and `user-delete` (ADR-0027).
+`hold_retention` and `release_retention` stop and resume the deletion of a tenant's old runs and plans, for the operator
+command `retention-hold` (issue #463).
 Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and worker activities ask
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
+from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
+from horizon.modules.tenancy.application.data_subjects import (
+    Deletion,
+    Export,
+    SubjectDirectory,
+    correct_user,
+    delete_user,
+    export_user,
+    kept_after_deletion,
+)
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
+from horizon.modules.tenancy.application.mail_contact import mail_contact
 from horizon.modules.tenancy.application.member_changes import MembersDirectory, sync_members
 from horizon.modules.tenancy.application.member_roles import RoleDirectory, set_member_roles
 from horizon.modules.tenancy.application.organizations import (
@@ -27,6 +44,7 @@ from horizon.modules.tenancy.application.organizations import (
     OrganizationDirectory,
     OrganizationExists,
 )
+from horizon.modules.tenancy.application.retention_hold import hold_retention, release_retention
 from horizon.modules.tenancy.application.revocation import Deactivation, MemberDirectory, deactivate_user, remove_member
 from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorDirectory,
@@ -34,11 +52,18 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     reset_second_factor,
 )
 from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
+from horizon.modules.tenancy.domain.closing import Closing
+from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
 from horizon.modules.tenancy.domain.errors import (
+    AccountEmailMismatch,
+    AddressTaken,
+    ClosingChanged,
     FederatedUser,
     FlagNotFound,
     FlagNotTenantChoice,
     IdentityProviderUnavailable,
+    InvalidCorrection,
+    InvalidReference,
     InvalidSlug,
     InvalidTenantName,
     LastTenantAdmin,
@@ -47,11 +72,15 @@ from horizon.modules.tenancy.domain.errors import (
     OrganizationConflict,
     RolesShared,
     TenancyError,
+    TenantNotActive,
+    TenantNotClosed,
     TenantNotFound,
+    TenantSlugMismatch,
     TenantSlugTaken,
     UserNotFound,
 )
 from horizon.modules.tenancy.domain.flags import Flag
+from horizon.modules.tenancy.domain.members import MailContact
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
@@ -62,7 +91,16 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
+    "AccountEmailMismatch",
+    "AddressTaken",
+    "Closed",
+    "Closing",
+    "ClosingChanged",
+    "ClosingDirectory",
+    "Correction",
     "Deactivation",
+    "Deletion",
+    "Export",
     "FederatedUser",
     "Flag",
     "FlagNotFound",
@@ -70,10 +108,13 @@ __all__: list[str] = [
     "IDENTITY_TASK_QUEUE",
     "IdentityProviderRefused",
     "IdentityProviderUnavailable",
+    "InvalidCorrection",
+    "InvalidReference",
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
     "LastTenantAdmin",
+    "MailContact",
     "ManagedMember",
     "MemberDirectory",
     "MemberNotFound",
@@ -86,21 +127,35 @@ __all__: list[str] = [
     "RolesShared",
     "SecondFactorDirectory",
     "SecondFactorReset",
+    "SubjectDirectory",
     "TenancyError",
     "Tenant",
+    "TenantNotActive",
+    "TenantNotClosed",
     "TenantNotFound",
+    "TenantSlugMismatch",
     "TenantSlugTaken",
     "TenantStatus",
     "UserNotFound",
     "WORKFLOWS",
+    "close_tenant",
+    "correct_user",
+    "correction_of",
     "create_tenant",
     "deactivate_user",
+    "delete_user",
+    "export_user",
     "feature_flags",
     "flag_enabled",
     "get_tenant",
+    "hold_retention",
+    "kept_after_deletion",
+    "mail_contact",
     "member_activities",
     "members_router",
+    "release_retention",
     "remove_member",
+    "reopen_tenant",
     "reset_second_factor",
     "router",
     "set_flag",

@@ -57,7 +57,7 @@ Every source system is mapped into one **canonical model**. Connectors are respo
 | `Customer` | `customer_code`, name, segment, region, attributes | Optional; many tenants forecast without customer |
 | `Channel` | `channel_code`, name | Retail, wholesale, e-commerce, export… |
 | `Supplier` | `supplier_code`, name, default lead time | For replenishment |
-| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters |
+| `ItemLocation` | item, location, sourcing (supplier / transfer source), lead time, MOQ, lot multiple, review period, shelf life | Planning parameters. Built: lead time, its standard deviation and review period ([#454](https://github.com/VoryxalSoftworks/project-horizon/issues/454)) |
 | `UnitConversion` | item, from UoM, to UoM, factor | Units, boxes, pallets, kg, BRL |
 | `Calendar` | period definitions: ISO week, month, retail 4-4-5, fiscal | Per tenant |
 | `Event` | kind (holiday, promotion, campaign, closure, other), name, first and last day, locations (none: all) | A tenant's own events (`forecasting.events`). Brazilian national, state and municipal holidays are provided by the calendar ([forecasting engine §5.1](04-forecasting-engine.md#51-features-for-global-models)) |
@@ -162,7 +162,7 @@ Treating a missing period as a zero drags forecasts down; treating a stockout as
 These rules are enforced in code and covered by property-based tests ([testing strategy](../03-engineering/testing-strategy.md)):
 
 1. **Coherence:** in any plan version, the value of an aggregate cell equals the sum of its leaf cells, for every hierarchy and every period. Aggregates are never stored independently of leaves.
-2. **Append-only adjustments:** an `Adjustment` is never updated or deleted. An "undo" is a new compensating adjustment.
+2. **Append-only adjustments:** an `Adjustment` is never updated or deleted. An "undo" is a new compensating adjustment, while no later one overlaps ([ADR-0025](../02-adr/0025-keep-plan-edits-per-series.md)).
 3. **Immutability of published plans:** once `published`, a plan version accepts no adjustments. Changes require a new version.
 4. **Snapshot completeness:** each published plan creates exactly one frozen snapshot per configured lag before the first period of the horizon starts.
 5. **Tenant scope:** every row in every store carries `tenant_id`, and every query filters by it.

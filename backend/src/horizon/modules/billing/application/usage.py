@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal
 
 from horizon.core.schedules import put_due
 from horizon.core.tenancy import TenantContext
@@ -74,16 +75,29 @@ async def set_plan(
     plan: str,
     *,
     active_series_limit: int | None,
+    frozen_plan_years: int | Literal["plan"] | None = None,
     actor: audit.Actor,
     now: datetime,
 ) -> Subscription:
     """Put the tenant on `plan`, with a negotiated active series limit or the plan's, and enrol it in the daily
-    usage job."""
-    check_plan(plan, active_series_limit)
+    usage job. `frozen_plan_years` is how long the contract keeps frozen plans; "plan" goes back to the plan's period,
+    and None keeps what is recorded, so that a change of something else never shortens it. Retention deletes no frozen
+    plan for 30 days after any call."""
+    years = None if frozen_plan_years == "plan" else frozen_plan_years
+    check_plan(plan, active_series_limit, years)
     async with unit_of_work.transaction(context) as connection:
-        subscription = await usage_tables.put_subscription(connection, context.tenant_id, plan, active_series_limit)
+        if frozen_plan_years is None:
+            recorded = await usage_tables.get_subscription(connection)
+            years = None if recorded is None else recorded.frozen_plan_years
+        subscription = await usage_tables.put_subscription(
+            connection, context.tenant_id, plan, active_series_limit, years
+        )
         await put_due(connection, context.tenant_id, DAILY_KIND, DAILY_ITEM, next_daily_start(now))
-        details: dict[str, str | int | None] = {"plan": plan, "active_series_limit": active_series_limit}
+        details: dict[str, str | int | None] = {
+            "plan": plan,
+            "active_series_limit": active_series_limit,
+            "frozen_plan_years": years,
+        }
         await audit.record(
             connection, context.tenant_id, actor, "subscription.changed", target=(SUBSCRIPTION, plan), details=details
         )

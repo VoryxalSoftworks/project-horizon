@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-12 |
+| **Last reviewed** | 2026-12-25 |
 | **Related** | [Work management](work-management.md) · [Development workflow](development-workflow.md) · [AGENTS.md](../../AGENTS.md) · [CONTRIBUTING](../../CONTRIBUTING.md) |
 
 Horizon is built mostly by AI agents. **Agents do the work and humans make the decisions**: priorities, plan approvals for risky changes, holding a PR for review, money, secrets, accounts and acceptance. This page defines who does what, the loop every work item follows, and how token use stays low.
@@ -89,9 +89,12 @@ Approach: <2–5 lines>
 Acceptance → tests:
 - <criterion 1> → <test file::test name>
 Files: <paths to create or change>
+Scale: <the largest size this meets, what it costs there, what bounds it; or "none" and why>
 Decisions: <anything a reviewer should know; "none">
 Out of scope: <what this PR will not do>
 ```
+
+The `Scale:` line answers the rules in [Engineering and scale](coding-standards.md#engineering-and-scale). "none" is a good answer for a change that no amount of data reaches, such as a text.
 
 ### Handoff
 

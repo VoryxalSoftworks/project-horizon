@@ -1,6 +1,7 @@
 import type { IntlShape } from "react-intl";
 
 import type { MessageId } from "../../i18n/locales";
+import type { Edit } from "./edits";
 import type { Level, Levels } from "./view";
 
 const ERRORS = [
@@ -21,6 +22,10 @@ const ERRORS = [
   "unauthenticated",
   "forbidden",
   "unreachable",
+  "nothing_to_spread",
+  "invalid_adjustment",
+  "adjustment_built_on",
+  "adjustments_pending",
 ] as const;
 
 /** The message for an API problem code; codes without their own message get the generic one. */
@@ -47,4 +52,19 @@ export function levelLabel(intl: IntlShape, { hierarchy, level }: Level, levels:
       level: name ?? intl.formatMessage({ id: `planning.members.${hierarchy}` }),
     },
   );
+}
+
+const REFUSALS: Record<string, MessageId | undefined> = {
+  nothing_to_spread: "planning.error.nothing_to_spread",
+  invalid_adjustment: "planning.error.invalid_adjustment",
+  periods_gone: "planning.carried.periodsGone",
+  demand_type_required: "planning.carried.demandTypeRequired",
+};
+
+/** Why an edit that was accepted changed nothing in the end. */
+export function refusalMessage(edit: Pick<Edit, "error_code" | "carried_from">): MessageId {
+  // On another forecast, the series of an earlier version's edit can also be gone.
+  if (edit.error_code === "nothing_to_spread" && edit.carried_from !== null)
+    return "planning.carried.nothingToSpread";
+  return REFUSALS[edit.error_code ?? ""] ?? "planning.edits.notApplied";
 }

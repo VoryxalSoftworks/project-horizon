@@ -112,6 +112,10 @@ class FakeGitHub(wb.GitHub):
                         issue["assignees"] = [{"login": a} for a in body["assignees"]]
                     if "state" in body:
                         issue["state"] = body["state"]
+                        issue["state_reason"] = body.get("state_reason") or ("reopened" if body["state"] == "open" else "completed")
+                        event = "reopened" if body["state"] == "open" else "closed"
+                        self.events.setdefault(issue["number"], []).append(
+                            {"event": event, "actor": {"login": "github-actions[bot]"}})
                 return issue
             m = re.fullmatch(r"/issues/(\d+)/comments", path)
             if m:
@@ -885,6 +889,149 @@ def test_merged_pr_counts_handle_check_it_cannot_prove_is_own(gh, change):
     gh.check_runs["sha44"][-1].update(change)
     ok, why = make_bot(gh).verify_evidence(gh.issues[1])
     assert not ok and "failing or pending: handle" in why
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure"])
+def test_merged_pr_ignores_the_merge_robots_own_run(gh, conclusion):
+    # #435 / PR #440: merge-when-ready still ran on the PR head when the evidence was read, 10 s after the merge.
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 45, [1])
+    add_check(gh, "sha45", "backend")
+    add_check(gh, "sha45", "merge", workflow="merge-when-ready.yml", status="completed" if conclusion else "in_progress",
+              conclusion=conclusion)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert ok, why
+
+
+@pytest.mark.parametrize(("name", "workflow"), [("merge", "ci.yml"), ("merge", "workbot.yml"), ("handle", "merge-when-ready.yml")])
+def test_merged_pr_counts_another_job_named_merge(gh, name, workflow):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    merged_pr(gh, 46, [1])
+    add_check(gh, "sha46", "backend")
+    add_check(gh, "sha46", name, workflow=workflow, status="in_progress", conclusion=None)
+    ok, why = make_bot(gh).verify_evidence(gh.issues[1])
+    assert not ok and f"failing or pending: {name}" in why
+
+
+# ------------------------------------------------------------------- evidence that comes later
+
+
+def said(gh, number, text):
+    return sum(text in c["body"] for c in gh.comments_[number])
+
+
+def test_sweep_closes_a_reopened_item_once_proven(gh):
+    merged_by_hand(gh)
+    gh.add_issue(2, body("- #1"))
+    make_bot(gh).on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "open"
+    make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "open" and "status:blocked" in gh.label_names(2)
+    green_main(gh, "merge50")
+    make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "closed" and gh.issues[1]["state_reason"] == "completed"
+    assert wb.VERIFIED_LABEL in gh.label_names(1) and "status:in-review" not in gh.label_names(1)
+    assert "status:ready" in gh.label_names(2)
+    make_bot(gh).sweep()
+    assert said(gh, 1, "Completion evidence verified") == 1
+
+
+def test_sweep_says_nothing_while_evidence_is_missing(gh):
+    merged_by_hand(gh)
+    make_bot(gh).on_closed(gh.issues[1])
+    before = len(gh.comments_[1])
+    for _ in range(3):
+        make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "open" and len(gh.comments_[1]) == before
+
+
+def test_sweep_leaves_what_a_person_reopened(gh):
+    merged_by_hand(gh)
+    make_bot(gh).on_closed(gh.issues[1])
+    green_main(gh, "merge50")
+    gh.events[1] += [{"event": "closed", "actor": {"login": "mia"}}, {"event": "reopened", "actor": {"login": "mia"}}]
+    make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "open" and "status:ready" in gh.label_names(1)
+
+
+def test_sweep_leaves_an_item_that_was_never_closed(gh):
+    gh.add_issue(1, body())
+    merged_pr(gh, 47, [1])
+    add_check(gh, "sha47", "backend")
+    make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "open" and "status:ready" in gh.label_names(1)
+
+
+def test_sweep_reads_an_item_closed_without_a_run(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed", labels=("kind:work", "status:ready"))
+    merged_pr(gh, 48, [1])
+    add_check(gh, "sha48", "backend")
+    gh.add_issue(2, body(), state="closed", reason="completed")  # nothing merged closes it
+    gh.add_issue(3, body(), state="closed", reason="not_planned")
+    make_bot(gh).sweep()
+    assert gh.label_names(1) == {"kind:work", wb.VERIFIED_LABEL} and gh.issues[1]["state"] == "closed"
+    assert gh.issues[2]["state"] == "open" and said(gh, 2, "Reopened: completion evidence is missing") == 1
+    assert gh.issues[3]["state"] == "closed" and gh.comments_[3] == []
+
+
+def test_sweep_leaves_a_closing_to_its_own_run(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")["closed_at"] = wb.iso(T0 - dt.timedelta(minutes=5))
+    make_bot(gh).sweep()
+    assert gh.issues[1]["state"] == "closed" and gh.comments_[1] == []
+    make_bot(gh, T0 + dt.timedelta(hours=1)).sweep()
+    assert gh.issues[1]["state"] == "open"
+
+
+def test_sweep_verifies_a_prerequisite_and_then_its_dependent(gh):
+    # #280 waits for #270, whose number may be the higher one too.
+    merged_by_hand(gh, prereqs="- #2")
+    gh.add_issue(2, body(), state="closed", reason="completed")
+    merged_pr(gh, 49, [2])
+    add_check(gh, "sha49", "backend")
+    green_main(gh, "merge50")
+    make_bot(gh).sweep()
+    for number in (1, 2):
+        assert gh.issues[number]["state"] == "closed" and wb.VERIFIED_LABEL in gh.label_names(number)
+        assert said(gh, number, "Reopened") == 0
+
+
+def test_an_item_that_cannot_be_read_does_not_stop_the_sweep(gh, monkeypatch):
+    for number in (1, 2):
+        gh.add_issue(number, body(), state="closed", reason="completed")
+        merged_pr(gh, 60 + number, [number])
+        add_check(gh, f"sha{60 + number}", "backend")
+    bot = make_bot(gh)
+    read = bot.verify_evidence
+
+    def fails_for_one(issue):
+        if issue["number"] == 1:
+            raise wb.GitHubError(502, "")
+        return read(issue)
+
+    monkeypatch.setattr(bot, "verify_evidence", fails_for_one)
+    bot.sweep()
+    assert gh.issues[1]["state"] == "closed" and wb.VERIFIED_LABEL not in gh.label_names(1)
+    assert wb.VERIFIED_LABEL in gh.label_names(2)
+
+
+def test_a_merged_item_waiting_for_acceptance_is_in_review(gh):
+    gh.add_issue(1, body(evidence="acceptance"))
+    bot = make_bot(gh)
+    claim(bot, gh, 1, "alice", T0)
+    merged_pr(gh, 56, [1])
+    gh.issues[1].update(state="closed", state_reason="completed")
+    bot.on_closed(gh.issues[1])
+    make_bot(gh, T0 + dt.timedelta(hours=49)).sweep()  # the claim ends
+    assert "status:in-review" in gh.label_names(1) and "In review" in gh.comments_[1][-1]["body"]
+    gh.add_comment(1, "mia", "/accept", T0)
+    make_bot(gh, T0 + dt.timedelta(hours=55)).sweep()
+    assert gh.issues[1]["state"] == "closed" and wb.VERIFIED_LABEL in gh.label_names(1)
+
+
+def test_a_reopened_item_with_nothing_merged_is_ready(gh):
+    gh.add_issue(1, body(), state="closed", reason="completed")
+    make_bot(gh).on_closed(gh.issues[1])
+    assert gh.issues[1]["state"] == "open" and "status:ready" in gh.label_names(1)
 
 
 # ------------------------------------------------------------------- the client
