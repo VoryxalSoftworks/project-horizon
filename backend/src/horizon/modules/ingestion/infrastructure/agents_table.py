@@ -25,8 +25,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
+from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.tenant_status import is_active
-from horizon.modules.ingestion.domain.agents import Agent, AgentStatus, Usage
+from horizon.modules.ingestion.domain.agents import Agent, AgentInfo, AgentStatus, Usage
 from horizon.modules.ingestion.domain.uploads import BatchStatus, UploadStatus
 from horizon.modules.ingestion.infrastructure.tables import batches, uploads
 
@@ -47,6 +48,16 @@ agents = Table(
     Column("next_certificate_expires_at", DateTime(timezone=True)),
     Column("enrolment_code_sha256", Text),
     Column("enrolment_expires_at", DateTime(timezone=True)),
+)
+
+# What the API's role may read of an agent, and all that it is ever asked for (migration 9c4e7b1d3f58).
+_INFO = (
+    agents.c.id,
+    agents.c.name,
+    agents.c.status,
+    agents.c.version,
+    agents.c.last_seen_at,
+    agents.c.certificate_expires_at,
 )
 
 _OPEN_BATCHES = (BatchStatus.STAGING.value, BatchStatus.STAGED.value)
@@ -167,19 +178,24 @@ async def read_working_agent(conn: AsyncConnection, agent_id: UUID) -> Agent | N
     return None if row is None else _agent(row)
 
 
-async def revoke(conn: AsyncConnection, agent_id: UUID) -> bool:
-    """False when the agent is not found or already revoked. A pending agent's code stops working."""
-    result = await conn.execute(
-        update(agents)
-        .where(agents.c.id == agent_id, agents.c.status != AgentStatus.REVOKED.value)
-        .values(
-            status=AgentStatus.REVOKED.value,
-            revoked_at=func.now(),
-            enrolment_code_sha256=None,
-            enrolment_expires_at=None,
-        )
+async def list_info(conn: AsyncConnection, page: PageParams) -> tuple[list[AgentInfo], str | None]:
+    """One page of the tenant's agents, the newest first: their ids are ordered by time."""
+    rows, cursor = await paginate(
+        conn, select(*_INFO), [agents.c.id], page, query_id=query_digest("agents"), descending=True
     )
-    return result.rowcount == 1
+    return [_info(row._mapping) for row in rows], cursor
+
+
+async def read_info(conn: AsyncConnection, agent_id: UUID) -> AgentInfo | None:
+    row = (await conn.execute(select(*_INFO).where(agents.c.id == agent_id))).mappings().first()
+    return None if row is None else _info(row)
+
+
+async def revoke(conn: AsyncConnection, agent_id: UUID) -> bool | None:
+    """Whether this call revoked the agent: False when it was revoked before, None when there is no such agent. Its
+    certificates and its code act for nobody once the transaction ends. The API's role changes an agent only here."""
+    revoked: bool | None = (await conn.execute(select(func.ingestion.revoke_agent(agent_id)))).scalar_one()
+    return revoked
 
 
 async def mark_seen(conn: AsyncConnection, agent_id: UUID, *, version: str | None) -> None:
@@ -215,6 +231,17 @@ async def usage(conn: AsyncConnection, *, upload_url_seconds: int) -> Usage:
         )
     ).one()
     return Usage(open_uploads=int(row.awaited) + int(row.staging), bytes_today=int(row.today))
+
+
+def _info(row: RowMapping) -> AgentInfo:
+    return AgentInfo(
+        id=row["id"],
+        name=row["name"],
+        status=AgentStatus(row["status"]),
+        version=row["version"],
+        last_seen_at=row["last_seen_at"],
+        certificate_expires_at=row["certificate_expires_at"],
+    )
 
 
 def _agent(row: RowMapping) -> Agent:

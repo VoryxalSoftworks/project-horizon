@@ -119,7 +119,7 @@ def test_wrong_expired_revoked_and_other_tenants_codes_are_refused_alike(
                 text("UPDATE ingestion.agents SET enrolment_expires_at = now() - interval '1 second' WHERE id = :id"),
                 {"id": expired.agent.id},
             )
-        async with runtime(INGEST) as (work, _):
+        async with runtime(API) as (work, _):
             await ingestion.revoke_agent(work, acme, revoked.agent.id, actor=TENANT_ADMIN)
         codes = [
             str(expired.code),
@@ -170,7 +170,7 @@ def test_a_revoked_agent_cannot_rotate(migrated: str, tenants: list[TenantContex
     async def scenario(gateway: Gateway) -> None:
         acme = await new_tenant(tenants, "acme")
         new, certificate = await enrolled(gateway, acme)
-        async with runtime(INGEST) as (work, _):
+        async with runtime(API) as (work, _):
             await ingestion.revoke_agent(work, acme, new.agent.id, actor=TENANT_ADMIN)
         answer = await gateway.http.post(
             "/agent/v1/certificate", json={"csr": signing_request()[1]}, headers=gateway.as_agent(certificate)
