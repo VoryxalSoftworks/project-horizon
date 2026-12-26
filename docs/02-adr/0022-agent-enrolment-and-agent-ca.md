@@ -29,6 +29,9 @@ A Bridge Agent authenticates with a client certificate whose URI SAN names its t
    - The agent's first request with the next certificate makes it current; the old one stops working there.
    - Until then both work, so an answer lost on the way changes nothing. The agent asks again, and the newer certificate replaces the unused one.
    - The agent rotates once fewer than 10 days are left.
+5. **Revocation is final** (added with [#329](https://github.com/VoryxalSoftworks/project-horizon/issues/329)). A tenant admin revokes an agent through the API (`POST /v1/agents/{id}:revoke`).
+   - From the next request its certificate, the next one and an unused code act for nobody. The agent's record decides, not a list of revoked certificates.
+   - What the agent sent before stays, and a batch that was accepted finishes: most revocations retire a server, and stopping half-way would lose good data. The audit log names the agent of each upload and batch.
 
 ## Alternatives considered
 
@@ -52,4 +55,4 @@ A Bridge Agent authenticates with a client certificate whose URI SAN names its t
 - **Follow-ups:**
   - The agent CA key in the cloud secret store, and the edge's per-path rule, with the gateway's deployment.
   - Agent installers and the service units.
-  - Listing and revoking agents in the admin console.
+  - Listing and revoking agents in the admin console. The API does both (#329); the screen is still to come.

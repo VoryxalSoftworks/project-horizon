@@ -25,7 +25,8 @@ Bridge Agents (issue #103) use the same flow through the ingestion gateway (`hor
 tenant context from the agent's certificate: `authenticate_agent` checks the agent's record, `request_agent_upload`
 asks for an upload within the tenant's quotas, and `heartbeat` records the agent's version. `create_agent` gives a
 tenant admin a pending agent and its one-time code, `enrol_agent` spends the code for the agent's first certificate
-and `rotate_certificate` signs the next (#34). `register_agent` and `revoke_agent` manage the records.
+and `rotate_certificate` signs the next (#34). `register_agent` records one directly,
+and `list_agents` and `revoke_agent` show a tenant its agents and end one (#329).
 
 `router` serves the flow over HTTP (`/v1/uploads`, `/v1/batches`, `/v1/dq-settings`, `/v1/data-readiness`),
 for the caller's verified tenant.
@@ -44,6 +45,7 @@ from horizon.modules.ingestion.application.agents import (
     create_agent,
     enrol_agent,
     heartbeat,
+    list_agents,
     register_agent,
     request_agent_upload,
     revoke_agent,
@@ -80,6 +82,7 @@ from horizon.modules.ingestion.application.uploads import (
 )
 from horizon.modules.ingestion.domain.agents import (
     Agent,
+    AgentInfo,
     AgentNotFound,
     AgentQuotas,
     AgentRefused,
@@ -187,6 +190,7 @@ def projection_activities(resources: WorkerResources) -> Sequence[Callable[..., 
 
 __all__ = [
     "Agent",
+    "AgentInfo",
     "AgentNotFound",
     "AgentQuotas",
     "AgentRefused",
@@ -202,6 +206,7 @@ __all__ = [
     "create_agent",
     "enrol_agent",
     "heartbeat",
+    "list_agents",
     "register_agent",
     "request_agent_upload",
     "revoke_agent",
