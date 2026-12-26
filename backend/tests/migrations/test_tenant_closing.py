@@ -388,6 +388,6 @@ def test_a_closed_tenant_s_work_waits_and_goes_on_once_reopened(migrated: str, t
         async with api.engine.connect() as connection:
             due = (await connection.execute(text("SELECT DISTINCT due_at FROM core.due_work"))).scalars().all()
         assert due == [long_ago]  # as it was due before, so a schedule recognises its own time
-        assert await tick() == {(acme.tenant_id, kind) for kind in kinds if kind != audit.AUDIT_KIND}
+        assert await tick() == {(acme.tenant_id, kind) for kind in kinds if kind not in WHILE_CLOSED}
 
     on_a_tenant(tenants, scenario)
