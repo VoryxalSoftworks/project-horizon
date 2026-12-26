@@ -1,4 +1,4 @@
-"""`tenancy.erasures` and the functions that erase a tenant's rows (migration 20261226_0700_tenant_erasure). The rules
+"""`tenancy.erasures` and the functions that erase a tenant's rows (migration 20261226_1800_tenant_erasure). The rules
 are in the functions: `offboard_rt` can only call them."""
 
 from __future__ import annotations

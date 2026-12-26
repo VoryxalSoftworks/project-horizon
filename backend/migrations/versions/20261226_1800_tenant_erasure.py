@@ -30,8 +30,8 @@ The policies that let a runtime role delete only delivered events and expired gr
 event would stay for good, and no error would say so. They now leave out the owner, who could drop them anyway.
 
 Revision ID: 9d3b6c1e8f47
-Revises: e2b7f4a91c60
-Create Date: 2026-12-26 07:00:00
+Revises: 7c3e9a1d5f84
+Create Date: 2026-12-26 18:00:00
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from horizon.core.db_roles import API, OFFBOARD, OWNER
 from horizon.core.tenant_tables import tenant_isolation_statements
 
 revision: str = "9d3b6c1e8f47"
-down_revision: str | Sequence[str] | None = "e2b7f4a91c60"
+down_revision: str | Sequence[str] | None = "7c3e9a1d5f84"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
