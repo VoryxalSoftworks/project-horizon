@@ -308,6 +308,14 @@ DEFINERS = {
 # A month of the audit log belongs to every tenant and goes for all at once (08 §10): no tenant, month or date can be
 # named, and any tenant's hold stops it (test_audit_retention.py).
 FOR_EVERY_TENANT = {"audit.drop_expired_month"}
+# They act only on a tenant whose erasure has begun, and not for another one: test_tenant_erasure.py.
+ERASURE = {
+    "tenancy.begin_erasure",
+    "tenancy.continue_erasure",
+    "tenancy.count_tenant_rows",
+    "tenancy.end_erasure_look",
+    "tenancy.erase_rows",
+}
 
 
 def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrated: str, connect: Connect) -> None:
@@ -319,7 +327,7 @@ def test_functions_with_their_owners_rights_act_on_the_bound_tenant_only(migrate
             "AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1",
             list(RUNTIME_ROLES),
         )
-        assert {row["name"] for row in listed} == set(DEFINERS) | FOR_EVERY_TENANT, (
+        assert {row["name"] for row in listed} == set(DEFINERS) | FOR_EVERY_TENANT | ERASURE, (
             "add how to call the new SECURITY DEFINER function to DEFINERS, with one row it takes from acme"
         )
         await admin.execute("SET session_replication_role = replica")

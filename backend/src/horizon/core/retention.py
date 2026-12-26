@@ -149,6 +149,7 @@ POSTGRESQL: Mapping[str, Retention] = {
     "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
     "public.alembic_version": _NO_TENANT,
     "tenancy.closings": _until_erased(RecordClass.EVIDENCE),
+    "tenancy.erasures": _until_erased(RecordClass.EVIDENCE),
     "tenancy.feature_flags": _CONFIGURATION,
     "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
     "tenancy.members": _MEMBER,
@@ -156,6 +157,18 @@ POSTGRESQL: Mapping[str, Retention] = {
     "tenancy.tenants": _until_erased(RecordClass.CONFIGURATION),
     "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
     "webhooks.endpoints": _CONFIGURATION,
+}
+
+# The tables that the erasure of a tenant leaves, each with its reason. Every other one with a `tenant_id` is erased,
+# with nothing to declare: the database takes them from its catalog (`tenancy.kept_after_erasure`, which a test compares
+# with this).
+KEPT_AFTER_ERASURE: Mapping[str, str] = {
+    "audit.events": "The record of what was done with the data. Append-only and sealed",
+    "billing.usage_daily": "Supports what was charged",
+    "billing.usage_warnings": "Supports what was charged",
+    "tenancy.closings": "Proves who asked for the end, and when",
+    "tenancy.erasures": "Proves the erasure",
+    "tenancy.retention_holds": "A hold forbids the erasure. Without one it is empty",
 }
 
 _PROJECTION = Retention(

@@ -1,0 +1,329 @@
+"""tenancy: erase the rows of a closed tenant (issue #462, ADR-0028)
+
+- `tenancy.erasures` has one row per tenant whose erasure began: when, what each store held, when something was last
+  found, and since when nothing is left. `offboard_rt` reads it. Only the functions here write it.
+- `tenancy.begin_erasure(...)` moves a tenant from `closing` to `erasing`, after which nothing reopens it. It refuses
+  unless the closing's id and reference and the tenant's slug are those of the bound tenant's open closing, the
+  waiting period is over by the database's clock, and no retention hold is there.
+- `tenancy.erase_rows(max_rows, caller_clock)` deletes the bound tenant's rows, at most `max_rows` of one table a call.
+  The tables come from the catalog: every one with a `tenant_id`, but those of `tenancy.kept_after_erasure()`. The
+  caller names no table and no tenant, so a new table is erased with nothing to add.
+- `tenancy.continue_erasure(any_found, caller_clock)`: asked before each piece of another store is deleted. It refuses
+  while the tenant is on hold, and records that something was found.
+- `tenancy.end_erasure_look(caller_clock)`: records that nothing is left, after looking at every table itself.
+- `tenancy.count_tenant_rows()`: how many rows of the bound tenant each table has. It deletes nothing.
+
+All are `SECURITY DEFINER`, only `offboard_rt` may execute them, and it still holds no `DELETE`. Like those of #463,
+they refuse without a bound tenant and for an owner that row-level security would not bind; the ones that write also
+refuse a caller whose clock is a day away and a transaction that is not read committed. A refusal has the SQLSTATE
+`TE001` and a message for the operator.
+
+The policies that let a runtime role delete only delivered events and expired grants bind the owner too: a pending
+event would stay for good, and no error would say so. They now leave out the owner, who could drop them anyway.
+
+Revision ID: 9d3b6c1e8f47
+Revises: e2b7f4a91c60
+Create Date: 2026-12-26 07:00:00
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from alembic import op
+
+from horizon.core.db_roles import OFFBOARD, OWNER
+from horizon.core.tenant_tables import tenant_isolation_statements
+
+revision: str = "9d3b6c1e8f47"
+down_revision: str | Sequence[str] | None = "e2b7f4a91c60"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+TENANT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+SAFE = "SET search_path = pg_catalog, pg_temp SET timezone = 'UTC'"
+REFUSED = "USING ERRCODE = 'TE001'"
+
+BOUND = """
+    IF tenant IS NULL THEN
+        RAISE EXCEPTION 'no tenant is bound' USING ERRCODE = '42501';
+    END IF;
+    -- RLS binds the owner only while it is neither a superuser nor BYPASSRLS: refuse to run otherwise.
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+        RAISE EXCEPTION 'the owner of this function must be bound by row-level security' USING ERRCODE = '42501';
+    END IF;
+"""
+# The lock is the one that making a hold takes (tenancy.retention_hold_waits): a hold is seen here, or waits for this.
+GUARDS = f"""{BOUND}
+    IF caller_clock IS NULL OR caller_clock NOT BETWEEN now() - interval '1 day' AND now() + interval '1 day' THEN
+        RAISE EXCEPTION 'the clocks of the caller and the database differ: nothing is erased' {REFUSED};
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'the transaction must be read committed' USING ERRCODE = '25001';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('forecasting.run_pins:' || tenant::text, 0));
+    IF EXISTS (SELECT 1 FROM tenancy.retention_holds h WHERE h.tenant_id = tenant) THEN
+        RAISE EXCEPTION 'the tenant is on hold: nothing is erased until retention-hold --release' {REFUSED};
+    END IF;
+"""  # noqa: S608
+ERASING = f"""{GUARDS}
+    IF NOT EXISTS (SELECT 1 FROM tenancy.tenants t WHERE t.id = tenant AND t.status = 'erasing') THEN
+        RAISE EXCEPTION 'the erasure of this tenant has not begun, or is over' {REFUSED};
+    END IF;
+"""  # noqa: S608
+
+# Why each is kept: horizon.core.retention.KEPT_AFTER_ERASURE. A test compares the two.
+KEPT = """
+CREATE FUNCTION tenancy.kept_after_erasure() RETURNS SETOF text LANGUAGE sql IMMUTABLE AS $$
+    VALUES ('audit.events'), ('billing.usage_daily'), ('billing.usage_warnings'),
+           ('tenancy.closings'), ('tenancy.erasures'), ('tenancy.retention_holds')
+$$
+"""
+
+# Ordinary tables and the partitions that hold rows. `height`: the longest chain of foreign keys that ends in the
+# table, so a table comes after everything that references it. 50 means that the keys form a circle.
+TABLES = f"""
+CREATE FUNCTION tenancy.tables_of_tenants()
+RETURNS TABLE (relation regclass, table_name text, kept boolean, height integer)
+LANGUAGE sql STABLE {SAFE}
+AS $$
+    WITH RECURSIVE found AS (
+        SELECT c.oid, rn.nspname || '.' || r.relname AS table_name
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_class r ON r.oid = coalesce(pg_partition_root(c.oid)::oid, c.oid)
+        JOIN pg_namespace rn ON rn.oid = r.relnamespace
+        WHERE c.relkind = 'r' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+          AND EXISTS (SELECT 1 FROM pg_attribute a
+                      WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+    ), heights AS (
+        SELECT f.oid, 0 AS height FROM found f
+        UNION
+        SELECT k.confrelid, h.height + 1 FROM heights h
+        JOIN pg_constraint k ON k.contype = 'f' AND k.conrelid = h.oid AND k.confrelid <> h.oid
+        WHERE h.height < 50
+    )
+    SELECT f.oid::regclass, f.table_name, f.table_name IN (SELECT tenancy.kept_after_erasure()), max(h.height)
+    FROM found f JOIN heights h ON h.oid = f.oid GROUP BY f.oid, f.table_name
+$$
+"""  # noqa: S608
+
+COUNT = f"""
+CREATE FUNCTION tenancy.count_tenant_rows()
+RETURNS TABLE (table_name text, kept boolean, row_count bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    each record;
+BEGIN
+    {BOUND}
+    FOR each IN SELECT * FROM tenancy.tables_of_tenants() t ORDER BY t.table_name LOOP
+        table_name := each.table_name;
+        kept := each.kept;
+        EXECUTE format('SELECT count(*) FROM %s t WHERE t.tenant_id = $1', each.relation) INTO row_count USING tenant;
+        RETURN NEXT;
+    END LOOP;
+END
+$$
+"""  # noqa: S608
+
+BEGIN = f"""
+CREATE FUNCTION tenancy.begin_erasure(
+    closing uuid, slug_given text, reference_given text, other_stores jsonb, caller_clock timestamptz
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    found_status text;
+    found_slug text;
+    closed tenancy.closings;
+    in_tables jsonb;
+BEGIN
+    {GUARDS}
+    -- The lock of the commands that close and reopen a tenant (closings_table.lock_closing).
+    PERFORM pg_advisory_xact_lock(hashtextextended('tenancy.closing:' || tenant::text, 0));
+    SELECT t.status, t.slug INTO found_status, found_slug FROM tenancy.tenants t WHERE t.id = tenant FOR UPDATE;
+    IF found_status IS DISTINCT FROM 'closing' THEN
+        RAISE EXCEPTION 'the tenant is not closed, or its erasure has begun' {REFUSED};
+    END IF;
+    IF found_slug IS DISTINCT FROM slug_given THEN
+        RAISE EXCEPTION 'the slug is not this tenant''s' {REFUSED};
+    END IF;
+    SELECT c.* INTO closed FROM tenancy.closings c
+    WHERE c.tenant_id = tenant AND c.id = closing AND c.reopened_at IS NULL;
+    IF closed.id IS NULL THEN
+        RAISE EXCEPTION 'the closing is not the one this tenant is in' {REFUSED};
+    END IF;
+    IF closed.reference IS DISTINCT FROM reference_given THEN
+        RAISE EXCEPTION 'the reference is not that of the closing' {REFUSED};
+    END IF;
+    IF closed.erase_after > clock_timestamp() THEN
+        RAISE EXCEPTION 'the waiting period ends at % UTC', to_char(closed.erase_after, 'YYYY-MM-DD HH24:MI') {REFUSED};
+    END IF;
+    IF jsonb_typeof(other_stores) IS DISTINCT FROM 'object'
+       OR NOT other_stores ?& ARRAY['clickhouse', 'lake', 'identity_provider'] THEN
+        RAISE EXCEPTION 'what the other stores hold was not counted' {REFUSED};
+    END IF;
+    SELECT jsonb_object_agg(s.table_name, s.total) INTO in_tables FROM (
+        SELECT r.table_name, sum(r.row_count) AS total FROM tenancy.count_tenant_rows() r GROUP BY r.table_name
+    ) s;
+    INSERT INTO tenancy.erasures (tenant_id, closing_id, begun_at, found_at, held)
+    VALUES (tenant, closing, clock_timestamp(), clock_timestamp(),
+            other_stores || jsonb_build_object('postgresql', in_tables));
+    UPDATE tenancy.tenants t SET status = 'erasing' WHERE t.id = tenant;
+    DELETE FROM core.due_work d WHERE d.tenant_id = tenant;  -- nothing scheduled starts from here on
+END
+$$
+"""  # noqa: S608
+
+CONTINUE = f"""
+CREATE FUNCTION tenancy.continue_erasure(any_found boolean, caller_clock timestamptz) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER {SAFE}
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+BEGIN
+    {ERASING}
+    IF any_found IS NOT false THEN  -- not `found`, which PL/pgSQL sets itself
+        UPDATE tenancy.erasures e SET found_at = clock_timestamp(), erased_at = NULL WHERE e.tenant_id = tenant;
+    END IF;
+END
+$$
+"""  # noqa: S608
+
+# A row that another of the same table references waits for a later call. Each statement names the tenant, and forced
+# row-level security shows no other. Sequential scans are off, so that a call reads the tenant's rows by an index and
+# not everybody's: every such table has an index led by `tenant_id` (horizon.core.tenant_tables).
+ERASE = f"""
+CREATE FUNCTION tenancy.erase_rows(max_rows integer, caller_clock timestamptz)
+RETURNS TABLE (table_name text, erased integer)
+LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    each record;
+    unreferenced text;
+BEGIN
+    {ERASING}
+    IF max_rows IS NULL OR max_rows NOT BETWEEN 1 AND 10000 THEN
+        RAISE EXCEPTION 'max_rows must be between 1 and 10000' USING ERRCODE = '22023';
+    END IF;
+    FOR each IN SELECT * FROM tenancy.tables_of_tenants() t WHERE NOT t.kept ORDER BY t.height, t.table_name, t.relation
+    LOOP
+        IF each.height >= 50 THEN
+            RAISE EXCEPTION 'the foreign keys of % form a circle', each.table_name USING ERRCODE = '55000';
+        END IF;
+        SELECT coalesce(string_agg(format(
+            ' AND NOT EXISTS (SELECT 1 FROM %s r WHERE %s)', each.relation,
+            (SELECT string_agg(format('r.%I = s.%I', c.attname, p.attname), ' AND ')
+             FROM unnest(k.conkey, k.confkey) AS pair (child, parent)
+             JOIN pg_attribute c ON c.attrelid = k.conrelid AND c.attnum = pair.child
+             JOIN pg_attribute p ON p.attrelid = k.confrelid AND p.attnum = pair.parent)
+        ), ''), '') INTO unreferenced
+        FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = each.relation AND k.confrelid = each.relation;
+        EXECUTE format(
+            'DELETE FROM %1$s t WHERE t.tenant_id = $1 AND t.ctid = ANY (ARRAY('
+            'SELECT s.ctid FROM %1$s s WHERE s.tenant_id = $1%2$s LIMIT $2))', each.relation, unreferenced
+        ) USING tenant, max_rows;
+        GET DIAGNOSTICS erased = ROW_COUNT;
+        IF erased > 0 THEN
+            UPDATE tenancy.erasures e SET found_at = clock_timestamp(), erased_at = NULL WHERE e.tenant_id = tenant;
+            table_name := each.table_name;
+            RETURN NEXT;
+            RETURN;
+        END IF;
+    END LOOP;
+END
+$$
+"""  # noqa: S608
+
+END_LOOK = f"""
+CREATE FUNCTION tenancy.end_erasure_look(caller_clock timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql SECURITY DEFINER {SAFE} SET enable_seqscan = off
+AS $$
+DECLARE
+    tenant uuid := {TENANT};
+    each record;
+    left_over boolean;
+    since timestamptz;
+BEGIN
+    {ERASING}
+    FOR each IN SELECT * FROM tenancy.tables_of_tenants() t WHERE NOT t.kept LOOP
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s t WHERE t.tenant_id = $1)', each.relation)
+            INTO left_over USING tenant;
+        IF left_over THEN
+            RAISE EXCEPTION '% still has rows of the tenant: run the same command again', each.table_name {REFUSED};
+        END IF;
+    END LOOP;
+    UPDATE tenancy.erasures e SET erased_at = coalesce(e.erased_at, clock_timestamp()) WHERE e.tenant_id = tenant
+    RETURNING e.erased_at INTO since;
+    RETURN since;
+END
+$$
+"""  # noqa: S608
+
+HELPERS = ("tenancy.kept_after_erasure()", "tenancy.tables_of_tenants()")
+FUNCTIONS = (
+    "tenancy.count_tenant_rows()",
+    "tenancy.begin_erasure(uuid, text, text, jsonb, timestamptz)",
+    "tenancy.continue_erasure(boolean, timestamptz)",
+    "tenancy.erase_rows(integer, timestamptz)",
+    "tenancy.end_erasure_look(timestamptz)",
+)
+POLICIES = {
+    "delete_delivered ON core.outbox": "dispatched_at IS NOT NULL",
+    "delete_expired ON platform.grant_runs": "expires_at < now()",
+}
+OR_THE_OWNER = f"OR current_user = '{OWNER}'"
+
+
+def _statuses(*names: str) -> None:
+    op.execute("ALTER TABLE tenancy.tenants DROP CONSTRAINT tenants_status")
+    listed = ", ".join(f"'{name}'" for name in names)
+    op.execute(f"ALTER TABLE tenancy.tenants ADD CONSTRAINT tenants_status CHECK (status IN ({listed}))")
+
+
+def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    _statuses("active", "suspended", "closing", "erasing", "erased")
+    op.execute(
+        """
+        CREATE TABLE tenancy.erasures (
+            tenant_id uuid PRIMARY KEY REFERENCES tenancy.tenants (id),
+            closing_id uuid NOT NULL,
+            begun_at timestamptz NOT NULL,
+            held jsonb NOT NULL,          -- how much each store held when it began: numbers by table or prefix
+            found_at timestamptz NOT NULL CHECK (found_at >= begun_at),  -- when something was last found and erased
+            erased_at timestamptz CHECK (erased_at >= found_at),         -- since when a look finds nothing
+            FOREIGN KEY (tenant_id, closing_id) REFERENCES tenancy.closings (tenant_id, id)
+        )
+        """
+    )
+    for statement in tenant_isolation_statements("erasures", schema="tenancy"):
+        op.execute(statement)
+    op.execute(f"GRANT SELECT ON tenancy.erasures TO {OFFBOARD}")
+    for policy, condition in POLICIES.items():
+        op.execute(f"ALTER POLICY {policy} USING ({condition} {OR_THE_OWNER})")
+    for function in (KEPT, TABLES, COUNT, BEGIN, CONTINUE, ERASE, END_LOOK):
+        op.execute(function)
+    for signature in (*HELPERS, *FUNCTIONS):
+        op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
+    for signature in FUNCTIONS:
+        op.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO {OFFBOARD}")
+
+
+def downgrade() -> None:
+    # An erasure that began cannot be undone, and without its record it could not be finished.
+    op.execute("ALTER TABLE tenancy.erasures NO FORCE ROW LEVEL SECURITY")
+    op.execute(
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM tenancy.erasures) THEN "
+        "RAISE EXCEPTION 'the erasure of a tenant has begun: its record would be lost'; END IF; END $$"
+    )
+    for signature in (*reversed(FUNCTIONS), *reversed(HELPERS)):
+        op.execute(f"DROP FUNCTION {signature}")
+    for policy, condition in POLICIES.items():
+        op.execute(f"ALTER POLICY {policy} USING ({condition})")
+    op.execute("DROP TABLE tenancy.erasures")
+    _statuses("active", "suspended", "closing")
