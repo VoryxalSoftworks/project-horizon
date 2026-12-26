@@ -4,20 +4,28 @@ database, with the other stores in memory. The real stores are in test_tenant_er
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from erasure_support import REFERENCE, Connect, closed
+from erasure_support import REFERENCE, Connect, address_rule, closed, later
 from test_ingestion import new_tenant, runtime
 from test_tenant_closing import ACTOR, Directory, recorded, status
 
 from horizon.core.db_roles import ADMIN, API, OFFBOARD
+from horizon.core.http.pagination import PageParams
+from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.entrypoints import admin as commands
+from horizon.entrypoints.scheduler import starters
+from horizon.modules.audit import api as audit
 from horizon.modules.tenancy import api as tenancy
 from horizon.modules.tenancy.application.erasure import BeforeEach
 from horizon.modules.tenancy.domain.erasure import Held
@@ -38,7 +46,9 @@ class Store:
     items: int = 3
     refuses: tuple[str, ...] = ()
     fails: list[str] = field(default_factory=list)  # calls that fail, once each
-    after: Callable[[], Awaitable[None]] | None = None  # runs after the first piece went
+    after: Callable[[], Awaitable[None]] | None = None  # runs after each piece went
+    left: tuple[str, ...] = ()  # what `held` does not count
+    refill: int = 0  # written again right after the store was emptied, once
 
     def _call(self, name: str) -> None:
         if name in self.fails:
@@ -48,6 +58,9 @@ class Store:
     async def refusals(self) -> Sequence[str]:
         self._call("refusals")
         return self.refuses
+
+    async def traces(self) -> Sequence[str]:
+        return self.left
 
     async def held(self) -> Held:
         self._call("held")
@@ -63,6 +76,7 @@ class Store:
             if self.after is not None:
                 await self.after()
             self._call("erase")
+        self.items, self.refill = self.refill, 0
         return gone
 
 
@@ -71,6 +85,7 @@ class Workflows:
     log: list[str]
     running: list[str] = field(default_factory=lambda: ["daily-audit"])
     fails: bool = False
+    restarts: list[str] = field(default_factory=list)  # started again right after the others were ended
 
     async def open(self) -> Sequence[str]:
         return self.running
@@ -80,7 +95,7 @@ class Workflows:
         if self.fails:
             self.fails = False
             raise Broken("temporal does not answer")
-        ended, self.running = len(self.running), []
+        ended, self.running, self.restarts = len(self.running), self.restarts, []
         return ended
 
 
@@ -89,6 +104,7 @@ class Members(Directory):
 
     linked = False
     managed: frozenset[UUID] = frozenset()
+    joins: str | None = None  # the address of a user who joins every organization once the first account is deleted
 
     async def has_identity_provider(self, organization_id: str) -> bool:
         return self.linked
@@ -99,6 +115,9 @@ class Members(Directory):
     async def delete_account(self, user_id: UUID) -> None:
         self._call("delete_account")
         self.users.pop(user_id, None)
+        if self.joins is not None:
+            self.user(self.joins, *self.organizations)
+            self.joins = None
 
     async def delete(self, organization_id: str) -> None:
         self.organizations = {tenant: each for tenant, each in self.organizations.items() if each.id != organization_id}
@@ -122,7 +141,10 @@ class Case:
 
     @property
     def stores(self) -> list[tenancy.ErasedStore]:
-        return [self.clickhouse, self.lake, tenancy.IdentityStore(self.directory, self.acme.tenant_id)]
+        async def known_users() -> list[UUID]:
+            return await tenancy.known_users(self.offboard, self.acme)
+
+        return [self.clickhouse, self.lake, tenancy.IdentityStore(self.directory, self.acme.tenant_id, known_users)]
 
     async def erase(self, **given: object) -> tenancy.Erased:
         named = {"slug": "acme", "reference": REFERENCE, "closing_id": self.closing} | given
@@ -243,7 +265,7 @@ def test_a_stop_at_any_step_is_completed_by_the_same_command(
             with pytest.raises((Broken, tenancy.IdentityProviderUnavailable)):
                 await case.erase()
         assert await status(case.api, case.acme) == "erasing"
-        with pytest.raises(tenancy.ErasureRefused, match="not all this tenant's"):
+        with pytest.raises(tenancy.ErasureRefused, match="not both this tenant's"):
             await case.erase(slug="globex")
 
         done = await case.erase()
@@ -261,10 +283,10 @@ def test_nothing_begins_while_something_is_in_the_way_or_cannot_be_checked(
     migrated: str, connect: Connect, tenants: list[TenantContext]
 ) -> None:
     async def scenario(case: Case) -> None:
-        wrong = "not all this tenant's"
+        wrong = "not both this tenant's"
         await case.refused(wrong, slug="globex")
         await case.refused(wrong, reference="REQ-2")
-        await case.refused(wrong, closing_id=uuid4())
+        await case.refused("not the one this tenant is in", closing_id=uuid4())
 
         for store in (case.clickhouse, case.lake):
             for call in ("refusals", "held"):
@@ -297,11 +319,49 @@ def test_nothing_begins_while_something_is_in_the_way_or_cannot_be_checked(
         await case.refused("on hold")
         assert "the tenant is on hold" in (await case.preview()).refusals
         await case.admin.execute("DELETE FROM tenancy.retention_holds")
+        left_before = case.directory.user("left@acme.test")  # in no organization any more
+        async with case.offboard.transaction(case.acme) as connection:
+            target = ("user", left_before.id)
+            await audit.record(connection, case.acme.tenant_id, ACTOR, "member.removed", target=target)
+        await case.refused(f"user {left_before.id} left the tenant before")
+        await case.directory.delete_account(left_before.id)
         kept = case.directory.organizations.pop(case.acme.tenant_id)
         await case.refused("no organization")
         case.directory.organizations[case.acme.tenant_id] = kept
         assert (await case.preview()).refusals == ()
-        assert await recorded(case.api, case.acme) == []
+        assert await recorded(case.api, case.acme) == [("member.removed", "test")]
+
+    on_a_closed_tenant(tenants, connect, migrated, scenario)
+
+
+@pytest.mark.parametrize("late", ["clickhouse", "lake", "workflow", "member", "enabled"])
+def test_what_comes_back_during_an_erasure_is_not_reported_as_gone(
+    migrated: str, connect: Connect, tenants: list[TenantContext], late: str
+) -> None:
+    async def scenario(case: Case) -> None:
+        async def enable() -> None:
+            await case.directory.enable_organization(f"kc-{case.acme.tenant_id}", enabled=True)
+
+        if late in ("clickhouse", "lake"):
+            getattr(case, late).refill = 1
+        elif late == "workflow":
+            case.workflows.restarts = ["forecast-run"]
+        elif late == "member":
+            case.directory.joins = "late@acme.test"
+        else:
+            case.lake.after = enable
+        match = {
+            "workflow": "workflow of the tenant was started",
+            "member": "has members again",
+            "enabled": "enabled again",
+        }.get(late, f"{late} has something of the tenant again")
+        with pytest.raises(tenancy.ErasureRefused, match=match):
+            await case.erase()
+        assert await case.admin.fetchval("SELECT erased_at FROM tenancy.erasures") is None
+
+        case.lake.after = None
+        await case.directory.enable_organization(f"kc-{case.acme.tenant_id}", enabled=False)
+        assert (await case.erase()).erasure.erased_at is not None
 
     on_a_closed_tenant(tenants, connect, migrated, scenario)
 
@@ -381,5 +441,124 @@ def test_an_erased_tenant_takes_no_more_writes_of_operators(
         with pytest.raises(tenancy.TenantErased):
             await tenancy.refuse_erased(case.api, case.acme)
         await tenancy.refuse_erased(case.api, case.globex)
+
+        settings, acme = load_settings(), case.acme.tenant_id
+        for command in (
+            commands._set_plan(settings, acme, "enterprise", None, None),
+            commands._enroll(settings, [acme]),
+            commands._enroll_retention(settings, [acme]),
+            commands._enroll_audit(settings, [acme]),
+            commands._redrive_outbox(settings, acme, None),
+            commands._redrive(settings, acme, uuid4()),
+            commands._refuse_erased(settings, [acme]),  # clickhouse-identities
+        ):
+            with pytest.raises(tenancy.TenantErased):
+                await command
+        assert await case.rows() == 1
+        assert await case.admin.fetchval("SELECT count(*) FROM core.due_work WHERE tenant_id = $1", acme) == 0
+
+    on_a_closed_tenant(tenants, connect, migrated, scenario)
+
+
+@dataclass
+class Locked:
+    """The locked certificates, in memory."""
+
+    kept: dict[tuple[UUID, datetime], bytes] = field(default_factory=dict)
+
+    async def keep(self, tenant_id: UUID, erased_at: datetime, body: bytes) -> bytes:
+        return self.kept.setdefault((tenant_id, erased_at), body)
+
+    async def read(self, tenant_id: UUID, erased_at: datetime) -> bytes:
+        return self.kept[tenant_id, erased_at]
+
+
+async def certify(case: Case, locked: Locked, **given: str) -> tenancy.Certificate:
+    named = {"slug": "acme", "reference": REFERENCE} | given
+    return await tenancy.certify_tenant(
+        case.offboard,
+        case.acme,
+        **named,
+        actor=ACTOR,
+        stores=case.stores,
+        workflows=case.workflows,
+        certificates=locked,
+    )
+
+
+def test_the_certificate_says_what_went_and_what_stays(
+    migrated: str, connect: Connect, tenants: list[TenantContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(case: Case) -> None:
+        locked = Locked()
+        with pytest.raises(tenancy.ErasureRefused):
+            await certify(case, locked)  # nothing was erased
+        await case.erase()
+        await later(case.admin, case.acme.tenant_id, 8)
+        await case.admin.execute("DROP FUNCTION IF EXISTS audit.address_retention()")  # as before #498
+        with pytest.raises(tenancy.ErasureRefused, match="addresses and browsers of the audit log after 6 months"):
+            await certify(case, locked)
+        assert locked.kept == {}
+        await address_rule(case.admin)
+
+        for store in (case.clickhouse, case.lake):
+            store.items = 1
+            with pytest.raises(tenancy.ErasureRefused, match=f"{store.name} has something"):
+                await certify(case, locked)
+            store.items, store.left = 0, ("an old version",)
+            with pytest.raises(tenancy.ErasureRefused, match="an old version"):
+                await certify(case, locked)
+            store.left = ()
+        case.workflows.running = ["daily-audit"]
+        with pytest.raises(tenancy.ErasureRefused, match="workflow"):
+            await certify(case, locked)
+        case.workflows.running = []
+        with pytest.raises(tenancy.ErasureRefused, match="not both"):
+            await certify(case, locked, slug="globex")
+        assert (locked.kept, await status(case.api, case.acme)) == ({}, "erasing")
+
+        # The certificate is locked and the database does not learn it: the next command finishes with the same one.
+        with monkeypatch.context() as patch:
+
+            async def fail(*_: object, **__: object) -> datetime:
+                raise Broken
+
+            patch.setattr(erasures_table, "certify", fail)
+            with pytest.raises(Broken):
+                await certify(case, locked)
+        [first] = locked.kept.values()
+        issued = await certify(case, locked)
+        assert (issued.body, issued.sha256) == (first, hashlib.sha256(first).hexdigest())
+        assert (await certify(case, locked)).sha256 == issued.sha256  # given again
+        with pytest.raises(tenancy.ErasureRefused, match="not both"):
+            await certify(case, locked, reference="REQ-2")
+        with pytest.raises(tenancy.ErasureRefused, match="certificate was issued"):
+            await case.erase()
+
+        said = json.loads(issued.body)
+        assert said["tenant"] == {"id": str(case.acme.tenant_id), "slug": "acme", "name": "Acme"}
+        assert said["held_when_it_began"]["clickhouse"] == {"things": 3}
+        assert said["held_when_it_began"]["postgresql"]["billing.subscriptions"] == 1
+        kept = {each["what"]: each for each in said["kept"]}
+        assert set(kept) == {"audit.events", "tenancy.closings", "tenancy.erasures"}
+        now = datetime.now(UTC)
+        assert kept["audit.events"]["until"] >= f"{now.year + 5}-{now.month:02d}-28"
+        assert said["backups_until"] == (now - timedelta(days=8) + timedelta(days=36)).date().isoformat()
+        assert said["does_not_prove"]
+        text = issued.for_the_customer
+        assert "CERTIFICADO DE ELIMINAÇÃO DE DADOS" in text and issued.sha256 in text
+        assert "billing.subscriptions: 1" in text and "Registro de auditoria" in text
+
+        found, _ = await audit.list_events(case.api, case.acme, audit.EventFilter(), PageParams(limit=1, cursor=None))
+        assert (found[0].action, found[0].details["sha256"]) == ("tenant.erasure_certified", issued.sha256)
+        locked.kept = dict.fromkeys(locked.kept, b"{}")
+        with pytest.raises(tenancy.ErasureRefused, match="tampering"):
+            await certify(case, locked)
+
+        # The scheduler looks each month at what is kept, and starts no workflow for it.
+        kinds = starters(case.api, cast(Any, None), cast(Any, None))
+        start = kinds[tenancy.ERASED_RECORDS_KIND]
+        due = await start(case.acme, "records", now, now)
+        assert due is not None and (due.day, due.month) == (1, now.month % 12 + 1)
 
     on_a_closed_tenant(tenants, connect, migrated, scenario)

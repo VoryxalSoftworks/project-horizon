@@ -3,7 +3,9 @@ role, what they print and exit codes. What they erase is in tests/migrations/tes
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -13,6 +15,7 @@ from horizon.core.db_roles import API, OFFBOARD
 from horizon.core.settings import Settings
 from horizon.entrypoints import admin
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.domain.certificate import Facts, certificate
 
 TENANT, CLOSING = UUID("01937a2b-0000-7000-8000-000000000001"), UUID("01937a2b-0000-7000-8000-000000000002")
 AT = datetime(2027, 1, 15, 9, tzinfo=UTC)
@@ -78,6 +81,64 @@ def test_the_preview_lists_what_is_held_and_every_refusal(
     assert ("FOR GOOD" in out) is not bool(refusals)
 
 
+CERTIFY = ["tenant-certify", "--tenant", str(TENANT), "--slug", "acme", "--reference", "REQ-1", "--output"]
+
+
+def test_a_certificate_is_written_to_a_new_file_and_never_over_another(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    issued = tenancy.Certificate(_document(), "ab" * 32)
+
+    async def certify(settings: Settings, *named: object) -> tenancy.Certificate:
+        assert (settings.pg_user, settings.audit_bucket, *named) == (
+            OFFBOARD,
+            "horizon-audit-local",
+            TENANT,
+            "acme",
+            "REQ-1",
+        )
+        return issued
+
+    monkeypatch.setattr(admin, "_certify_tenant", certify)
+    output = tmp_path / "certificado.txt"
+    assert admin.main([*CERTIFY, str(output)]) == 0
+    said = capsys.readouterr().out
+    assert issued.sha256 in said and "audit-seal" in said
+    written = output.read_text(encoding="utf-8")
+    assert "Cliente: Acme (acme)" in written and "forecast: 7" in written
+    assert "Endereço IP e navegador no registro de auditoria: até 15/07/2027" in written
+    assert "Um bloqueio (CASE-1) mantém esses registros por mais tempo" in written
+    assert "existir até 20/02/2027" in written
+
+    assert admin.main([*CERTIFY, str(output)]) == 1
+    assert output.read_text(encoding="utf-8") == written
+
+
+def _document() -> bytes:
+    held = {"clickhouse": {"forecast": 7, "plan_edits": 0}, "lake": {"raw": {"objects": 2, "bytes": 10}}}
+    kept = {"audit.events": 3, "billing.usage_daily": 2, "tenancy.retention_holds": 1, "tenancy.closings": 0}
+    facts = Facts(kept, date(2026, 12, 31), datetime(2027, 7, 15, tzinfo=UTC), "CASE-1")
+    return certificate(
+        tenancy.Tenant(TENANT, "acme", "Acme", "erasing", AT),
+        tenancy.Closing(CLOSING, "REQ-1", AT, AT, None),
+        tenancy.Erasure(CLOSING, AT, held, AT, AT),
+        facts,
+        issued_at=datetime(2027, 1, 24, 9, tzinfo=UTC),
+    )
+
+
+def test_a_certificate_dates_the_end_of_each_thing_kept() -> None:
+    said = json.loads(_document())
+    until = {each["what"]: each["until"] for each in said["kept"]}
+    assert until == {
+        "audit.events": "2032-02-01",  # 5 years after the end of January 2027, the month of its last event
+        "billing.usage_daily": "2032-01-01",  # and of December 2026
+        "tenancy.retention_holds": None,
+    }
+    assert said["backups_until"] == "2027-02-20"  # 35 days after 2027-01-15, and a day more
+    assert said["held_when_it_began"]["lake"] == {"raw": {"objects": 2, "bytes": 10}}
+
+
 def test_an_erasure_never_skips_a_store_that_is_not_set(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -98,9 +159,11 @@ def test_an_erasure_never_skips_a_store_that_is_not_set(
         (["audit-enroll", "--tenant", str(TENANT)], "_enroll_audit"),
     ],
 )
-def test_a_command_that_writes_for_an_erased_tenant_is_refused(
+def test_a_refusal_for_an_erased_tenant_is_told_and_exits_1(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], function: str
 ) -> None:
+    """That each of these functions does refuse one is in tests/migrations/test_tenant_erasure_service.py."""
+
     async def refused(settings: Settings, *_: object) -> None:
         assert settings.pg_user == API
         raise tenancy.TenantErased("nothing is written for it")

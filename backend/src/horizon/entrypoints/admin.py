@@ -24,6 +24,8 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin tenant-erase-preview --tenant <id>
     python -m horizon.entrypoints.admin tenant-erase --tenant <id> --slug acme --reference <request id>
         --closing <closing id>
+    python -m horizon.entrypoints.admin tenant-certify --tenant <id> --slug acme --reference <request id>
+        --output <new file>
     python -m horizon.entrypoints.admin user-export --user <id> --reference <request id> --output <new file>
     python -m horizon.entrypoints.admin user-correct --user <id> --reference <request id> --changes <JSON file>
     python -m horizon.entrypoints.admin user-delete --user <id> --reference <request id> --email-file <file>
@@ -92,6 +94,8 @@ the tenant's slug besides its id, and run with the database role `offboard_rt`, 
 `tenant-erase` erases a closed tenant once the 14 days are over, FOR GOOD, in ClickHouse, the lake, Keycloak and
 PostgreSQL (ADR-0028). It wants the id of the closing too, which `tenant-erase-preview` prints with what each store
 holds and every reason to refuse. The same command goes on after a stop, and once done looks for what was written since.
+`tenant-certify` issues the certificate, at least 7 days later, when no store has anything of the tenant; it locks a
+copy in the audit bucket (HORIZON_AUDIT_BUCKET), and the same command writes the customer's text again.
 It needs the settings of every store, the ClickHouse administrator's included, and the lake identity `offboard`.
 `user-export`, `user-correct` and `user-delete` answer a user who asks for their data, its correction or its deletion
 (ADR-0027, docs/04-operations/data-subject-requests.md), in Keycloak and in every tenant, with the database role
@@ -118,7 +122,7 @@ import os
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -167,7 +171,7 @@ _MEMBERS = frozenset({"deactivate-user", "remove-member", "set-member-roles", "m
 # Commands that end or restore a tenant's access, with a database role of their own (ADR-0026).
 _CLOSING = frozenset({"tenant-close", "tenant-reopen"})
 # Commands that erase a closed tenant, with the same role (ADR-0028).
-_ERASING = frozenset({"tenant-erase-preview", "tenant-erase"})
+_ERASING = frozenset({"tenant-erase-preview", "tenant-erase", "tenant-certify"})
 # Commands that answer a data subject, with a database role of their own (ADR-0027).
 _SUBJECT = frozenset({"user-export", "user-correct", "user-delete"})
 _NEW_ADMIN = "make someone one with set-member-roles --role tenant-admin"
@@ -200,6 +204,15 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
         await _enroll_retention_of(unit_of_work, tenant.id)
         await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         return tenant
+    finally:
+        await engine.dispose()
+
+
+async def _refuse_erased(settings: Settings, tenant_ids: Sequence[UUID]) -> None:
+    engine = create_database_engine(settings)
+    try:
+        for tenant_id in tenant_ids:
+            await tenancy.refuse_erased(UnitOfWork(engine), operator_context(tenant_id))
     finally:
         await engine.dispose()
 
@@ -473,13 +486,18 @@ async def _erasure(
     try:
         async with httpx.AsyncClient(timeout=_IDENTITY_TIMEOUT) as http:
             directory = tenancy.KeycloakOrganizations.from_settings(settings, http)
+            unit_of_work = UnitOfWork(engine)
+
+            async def known_users() -> list[UUID]:
+                return await tenancy.known_users(unit_of_work, context)
+
             stores: list[tenancy.ErasedStore] = [
                 tenancy.ClickHouseStore(clickhouse, administrator, identities, context),
                 tenancy.LakeStore(storage, context),
-                tenancy.IdentityStore(directory, tenant_id),
+                tenancy.IdentityStore(directory, tenant_id, known_users),
             ]
             workflows = tenancy.TemporalWorkflows(await connect(settings), context)
-            yield UnitOfWork(engine), context, stores, workflows
+            yield unit_of_work, context, stores, workflows
     finally:
         storage.close()
         await clickhouse.aclose()
@@ -508,6 +526,27 @@ async def _erase_tenant(
             workflows=workflows,
             allowed=[audit.AUDIT_KIND],
         )
+
+
+async def _certify_tenant(settings: Settings, tenant_id: UUID, slug: str, reference: str) -> tenancy.Certificate:
+    if settings.audit_bucket is None:
+        raise SettingsError("set HORIZON_AUDIT_BUCKET")
+    bucket = ObjectStorage.from_settings(settings.model_copy(update={"s3_bucket": settings.audit_bucket}))
+    locked_for = timedelta(days=settings.audit_lock_days) if settings.audit_lock_days else tenancy.LOCKED_FOR
+    try:
+        async with _erasure(settings, tenant_id) as (unit_of_work, context, stores, workflows):
+            return await tenancy.certify_tenant(
+                unit_of_work,
+                context,
+                slug=slug,
+                reference=reference,
+                actor=Actor.operator("tenant-certify"),
+                stores=stores,
+                workflows=workflows,
+                certificates=tenancy.Certificates(bucket, locked_for=locked_for),
+            )
+    finally:
+        bucket.close()
 
 
 async def _export_user(settings: Settings, user_id: UUID, reference: str) -> tenancy.Export:
@@ -795,6 +834,19 @@ def _subject_command(arguments: argparse.Namespace, settings: Settings) -> int:
 
 
 def _erasure_command(arguments: argparse.Namespace, settings: Settings) -> int:
+    if arguments.command == "tenant-certify":
+        issued = asyncio.run(_certify_tenant(settings, arguments.tenant, arguments.slug, arguments.reference))
+        try:  # it is issued by now, and the same command gives it again
+            with arguments.output.open("x", encoding="utf-8") as file:
+                file.write(issued.for_the_customer)
+        except OSError as error:
+            print(
+                f"tenant-certify: issued, but the output must be a new file ({type(error).__name__})", file=sys.stderr
+            )
+            return 1
+        print(f"certified; audited. SHA-256 of the locked certificate: {issued.sha256}")
+        print("tomorrow: audit-seal and audit-check for this tenant, then schedule the deletion of its key")
+        return 0
     if arguments.command == "tenant-erase":
         erased = asyncio.run(
             _erase_tenant(settings, arguments.tenant, arguments.slug, arguments.reference, arguments.closing)
@@ -803,7 +855,8 @@ def _erasure_command(arguments: argparse.Namespace, settings: Settings) -> int:
             print(f"{store}: {count} erased")
         if not erased.now:
             print("nothing of the tenant was left")
-        print(f"nothing is left since {erased.erasure.erased_at:%Y-%m-%d %H:%M} UTC. Run this again tomorrow, to look")
+        print(f"nothing is left since {erased.erasure.erased_at:%Y-%m-%d %H:%M} UTC. Run this again tomorrow, to look,")
+        print("and tenant-certify once 7 days went by and the lake removed its old versions (about 9 days)")
         return 0
     found = asyncio.run(_preview_erasure(settings, arguments.tenant))
     print(f"tenant {found.tenant.id} ({found.tenant.slug}, {found.tenant.name}): {found.tenant.status}")
@@ -910,7 +963,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     erase_tenant.add_argument("--reference", required=True, help="the reference it was closed with")
     erase_tenant.add_argument("--closing", type=UUID, required=True, help="the closing's id, from the preview")
-    for command in (close, reopen, erase_tenant):
+    certify = commands.add_parser(
+        "tenant-certify", help="look in every store again, 7 days after the erasure, and issue its certificate"
+    )
+    certify.add_argument("--reference", required=True, help="the reference it was closed with")
+    certify.add_argument("--output", type=Path, required=True, help="a new file: the certificate for the customer")
+    for command in (close, reopen, erase_tenant, certify):
         command.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
         command.add_argument("--slug", required=True, help="the tenant's slug, typed: it must match the id")
     export = commands.add_parser("user-export", help="write what is held about a user to a new file")
@@ -994,7 +1052,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("clickhouse-identities: name tenants with --tenant or --tenants-file", file=sys.stderr)
             return 2
         try:
-            asyncio.run(_provision(_admin_settings(), tenant_ids, keep_previous=not arguments.retire_previous))
+            settings = _admin_settings()
+            if settings.database_configured:  # it would make again the loading user that an erasure dropped
+                asyncio.run(_refuse_erased(settings, tenant_ids))
+            asyncio.run(_provision(settings, tenant_ids, keep_previous=not arguments.retire_previous))
+        except tenancy.TenantErased as error:
+            print(f"{error.code}: {error}", file=sys.stderr)
+            return 1
         except (SettingsError, ClickHouseError) as error:
             print(f"clickhouse: {error}", file=sys.stderr)
             return 1

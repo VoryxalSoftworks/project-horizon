@@ -375,7 +375,7 @@ def test_a_closed_tenant_s_work_waits_and_goes_on_once_reopened(migrated: str, t
                     await put_due(connection, tenant.tenant_id, kind, "item", long_ago)
 
         theirs = {(globex.tenant_id, kind) for kind in kinds}
-        assert await tick() == theirs | {(acme.tenant_id, audit.AUDIT_KIND)}
+        assert await tick() == theirs | {(acme.tenant_id, kind) for kind in WHILE_CLOSED}
         assert await tick() == set()  # put off, not taken at every tick
         assert await due_lag(api.engine) == timedelta(0)  # and no alert that the scheduler is late
 

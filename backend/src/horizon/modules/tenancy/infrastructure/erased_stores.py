@@ -27,6 +27,9 @@ class ClickHouseStore:
         await clickhouse_erasure.check_sight(self.clickhouse, self.admin, self.identities, self.context)
         return ()
 
+    async def traces(self) -> Sequence[str]:
+        return ()  # `held` counts the rows that a delete only marked
+
     async def held(self) -> Held:
         return await clickhouse_erasure.count_rows(self.clickhouse, self.admin, self.context)
 
@@ -44,6 +47,11 @@ class LakeStore:
 
     async def refusals(self) -> Sequence[str]:
         return ()  # `held` fails when the store does not answer or refuses the listing
+
+    async def traces(self) -> Sequence[str]:
+        if await lake_erasure.lingers(self.storage, self.context):
+            return ["the lake still has old versions, delete markers or unfinished uploads: its lifecycle removes them"]
+        return ()
 
     async def held(self) -> Held:
         return await lake_erasure.count_objects(self.storage, self.context)

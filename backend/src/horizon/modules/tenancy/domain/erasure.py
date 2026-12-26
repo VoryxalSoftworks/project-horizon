@@ -23,6 +23,8 @@ class Erasure:
     held: Mapping[str, Held]  # by store, when it began
     found_at: datetime  # when something was last found and erased
     erased_at: datetime | None  # since when a look at every store finds nothing
+    certified_at: datetime | None = None
+    certificate_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

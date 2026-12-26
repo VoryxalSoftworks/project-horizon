@@ -5,38 +5,47 @@ database, bucket, realm or namespace that this test makes and removes. Run `make
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import json
+import os
 import re
 import secrets
 import sys
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import urlsplit
 
 import asyncpg
 import httpx
 import pytest
 import test_cross_tenant_storage as storage
-from erasure_support import REFERENCE, Connect, closed, rows_of
+from erasure_support import REFERENCE, Connect, address_rule, closed, later, rows_of
+from minio.credentials import StaticProvider
+from minio.minioadmin import MinioAdmin
+from pydantic import SecretStr
 from temporalio.client import Client
 from temporalio.common import SearchAttributePair, TypedSearchAttributes
 from test_clickhouse_projections import Serving, serving
-from test_tenant_erasure_stores import bucket, fingerprints, put, versions  # noqa: F401 - `bucket` is a fixture
+from test_tenant_erasure_stores import bucket, fingerprints, purge, put, versions  # noqa: F401 - `bucket` is a fixture
 
 from horizon.core.clickhouse import provision_tenant
 from horizon.core.db_roles import ADMIN, OFFBOARD
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.retention import KEPT_AFTER_ERASURE
-from horizon.core.settings import load_settings
+from horizon.core.settings import load_settings, local_lake_credentials
 from horizon.core.temporal import connect as temporal
 from horizon.core.tenancy import TenantContext
 from horizon.core.workflows.conventions import TENANT_ID
 from horizon.core.workflows.ending import open_workflows
 from horizon.entrypoints import admin as commands
 from horizon.modules.tenancy import api as tenancy
+from horizon.modules.tenancy.infrastructure.certificates import Certificates
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[3]
@@ -75,6 +84,41 @@ def realm(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
         root.close()
 
 
+@pytest.fixture
+def audit_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+    bucket: tuple[ObjectStorage, ObjectStorage],  # noqa: F811
+) -> Iterator[ObjectStorage]:
+    """A new bucket with Object Lock, which HORIZON_AUDIT_BUCKET names, for the identity of `bucket`. Certificates are
+    locked in it for seconds, so that it can be removed."""
+    lake_local = _load("lake_local_for_certificates", ROOT / "tools/lake_local.py")
+    settings, root = load_settings(local_database_role=ADMIN), local_lake_credentials(ADMIN)
+    assert root is not None and settings.s3_endpoint is not None
+    admin = bucket[0]
+    name = f"erasure-audit-{secrets.token_hex(6)}"
+    own = os.environ["HORIZON_S3_ACCESS_KEY"], os.environ["HORIZON_S3_SECRET_KEY"]
+    users = MinioAdmin(endpoint=urlsplit(settings.s3_endpoint).netloc, credentials=StaticProvider(*root), secure=False)
+    admin._client.create_bucket(Bucket=name, ObjectLockEnabledForBucket=True)
+    held = ObjectStorage.from_settings(
+        settings.model_copy(
+            update={"s3_bucket": name, "s3_access_key": SecretStr(root[0]), "s3_secret_key": SecretStr(root[1])}
+        )
+    )
+    monkeypatch.setenv("HORIZON_AUDIT_BUCKET", name)
+    monkeypatch.setattr(
+        tenancy, "Certificates", lambda storage, locked_for: Certificates(storage, locked_for=timedelta(seconds=5))
+    )
+    try:
+        lake_local._user(users, name, own, lake_local.policy("certificate", name))
+        yield held
+    finally:
+        time.sleep(6)
+        purge(held, "")
+        held._client.delete_bucket(Bucket=name)
+        users.detach_policy([name], user=own[0])
+        users.policy_remove(name)
+
+
 async def open_one(client: Client, tenant: uuid.UUID) -> None:
     """An open workflow of the tenant, on a queue that no worker takes from."""
     await client.start_workflow(
@@ -89,6 +133,7 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
     migrated: str,
     clickhouse_database: str,
     bucket: tuple[ObjectStorage, ObjectStorage],  # noqa: F811
+    audit_bucket: ObjectStorage,
     realm: ModuleType,
     connect: Connect,
 ) -> None:
@@ -165,6 +210,23 @@ def test_one_tenant_goes_from_every_store_and_another_keeps_everything(
                 assert not [each for each in versions(lake, f"tenant={acme.tenant_id}/") if each[2]]  # none is current
                 again = await commands._erase_tenant(settings, acme.tenant_id, "acme", REFERENCE, closing)
                 assert again.now == {}
+
+                async def certify() -> tenancy.Certificate:
+                    return await commands._certify_tenant(settings, acme.tenant_id, "acme", REFERENCE)
+
+                await later(admin, acme.tenant_id, 8)
+                with pytest.raises(tenancy.ErasureRefused, match="old versions, delete markers"):
+                    await certify()
+                purge(lake, f"tenant={acme.tenant_id}/")  # as the bucket's lifecycle does
+                await address_rule(admin)
+                issued = await certify()
+                assert (await certify()).sha256 == issued.sha256
+                [(key, version, _)] = versions(audit_bucket, "")
+                assert key.startswith(f"audit/tenant={acme.tenant_id}/certificate-")
+                assert hashlib.sha256(await audit_bucket.get_version(key, version)).hexdigest() == issued.sha256
+                lock = await audit_bucket.retention(key, version)
+                assert lock is not None and lock.mode == "COMPLIANCE"
+                assert await globex_has(admin, s, tables) == before
         finally:
             await admin.close()
 

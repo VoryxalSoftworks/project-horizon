@@ -109,4 +109,4 @@ async def refuse_erased(unit_of_work: UnitOfWork, context: TenantContext) -> Non
     async with unit_of_work.transaction(context) as connection:
         tenant = await select_tenant(connection, context.tenant_id)
     if tenant is not None and tenant.status in ("erasing", "erased"):
-        raise TenantErased("the tenant's data is being erased, or was: nothing is written for it")
+        raise TenantErased(f"the data of tenant {tenant.id} is being erased, or was: nothing is written for it")

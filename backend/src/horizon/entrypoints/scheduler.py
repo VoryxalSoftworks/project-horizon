@@ -51,6 +51,7 @@ from horizon.modules.forecasting.workflows.retention_starter import start_due_re
 from horizon.modules.forecasting.workflows.starter import start_forecast_run
 from horizon.modules.notifications import api as notifications
 from horizon.modules.planning import api as planning
+from horizon.modules.tenancy import api as tenancy
 from horizon.modules.webhooks import api as webhooks
 
 logger = logging.getLogger("horizon.scheduler")
@@ -100,6 +101,10 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         del due_at  # the starter reads what is due
         return await webhooks.start_due_webhooks(client, grants, runs, unit_of_work, context, item_id, now)
 
+    async def erased_records(context: TenantContext, item_id: str, due_at: datetime, now: datetime) -> datetime | None:
+        del item_id, due_at  # one row a tenant; the function goes by the database's clock
+        return await tenancy.expire_erased_records(unit_of_work, context, now)
+
     return {
         SCHEDULE_KIND: forecast_run,
         billing.DAILY_KIND: daily_usage,
@@ -109,15 +114,16 @@ def starters(unit_of_work: UnitOfWork, client: Client, grants: TenantGrants) -> 
         planning.PLAN_RETENTION_KIND: plan_retention,
         notifications.MAIL_KIND: notification_mail,
         webhooks.WEBHOOK_KIND: webhook_delivery,
+        tenancy.ERASED_RECORDS_KIND: erased_records,
         idempotency_purge.KIND: idempotency_purge.purge_starter(unit_of_work, client, grants),
         grant_runs_purge.KIND: grant_runs_purge.purge_starter(unit_of_work, client, grants),
         outbox_dispatch.KIND: outbox_dispatch.dispatch_starter(unit_of_work, client, grants),
     }
 
 
-# Work that goes on while a tenant is closed: its log is sealed and checked until it is erased. All other work waits,
-# also of a kind added later.
-WHILE_CLOSED = frozenset({audit.AUDIT_KIND})
+# Work that goes on while a tenant is not active: a closed one's log is sealed and checked until it is erased, and what
+# an erased one keeps is deleted when its time is over. All other work waits, also of a kind added later.
+WHILE_CLOSED = frozenset({audit.AUDIT_KIND, tenancy.ERASED_RECORDS_KIND})
 
 
 async def run_scheduler(settings: Settings, stop: asyncio.Event | None = None) -> None:

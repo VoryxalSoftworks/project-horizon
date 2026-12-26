@@ -35,10 +35,11 @@ async def refusals() -> AsyncIterator[None]:
 
 async def select_erasure(connection: AsyncConnection, tenant_id: UUID) -> Erasure | None:
     query = text(
-        "SELECT closing_id, begun_at, held, found_at, erased_at FROM tenancy.erasures WHERE tenant_id = :tenant"
+        "SELECT closing_id, begun_at, held, found_at, erased_at, certified_at, certificate_sha256 "
+        "FROM tenancy.erasures WHERE tenant_id = :tenant"
     ).columns(held=JSONB)
     row = (await connection.execute(query, {"tenant": tenant_id})).one_or_none()
-    return None if row is None else Erasure(row.closing_id, row.begun_at, row.held, row.found_at, row.erased_at)
+    return None if row is None else Erasure(*row)
 
 
 async def count_rows(connection: AsyncConnection) -> tuple[dict[str, int], dict[str, int]]:
@@ -89,3 +90,29 @@ async def end_look(connection: AsyncConnection, *, clock: datetime) -> None:
     """Record that no store has anything. Refused when a table still has a row."""
     async with refusals():
         await connection.execute(text("SELECT tenancy.end_erasure_look(:clock)"), {"clock": clock})
+
+
+async def known_users(connection: AsyncConnection) -> list[UUID]:
+    """The users that the bound tenant's audit log and list of members name."""
+    return list((await connection.execute(text("SELECT tenancy.known_users()"))).scalars())
+
+
+async def certificate_facts(connection: AsyncConnection, *, clock: datetime) -> dict[str, object]:
+    """What PostgreSQL still has of the tenant and until when. Refused while a certificate may not be issued."""
+    async with refusals():
+        query = text("SELECT tenancy.certificate_facts(:clock) AS facts").columns(facts=JSONB)
+        return dict((await connection.execute(query, {"clock": clock})).scalar_one())
+
+
+async def certify(connection: AsyncConnection, sha256: str, *, clock: datetime) -> datetime:
+    """Keep the certificate's hash. The tenant is erased from here on, and its row has no name."""
+    async with refusals():
+        query = text("SELECT tenancy.certify_erasure(:sha256, :clock)")
+        certified: datetime = (await connection.execute(query, {"sha256": sha256, "clock": clock})).scalar_one()
+        return certified
+
+
+async def expire(connection: AsyncConnection, *, clock: datetime) -> bool:
+    """Delete what the erased tenant kept and is past its period; whether nothing of it is left."""
+    async with refusals():
+        return bool((await connection.execute(text("SELECT tenancy.expire_erased(:clock)"), {"clock": clock})).scalar())

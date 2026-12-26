@@ -27,6 +27,13 @@ Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and work
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
+from horizon.modules.tenancy.application.certificate import (
+    ERASED_RECORDS_KIND,
+    Certificate,
+    CertificateStore,
+    certify_tenant,
+    expire_erased_records,
+)
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
@@ -42,6 +49,7 @@ from horizon.modules.tenancy.application.erasure import (
     ErasureDirectory,
     IdentityStore,
     erase_tenant,
+    known_users,
     preview_erasure,
 )
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
@@ -97,6 +105,7 @@ from horizon.modules.tenancy.domain.members import MailContact
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
+from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
 from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.workflows.member_activities import member_activities
@@ -105,6 +114,14 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
+    "Certificate",
+    "CertificateStore",
+    "Certificates",
+    "ERASED_RECORDS_KIND",
+    "LOCKED_FOR",
+    "certify_tenant",
+    "expire_erased_records",
+    "known_users",
     "AccountEmailMismatch",
     "AddressTaken",
     "ClickHouseStore",

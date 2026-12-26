@@ -47,6 +47,10 @@ class ErasedStore(Protocol):
         """What it holds of the tenant now."""
         ...
 
+    async def traces(self) -> Sequence[str]:
+        """What `held` does not count and a certificate may not leave, once all is erased."""
+        ...
+
     async def erase(self, before_each: BeforeEach) -> int:
         """Erase it all and return how much there was. `before_each` runs before each piece and stops it by raising."""
         ...
@@ -86,10 +90,15 @@ class ErasureDirectory(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class IdentityStore:
-    """The tenant's organization and its members. A user of another tenant too only leaves this one."""
+    """The tenant's organization and its members. A user of another tenant too only leaves this one.
+
+    `known_users` are the ids that the tenant's audit log names. Someone who left the tenant before may still have an
+    account, in no organization. It is not deleted here, since nothing says that it was this tenant's to delete: it is
+    named, and an operator answers with `user-delete`. The log outlives the erasure, so it is asked again later."""
 
     directory: ErasureDirectory
     tenant_id: UUID
+    known_users: Callable[[], Awaitable[Sequence[UUID]]]
     name: str = "identity_provider"
 
     async def refusals(self) -> Sequence[str]:
@@ -106,7 +115,14 @@ class IdentityStore:
                 organization.id, member.id
             ):
                 found.append(f"user {member.id} is of another tenant too, and leaving this one would delete them")
-        return found
+        return [*found, *await self.traces()]
+
+    async def traces(self) -> Sequence[str]:
+        return [
+            f"user {each} left the tenant before and still has an account, in no organization: run user-delete"
+            for each in await self.known_users()
+            if await self._in_none(each)
+        ]
 
     async def held(self) -> Held:
         organization = await self.directory.organization_of_tenant(self.tenant_id)
@@ -139,6 +155,12 @@ class IdentityStore:
         await self.directory.delete(organization.id)
         return len(members) + 1
 
+    async def _in_none(self, user_id: UUID) -> bool:
+        try:
+            return not await self.directory.organizations_of(user_id)
+        except UserNotFound:
+            return False
+
     async def _elsewhere(self, organization: Organization, member: Account) -> bool:
         try:
             of = await self.directory.organizations_of(member.id)
@@ -159,7 +181,7 @@ async def preview_erasure(
 ) -> ErasurePreview:
     """What the tenant holds, and every reason why its erasure may not begin now. It changes nothing. `allowed` are the
     kinds of workflow that go on while a tenant is closed. Raises TenantNotFound."""
-    tenant, closing, erasure = await _state(unit_of_work, context)
+    tenant, closing, erasure = await tenant_state(unit_of_work, context)
     async with unit_of_work.transaction(context) as connection:
         rows, kept = await erasures_table.count_rows(connection)
     held: dict[str, Held] = {"postgresql": rows | kept}
@@ -201,8 +223,11 @@ async def erase_tenant(
 
     Raises TenantNotFound, or ErasureRefused before anything changed; after it began, ErasureRefused says that a hold
     stopped it or that something is still being written. Any error leaves the tenant closed: run it again."""
-    tenant, closing, erasure = await _state(unit_of_work, context)
-    _the_same(tenant, closing, slug, reference, closing_id)
+    tenant, closing, erasure = await tenant_state(unit_of_work, context)
+    if tenant.status == "erased":
+        raise ErasureRefused("the tenant is erased, and its certificate was issued")
+    if the_closing(tenant, closing, slug, reference).id != closing_id:
+        raise ErasureRefused("the closing is not the one this tenant is in")
     if erasure is None:
         held = await _checked(stores, workflows, allowed)
         async with unit_of_work.transaction(context) as connection:
@@ -217,8 +242,6 @@ async def erase_tenant(
                 target=("tenant", context.tenant_id),
                 details={"closing_id": str(closing_id), "reference": reference},
             )
-    elif tenant.status != "erasing":
-        raise ErasureRefused(f"the tenant is {tenant.status}")
 
     async def before_each() -> None:
         async with unit_of_work.transaction(context) as connection:
@@ -263,11 +286,7 @@ async def _look(
     now: Mapping[str, int],
 ) -> Erased:
     """Look at every store again, and record that nothing is left."""
-    for store in stores:
-        if something(await store.held()):
-            raise ErasureRefused(f"{store.name} has something of the tenant again: run the same command again")
-    if await workflows.open():
-        raise ErasureRefused("a workflow of the tenant was started meanwhile: run the same command again")
+    await nothing_held(stores, workflows)
     async with unit_of_work.transaction(context) as connection:
         before = await erasures_table.select_erasure(connection, context.tenant_id)
         await erasures_table.end_look(connection, clock=datetime.now(UTC))
@@ -285,7 +304,18 @@ async def _look(
     return Erased(after, now)
 
 
-async def _state(unit_of_work: UnitOfWork, context: TenantContext) -> tuple[Tenant, Closing | None, Erasure | None]:
+async def nothing_held(stores: Sequence[ErasedStore], workflows: TenantWorkflows) -> None:
+    """Refuse when a store has something of the tenant, or a workflow of it is open."""
+    for store in stores:
+        if something(await store.held()):
+            raise ErasureRefused(f"{store.name} has something of the tenant again: run tenant-erase again")
+    if await workflows.open():
+        raise ErasureRefused("a workflow of the tenant was started meanwhile: run tenant-erase again")
+
+
+async def tenant_state(
+    unit_of_work: UnitOfWork, context: TenantContext
+) -> tuple[Tenant, Closing | None, Erasure | None]:
     async with unit_of_work.transaction(context) as connection:
         tenant = await select_tenant(connection, context.tenant_id)
         if tenant is None:
@@ -294,12 +324,14 @@ async def _state(unit_of_work: UnitOfWork, context: TenantContext) -> tuple[Tena
         return tenant, closing, await erasures_table.select_erasure(connection, context.tenant_id)
 
 
-def _the_same(tenant: Tenant, closing: Closing | None, slug: str, reference: str, closing_id: UUID) -> None:
-    """The database checks it again when the erasure begins; this one also holds when it goes on."""
+def the_closing(tenant: Tenant, closing: Closing | None, slug: str, reference: str) -> Closing:
+    """The closing the tenant is in, when the slug and the reference are its. The database checks it again when the
+    erasure begins; this also holds when it goes on."""
     if closing is None or closing.reopened_at is not None:
         raise ErasureRefused("the tenant is not closed")
-    if (tenant.slug, closing.reference, closing.id) != (slug, reference, closing_id):
-        raise ErasureRefused("the slug, the reference and the closing are not all this tenant's")
+    if (tenant.slug, closing.reference) != (slug, reference):
+        raise ErasureRefused("the slug and the reference are not both this tenant's")
+    return closing
 
 
 def _in_the_way(kinds: Sequence[str], allowed: Sequence[str]) -> list[str]:
@@ -308,3 +340,9 @@ def _in_the_way(kinds: Sequence[str], allowed: Sequence[str]) -> list[str]:
 
 def _said(error: Exception) -> str:
     return f"{type(error).__name__}: {error}"
+
+
+async def known_users(unit_of_work: UnitOfWork, context: TenantContext) -> list[UUID]:
+    """The users that the tenant's audit log and list of members name, those who left it too."""
+    async with unit_of_work.transaction(context) as connection:
+        return await erasures_table.known_users(connection)
