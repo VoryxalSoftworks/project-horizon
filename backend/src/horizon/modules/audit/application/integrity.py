@@ -8,10 +8,15 @@ may commit a little later. An event that still lands in a sealed day is `added` 
 
 A tenant's first day is the earlier of its first event's day and its first digest's day. The log alone would not
 do: deleting the first days' events would move it.
+
+Whole months of the log go 5 years after they ended (issue #464). The check works out which may be gone from its own
+clock (`kept_from`), and skips a day only when it is of such a month and the log has no partition for it. It never reads
+the database's list of what was dropped: whoever can alter the log could write there too.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -20,8 +25,9 @@ from horizon.core.unit_of_work import UnitOfWork
 from horizon.modules.audit.domain.chain import DayChain, genesis, seal_day
 from horizon.modules.audit.domain.event import Event
 from horizon.modules.audit.domain.integrity import Finding, FindingKind, compare_day
+from horizon.modules.audit.domain.schedule import kept_from
 from horizon.modules.audit.infrastructure.digests import DigestStore
-from horizon.modules.audit.infrastructure.events_table import first_event_at, read_between
+from horizon.modules.audit.infrastructure.events_table import first_event_at, has_partition, read_between
 
 SEAL_GRACE = timedelta(hours=1)
 ONE_DAY = timedelta(days=1)
@@ -37,6 +43,12 @@ class SealBlocked(RuntimeError):
 class SealResult:
     sealed: tuple[date, ...]  # the days this call sealed, oldest first
     through: date | None  # the newest day with a digest after it; None for a tenant with no event yet
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    findings: tuple[Finding, ...]
+    dropped: tuple[date, ...]  # the months (their first day) not compared: older than 5 years, and gone from the log
 
 
 def last_closed_day(now: datetime) -> date:
@@ -78,9 +90,12 @@ async def seal_pending(
 
 async def check_period(
     unit_of_work: UnitOfWork, digests: DigestStore, context: TenantContext, start: date, end: date, *, now: datetime
-) -> list[Finding]:
+) -> CheckResult:
     """Recompute each day from `start` to `end` (inclusive, at most the last closed day) and compare it with its
-    digest. A day before the tenant's first day is compared only when it has a digest."""
+    digest. A day before the tenant's first day is compared only when it has a digest, and one of a month that retention
+    dropped is not compared at all."""
+    kept = kept_from(now)
+    dropped: set[date] = set()
     end = min(end, last_closed_day(now))
     first = await _first_day(unit_of_work, digests, context)
     findings: list[Finding] = []
@@ -88,21 +103,28 @@ async def check_period(
     if before is not None:
         expected = before.chain.digest if before.chain is not None else None
     else:
-        expected = genesis(context.tenant_id) if first is not None and start <= first else None
-    day = start
-    while day <= end:
+        # Past the log's retention the earliest digests expire, so the first one left need not be the tenant's first.
+        expected = genesis(context.tenant_id) if first is not None and start <= first and first >= kept else None
+    for day in _days(start, end):
         stored = await digests.read(context.tenant_id, day)
-        if stored is None and (first is None or day < first):
-            day += ONE_DAY
+        month, unknown = day.replace(day=1), stored is None and (first is None or day < first)
+        if unknown and day >= kept:
+            continue
+        # The events first: when the partition is still there afterwards, a drop did not take them meanwhile.
+        events = [] if month in dropped else await _events(unit_of_work, context, day)
+        if day < kept and (month in dropped or not await _in_the_log(unit_of_work, context, day)):
+            dropped.add(month)
+            expected = None if stored is None or stored.chain is None else stored.chain.digest
+            continue
+        if unknown:
             continue
         if stored is not None and stored.chain is None:
             findings.append(Finding(context.tenant_id, day, FindingKind.CHAIN))
             if stored.versions > 1:
                 findings.append(Finding(context.tenant_id, day, FindingKind.REWRITTEN))
             expected = None
-            day += ONE_DAY
             continue
-        recomputed = seal_day(context.tenant_id, day, expected or bytes(32), await _events(unit_of_work, context, day))
+        recomputed = seal_day(context.tenant_id, day, expected or bytes(32), events)
         findings += compare_day(
             recomputed,
             None if stored is None else stored.chain,
@@ -110,8 +132,11 @@ async def check_period(
             versions=0 if stored is None else stored.versions,
         )
         expected = None if stored is None or stored.chain is None else stored.chain.digest
-        day += ONE_DAY
-    return findings
+    return CheckResult(tuple(findings), tuple(sorted(dropped)))
+
+
+def _days(start: date, end: date) -> Iterator[date]:
+    return (start + number * ONE_DAY for number in range((end - start).days + 1))
 
 
 def _digest_of(chain: DayChain | None, day: date) -> bytes:
@@ -133,3 +158,8 @@ async def _events(unit_of_work: UnitOfWork, context: TenantContext, day: date) -
     since = datetime.combine(day, time(), UTC)
     async with unit_of_work.transaction(context) as connection:
         return await read_between(connection, since, since + ONE_DAY)
+
+
+async def _in_the_log(unit_of_work: UnitOfWork, context: TenantContext, day: date) -> bool:
+    async with unit_of_work.transaction(context) as connection:
+        return await has_partition(connection, datetime.combine(day, time(), UTC))

@@ -514,12 +514,14 @@ async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[d
                     result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)
                     print(f"{tenant_id} sealed {len(result.sealed)} day(s), through {result.through or '-'}")
                     continue
-                findings = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
+                checked = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
             except Exception as error:  # noqa: BLE001 - one tenant's failure must not stop the others
                 print(f"{tenant_id} failed: {type(error).__name__}", file=sys.stderr)
                 clean = False
                 continue
-            for finding in findings:
+            for month in checked.dropped:
+                print(f"{tenant_id} {month:%Y-%m} not checked: dropped, more than 5 years old", file=sys.stderr)
+            for finding in checked.findings:
                 clean = False
                 event = "" if finding.event_id is None else f" {finding.event_id}"
                 print(f"{finding.tenant_id} {finding.day.isoformat()} {finding.kind.value}{event}")

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Last reviewed** | 2026-12-21 |
+| **Last reviewed** | 2026-12-26 |
 | **Related** | [Security §10](../01-architecture/08-multi-tenancy-and-security.md#10-audit-log) · [Incident response](incident-response.md) |
 
 ---
@@ -23,12 +23,14 @@ The audit worker does both every day at 01:15 UTC for every enrolled tenant: it 
 
 A tenant's first day is the earlier of its first event's day and its first digest's day.
 
+**Months past their retention.** A month is dropped 5 years after it ended ([data retention §6](data-retention.md#6-the-audit-log-and-usage-records)). `audit-check` does not compare it, and says so on stderr: `<tenant> <month> not checked: dropped, more than 5 years old`. That is no finding. A month dropped before its time, or events deleted from an old month that is still there, are `missing`.
+
 ## 2. Findings
 
 | Kind | Meaning | First steps |
 |---|---|---|
 | `changed` | The event is in the log and in the digest, with another hash: a column was updated | Compare the row with backups of the day. Find who held `horizon_owner` or an administrator account then. |
-| `missing` | The digest has the event; the log does not: it was deleted | As above. Check whether a partition was dropped early. |
+| `missing` | The digest has the event; the log does not: it was deleted | As above. Check whether a partition was dropped early: `audit.dropped_months` lists what the retention dropped, but whoever drops a partition can write there too. |
 | `added` | The log has an event the digest does not: it was inserted into a sealed day | An event whose transaction committed more than an hour after its time lands here too: check its time against the seal's. Otherwise, as above. |
 | `chain` | The digest does not follow the previous day's, does not match its own events, or the object is not a digest of that tenant and day | The digest object itself is wrong: check the bucket's access logs. `audit-seal` refuses to seal after such a day. |
 | `no-digest` | A day that should be sealed has none | The seal did not run, or failed: run `audit-seal`, which seals, in order, every day after the newest digest. A late seal records the log as it is then: it cannot show a change made before it, so record the delay in the incident. A missing day *before* the newest digest cannot be sealed: only a removed digest leaves one, which is an incident (on OCI, possible only before the retention rule is locked). |

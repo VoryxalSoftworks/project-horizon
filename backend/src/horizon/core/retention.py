@@ -1,0 +1,209 @@
+"""How long each store keeps what it holds, and what deletes it (issue #464, 02-data-platform §6).
+
+Every table of PostgreSQL and ClickHouse and every prefix of the buckets is here, with its data class. A test compares
+the declaration with the databases' catalogs, the lake's layout and the bucket policies, so a new table or prefix fails
+until someone decides how long it stays. The same test checks that what is named does enforce it, and that 02 §6 says
+the same.
+
+`ERASURE` is what is left when nothing else deletes a row: it stays until its tenant is erased, which is issue #462 and
+does not exist yet. It is a statement of what happens, not a period someone chose.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class RecordClass(StrEnum):
+    EVIDENCE = "evidence"  # proves what happened: kept whole, for a time the law or a contract asks for
+    PERSONAL = "personal"  # about a user of the platform (horizon.core.personal_data has the columns)
+    BUSINESS = "business"  # the customer's data and decisions
+    CONFIGURATION = "configuration"  # how the tenant set the product up: the current state only
+    DERIVED = "derived"  # can be made again from business data
+    TECHNICAL = "technical"  # what the platform needs to run
+
+
+class EnforcedBy(StrEnum):
+    FUNCTION = "database function"  # SECURITY DEFINER: the one way to delete it, for one runtime role
+    WORKFLOW = "scheduled workflow"  # a kind of core.due_work
+    CASCADE = "foreign key"  # goes with the row it belongs to
+    VIEW = "no rows of its own: reads"  # other tables
+    LIFECYCLE = "bucket lifecycle"  # a rule of infra/lake/retention.json
+    ERASURE = "erasure of the tenant (#462)"
+    NOBODY = "nothing: no tenant's data"
+
+
+@dataclass(frozen=True, slots=True)
+class Retention:
+    record_class: RecordClass
+    kept: str  # how long, in words
+    by: EnforcedBy
+    name: str = ""  # the function, the workflow's kind, the parent table or the rule
+
+
+_UNTIL_ERASED = "Until the tenant is erased"
+
+
+def _until_erased(record_class: RecordClass, kept: str = _UNTIL_ERASED) -> Retention:
+    return Retention(record_class, kept, EnforcedBy.ERASURE)
+
+
+_CONFIGURATION = _until_erased(RecordClass.CONFIGURATION, "While it is set, or until the tenant is erased")
+_BUSINESS = _until_erased(RecordClass.BUSINESS)
+_MEMBER = _until_erased(RecordClass.PERSONAL, "Until the user is deleted or the tenant is erased")
+_NO_TENANT = Retention(RecordClass.TECHNICAL, "Always", EnforcedBy.NOBODY)
+_USAGE = Retention(RecordClass.EVIDENCE, "5 years after its month", EnforcedBy.FUNCTION, "billing.expire_usage")
+_RUN = Retention(RecordClass.DERIVED, "With its run: 400 days", EnforcedBy.FUNCTION, "forecasting.expire_runs")
+_PLAN = Retention(
+    RecordClass.BUSINESS, "Frozen: 2 or 5 years, or the contract's", EnforcedBy.FUNCTION, "planning.expire_frozen_plans"
+)
+_DEMAND = Retention(
+    RecordClass.BUSINESS,
+    "The last 26 versions, and those in use",
+    EnforcedBy.FUNCTION,
+    "ingestion.remove_demand_snapshots",
+)
+_STOCK = Retention(_DEMAND.record_class, _DEMAND.kept, EnforcedBy.FUNCTION, "ingestion.remove_inventory_snapshots")
+_EVENTS = Retention(RecordClass.TECHNICAL, "7 days after delivery", EnforcedBy.WORKFLOW, "outbox-dispatch")
+
+POSTGRESQL: Mapping[str, Retention] = {
+    "audit.dropped_months": _NO_TENANT,
+    "audit.events": Retention(
+        RecordClass.EVIDENCE, "5 years after its month", EnforcedBy.FUNCTION, "audit.drop_expired_month"
+    ),
+    "audit.month_holds": _NO_TENANT,
+    "billing.subscriptions": _CONFIGURATION,
+    "billing.usage_daily": _USAGE,
+    "billing.usage_warnings": _USAGE,
+    "catalog.channels": _BUSINESS,
+    "catalog.channels_history": _BUSINESS,
+    "catalog.customers": _BUSINESS,
+    "catalog.customers_history": _BUSINESS,
+    "catalog.hierarchies": _BUSINESS,
+    "catalog.hierarchy_leaves": _BUSINESS,
+    "catalog.hierarchy_levels": _BUSINESS,
+    "catalog.hierarchy_nodes": _BUSINESS,
+    "catalog.hierarchy_versions": _BUSINESS,
+    "catalog.item_locations": _BUSINESS,
+    "catalog.items": _BUSINESS,
+    "catalog.items_history": _BUSINESS,
+    "catalog.locations": _BUSINESS,
+    "catalog.locations_history": _BUSINESS,
+    "core.consumed_events": _EVENTS,
+    "core.due_work": Retention(
+        RecordClass.TECHNICAL, "While the work is due again", EnforcedBy.CASCADE, "tenancy.tenants"
+    ),
+    "core.outbox": _EVENTS,
+    "forecasting.events": _BUSINESS,
+    "forecasting.expired_runs": _until_erased(RecordClass.EVIDENCE),
+    "forecasting.exports": _RUN,
+    "forecasting.pruned_projections": _RUN,
+    "forecasting.published_runs": _CONFIGURATION,
+    "forecasting.run_accuracy": _RUN,
+    "forecasting.run_pins": _PLAN,
+    "forecasting.run_projections": _RUN,
+    "forecasting.run_schedules": _CONFIGURATION,
+    "forecasting.runs": _RUN,
+    "identity.api_keys": _until_erased(RecordClass.EVIDENCE),
+    "identity.user_preferences": _MEMBER,
+    "ingestion.agents": _until_erased(RecordClass.EVIDENCE),
+    "ingestion.batches": _BUSINESS,
+    "ingestion.column_mappings": _CONFIGURATION,
+    "ingestion.demand_snapshot_files": _DEMAND,
+    "ingestion.demand_snapshots": _DEMAND,
+    "ingestion.dq_batch_profiles": _until_erased(RecordClass.DERIVED),
+    "ingestion.dq_readiness": _DEMAND,
+    "ingestion.dq_reports": _until_erased(RecordClass.DERIVED),
+    "ingestion.dq_series": _until_erased(RecordClass.DERIVED),
+    "ingestion.dq_settings": _CONFIGURATION,
+    "ingestion.inventory_snapshot_files": _STOCK,
+    "ingestion.inventory_snapshots": _STOCK,
+    "ingestion.retention_sweeps": _until_erased(RecordClass.TECHNICAL),
+    "ingestion.uploads": _BUSINESS,
+    "inventory.policies": _CONFIGURATION,
+    "inventory.segmentation_settings": _CONFIGURATION,
+    "notifications.deliveries": Retention(
+        RecordClass.PERSONAL, "With its notice", EnforcedBy.CASCADE, "notifications.notices"
+    ),
+    "notifications.notices": Retention(RecordClass.PERSONAL, "90 days", EnforcedBy.WORKFLOW, "notification-mail"),
+    "notifications.preferences": _MEMBER,
+    "planning.adjustment_folds": _PLAN,
+    "planning.adjustments": _PLAN,
+    "planning.expired_plans": _until_erased(RecordClass.EVIDENCE),
+    "planning.grid_load_failures": _PLAN,
+    "planning.grid_loads": _RUN,
+    "planning.plan_version_hierarchies": _PLAN,
+    "planning.plan_versions": _PLAN,
+    "platform.grant_runs": Retention(
+        RecordClass.TECHNICAL, "Until the grant expires", EnforcedBy.WORKFLOW, "grant-runs-purge"
+    ),
+    "platform.idempotency_keys": Retention(RecordClass.TECHNICAL, "24 hours", EnforcedBy.WORKFLOW, "idempotency-purge"),
+    "public.alembic_version": _NO_TENANT,
+    "tenancy.closings": _until_erased(RecordClass.EVIDENCE),
+    "tenancy.feature_flags": _CONFIGURATION,
+    "tenancy.member_changes": _until_erased(RecordClass.PERSONAL),
+    "tenancy.members": _MEMBER,
+    "tenancy.retention_holds": _CONFIGURATION,
+    "tenancy.tenants": _until_erased(RecordClass.CONFIGURATION),
+    "webhooks.deliveries": Retention(RecordClass.TECHNICAL, "90 days", EnforcedBy.WORKFLOW, "webhook-delivery"),
+    "webhooks.endpoints": _CONFIGURATION,
+}
+
+_PROJECTION = Retention(
+    RecordClass.DERIVED, "7 days after nothing uses it", EnforcedBy.WORKFLOW, "projection-retention"
+)
+_GRID_RUN = Retention(RecordClass.DERIVED, _RUN.kept, EnforcedBy.WORKFLOW, "run-retention")
+_GRID_PLAN = Retention(RecordClass.BUSINESS, _PLAN.kept, EnforcedBy.WORKFLOW, "plan-retention")
+
+
+def _reads(table: str) -> Retention:
+    return Retention(RecordClass.DERIVED, f"As `{table}` and its table by code", EnforcedBy.VIEW, table)
+
+
+CLICKHOUSE: Mapping[str, Retention] = {
+    "demand_history": _PROJECTION,
+    "forecast": _PROJECTION,
+    "forecast_errors": _PROJECTION,
+    "forecast_errors_all": _reads("forecast_errors"),
+    "forecast_errors_by_code": _PROJECTION,
+    "forecast_series": _GRID_RUN,
+    "forecast_series_by_code": _GRID_RUN,
+    "hierarchy_members": _until_erased(RecordClass.DERIVED),
+    "inventory_policies": _PROJECTION,
+    "plan_edits": _GRID_PLAN,
+    "plan_edits_all": _reads("plan_edits"),
+    "plan_edits_by_code": _GRID_PLAN,
+    "plan_folds": _GRID_PLAN,
+    "plan_folds_all": _reads("plan_folds"),
+    "plan_folds_by_code": _GRID_PLAN,
+    "schema_migrations": _NO_TENANT,
+    "snapshot_files": _PROJECTION,
+}
+
+# Prefixes of the lake bucket, under `tenant={id}/` where `tenant=*/` says so, and of the audit bucket.
+BUCKETS: Mapping[str, Retention] = {
+    "audit/": Retention(RecordClass.EVIDENCE, "6 years", EnforcedBy.LIFECYCLE, "audit_digests"),
+    "benchmarks/public/": _NO_TENANT,
+    "models/": _NO_TENANT,
+    "tenant=*/curated/": _DEMAND,
+    "tenant=*/exports/": Retention(RecordClass.DERIVED, "7 days", EnforcedBy.LIFECYCLE, "exports"),
+    "tenant=*/features/": _until_erased(RecordClass.DERIVED, "Nothing writes there yet"),
+    "tenant=*/outputs/forecast_runs/": _GRID_RUN,
+    "tenant=*/raw/": Retention(RecordClass.BUSINESS, "3 years", EnforcedBy.LIFECYCLE, "raw"),
+    "tenant=*/uploads/": Retention(RecordClass.BUSINESS, "30 days", EnforcedBy.LIFECYCLE, "uploads"),
+}
+
+
+def documented() -> list[tuple[str, str, str, str]]:
+    """The rows of the table in 02-data-platform §6: what is kept alike is one row."""
+    found: list[tuple[str, str, str, str]] = []
+    for store, declared in (("PostgreSQL", POSTGRESQL), ("ClickHouse", CLICKHOUSE), ("Buckets", BUCKETS)):
+        alike: dict[Retention, list[str]] = {}
+        for name, retention in declared.items():
+            alike.setdefault(retention, []).append(f"`{name}`")
+        for retention, names in alike.items():
+            by = retention.by.value + (f" `{retention.name}`" if retention.name else "")
+            found.append((f"{store}: {', '.join(names)}", retention.record_class.value, retention.kept, by))
+    return found
