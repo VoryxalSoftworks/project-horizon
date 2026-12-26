@@ -64,9 +64,11 @@ MAX_CONCURRENT_FILES = 4
 INSPECT_KIND = "upload-inspect"
 STAGE_KIND = "upload-stage"
 LOAD_HISTORY = "ingestion.load_history"
-# One attempt on the largest accepted file, a Parquet extract of hundreds of millions of rows, takes less than this. The
-# activities heartbeat, so a lost worker is noticed after LOAD_HEARTBEAT_TIMEOUT, not after this.
-STAGE_TIMEOUT = timedelta(minutes=30)
+# One attempt to stage, check or commit the largest accepted file, a Parquet extract of hundreds of millions of rows,
+# takes less than this. These heartbeat, so a lost worker is noticed after LOAD_HEARTBEAT_TIMEOUT, not after this.
+BATCH_TIMEOUT = timedelta(minutes=30)
+# What follows a commit. The sweep of old files counts on it (`application.retention.SWEEP_LEASE`).
+FOLLOW_UP_TIMEOUT = timedelta(minutes=15)
 # Inspection waits for a file that has not arrived while its URL still works (FileNotYetReceived), then
 # rejects it: retries without a count limit, bounded by the URL's lifetime plus one attempt.
 INSPECT_RETRY = RetryPolicy(
@@ -255,7 +257,7 @@ class StageBatchWorkflow:
         status = await workflow.execute_activity_method(
             IngestionActivities.stage,
             arg,
-            start_to_close_timeout=STAGE_TIMEOUT,
+            start_to_close_timeout=BATCH_TIMEOUT,
             heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
             retry_policy=RETRY_POLICY,
         )
@@ -268,7 +270,7 @@ class StageBatchWorkflow:
             status = await workflow.execute_activity_method(
                 IngestionActivities.validate,
                 arg,
-                start_to_close_timeout=STAGE_TIMEOUT,
+                start_to_close_timeout=BATCH_TIMEOUT,
                 heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
                 retry_policy=RETRY_POLICY,
             )
@@ -277,7 +279,7 @@ class StageBatchWorkflow:
         status = await workflow.execute_activity_method(
             IngestionActivities.commit,
             arg,
-            start_to_close_timeout=STAGE_TIMEOUT,
+            start_to_close_timeout=BATCH_TIMEOUT,
             heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
             retry_policy=RETRY_POLICY,
         )
@@ -285,7 +287,10 @@ class StageBatchWorkflow:
         if status == BatchStatus.COMMITTED.value and workflow.patched("readiness-profile"):
             try:
                 await workflow.execute_activity_method(
-                    IngestionActivities.profile, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+                    IngestionActivities.profile,
+                    arg,
+                    start_to_close_timeout=FOLLOW_UP_TIMEOUT,
+                    retry_policy=RETRY_POLICY,
                 )
             except ActivityError:  # the batch is committed; the next snapshot is profiled again
                 workflow.logger.warning("the snapshot was not profiled for readiness")
@@ -293,7 +298,7 @@ class StageBatchWorkflow:
         if status == BatchStatus.COMMITTED.value and workflow.patched("snapshot-retention"):
             try:
                 await workflow.execute_activity_method(
-                    IngestionActivities.retain, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+                    IngestionActivities.retain, arg, start_to_close_timeout=FOLLOW_UP_TIMEOUT, retry_policy=RETRY_POLICY
                 )
             except ActivityError:  # the batch is committed; the next commit of the grain retains again
                 workflow.logger.warning("old snapshots were not retained")
