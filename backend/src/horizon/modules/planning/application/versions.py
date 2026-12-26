@@ -69,6 +69,7 @@ async def copy_version_in(
         raise RunOfAnotherScope(f"the version is of the scope {earlier.scope}, and the run is not")
     await versions_table.lock_scope(connection, context.tenant_id, earlier.scope)
     await versions_table.lock_version(connection, version_id)
+    earlier = await _existing(connection, version_id)  # retention may have deleted it meanwhile
     if (await adjustments_table.progress(connection, version_id)).pending:
         raise AdjustmentsPending("edits of the version are still being applied", retry_after=3)
     if run_id == earlier.run_id:

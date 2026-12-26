@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.modules.planning.domain.versions import Move, PlanStatus, PlanVersion
 from horizon.modules.planning.infrastructure import grid_loads_table
+from horizon.modules.planning.infrastructure.expired_plans_table import expired_plans
 
 _metadata = MetaData(schema="planning")
 plan_versions = Table(
@@ -108,8 +109,10 @@ async def lock_version(connection: AsyncConnection, plan_version_id: UUID) -> No
 
 
 async def next_number(connection: AsyncConnection, scope: str) -> int:
-    """The number of the scope's next version. Under `lock_scope`."""
-    query = select(func.coalesce(func.max(plan_versions.c.version), 0) + 1).where(plan_versions.c.scope == scope)
+    """The number of the scope's next version, never that of a deleted one. Under `lock_scope`."""
+    kept = select(func.max(plan_versions.c.version)).where(plan_versions.c.scope == scope)
+    deleted = select(func.max(expired_plans.c.version)).where(expired_plans.c.scope == scope)
+    query = select(func.coalesce(func.greatest(kept.scalar_subquery(), deleted.scalar_subquery()), 0) + 1)
     number: int = (await connection.execute(query)).scalar_one()
     return number
 

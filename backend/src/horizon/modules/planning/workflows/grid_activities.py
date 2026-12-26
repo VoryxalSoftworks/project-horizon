@@ -1,25 +1,31 @@
-"""The activities of `PlanGridLoadWorkflow` and `PlanEditsWorkflow`, bound to a worker's clients."""
+"""The activities of `PlanGridLoadWorkflow`, `PlanEditsWorkflow` and `PlanRetentionWorkflow`, bound to a
+worker's clients."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from horizon.core.auditing import not_audited
+from horizon.core.auditing import audited, not_audited
 from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError, TenantIdentities
 from horizon.core.errors import HorizonError
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext, current_tenant
 from horizon.core.unit_of_work import UnitOfWork
+from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
+from horizon.modules.audit.api import Actor
 from horizon.modules.planning.application.apply_edits import apply_edits
 from horizon.modules.planning.application.grid_load import LoadRun, load_grid
+from horizon.modules.planning.application.plan_retention import expire_plans
 from horizon.modules.planning.domain.errors import PlanVersionNotFound
 from horizon.modules.planning.infrastructure.grid_loads_table import record_failure
 from horizon.modules.planning.workflows.edits import PLAN_EDITS, PlanEditsInput
 from horizon.modules.planning.workflows.grid_load import GRID_LOAD, GridLoadInput
+from horizon.modules.planning.workflows.plan_retention import EXPIRE_PLANS
 
 
 def _tenant() -> TenantContext:
@@ -91,3 +97,23 @@ class GridActivities:
                 )
         except ClickHouseError as error:  # busy, or the tenant's earlier load still runs; else the edit has ended
             raise ApplicationError(str(error), type="clickhouse") from None
+
+    @activity.defn(name=EXPIRE_PLANS)
+    @audited("plan_version.expired", "plan_version.purged")
+    async def expire(self, arg: TenantScoped) -> int:
+        """The frozen plans deleted."""
+        context = _tenant()
+        try:
+            async with heartbeats():
+                expired = await expire_plans(
+                    self._unit_of_work,
+                    self._clickhouse,
+                    await self._identities.reader(context.tenant_id),
+                    await self._identities.retention(self._clickhouse.database),
+                    context,
+                    clock=datetime.now(UTC),
+                    actor=Actor.system(activity.info().workflow_id or "unknown"),
+                )
+        except ClickHouseError as error:
+            raise ApplicationError(str(error), type="clickhouse", non_retryable=error.code not in RETRYABLE) from None
+        return expired.plans

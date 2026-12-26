@@ -11,8 +11,11 @@ refuse to start with the ClickHouse administrator (`horizon.core.clickhouse.chec
     python -m horizon.entrypoints.admin clickhouse-identities --tenant <id> [--tenant <id> ...] [--tenants-file F]
         [--retire-previous]
     python -m horizon.entrypoints.admin set-plan --tenant <id> --plan essencial [--active-series-limit N]
+        [--frozen-plan-years N|plan]
     python -m horizon.entrypoints.admin billing-enroll --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin projection-retention-enroll --tenant <id> [...] [--tenants-file F]
+    python -m horizon.entrypoints.admin retention-preview --tenant <id>
+    python -m horizon.entrypoints.admin retention-hold --tenant <id> (--reference <request id> | --release)
     python -m horizon.entrypoints.admin projection-redrive --tenant <id> --run <id>
     python -m horizon.entrypoints.admin outbox-parked --tenant <id> [--tenant <id> ...] [--tenants-file F]
     python -m horizon.entrypoints.admin outbox-redrive --tenant <id> [--topic forecasting.run_completed]
@@ -50,9 +53,13 @@ for an enrolled tenant: creating a tenant enrols it, and `audit-enroll` does it 
 `clickhouse-identities` also creates or rotates the retention user, the one that deletes projection rows.
 
 Creating a tenant also enrols it in the daily usage job (issue #113); `billing-enroll` does it for tenants made
-before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given.
-Creating a tenant also enrols it in the weekly projection retention pass (issue #281);
-`projection-retention-enroll` does it for tenants made before it. `projection-redrive` starts the projection load
+before it, and `set-plan` puts a tenant on a plan (pricing §3), with a negotiated active series limit if given,
+and the years its contract keeps frozen plans (`plan`: the plan's own period; not given: as recorded).
+Creating a tenant also enrols it in the weekly retention passes: of the projections (issue #281), and of old forecast
+runs and frozen plans (issue #463); `projection-retention-enroll` does it for tenants made before them. The last two
+delete for good: `retention-preview` first lists what they would delete and what holds the rest, one line each, as
+`<run|plan> <id> <since> <due|what holds it>`, and deletes nothing. `retention-hold` stops both for a tenant, until
+`--release`. `projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
 
@@ -104,6 +111,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -136,8 +144,10 @@ from horizon.modules.audit.api import Actor
 from horizon.modules.billing import api as billing
 from horizon.modules.forecasting.application.projections import request_redrive
 from horizon.modules.forecasting.application.retention import enroll_retention
+from horizon.modules.forecasting.application.run_retention import enroll_run_retention, preview_runs
 from horizon.modules.forecasting.domain.errors import ForecastingError
 from horizon.modules.forecasting.workflows.retention_starter import start_redrive
+from horizon.modules.planning import api as planning
 from horizon.modules.tenancy import api as tenancy
 
 # Commands that write the tenants' members, as the identity worker's database role (ADR-0023).
@@ -173,14 +183,27 @@ async def _create_tenant(settings: Settings, slug: str, name: str) -> tenancy.Te
                 create_key=create_key,
             )
         await billing.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
-        await enroll_retention(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
+        await _enroll_retention_of(unit_of_work, tenant.id)
         await audit.enroll(unit_of_work, operator_context(tenant.id), now=datetime.now(UTC))
         return tenant
     finally:
         await engine.dispose()
 
 
-async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_series_limit: int | None) -> None:
+async def _enroll_retention_of(unit_of_work: UnitOfWork, tenant_id: UUID) -> None:
+    context, now = operator_context(tenant_id), datetime.now(UTC)
+    await enroll_retention(unit_of_work, context, now=now)
+    await planning.enroll_plan_retention(unit_of_work, context, now=now)
+    await enroll_run_retention(unit_of_work, context, now=now)
+
+
+async def _set_plan(
+    settings: Settings,
+    tenant_id: UUID,
+    plan: str,
+    active_series_limit: int | None,
+    frozen_plan_years: int | Literal["plan"] | None,
+) -> None:
     engine = create_database_engine(settings)
     try:
         await billing.set_plan(
@@ -188,6 +211,7 @@ async def _set_plan(settings: Settings, tenant_id: UUID, plan: str, active_serie
             operator_context(tenant_id),
             plan,
             active_series_limit=active_series_limit,
+            frozen_plan_years=frozen_plan_years,
             actor=Actor.operator("set-plan"),
             now=datetime.now(UTC),
         )
@@ -208,7 +232,33 @@ async def _enroll_retention(settings: Settings, tenant_ids: Sequence[UUID]) -> N
     engine = create_database_engine(settings)
     try:
         for tenant_id in tenant_ids:
-            await enroll_retention(UnitOfWork(engine), operator_context(tenant_id), now=datetime.now(UTC))
+            await _enroll_retention_of(UnitOfWork(engine), tenant_id)
+    finally:
+        await engine.dispose()
+
+
+async def _preview_retention(settings: Settings, tenant_id: UUID) -> list[str]:
+    """One line for each frozen plan and run past its retention: what it is, since when, and what holds it."""
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context = UnitOfWork(engine), operator_context(tenant_id)
+        plans = await planning.preview_plans(unit_of_work, context)
+        runs = await preview_runs(unit_of_work, context)
+    finally:
+        await engine.dispose()
+    found = [("plan", one.plan_version_id, one.frozen_at, one.held_by) for one in plans]
+    found += [("run", one.run_id, one.ended_at, one.held_by) for one in runs]
+    return [f"{kind} {item} {since:%Y-%m-%d} {held_by or 'due'}" for kind, item, since, held_by in found]
+
+
+async def _hold_retention(settings: Settings, tenant_id: UUID, reference: str | None) -> bool:
+    """Make the hold, or end it without a `reference`; whether that changed anything."""
+    engine = create_database_engine(settings)
+    try:
+        unit_of_work, context, actor = UnitOfWork(engine), operator_context(tenant_id), Actor.operator("retention-hold")
+        if reference is None:
+            return await tenancy.release_retention(unit_of_work, context, actor=actor)
+        return await tenancy.hold_retention(unit_of_work, context, reference, actor=actor)
     finally:
         await engine.dispose()
 
@@ -513,7 +563,15 @@ def _billing_command(arguments: argparse.Namespace) -> int:
         return 2
     try:
         if arguments.command == "set-plan":
-            asyncio.run(_set_plan(settings, arguments.tenant, arguments.plan, arguments.active_series_limit))
+            asyncio.run(
+                _set_plan(
+                    settings,
+                    arguments.tenant,
+                    arguments.plan,
+                    arguments.active_series_limit,
+                    arguments.frozen_plan_years,
+                )
+            )
             print(f"tenant {arguments.tenant} is on {arguments.plan}")
         else:
             asyncio.run(_enroll(settings, tenant_ids))
@@ -546,7 +604,7 @@ def _projection_command(arguments: argparse.Namespace) -> int:
         return 2
     if arguments.command == "projection-retention-enroll":
         asyncio.run(_enroll_retention(settings, tenant_ids))
-        print(f"projection retention due for {len(tenant_ids)} tenant(s)")
+        print(f"retention of projections, runs and frozen plans due for {len(tenant_ids)} tenant(s)")
         return 0
     try:
         workflow_id = asyncio.run(_redrive(settings, arguments.tenant, arguments.run))
@@ -558,6 +616,10 @@ def _projection_command(arguments: argparse.Namespace) -> int:
         return 1
     print(f"re-drive started: {workflow_id}")
     return 0
+
+
+def _years(value: str) -> int | Literal["plan"]:
+    return "plan" if value == "plan" else int(value)
 
 
 def _topic(value: str) -> str:
@@ -672,12 +734,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     plan.add_argument("--plan", required=True, choices=sorted(billing.PLANS), help="the plan (pricing §3)")
     plan.add_argument("--active-series-limit", type=int, help="a negotiated limit in place of the plan's")
+    plan.add_argument(
+        "--frozen-plan-years",
+        type=_years,
+        help="how long the contract keeps frozen plans, or `plan` for the plan's own period; left out, nothing changes",
+    )
     enroll = commands.add_parser("billing-enroll", help="make tenants' daily usage job due")
     enroll.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     enroll.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
-    retention = commands.add_parser("projection-retention-enroll", help="make tenants' projection retention due")
+    retention = commands.add_parser("projection-retention-enroll", help="make tenants' weekly retention passes due")
     retention.add_argument("--tenant", type=UUID, action="append", default=[], help="a tenant id; repeatable")
     retention.add_argument("--tenants-file", type=Path, help="a file of tenant ids, one per line")
+    preview = commands.add_parser(
+        "retention-preview", help="list the runs and frozen plans past their retention, and what holds them"
+    )
+    preview.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    hold = commands.add_parser("retention-hold", help="delete none of a tenant's old runs and frozen plans")
+    hold.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
+    either = hold.add_mutually_exclusive_group(required=True)
+    either.add_argument("--reference", help="the id of the request to hold them, no names")
+    either.add_argument("--release", action="store_true", help="end the hold")
     redrive = commands.add_parser("projection-redrive", help="load one completed run's projections once more")
     redrive.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     redrive.add_argument("--run", type=UUID, required=True, help="the forecast run id")
@@ -836,6 +912,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "tenant-reopen":
             reopened = asyncio.run(_reopen_tenant(settings, arguments.tenant, arguments.slug))
             print("tenant reopened; audited" if reopened else "the tenant was reopened before; its users can sign in")
+            return 0
+        if arguments.command == "retention-preview":
+            for line in asyncio.run(_preview_retention(settings, arguments.tenant)):
+                print(line)
+            return 0
+        if arguments.command == "retention-hold":
+            changed = asyncio.run(_hold_retention(settings, arguments.tenant, arguments.reference))
+            state = "released" if arguments.release else "held"
+            print(f"retention {state}; audited" if changed else f"retention was {state} before; nothing changed")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))
