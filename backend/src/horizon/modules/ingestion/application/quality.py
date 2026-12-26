@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
+from contextlib import aclosing
+from datetime import date
+from pathlib import Path
 from uuid import UUID
 
 import pyarrow as pa
@@ -16,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from horizon.core.canonical.contracts import CONTRACTS, DatasetContract, Grain
 from horizon.core.http.pagination import PageParams
-from horizon.core.lake import TenantLake
+from horizon.core.lake import LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.core.unit_of_work import UnitOfWork
@@ -25,9 +29,17 @@ from horizon.modules.catalog import api as catalog
 from horizon.modules.ingestion.domain.errors import BatchNotFound, ReportNotFound
 from horizon.modules.ingestion.domain.history import BatchProfile, history_start
 from horizon.modules.ingestion.domain.mapping import ColumnMapping
-from horizon.modules.ingestion.domain.quality import SeriesCounts, Severity, assess
+from horizon.modules.ingestion.domain.quality import (
+    PiecewiseAssessment,
+    QualityReport,
+    SeriesCounts,
+    Severity,
+    assess,
+    grain_undeclared,
+)
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
 from horizon.modules.ingestion.infrastructure import history_tables, quality_tables, tables
+from horizon.modules.ingestion.infrastructure.pieces import ROW, Spill, is_large, piece_count, pieces_by_key
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
 
 logger = logging.getLogger("horizon.ingestion")
@@ -46,23 +58,14 @@ async def validate_batch(
     if batch.status is not BatchStatus.STAGED:
         return batch
     lake = TenantLake(storage, context)
-    table = await lake.read_table(lake.layout.raw(batch.dataset, batch.ingest_date, batch.id))
-    contract = CONTRACTS[batch.dataset]
-    known = None
-    if contract.fact is not None or contract.references:
-        known = await catalog.read_known_codes(unit_of_work, context)
-    severity, earlier = await _context(unit_of_work, context, table, contract, mapping.grain)
-    report = await asyncio.to_thread(
-        assess,
-        table,
-        contract,
-        mapping.grain,
-        today=batch.ingest_date,
-        known_codes=known,
-        unknown_code_severity=severity,
-        earlier=earlier,
-    )
-    del table
+    prefix = lake.layout.raw(batch.dataset, batch.ingest_date, batch.id)
+    manifest = await lake.table_manifest(prefix)
+    if CONTRACTS[batch.dataset].fact is None or not is_large(manifest):
+        report = await _assess_whole(unit_of_work, context, lake, prefix, batch, mapping.grain)
+    elif mapping.grain is None:
+        report = grain_undeclared(manifest.rows)
+    else:
+        report = await _assess_in_pieces(unit_of_work, context, lake, prefix, batch, mapping.grain)
     status = BatchStatus.QUARANTINED if report.blocked else BatchStatus.VALIDATED
     async with unit_of_work.transaction(context) as conn:
         # First, since it takes the batch's row lock: of two attempts at once, one writes the report.
@@ -84,15 +87,94 @@ async def validate_batch(
     return checked
 
 
+async def _assess_whole(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    lake: TenantLake,
+    prefix: LakePrefix,
+    batch: Batch,
+    grain: Grain | None,
+) -> QualityReport:
+    table = await lake.read_table(prefix)
+    contract = CONTRACTS[batch.dataset]
+    known = None
+    if contract.fact is not None or contract.references:
+        known = await catalog.read_known_codes(unit_of_work, context)
+    first = None if contract.fact is None else _first_period(table, contract.fact.period)
+    severity, earlier = await _context(unit_of_work, context, first, contract, grain)
+    return await asyncio.to_thread(
+        assess,
+        table,
+        contract,
+        grain,
+        today=batch.ingest_date,
+        known_codes=known,
+        unknown_code_severity=severity,
+        earlier=earlier,
+    )
+
+
+async def _assess_in_pieces(
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    lake: TenantLake,
+    prefix: LakePrefix,
+    batch: Batch,
+    grain: Grain,
+) -> QualityReport:
+    """The same report, holding two parts or one piece of the table at a time. The pieces, each with all rows of its
+    series, are on disk meanwhile."""
+    contract = CONTRACTS[batch.dataset]
+    assert contract.fact is not None
+    keys = [key for key in contract.fact.keys if key in grain.keys]
+    count = piece_count(await lake.table_manifest(prefix))
+    firsts: list[date] = []
+    rows = 0
+    with tempfile.TemporaryDirectory(prefix="horizon-check-", ignore_cleanup_errors=True) as directory:
+        spill = Spill(Path(directory))
+        async with aclosing(lake.read_parts(prefix)) as parts:
+            async for part in parts:
+                if (first := _first_period(part, contract.fact.period)) is not None:
+                    firsts.append(first)
+                numbered = part.append_column(ROW, pa.array(range(rows, rows + part.num_rows), pa.int64()))
+                rows += part.num_rows
+                await asyncio.to_thread(lambda table: spill.add(pieces_by_key(table, keys, count), table), numbered)
+        known = await catalog.read_known_codes(unit_of_work, context)
+        severity, earlier = await _context(unit_of_work, context, min(firsts, default=None), contract, grain)
+        assessment = PiecewiseAssessment(
+            contract, grain, today=batch.ingest_date, known_codes=known, unknown_code_severity=severity
+        )
+        for piece in spill.pieces:
+            if spill.is_too_large(piece):
+                assessment.refuse(spill.rows(piece))
+            else:
+                await asyncio.to_thread(_assess_piece, assessment, spill, piece)
+        return await asyncio.to_thread(assessment.finish, earlier)
+
+
+def _assess_piece(assessment: PiecewiseAssessment, spill: Spill, piece: int) -> None:
+    table = spill.take(piece)
+    assessment.add(table.drop_columns([ROW]), table.column(ROW).combine_chunks())
+
+
+def _first_period(table: pa.Table, period: str) -> date | None:
+    first: date | None = pc.min(table.column(period)).as_py()
+    return first
+
+
 async def _context(
-    unit_of_work: UnitOfWork, context: TenantContext, table: pa.Table, contract: DatasetContract, grain: Grain | None
+    unit_of_work: UnitOfWork,
+    context: TenantContext,
+    first: date | None,
+    contract: DatasetContract,
+    grain: Grain | None,
 ) -> tuple[Severity, list[BatchProfile]]:
-    """The tenant's severity of unknown codes, and the committed batches the table is compared with."""
+    """The tenant's severity of unknown codes, and the committed batches that a table whose first period is `first` is
+    compared with."""
     if contract.fact is not None and grain is None:  # quarantined as undeclared; nothing to compare
         return Severity.WARNING, []
     since = None
-    if contract.fact is not None and grain is not None and table.num_rows:
-        first = pc.min(table.column(contract.fact.period)).as_py()
+    if contract.fact is not None and grain is not None and first is not None:
         since = history_start(first, grain.bucket)
     async with unit_of_work.transaction(context) as conn:
         severity = await history_tables.read_severity(conn)

@@ -56,16 +56,17 @@ with workflow.unsafe.imports_passed_through():
     from horizon.modules.ingestion.domain.uploads import UPLOAD_URL_TTL, BatchStatus
 
 INGEST_TASK_QUEUE = "horizon-ingest"
-# Each activity holds a whole file in memory: up to about 1 GB for the largest one (MAX_ROWS rows, each its own
-# series). One process takes this many at once, so a burst of uploads waits in Temporal instead of ending the
-# process for lack of memory, which would fail every tenant's files in it. More load means more pods.
+# Each activity uses up to about 1 GB of memory: a whole file of MAX_ROWS rows, or, for a larger one, the process that
+# reads it or a piece of it. One process takes this many at once, so a burst of uploads waits in Temporal instead of
+# ending the process for lack of memory, which would fail every tenant's files in it. More load means more pods.
 MAX_CONCURRENT_FILES = 4
 # Each is the workflow's type and the `kind` of its id: a grant names both, and activities check them.
 INSPECT_KIND = "upload-inspect"
 STAGE_KIND = "upload-stage"
 LOAD_HISTORY = "ingestion.load_history"
-# Parsing and conforming the largest accepted file takes well under this; a stuck attempt is retried.
-STAGE_TIMEOUT = timedelta(minutes=15)
+# One attempt on the largest accepted file, a Parquet extract of hundreds of millions of rows, takes less than this. The
+# activities heartbeat, so a lost worker is noticed after LOAD_HEARTBEAT_TIMEOUT, not after this.
+STAGE_TIMEOUT = timedelta(minutes=30)
 # Inspection waits for a file that has not arrived while its URL still works (FileNotYetReceived), then
 # rejects it: retries without a count limit, bounded by the URL's lifetime plus one attempt.
 INSPECT_RETRY = RetryPolicy(
@@ -119,7 +120,10 @@ class IngestionActivities:
     @audited("batch.staged", "batch.failed")
     async def stage(self, arg: BatchInput) -> str:
         try:
-            batch = await stage_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
+            async with heartbeats():
+                batch = await stage_batch(
+                    self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+                )
         except IngestionError as error:
             raise _final(error) from None
         return batch.status.value
@@ -128,9 +132,10 @@ class IngestionActivities:
     @audited("batch.validated", "batch.quarantined")
     async def validate(self, arg: BatchInput) -> str:
         try:
-            batch = await validate_batch(
-                self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
-            )
+            async with heartbeats():
+                batch = await validate_batch(
+                    self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+                )
         except IngestionError as error:
             raise _final(error) from None
         return batch.status.value
@@ -139,7 +144,10 @@ class IngestionActivities:
     @audited("snapshot.created", "master_data.loaded", "batch.failed")
     async def commit(self, arg: BatchInput) -> str:
         try:
-            batch = await commit_batch(self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor())
+            async with heartbeats():
+                batch = await commit_batch(
+                    self._unit_of_work, self._storage, _tenant(), UUID(arg.batch_id), actor=_actor()
+                )
         except (IngestionError, InvalidAttributes, InvalidDataset, InvalidHierarchy) as error:
             raise _final(error) from None
         except MasterDataRejected as error:
@@ -245,7 +253,11 @@ class StageBatchWorkflow:
     @workflow.run
     async def run(self, arg: BatchInput) -> str:
         status = await workflow.execute_activity_method(
-            IngestionActivities.stage, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+            IngestionActivities.stage,
+            arg,
+            start_to_close_timeout=STAGE_TIMEOUT,
+            heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
+            retry_policy=RETRY_POLICY,
         )
         # A resumed attempt starts from the batch's state: one that already validated goes on to its commit. Only a
         # resumed attempt finds a validated batch here, so the patch never changes a history that exists.
@@ -254,12 +266,20 @@ class StageBatchWorkflow:
             return status
         if not resumed:
             status = await workflow.execute_activity_method(
-                IngestionActivities.validate, arg, start_to_close_timeout=ACTIVITY_TIMEOUT, retry_policy=RETRY_POLICY
+                IngestionActivities.validate,
+                arg,
+                start_to_close_timeout=STAGE_TIMEOUT,
+                heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
+                retry_policy=RETRY_POLICY,
             )
             if status != BatchStatus.VALIDATED.value:
                 return status
         status = await workflow.execute_activity_method(
-            IngestionActivities.commit, arg, start_to_close_timeout=STAGE_TIMEOUT, retry_policy=RETRY_POLICY
+            IngestionActivities.commit,
+            arg,
+            start_to_close_timeout=STAGE_TIMEOUT,
+            heartbeat_timeout=LOAD_HEARTBEAT_TIMEOUT,
+            retry_policy=RETRY_POLICY,
         )
         # Patched: a workflow that started before the readiness score replays without this activity.
         if status == BatchStatus.COMMITTED.value and workflow.patched("readiness-profile"):

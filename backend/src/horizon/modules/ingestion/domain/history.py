@@ -45,29 +45,38 @@ class BatchProfile:
 def profile(table: pa.Table, contract: DatasetContract) -> BatchProfile:
     if contract.fact is None or table.num_rows == 0:
         return BatchProfile(table.num_rows, None, None, {})
-    period = contract.fact.period
+    return profile_of(table.num_rows, period_sums(table, contract))
+
+
+def period_sums(table: pa.Table, contract: DatasetContract) -> dict[date, tuple[float | None, int]]:
+    """The total of each period of a fact table, None without any value, and the period's first row."""
+    assert contract.fact is not None
     grouped = (
         pa.table(
             {
-                "period": table.column(period),
+                "period": table.column(contract.fact.period),
                 "value": table.column(MEASURES[contract.name]),
                 "row": pa.array(range(table.num_rows), pa.int64()),
             }
         )
         .group_by("period")
         .aggregate([("value", "sum"), ("row", "min")])
-        .sort_by("period")
     )
     periods = cast(list[date], grouped.column("period").to_pylist())
     values: list[float | None] = grouped.column("value_sum").to_pylist()
     rows = cast(list[int], grouped.column("row_min").to_pylist())
+    return dict(zip(periods, zip(values, rows, strict=True), strict=True))
+
+
+def profile_of(rows: int, sums: Mapping[date, tuple[float | None, int]]) -> BatchProfile:
+    periods = sorted(sums)
     return BatchProfile(
-        table.num_rows,
+        rows,
         periods[0],
         periods[-1],
         # A quantity that is not a finite number blocks the batch, and the database cannot store it.
-        {day: value for day, value in zip(periods, values, strict=True) if value is not None and math.isfinite(value)},
-        dict(zip(periods, rows, strict=True)),
+        {day: value for day in periods if (value := sums[day][0]) is not None and math.isfinite(value)},
+        {day: sums[day][1] for day in periods},
     )
 
 

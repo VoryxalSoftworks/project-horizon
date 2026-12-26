@@ -4,17 +4,18 @@ history, what is known about each period of each series (01-domain-model §4.1).
 Findings carry rule names, counts and row numbers, never a value. The counts per series name the series by its
 codes, so the tenant knows where to look; they go to that tenant only and never to a log.
 
-Everything is vectorised over the whole table: duplicates and gaps need all rows of a series together, and a
-file's table (at most `MAX_ROWS` rows) fits in memory.
+Everything is vectorised over a whole table: duplicates and gaps need all rows of a series together. A table of at
+most `MAX_ROWS` rows is checked at once (`assess`). A larger one of a fact dataset is checked in pieces, each with all
+rows of its series (`PiecewiseAssessment`), and the report is the one that `assess` would make.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from datetime import date
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -24,7 +25,9 @@ from horizon.core.canonical.validation import SAMPLE_ROWS, ValidationReport, val
 from horizon.modules.ingestion.domain.history import (
     BatchProfile,
     is_small,
+    period_sums,
     profile,
+    profile_of,
     shifted_periods,
     stale_periods,
     unknown_rows,
@@ -114,37 +117,170 @@ def assess(
     `known_codes` are the tenant's master data codes by key column; a column without any is not checked.
     `earlier` are the committed batches of the same dataset and grain, the oldest first."""
     if contract.fact is not None and grain is None:  # a mapping saved before grains were declared
-        finding = Finding("grain_undeclared", Severity.BLOCKING, None, table.num_rows)
-        return QualityReport(table.num_rows, (finding,), None, ())
-    checked = validate(table, contract, grain)
-    findings = [Finding(v.rule, Severity.BLOCKING, v.column, v.rows, v.first_rows) for v in checked.violations]
+        return grain_undeclared(table.num_rows)
     if contract.fact is None or grain is None:
+        checked = validate(table, contract, grain)
+        findings = _blocking(checked)
         _add_unknown(findings, table, contract.references, known_codes, unknown_code_severity)
         current = profile(table, contract)
         _compare_volume(findings, current, earlier)
         return QualityReport(table.num_rows, tuple(findings), None, (), current)
 
+    checked, findings = _row_findings(table, contract, grain, today, known_codes, unknown_code_severity)
+    period = contract.fact.period
+    if table.num_rows == 0 or not _countable(checked, period, grain.keys):
+        return QualityReport(table.num_rows, tuple(findings), None, ())
+    totals: Totals | None = None
+    series: tuple[SeriesCounts, ...] = ()
+    if "observation_state" in contract.names:
+        totals, series, _ = _series(table, contract, grain, period)
+    current = profile(table, contract)
+    _compare(findings, period, totals, current, earlier, grain.bucket, today)
+    return QualityReport(table.num_rows, tuple(findings), totals, series, current)
+
+
+def grain_undeclared(rows: int) -> QualityReport:
+    return QualityReport(rows, (Finding("grain_undeclared", Severity.BLOCKING, None, rows),), None, ())
+
+
+class PiecewiseAssessment:
+    """`assess` for a fact table too large to hold, given piece by piece. Each piece has every row of its series, in the
+    table's order, with the number each row has in the table. Memory holds one piece and the series listed so far."""
+
+    def __init__(
+        self,
+        contract: DatasetContract,
+        grain: Grain,
+        *,
+        today: date,
+        known_codes: Mapping[str, pa.StringArray] | None = None,
+        unknown_code_severity: Severity = Severity.WARNING,
+    ) -> None:
+        assert contract.fact is not None
+        self._contract = contract
+        self._grain = grain
+        self._period = contract.fact.period
+        self._today = today
+        self._known_codes = known_codes
+        self._severity = unknown_code_severity
+        self._rows = 0
+        self._found: dict[tuple[str, str | None], Finding] = {}
+        self._countable = True
+        self._totals: Totals | None = None
+        self._series: list[tuple[int, int, int, SeriesCounts]] = []  # the worst first
+        self._periods: dict[date, tuple[float | None, int]] = {}
+
+    def add(self, table: pa.Table, rows: Any) -> None:  # noqa: ANN401 - a pyarrow int64 array
+        """The next piece, and the number of each of its rows in the whole table."""
+        self._rows += table.num_rows
+        checked, findings = _row_findings(
+            table, self._contract, self._grain, self._today, self._known_codes, self._severity
+        )
+        for finding in findings:
+            self._merge(replace(finding, first_rows=tuple(rows[row].as_py() for row in finding.first_rows)))
+        self._countable = self._countable and _countable(checked, self._period, self._grain.keys)
+        if not self._countable or table.num_rows == 0:
+            return
+        for day, (value, row) in period_sums(table, self._contract).items():
+            total, first = self._periods.get(day, (None, rows[row].as_py()))
+            total = value if total is None else total if value is None else total + value
+            self._periods[day] = total, min(first, rows[row].as_py())
+        if "observation_state" in self._contract.names:
+            totals, series, first_rows = _series(table, self._contract, self._grain, self._period)
+            self._totals = totals if self._totals is None else _sum_totals(self._totals, totals)
+            self._series += [
+                (-one.missing, -one.longest_gap, row, one)
+                for one, row in zip(series, rows.take(pa.array(first_rows, pa.int64())).to_pylist(), strict=True)
+            ]
+            self._series = sorted(self._series, key=lambda one: one[:3])[:MAX_SERIES]
+
+    def refuse(self, rows: int) -> None:
+        """A piece too large to check, though series are spread evenly: some of its series repeat their periods, or
+        have far more of them than any history. It blocks the batch."""
+        self._rows += rows
+        self._merge(Finding("series_too_long", Severity.BLOCKING, None, rows))
+        self._countable = False
+
+    def finish(self, earlier: Sequence[BatchProfile] = ()) -> QualityReport:
+        order = _rule_order(self._contract)
+        findings = sorted(self._found.values(), key=lambda found: order[found.rule, found.column])
+        if not self._countable or self._rows == 0:
+            return QualityReport(self._rows, tuple(findings), None, ())
+        current = profile_of(self._rows, self._periods)
+        _compare(findings, self._period, self._totals, current, earlier, self._grain.bucket, self._today)
+        series = tuple(one for *_, one in self._series)
+        return QualityReport(self._rows, tuple(findings), self._totals, series, current)
+
+    def _merge(self, finding: Finding) -> None:
+        key = finding.rule, finding.column
+        if (before := self._found.get(key)) is not None:
+            first_rows = tuple(sorted((*before.first_rows, *finding.first_rows))[:SAMPLE_ROWS])
+            finding = replace(finding, count=before.count + finding.count, first_rows=first_rows)
+        self._found[key] = finding
+
+
+def _rule_order(contract: DatasetContract) -> dict[tuple[str, str | None], int]:
+    """The place of each finding about rows of a fact table in a report: the order in which `_row_findings` makes
+    them."""
+    assert contract.fact is not None
+    by_column = ("null", "not_allowed", "bad_code", "not_finite", "empty_text", "out_of_range", "bad_format")
+    rules: list[tuple[str, str | None]] = [(rule, column) for column in contract.names for rule in by_column]
+    rules += [(rule, key) for key in contract.fact.keys for rule in ("grain_key_missing", "outside_grain")]
+    rules += [("period_off_bucket", contract.fact.period), ("duplicate_at_grain", None)]
+    rules += [("quantity_required", "quantity"), ("missing_has_quantity", "quantity")]
+    rules += [("future_period", contract.fact.period), *(("unknown_code", key) for key in contract.fact.keys)]
+    rules += [("negative_quantity", "quantity"), ("series_too_long", None)]
+    return {rule: place for place, rule in enumerate(rules)}
+
+
+def _sum_totals(one: Totals, other: Totals) -> Totals:
+    return Totals(**{part.name: getattr(one, part.name) + getattr(other, part.name) for part in fields(Totals)})
+
+
+def _blocking(checked: ValidationReport) -> list[Finding]:
+    return [Finding(v.rule, Severity.BLOCKING, v.column, v.rows, v.first_rows) for v in checked.violations]
+
+
+def _row_findings(
+    table: pa.Table,
+    contract: DatasetContract,
+    grain: Grain,
+    today: date,
+    known_codes: Mapping[str, pa.StringArray] | None,
+    unknown_code_severity: Severity,
+) -> tuple[ValidationReport, list[Finding]]:
+    """What is wrong with rows of a fact table, whatever the other series are."""
+    assert contract.fact is not None
+    checked = validate(table, contract, grain)
+    findings = _blocking(checked)
     period = contract.fact.period
     _add(findings, "future_period", Severity.BLOCKING, period, pc.greater(table.column(period), pa.scalar(today)))
     keys = [key for key in contract.fact.keys if key in grain.keys]
     _add_unknown(findings, table, keys, known_codes, unknown_code_severity)
-    observations = "observation_state" in contract.names
-    if observations:
+    if "observation_state" in contract.names:
         negative = pc.less(table.column("quantity"), pa.scalar(0.0))
         _add(findings, "negative_quantity", Severity.INFO, "quantity", negative)
-    if table.num_rows == 0 or not _countable(checked, period, grain.keys):
-        return QualityReport(table.num_rows, tuple(findings), None, ())
-    totals, series = _series(table, contract, grain, period) if observations else (None, ())
+    return checked, findings
+
+
+def _compare(
+    findings: list[Finding],
+    period: str,
+    totals: Totals | None,
+    current: BatchProfile,
+    earlier: Sequence[BatchProfile],
+    bucket: Bucket,
+    today: date,
+) -> None:
+    """The findings about the batch as a whole."""
     if totals is not None and totals.missing:
         findings.append(Finding("gaps", Severity.WARNING, period, totals.missing))
-    current = profile(table, contract)
     _compare_volume(findings, current, earlier)
-    if shifted := shifted_periods(current, earlier, grain.bucket):
+    if shifted := shifted_periods(current, earlier, bucket):
         rows = tuple(current.first_rows[day] for day in shifted[:SAMPLE_ROWS])
         findings.append(Finding("distribution_shift", Severity.WARNING, period, len(shifted), rows))
-    if (behind := stale_periods(current, earlier, grain.bucket, today)) is not None:
+    if (behind := stale_periods(current, earlier, bucket, today)) is not None:
         findings.append(Finding("stale_data", Severity.WARNING, period, behind))
-    return QualityReport(table.num_rows, tuple(findings), totals, series, current)
 
 
 def _add(findings: list[Finding], rule: str, severity: Severity, column: str, mask: Any) -> None:  # noqa: ANN401
@@ -183,7 +319,8 @@ def _countable(checked: ValidationReport, period: str, keys: frozenset[str]) -> 
 
 def _series(
     table: pa.Table, contract: DatasetContract, grain: Grain, period: str
-) -> tuple[Totals, tuple[SeriesCounts, ...]]:
+) -> tuple[Totals, tuple[SeriesCounts, ...], list[int]]:
+    """The totals, the series with the most missing periods, and the first row of each of those."""
     assert contract.fact is not None
     keys = [key for key in contract.fact.keys if key in grain.keys]
     state = table.column("observation_state")
@@ -250,7 +387,7 @@ def _series(
     ).slice(0, MAX_SERIES)
     listed = counts.take(worst)
     codes = table.select(keys).take(listed.column("row")).to_pylist()
-    return totals, tuple(
+    series_listed = tuple(
         SeriesCounts(
             keys=code,
             first_period=_period_start(line["index"], grain.bucket),
@@ -259,6 +396,7 @@ def _series(
         )
         for code, line in zip(codes, listed.to_pylist(), strict=True)
     )
+    return totals, series_listed, cast(list[int], listed.column("row").to_pylist())
 
 
 def _series_ids(table: pa.Table, keys: list[str]) -> Any:  # noqa: ANN401 - a pyarrow int64 array
