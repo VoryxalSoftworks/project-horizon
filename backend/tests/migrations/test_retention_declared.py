@@ -214,3 +214,18 @@ def test_what_is_kept_until_erasure_names_nothing_that_enforces_it() -> None:
         named = each.by not in (EnforcedBy.ERASURE, EnforcedBy.NOBODY)
         assert bool(each.name) == named and each.kept
     assert "#462" in retention.EnforcedBy.ERASURE.value
+
+
+def test_the_document_lists_what_an_erasure_keeps() -> None:
+    text = (ROOT / "docs/01-architecture/08-multi-tenancy-and-security.md").read_text(encoding="utf-8")
+    listed = text.split("<!-- kept-after-erasure -->")[1].split("<!-- /kept-after-erasure -->")[0]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in listed.strip().splitlines()[2:]]
+    assert rows == [
+        [f"`{table}`", each.why, each.how_long, each.basis] for table, each in retention.KEPT_AFTER_ERASURE.items()
+    ]
+
+
+def test_the_backups_age_out_as_a_certificate_says() -> None:
+    text = (ROOT / "docs/01-architecture/12-observability-and-reliability.md").read_text(encoding="utf-8")
+    assert f"PITR {retention.BACKUP_DAYS} days" in text
+    assert f"No copy of any store lives longer than {retention.BACKUP_DAYS} days" in text

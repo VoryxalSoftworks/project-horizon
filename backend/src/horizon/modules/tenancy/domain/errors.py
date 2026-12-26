@@ -99,6 +99,22 @@ class ClosingChanged(TenancyError):
     title = "Closing changed meanwhile"
 
 
+class ErasureRefused(TenancyError):
+    """The tenant may not be erased now: too early, on hold, the wrong closing, or something is in the way."""
+
+    code = "erasure_refused"
+    status = 409
+    title = "Erasure refused"
+
+
+class TenantErased(TenancyError):
+    """The tenant is being erased, or was: nothing may be written for it."""
+
+    code = "tenant_erased"
+    status = 409
+    title = "Tenant erased"
+
+
 class OrganizationConflict(TenancyError):
     """The identity provider's organization for this slug is not this tenant's: it names no tenant id, or one
     whose tenant has another slug. It is never adopted or changed; an operator resolves it."""

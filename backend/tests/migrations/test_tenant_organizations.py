@@ -176,6 +176,7 @@ def test_the_provisioner_holds_only_organization_roles(admin: Any) -> None:  # n
         "view-organizations",
         "query-organizations",
         "query-users",
+        "view-identity-providers",  # whether one is linked to a tenant to erase (#462); Keycloak masks its secret
     }
     realm_roles = admin.get(f"/users/{account['id']}/role-mappings/realm/composite")
     assert not {role["name"] for role in realm_roles} & {"admin", "realm-admin", "create-realm"}

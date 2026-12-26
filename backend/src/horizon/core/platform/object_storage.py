@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -87,6 +87,18 @@ class PresignedGet:
 class ObjectVersion:
     version_id: str
     last_modified: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ListedObject:
+    key: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class ListingPage:
+    objects: list[ListedObject]
+    more: str | None  # what asks for the next page; None at the end. A page may be empty and not the last
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,6 +477,52 @@ class ObjectStorage:
         """Delete the object at `key`; a key with no object is not an error. On a versioned bucket this adds a
         delete marker, and the bucket's lifecycle removes the earlier version later."""
         await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=key)
+
+    async def page(self, prefix: str, more: str | None = None) -> ListingPage:
+        """At most 1,000 objects whose keys start with `prefix`: the first ones, or those that `more` of the page before
+        asks for. Raises `ObjectStorageError` when the store says that there are more and not how to ask for them."""
+        asked = {"ContinuationToken": more} if more is not None else {}
+        with _contract_errors(self.bucket):
+            listing = await asyncio.to_thread(
+                self._client.list_objects_v2,
+                Bucket=self.bucket,
+                Prefix=prefix,
+                MaxKeys=1000,
+                **asked,  # type: ignore[arg-type]
+            )
+        following = listing.get("NextContinuationToken")
+        if listing.get("IsTruncated") and not following:
+            raise ObjectStorageError(f"bucket {self.bucket} listed a part and did not say how to go on")
+        found = [ListedObject(item["Key"], item["Size"]) for item in listing.get("Contents", [])]
+        return ListingPage(found, following if listing.get("IsTruncated") else None)
+
+    async def lingers(self, prefix: str) -> bool:
+        """Whether anything is under `prefix` that a listing of objects does not show: an old version, a delete marker
+        or an upload that was not finished (MinIO lists the last ones by their whole key only)."""
+        with _contract_errors(self.bucket):
+            versions = await asyncio.to_thread(
+                self._client.list_object_versions, Bucket=self.bucket, Prefix=prefix, MaxKeys=1
+            )
+            uploads = await asyncio.to_thread(
+                self._client.list_multipart_uploads, Bucket=self.bucket, Prefix=prefix, MaxUploads=1
+            )
+        truncated = versions.get("IsTruncated") or uploads.get("IsTruncated")
+        return bool(versions.get("Versions") or versions.get("DeleteMarkers") or uploads.get("Uploads") or truncated)
+
+    async def delete_many(self, keys: Sequence[str]) -> None:
+        """Delete at most 1,000 objects in one request, as `delete` does each. Raises `ObjectStorageError` when the
+        store kept any: the others are gone."""
+        if not keys:
+            return
+        with _contract_errors(self.bucket):
+            answer = await asyncio.to_thread(
+                self._client.delete_objects,
+                Bucket=self.bucket,
+                Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
+            )
+        if refused := answer.get("Errors", []):
+            codes = ", ".join(sorted({str(each.get("Code")) for each in refused}))
+            raise ObjectStorageError(f"the store kept {len(refused)} object(s) of bucket {self.bucket}: {codes}")
 
     def close(self) -> None:
         self._client.close()

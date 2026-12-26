@@ -16,6 +16,9 @@ made by the identity worker: `member_activities` on `IDENTITY_TASK_QUEUE`, with 
 fills a tenant's list of members for the operator command `members-sync`.
 `close_tenant` and `reopen_tenant` (`ClosingDirectory`, the same adapter) end and restore a tenant's access for the
 operator commands `tenant-close` and `tenant-reopen` (ADR-0026).
+`preview_erasure` and `erase_tenant` erase a closed tenant once its waiting period is over (`ErasedStore`,
+`ErasureDirectory`), for `tenant-erase-preview` and `tenant-erase`; `refuse_erased` keeps other commands from
+writing for it again (ADR-0028).
 `export_user`, `correct_user` and `delete_user` (`SubjectDirectory`, the same adapter) answer a user who asks for their
 data, for the operator commands `user-export`, `user-correct` and `user-delete` (ADR-0027).
 `hold_retention` and `release_retention` stop and resume the deletion of a tenant's old runs and plans, for the operator
@@ -24,6 +27,13 @@ Feature flags (issue #80) are defined in `tenancy.domain.flags`; routes and work
 `flag_enabled(unit_of_work, context, key, environment, cache)`.
 """
 
+from horizon.modules.tenancy.application.certificate import (
+    ERASED_RECORDS_KIND,
+    Certificate,
+    CertificateStore,
+    certify_tenant,
+    expire_erased_records,
+)
 from horizon.modules.tenancy.application.closing import Closed, ClosingDirectory, close_tenant, reopen_tenant
 from horizon.modules.tenancy.application.data_subjects import (
     Deletion,
@@ -33,6 +43,14 @@ from horizon.modules.tenancy.application.data_subjects import (
     delete_user,
     export_user,
     kept_after_deletion,
+)
+from horizon.modules.tenancy.application.erasure import (
+    ErasedStore,
+    ErasureDirectory,
+    IdentityStore,
+    erase_tenant,
+    known_users,
+    preview_erasure,
 )
 from horizon.modules.tenancy.application.flags import feature_flags, flag_enabled, set_flag
 from horizon.modules.tenancy.application.mail_contact import mail_contact
@@ -51,13 +69,15 @@ from horizon.modules.tenancy.application.second_factor_reset import (
     SecondFactorReset,
     reset_second_factor,
 )
-from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant
+from horizon.modules.tenancy.application.tenants import create_tenant, get_tenant, refuse_erased
 from horizon.modules.tenancy.domain.closing import Closing
 from horizon.modules.tenancy.domain.data_subjects import Correction, correction_of
+from horizon.modules.tenancy.domain.erasure import Erased, Erasure, ErasurePreview
 from horizon.modules.tenancy.domain.errors import (
     AccountEmailMismatch,
     AddressTaken,
     ClosingChanged,
+    ErasureRefused,
     FederatedUser,
     FlagNotFound,
     FlagNotTenantChoice,
@@ -72,6 +92,7 @@ from horizon.modules.tenancy.domain.errors import (
     OrganizationConflict,
     RolesShared,
     TenancyError,
+    TenantErased,
     TenantNotActive,
     TenantNotClosed,
     TenantNotFound,
@@ -84,6 +105,8 @@ from horizon.modules.tenancy.domain.members import MailContact
 from horizon.modules.tenancy.domain.tenant import Tenant, TenantStatus
 from horizon.modules.tenancy.http.members import router as members_router
 from horizon.modules.tenancy.http.router import router
+from horizon.modules.tenancy.infrastructure.certificates import LOCKED_FOR, Certificates
+from horizon.modules.tenancy.infrastructure.erased_stores import ClickHouseStore, LakeStore, TemporalWorkflows
 from horizon.modules.tenancy.infrastructure.keycloak_organizations import KeycloakOrganizations
 from horizon.modules.tenancy.workflows.member_activities import member_activities
 from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE, MemberChangeWorkflow
@@ -91,8 +114,17 @@ from horizon.modules.tenancy.workflows.member_change import IDENTITY_TASK_QUEUE,
 WORKFLOWS: list[type] = [MemberChangeWorkflow]
 
 __all__: list[str] = [
+    "Certificate",
+    "CertificateStore",
+    "Certificates",
+    "ERASED_RECORDS_KIND",
+    "LOCKED_FOR",
+    "certify_tenant",
+    "expire_erased_records",
+    "known_users",
     "AccountEmailMismatch",
     "AddressTaken",
+    "ClickHouseStore",
     "Closed",
     "Closing",
     "ClosingChanged",
@@ -100,6 +132,12 @@ __all__: list[str] = [
     "Correction",
     "Deactivation",
     "Deletion",
+    "Erased",
+    "ErasedStore",
+    "Erasure",
+    "ErasureDirectory",
+    "ErasurePreview",
+    "ErasureRefused",
     "Export",
     "FederatedUser",
     "Flag",
@@ -108,11 +146,13 @@ __all__: list[str] = [
     "IDENTITY_TASK_QUEUE",
     "IdentityProviderRefused",
     "IdentityProviderUnavailable",
+    "IdentityStore",
     "InvalidCorrection",
     "InvalidReference",
     "InvalidSlug",
     "InvalidTenantName",
     "KeycloakOrganizations",
+    "LakeStore",
     "LastTenantAdmin",
     "MailContact",
     "ManagedMember",
@@ -128,8 +168,10 @@ __all__: list[str] = [
     "SecondFactorDirectory",
     "SecondFactorReset",
     "SubjectDirectory",
+    "TemporalWorkflows",
     "TenancyError",
     "Tenant",
+    "TenantErased",
     "TenantNotActive",
     "TenantNotClosed",
     "TenantNotFound",
@@ -144,6 +186,7 @@ __all__: list[str] = [
     "create_tenant",
     "deactivate_user",
     "delete_user",
+    "erase_tenant",
     "export_user",
     "feature_flags",
     "flag_enabled",
@@ -153,6 +196,8 @@ __all__: list[str] = [
     "mail_contact",
     "member_activities",
     "members_router",
+    "preview_erasure",
+    "refuse_erased",
     "release_retention",
     "remove_member",
     "reopen_tenant",

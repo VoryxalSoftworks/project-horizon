@@ -170,9 +170,11 @@ class ClickHouse:
         settings: Mapping[str, str | int] | None = None,
         *,
         in_database: bool = True,
+        seconds: float | None = None,
     ) -> None:
-        """Run a statement. `in_database=False` runs it outside the database, which may not exist yet."""
-        await self._send(who, sql, params, settings, body_is_query=True, in_database=in_database)
+        """Run a statement. `in_database=False` runs it outside the database, which may not exist yet. `seconds` waits
+        that long for the answer, in place of the client's usual timeout."""
+        await self._send(who, sql, params, settings, body_is_query=True, in_database=in_database, seconds=seconds)
 
     async def insert(
         self,
@@ -196,12 +198,13 @@ class ClickHouse:
         body_is_query: bool,
         body: memoryview | None = None,
         in_database: bool = True,
+        seconds: float | None = None,
     ) -> httpx.Response:
         query: dict[str, str] = {"database": self.database} if in_database else {}
         query |= {f"param_{name}": _param(value) for name, value in (params or {}).items()}
         query |= {name: str(value) for name, value in (settings or {}).items()}
         content: bytes | AsyncIterator[bytes]
-        timeout: httpx.Timeout | None = None
+        timeout = None if seconds is None else httpx.Timeout(seconds, connect=5.0)
         if body_is_query:
             content = sql.encode()
         else:

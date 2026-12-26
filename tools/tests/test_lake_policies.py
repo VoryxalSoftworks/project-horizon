@@ -78,9 +78,39 @@ def test_both_clouds_read_the_same_definitions() -> None:
         text = (ROOT / f"infra/terraform/modules/{module}/lake.tf").read_text(encoding="utf-8")
         assert '"${path.module}/../../../lake/retention.json"' in text, module
         assert '"${path.module}/../../../lake/policies/${' in text, module
-        assert 'toset(["api", "worker", "benchmark"])' in text, module
+        assert 'toset(["api", "worker", "benchmark", "offboard"])' in text, module
     # The gateway's identity is local only until its deployment adds it to both clouds (#103's follow-up).
-    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker", "benchmark", "gateway", "audit"}
+    assert {p.stem for p in (LAKE / "policies").glob("*.json")} == {"api", "worker", "benchmark", "gateway", "audit", "offboard", "certificate"}
+
+
+def test_the_job_that_erases_a_tenant_reads_no_object_and_removes_no_version() -> None:
+    granted = {
+        (statement["Effect"], action, resource)
+        for statement in statements("offboard")
+        for action in statement["Action"]  # type: ignore[union-attr]
+        for resource in statement["Resource"]  # type: ignore[union-attr]
+    }
+    assert granted == {
+        ("Allow", "s3:GetBucketLocation", "arn:aws:s3:::${bucket}"),
+        ("Allow", "s3:ListBucket", "arn:aws:s3:::${bucket}"),
+        ("Allow", "s3:ListBucketVersions", "arn:aws:s3:::${bucket}"),
+        ("Allow", "s3:ListBucketMultipartUploads", "arn:aws:s3:::${bucket}"),
+        ("Allow", "s3:DeleteObject", "arn:aws:s3:::${bucket}/tenant=*/*"),
+        ("Deny", "s3:DeleteObjectVersion", "arn:aws:s3:::${bucket}/*"),  # MinIO allows it with the line above
+    }
+    [listing] = [s for s in statements("offboard") if "s3:ListBucket" in s["Action"]]  # type: ignore[operator]
+    assert listing["Condition"] == {"StringLike": {"s3:prefix": ["tenant=*/*"]}}
+
+
+def test_a_certificate_is_written_under_a_lock_and_never_a_digest() -> None:
+    for statement in statements("certificate"):
+        assert statement["Resource"] == ["arn:aws:s3:::${bucket}/audit/tenant=*/certificate-*"]
+    [write] = [s for s in statements("certificate") if "s3:PutObject" in s["Action"]]  # type: ignore[operator]
+    [digests] = [s for s in statements("audit") if "s3:PutObject" in s["Action"]]  # type: ignore[operator]
+    assert write["Condition"] == digests["Condition"]  # a put without a compliance lock is refused
+    for module in ("aws-environment", "oci-compact-environment"):
+        text = (ROOT / f"infra/terraform/modules/{module}/audit.tf").read_text(encoding="utf-8")
+        assert "policies/certificate.json" in text, module
 
 
 def test_the_benchmark_identity_reads_only_public_benchmarks() -> None:

@@ -21,6 +21,7 @@ from horizon.modules.tenancy.application.organizations import (
 from horizon.modules.tenancy.domain.errors import (
     IdentityProviderUnavailable,
     OrganizationConflict,
+    TenantErased,
     TenantNotFound,
     TenantSlugTaken,
 )
@@ -100,3 +101,12 @@ async def get_tenant(unit_of_work: UnitOfWork, context: TenantContext, cache: Te
     if cache is None:
         return await load()
     return await cache.get(TENANT, context, load=load)
+
+
+async def refuse_erased(unit_of_work: UnitOfWork, context: TenantContext) -> None:
+    """Raise TenantErased when the tenant's data is being erased, or was. For an operator's command that writes for a
+    tenant: its other writers lost their access when it was closed (ADR-0026)."""
+    async with unit_of_work.transaction(context) as connection:
+        tenant = await select_tenant(connection, context.tenant_id)
+    if tenant is not None and tenant.status in ("erasing", "erased"):
+        raise TenantErased(f"the data of tenant {tenant.id} is being erased, or was: nothing is written for it")

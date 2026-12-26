@@ -435,7 +435,7 @@ GROUP BY code ORDER BY code = '', code LIMIT {limit:UInt32}
 
 ClickHouse partitions group rows by month, and one partition holds many runs of many tenants. **Dropping a partition is therefore never a retention mechanism**: retention deletes run by run, for one tenant at a time.
 
-Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `forecast_errors`, `forecast_series`, `plan_edits` and `plan_folds`, on the `_by_code` tables of the last four, and on `inventory_policies`, `inventory_balances`, `inventory_balance_snapshots`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, in the tenant's context (`horizon.modules.forecasting.application.retention`, `horizon.core.expired`). `admin clickhouse-identities` creates and rotates it with the tenant users.
+Row policies do not limit deletes, so no tenant user may delete: the tenant batch users stay insert-only. One identity deletes, `<database>_retention` (role and profile of the same name, `clickhouse_sql/0003_retention.sql`): `ALTER DELETE` on `forecast`, `forecast_errors`, `forecast_series`, `plan_edits` and `plan_folds`, on the `_by_code` tables of the last four, and on `inventory_policies`, `inventory_balances`, `inventory_balance_snapshots`, `demand_history` and `snapshot_files`, nothing else, not even `SELECT`. Only the worker's retention code holds it, and every statement it sends names the tenant, in the tenant's context (`horizon.modules.forecasting.application.retention`, `horizon.core.expired`). `admin clickhouse-identities` creates and rotates it with the tenant users. The erasure of a closed tenant ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)) is the one other place that deletes: a job, as the administrator, from every table with a `tenant_id` (`horizon.core.clickhouse_erasure`). It then applies the deletion on the disk (`APPLY DELETED MASK`), since a `DELETE` only marks the rows.
 
 The weekly `ProjectionRetentionWorkflow` (Sunday 04:00 UTC, a `projection-retention` row of `core.due_work` per tenant, started by the scheduler; `admin create-tenant` and `admin projection-retention-enroll` write the row) runs on the projection queue:
 
@@ -533,13 +533,13 @@ The first production cell is sized from the result of this test ([infrastructure
 | Frozen plans | 2 years on Essencial, 5 on Profissional, or what the contract says (at least 2); without a known period they stay | Key evidence for FVA and accuracy. Deleted with the pins only they hold ([§4.4](#44-forecast-retention-per-run)). Versions in another state are not deleted |
 | Audit log | 5 years after the end of the month | Append-only; whole months are dropped, for all tenants at once ([security §10](08-multi-tenancy-and-security.md#10-audit-log)). A hold of any tenant keeps every month. Each day's digest is locked in the audit bucket as long as its month is kept, and deleted after 6 years |
 | Usage records and warnings | 5 years after the end of the month | `billing.expire_usage`, from the daily usage job, by whole months: a month's peak comes from its days. A hold keeps the tenant's own |
-| Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | The tenant is closed first, and its data waits at least 14 days ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md)); erasure is [#462](https://github.com/VoryxalSoftworks/project-horizon/issues/462). Backups age out within 35 days |
+| Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | The tenant is closed first, and its data waits at least 14 days ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md)); it is then erased in every store, and certified at least 7 days later ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)). Backups age out within 35 days |
 
 ### Every table and prefix
 
 `horizon.core.retention` declares how long each table and bucket prefix keeps its rows or files, its data class, and what deletes them. A test compares it with the databases' catalogs, the lake's layout, the bucket policies and this table, and checks that what is named does the deleting. A new table fails it until it is declared.
 
-- **`erasure of the tenant (#462)`** means that nothing deletes these rows before the tenant is erased, and erasure is not built yet. It says what happens today; nobody chose it as a period.
+- **`erasure of the tenant (#462)`** means that nothing deletes these rows before the tenant is erased ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)). It says what happens; nobody chose it as a period. What an erasure leaves, and why, is in [security §8](08-multi-tenancy-and-security.md#8-lgpd-and-privacy).
 - **`nothing: no tenant's data`** marks what belongs to the platform.
 - Plans that are not frozen are among them too: their function deletes frozen ones only (§4.4).
 
@@ -553,7 +553,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads` | business | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
 | PostgreSQL: `core.due_work` | technical | While the work is due again | foreign key `tenancy.tenants` |
-| PostgreSQL: `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `tenancy.closings` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
 | PostgreSQL: `forecasting.run_pins`, `planning.adjustment_folds`, `planning.adjustments`, `planning.grid_load_failures`, `planning.plan_version_hierarchies`, `planning.plan_versions` | business | Frozen: 2 or 5 years, or the contract's | database function `planning.expire_frozen_plans` |
@@ -567,8 +567,9 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |
 | PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
 | PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
+| PostgreSQL: `tenancy.closings`, `tenancy.erasures` | evidence | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `tenancy.member_changes` | personal | Until the tenant is erased | erasure of the tenant (#462) |
-| PostgreSQL: `tenancy.tenants` | configuration | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.tenants` | configuration | 5 years after the certificate of the tenant's erasure | database function `tenancy.expire_erased` |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |
 | ClickHouse: `demand_history`, `forecast`, `forecast_errors`, `forecast_errors_by_code`, `inventory_balance_snapshots`, `inventory_balances`, `inventory_policies`, `snapshot_files` | derived | 7 days after nothing uses it | scheduled workflow `projection-retention` |
 | ClickHouse: `forecast_errors_all` | derived | As `forecast_errors` and its table by code | no rows of its own: reads `forecast_errors` |

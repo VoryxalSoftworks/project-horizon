@@ -31,5 +31,6 @@ Use [`template.md`](template.md). Number ADRs sequentially. Open them as pull re
 | [0023](0023-identity-worker.md) | Change tenants' members through a worker that alone holds a Keycloak credential | Accepted | 2026-12-23 |
 | [0024](0024-api-keys-as-a-second-credential.md) | Accept API keys as a second credential of the API | Accepted | 2026-12-23 |
 | [0025](0025-keep-plan-edits-per-series.md) | Keep what an edit of a plan adds, one row per series | Accepted | 2026-12-24 |
-| [0026](0026-close-a-tenant-before-erasing-it.md) | Close a tenant and wait before erasing it | Accepted | 2026-12-25 |
+| [0026](0026-close-a-tenant-before-erasing-it.md) | Close a tenant and wait before erasing it | Accepted, amended by 0028 | 2026-12-25 |
 | [0027](0027-answer-data-subjects-with-operator-commands.md) | Answer data subject requests with operator commands and one declaration of personal data | Accepted | 2026-12-25 |
+| [0028](0028-erase-a-closed-tenant.md) | Erase a closed tenant store by store, and certify it a week later | Accepted | 2026-12-26 |

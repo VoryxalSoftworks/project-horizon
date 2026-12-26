@@ -258,6 +258,7 @@ OTHER_COLUMNS: Mapping[str, tuple[str, ...]] = {
     "platform.idempotency_keys": ("key", "request_hash"),
     "public.alembic_version": ("version_num",),
     "tenancy.closings": ("reference",),
+    "tenancy.erasures": ("held", "reached", "certificate_sha256"),
     "tenancy.feature_flags": ("key",),
     "tenancy.member_changes": ("kind", "status", "error_code"),
     "tenancy.retention_holds": ("reference",),

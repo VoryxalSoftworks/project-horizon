@@ -30,6 +30,11 @@ output "audit_policy_arn" {
   value       = aws_iam_policy.audit_runtime.arn
 }
 
+output "certificate_policy_arn" {
+  description = "The audit bucket policy of the job that erases a closed tenant, beside its lake policy (`offboard`)."
+  value       = aws_iam_policy.certificate.arn
+}
+
 output "tenant_key_pattern" {
   description = "HORIZON_TENANT_KEY_PATTERN of the api and worker runtimes, and of the operator job."
   value       = local.tenant_key_pattern

@@ -20,9 +20,9 @@
 locals {
   lake_bucket    = "horizon-lake-${var.environment}-${var.region}"
   lake_retention = jsondecode(file("${path.module}/../../../lake/retention.json"))
-  lake_runtimes  = toset(["api", "worker", "benchmark"])
-  # What each identity is, in resource descriptions: the benchmark harness is not a runtime.
-  lake_holder = { for runtime in local.lake_runtimes : runtime => runtime == "benchmark" ? "benchmark harness" : "${runtime} runtime" }
+  lake_runtimes  = toset(["api", "worker", "benchmark", "offboard"])
+  # What each identity is, in resource descriptions: the last two are not runtimes.
+  lake_holder = { for runtime in local.lake_runtimes : runtime => lookup({ benchmark = "benchmark harness", offboard = "job that erases a closed tenant" }, runtime, "${runtime} runtime") }
 
   # S3 actions of infra/lake/policies → OCI Object Storage permissions.
   lake_object_permissions = {
@@ -39,17 +39,17 @@ locals {
   lake_statements = {
     for runtime in local.lake_runtimes : runtime => flatten([
       for statement in local.lake_policy[runtime].Statement : [
-        # `tenant=*/<class>/*` → "contains /<class>/"; a prefix outside the tenants (`models/*`) → "starts with".
+        # `tenant=*/<class>/*` → "contains /<class>/", `tenant=*/*` → "starts with tenant="; a prefix outside the tenants (`models/*`) → "starts with".
         for path in [
           for resource in statement.Resource : trimprefix(resource, "arn:aws:s3:::${local.lake_bucket}/")
           if startswith(resource, "arn:aws:s3:::${local.lake_bucket}/")
           ] : {
-          pattern = startswith(path, "tenant=*/") ? "/*/${split("/", path)[1]}/*/" : "/${path}/"
+          pattern = path == "tenant=*/*" ? "/tenant=*/" : startswith(path, "tenant=*/") ? "/*/${split("/", path)[1]}/*/" : "/${path}/"
           permissions = distinct(flatten([
             for action in statement.Action : lookup(local.lake_object_permissions, action, [])
           ]))
         }
-      ]
+      ] if statement.Effect == "Allow" # OCI has no deny: what is not allowed is refused, a delete of a version too
     ])
   }
   lake_lists = { for runtime in local.lake_runtimes : runtime => anytrue([
