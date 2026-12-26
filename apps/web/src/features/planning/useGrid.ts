@@ -1,25 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError } from "../../lib/apiError";
 import { readRows, type Grid, type GridRow } from "./api";
-import { pathKey, type Path, type View } from "./view";
-
-/** While a plan is prepared for its first opening: how often it is asked for again, and for how many times. */
-export const PREPARING_MS = 3000;
-export const PREPARING_LIMIT = 100; // five minutes
-/** Failures that pass, with how long to wait and how many times in all. A request that waits keeps its place, so a view
- * with many open rows goes at the pace the API allows. */
-const PASSING: Record<string, { wait: number; tries: number } | undefined> = {
-  grid_not_ready: { wait: PREPARING_MS, tries: PREPARING_LIMIT },
-  rate_limited: { wait: 5000, tries: 24 },
-  serving_busy: { wait: 2000, tries: 5 },
-};
-/** Failures that pass too, once the plan is known to be on its way. */
-const PASSING_WHILE_PREPARING = new Set(["unreachable", "serving_busy", "workflows_unavailable"]);
-function passingOf(code: string, preparing: boolean) {
-  const known = preparing && PASSING_WHILE_PREPARING.has(code) ? "grid_not_ready" : code;
-  return PASSING[known];
-}
+import { codeOf, patiently } from "./patience";
+import { gridKey, pathKey, type Path, type View } from "./view";
 
 /** Rows read at once: a view opened from its address can have many open rows, and the tenant's readers share a limit. */
 const AT_ONCE = 4;
@@ -27,6 +10,8 @@ const AT_ONCE = 4;
 /** The rows inside one row, a page at a time. */
 interface Inside {
   rows: GridRow[];
+  /** What each page here was asked with. */
+  cursors: (string | undefined)[];
   next: string | null;
   loading: boolean;
   code?: string;
@@ -38,6 +23,12 @@ export type Line =
   /** Rows inside `path` that are not here: on their way, failed, or the next page. */
   | { kind: "loading" | "failed" | "more"; key: string; path: Path; code?: string };
 
+/** A page of rows that is here, as it was asked for. */
+export interface RowsPage {
+  path: Path;
+  cursor: string | undefined;
+}
+
 export interface GridState {
   state: "loading" | "preparing" | "failed" | "ready";
   /** Why the first rows did not come. */
@@ -46,6 +37,10 @@ export interface GridState {
   /** The demand of every number here, as the API says it; null for a plan without types. */
   demand: Grid["demand_type"];
   lines: Line[];
+  /** The pages of the lines, from top to bottom. */
+  pages: RowsPage[];
+  /** Rows of the view are still on their way, or waiting to be asked for. */
+  busy: boolean;
   /** Reads the next page inside a row, or again what failed. */
   read: (path: Path) => void;
 }
@@ -66,12 +61,10 @@ const nothing = (key: string): Read => ({
   inside: new Map(),
 });
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** The rows of a view: the first level's, and those inside each open row. An answer for an earlier view is dropped. */
 export function useGrid(planId: string, view: View): GridState {
-  const { open, ...asked } = view;
-  const key = JSON.stringify([planId, asked]);
+  const { open } = view;
+  const key = gridKey(planId, view);
   const [stored, setRead] = useState(() => nothing(key));
   const read = stored.key === key ? stored : nothing(key);
   /** The requests of the view on screen, by the row they are inside of. */
@@ -95,24 +88,14 @@ export function useGrid(planId: string, view: View): GridState {
         inside: new Map(before.inside).set(name, made(before.inside.get(name))),
       }));
     };
-    const attempt = async (): Promise<Grid> => {
-      let preparing = false;
-      for (let tries = 1; ; tries += 1) {
-        try {
-          return await readRows(planId, view, path, cursor);
-        } catch (error) {
-          const code = error instanceof ApiError ? error.code : "unexpected";
-          preparing ||= code === "grid_not_ready";
-          const passing = passingOf(code, preparing);
-          if (passing === undefined || tries >= passing.tries || running.current !== mine)
-            throw error;
-          if (preparing)
-            change((before) => (before.preparing ? before : { ...before, preparing: true }));
-          await wait(passing.wait);
-          if (running.current !== mine) throw error;
-        }
-      }
-    };
+    const attempt = () =>
+      patiently(
+        () => readRows(planId, view, path, cursor),
+        () => running.current === mine,
+        () => {
+          change((before) => (before.preparing ? before : { ...before, preparing: true }));
+        },
+      );
     mine.inside.add(name);
     attempt().then(
       (answer) => {
@@ -120,6 +103,7 @@ export function useGrid(planId: string, view: View): GridState {
         settle(
           (before) => ({
             rows: cursor === undefined ? rows : [...(before?.rows ?? []), ...rows],
+            cursors: cursor === undefined ? [cursor] : [...(before?.cursors ?? []), cursor],
             next: next_cursor,
             loading: false,
           }),
@@ -127,9 +111,10 @@ export function useGrid(planId: string, view: View): GridState {
         );
       },
       (error: unknown) => {
-        const code = error instanceof ApiError ? error.code : "unexpected";
+        const code = codeOf(error);
         settle((before) => ({
           rows: before?.rows ?? [],
+          cursors: before?.cursors ?? [],
           next: before?.next ?? null,
           loading: false,
           code,
@@ -138,7 +123,11 @@ export function useGrid(planId: string, view: View): GridState {
     );
   };
 
-  const { lines, missing } = linesOf(read.inside, new Set(open.map(pathKey)), view.rows.length);
+  const { lines, pages, missing, busy } = linesOf(
+    read.inside,
+    new Set(open.map(pathKey)),
+    view.rows.length,
+  );
 
   useEffect(() => {
     running.current = { key, inside: new Set() };
@@ -160,6 +149,8 @@ export function useGrid(planId: string, view: View): GridState {
     periods: read.periods,
     demand: read.demand,
     lines,
+    pages,
+    busy,
     read: (path) => {
       const name = pathKey(path);
       const before = read.inside.get(name);
@@ -185,10 +176,14 @@ function stateOf(first: Inside | undefined, preparing: boolean): GridState["stat
 function linesOf(inside: Read["inside"], open: ReadonlySet<string>, depth: number) {
   const lines: Line[] = [];
   const missing: Path[] = [];
+  const pages: RowsPage[] = [];
+  let loading = false;
   const add = (path: Path) => {
     const name = pathKey(path);
     const found = inside.get(name);
     if (found === undefined) missing.push(path);
+    pages.push(...(found?.cursors ?? []).map((cursor) => ({ path, cursor })));
+    loading ||= found?.loading ?? false;
     for (const row of found?.rows ?? []) {
       const at = [...path, row.code];
       const key = pathKey(at);
@@ -204,5 +199,5 @@ function linesOf(inside: Read["inside"], open: ReadonlySet<string>, depth: numbe
     else if (found.next !== null) lines.push({ kind: "more", ...rest });
   };
   add([]);
-  return { lines, missing };
+  return { lines, pages, missing, busy: loading || missing.length > 0 };
 }

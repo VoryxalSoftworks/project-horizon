@@ -33,6 +33,8 @@ export interface View {
   last?: string;
   /** The demand of every number, where the plan has several: they are never added. */
   type?: DemandType;
+  /** The ranges are shown under the numbers. */
+  ranges?: true;
 }
 
 /** The view in the address: without what is the default. */
@@ -44,6 +46,7 @@ export interface ViewSearch {
   first?: string;
   last?: string;
   type?: DemandType;
+  ranges?: true;
 }
 
 const MAX_CODES = 200; // of a level's filter, as the API takes
@@ -113,6 +116,7 @@ export function searchOf(search: Record<string, unknown>): ViewSearch {
     first: dayOf(search.first),
     last: dayOf(search.last),
     type: DEMAND_TYPES.find((one) => one === search.type),
+    ranges: search.ranges === true || undefined,
   };
   return Object.fromEntries(Object.entries(kept).filter(([, value]) => value !== undefined));
 }
@@ -153,6 +157,7 @@ export function viewOf(
     first: search.first,
     last: search.last,
     type: types === null ? search.type : typeIn(types, search.type),
+    ranges: search.ranges,
   };
 }
 
@@ -176,6 +181,7 @@ export function addressOf(
     first: view.first,
     last: view.last,
     type: view.type === defaultType(types ?? []) ? undefined : view.type,
+    ranges: view.ranges,
   };
 }
 
@@ -199,6 +205,12 @@ export function levelsInside(rows: Level[], levels: Levels): Level[] {
 }
 
 export const pathKey = (path: Path): string => JSON.stringify(path);
+
+/** What the numbers of a view depend on: not which rows are open, nor whether the ranges show. */
+export function gridKey(planId: string, view: View): string {
+  const { rows, filters, bucket, first, last, type } = view;
+  return JSON.stringify([planId, rows, filters, bucket, first, last, type]);
+}
 
 /** The view with the row open, or closed: the rows open inside it stay so for the next time. */
 export function toggled(view: View, path: Path): View {

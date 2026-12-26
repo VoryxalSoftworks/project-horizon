@@ -11,7 +11,7 @@ import { apiFor, meFixture } from "../../test/me";
 import { fakeProvider, type FakeProvider } from "../../test/provider";
 import type { Plan } from "./api";
 import { answer, plan, planApi, PLAN_ID, STATUS, type GridQuery } from "./fixtures";
-import { PREPARING_MS } from "./useGrid";
+import { PREPARING_MS } from "./patience";
 import { pathKey } from "./view";
 
 const PAGE = `/plans/${PLAN_ID}`;

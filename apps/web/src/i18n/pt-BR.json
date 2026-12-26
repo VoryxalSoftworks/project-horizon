@@ -687,5 +687,15 @@
   "forecast.new.justLoaded": "Um arquivo recém-carregado leva alguns instantes para aparecer aqui.",
   "forecast.new.partial": "Os dados já têm uma parte deste período. Ela não entra na conta, porque um período incompleto pareceria uma queda.",
   "forecast.new.moved": "A previsão que todos veem mudou enquanto esta página estava aberta. Confira o aviso acima e clique de novo para iniciar.",
-  "forecast.state.replaced": "Substituída"
+  "forecast.state.replaced": "Substituída",
+  "planning.ranges.show": "Mostrar faixas",
+  "planning.ranges.about": "Cerca de 8 em cada 10 semanas devem ficar entre os dois valores. A faixa é da previsão estatística. Faixas não podem ser somadas. Para os maiores grupos, como a empresa toda, há poucos dados para conferir.",
+  "planning.ranges.weeks_only": "Só semanas têm faixa. Os números abaixo estão certos.",
+  "planning.ranges.run_without_errors": "A previsão deste plano não guardou o que as faixas precisam. Um plano feito de uma previsão mais nova tem faixas.",
+  "planning.ranges.untested": "A previsão não foi testada tão à frente quanto as semanas marcadas com “não testada”: as faixas delas provavelmente são estreitas demais.",
+  "planning.ranges.untestedColumn": "não testada",
+  "planning.ranges.measured": "{measured} de {series} medidas",
+  "planning.ranges.none": "sem faixa",
+  "planning.ranges.spoken": "{value}, de {low} a {high}",
+  "planning.ranges.failed": "Não foi possível ler as faixas. Os números não são afetados."
 }

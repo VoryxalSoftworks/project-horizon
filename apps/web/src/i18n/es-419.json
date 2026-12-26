@@ -687,5 +687,15 @@
   "forecast.new.justLoaded": "Un archivo recién cargado tarda unos instantes en aparecer aquí.",
   "forecast.new.partial": "Los datos ya tienen una parte de este período. No se usa, porque un período incompleto parecería una caída.",
   "forecast.new.moved": "El pronóstico que todos ven cambió mientras esta página estaba abierta. Revisa el aviso de arriba y haz clic de nuevo para iniciar.",
-  "forecast.state.replaced": "Reemplazado"
+  "forecast.state.replaced": "Reemplazado",
+  "planning.ranges.show": "Mostrar rangos",
+  "planning.ranges.about": "Cerca de 8 de cada 10 semanas deberían quedar entre los dos valores. El rango es del pronóstico estadístico. Los rangos no se pueden sumar. Para los grupos más grandes, como toda la empresa, hay pocos datos para comprobarlo.",
+  "planning.ranges.weeks_only": "Solo las semanas tienen rango. Los números de abajo son correctos.",
+  "planning.ranges.run_without_errors": "El pronóstico de este plan no guardó lo que los rangos necesitan. Un plan hecho con un pronóstico más nuevo los tiene.",
+  "planning.ranges.untested": "El pronóstico no se probó tan adelante como las semanas marcadas “no probada”: sus rangos probablemente son demasiado estrechos.",
+  "planning.ranges.untestedColumn": "no probada",
+  "planning.ranges.measured": "{measured} de {series} medidas",
+  "planning.ranges.none": "sin rango",
+  "planning.ranges.spoken": "{value}, de {low} a {high}",
+  "planning.ranges.failed": "No se pudieron leer los rangos. Los números no se ven afectados."
 }

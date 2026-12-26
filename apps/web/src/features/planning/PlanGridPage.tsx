@@ -7,7 +7,9 @@ import { getPlan, readDemandTypes, typesOf, type Plan } from "./api";
 import { GridTable } from "./GridTable";
 import { errorMessage } from "./messages";
 import { PlanHeader } from "./PlanHeader";
+import { RangeSwitch } from "./RangeSwitch";
 import { useGrid } from "./useGrid";
+import { useRanges } from "./useRanges";
 import { ViewControls } from "./ViewControls";
 import {
   addressOf,
@@ -71,6 +73,8 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
   const [types, setTypes] = useState(() => typesOf(plan));
   const view = viewOf(search, levels, types);
   const grid = useGrid(plan.id, view);
+  const withRanges = view.ranges === true;
+  const ranges = useRanges(plan.id, view, withRanges, grid);
   /** A plan says its demand types only once it was opened: the first answer, or a refusal, means that it was. */
   const canAskTypes =
     types === null && (grid.state === "ready" || UNTYPED.has(grid.code ?? "")) ? grid.state : "no";
@@ -124,6 +128,14 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
         onView={show}
       />
       {demand !== undefined && <p className="text-sm">{demand}</p>}
+      <RangeSwitch
+        on={withRanges}
+        onChange={(on) => {
+          show({ ...latest.current, ranges: on || undefined }, true);
+        }}
+        ranges={ranges}
+        periods={grid.periods.length}
+      />
       {refusedAt === here && <p role="alert">{intl.formatMessage({ id: "planning.view.full" })}</p>}
       {(grid.state === "loading" || grid.state === "preparing" || asking) && (
         <p role="status">
@@ -156,6 +168,7 @@ function PlanGrid({ plan, levels, search, onSearch }: PlanGridProps) {
             periods={grid.periods}
             bucket={view.bucket}
             levels={view.rows}
+            ranges={withRanges && ranges.unavailable === null ? ranges : undefined}
             onToggle={(path) => {
               show(toggled(latest.current, path), true);
             }}
