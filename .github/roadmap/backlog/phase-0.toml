@@ -2037,11 +2037,11 @@ prereqs = []
 key = "p0-integration-four-parts"
 milestone = "m0-local"
 area = "infra"
-title = "ci: run the integration tests in four jobs"
+title = "ci: run the integration tests in five jobs"
 outcome = "A pull request that adds database tests ends inside its job's 10 minutes. The integration suite runs in three jobs, and their longest has grown from 8.9 to 9.1 minutes on #502, whose tests come on top of those of #500 and #501."
 acceptance = [
-  "The suite runs in four jobs, and every test file runs in exactly one of them",
-  "The longest of the four has at least 2 minutes to spare, reported on the pull request",
+  "The suite runs in five jobs, and every test file runs in exactly one of them",
+  "The longest of the five has at least 2 minutes to spare, reported on the pull request",
 ]
 prereqs = []
 
