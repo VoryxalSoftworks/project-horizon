@@ -202,7 +202,8 @@ async def mark_seen(conn: AsyncConnection, agent_id: UUID, *, version: str | Non
     values: dict[str, object] = {"last_seen_at": func.now()}
     if version is not None:
         values["version"] = version
-    await conn.execute(update(agents).where(agents.c.id == agent_id).values(**values))
+    active = agents.c.status == AgentStatus.ACTIVE.value  # a revoked agent is not seen any more
+    await conn.execute(update(agents).where(agents.c.id == agent_id, active).values(**values))
 
 
 async def lock_quotas(conn: AsyncConnection, tenant_id: UUID) -> None:

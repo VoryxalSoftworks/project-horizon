@@ -4,6 +4,7 @@ certificate, and rotates it. Run `make up` first, then `pytest -m integration`."
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -162,6 +163,21 @@ def test_a_rotated_certificate_takes_over_on_its_first_use(
             "agent.certificate_signed",
             "agent.certificate_rotated",
         ]
+
+    signing(agent_ca, scenario)
+
+
+def test_first_uses_of_a_rotated_certificate_at_once_all_work(
+    migrated: str, tenants: list[TenantContext], agent_ca: TestCA
+) -> None:
+    async def scenario(gateway: Gateway) -> None:
+        acme = await new_tenant(tenants, "acme")
+        new, first = await enrolled(gateway, acme)
+        second = await rotated(gateway, first)
+
+        assert await asyncio.gather(*(heartbeat(gateway, second) for _ in range(4))) == [204] * 4
+
+        assert (await actions(acme, new.agent.id)).count("agent.certificate_rotated") == 1
 
     signing(agent_ca, scenario)
 

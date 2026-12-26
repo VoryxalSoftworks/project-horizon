@@ -166,13 +166,15 @@ async def authenticate_agent(
         agent = await agents_table.read_working_agent(conn, agent_id)
         if agent is None or not agent.accepts(certificate_sha256):
             raise AgentRefused("the certificate acts for no active agent")
-        if agent.switches_to(certificate_sha256) and await agents_table.switch_certificate(
-            conn, agent.id, certificate_sha256
-        ):
-            await record(
-                conn, context.tenant_id, agent_actor(agent), "agent.certificate_rotated", target=(AGENT, agent.id)
-            )
-            agent = await agents_table.read_agent(conn, agent_id) or agent
+        if agent.switches_to(certificate_sha256):
+            if await agents_table.switch_certificate(conn, agent.id, certificate_sha256):
+                await record(
+                    conn, context.tenant_id, agent_actor(agent), "agent.certificate_rotated", target=(AGENT, agent.id)
+                )
+            # Not switched: another request did it at the same moment, or the agent was revoked meanwhile.
+            agent = await agents_table.read_agent(conn, agent_id)
+            if agent is None or not agent.accepts(certificate_sha256):
+                raise AgentRefused("the certificate acts for no active agent")
     return agent
 
 

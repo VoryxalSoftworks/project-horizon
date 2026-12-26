@@ -32,7 +32,7 @@ from test_ingestion import SD2_MAPPING, http_put, new_tenant, runtime
 from test_ingestion_gateway import Gateway, ask_upload, sent
 from test_upload_routes import VIEWER, Api, HeaderIdentity, until
 
-from horizon.core.db_roles import API, INGEST, RUNTIME_ROLES
+from horizon.core.db_roles import ADMIN, API, INGEST, RUNTIME_ROLES
 from horizon.core.permissions import ROLES
 from horizon.core.settings import load_settings
 from horizon.core.tenancy import TenantContext
@@ -252,8 +252,17 @@ def test_a_batch_accepted_before_the_revocation_finishes(
 
 
 async def waits(task: asyncio.Task[Any]) -> None:
-    """The task is still waiting for the row that another transaction holds."""
-    await asyncio.sleep(0.5)
+    """Returns once a statement of the test's database waits for a lock, which only the task's can."""
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with runtime(ADMIN) as (work, _), asyncio.timeout(20):
+        while True:
+            async with work.engine.connect() as conn:
+                if (await conn.execute(waiting)).scalar_one():
+                    break
+            assert not task.done(), "it did not wait for the row"
+            await asyncio.sleep(0.05)
     assert not task.done()
 
 
@@ -351,12 +360,11 @@ def test_a_revocation_and_a_rotation_at_once_leave_it_revoked(
             await waits(rotation)
         assert refused(await rotation)
 
-        # And the first use of a next certificate makes nothing current.
+        # And the first use of a next certificate is refused and makes nothing current.
         async with revoking(acme, third.agent.id):
             first_use = asyncio.create_task(heartbeat(gateway, unused))
             await waits(first_use)
-        await first_use
-        assert await heartbeat(gateway, unused) == 401
+        assert await first_use == 401
         for agent in (first, second, third):
             stored = await record(acme, agent.agent.id)
             assert (stored["status"], stored["next_certificate_sha256"]) == ("revoked", None)
