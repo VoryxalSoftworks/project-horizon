@@ -25,6 +25,8 @@ import { UploadsPage } from "../features/data/UploadsPage";
 import { RunReviewPage } from "../features/forecasting/RunReviewPage";
 import { NewRunPage } from "../features/forecasting/NewRunPage";
 import { RunsPage } from "../features/forecasting/RunsPage";
+import { InventoryHealthPage } from "../features/inventory/InventoryHealthPage";
+import { viewOf } from "../features/inventory/view";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { PreferencesPage } from "../features/notifications/PreferencesPage";
 import { useUnreadCount } from "../features/notifications/useUnreadCount";
@@ -58,6 +60,7 @@ export const navigation: readonly { to: string; labelId: MessageId }[] = [
   { to: "/data", labelId: "data.nav" },
   { to: "/forecast-runs", labelId: "review.navLabel" },
   { to: "/plans", labelId: "planning.title" },
+  { to: "/inventory", labelId: "inventory.nav" },
   { to: "/admin/members", labelId: "admin.nav" },
   { to: "/admin/api-keys", labelId: "admin.apiKeys.nav" },
   { to: "/admin/audit", labelId: "admin.audit.nav" },
@@ -272,6 +275,24 @@ const planGridRoute = createRoute({
   },
 });
 
+const inventoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inventory",
+  staticData: { openTo: "data.read" },
+  validateSearch: viewOf, // the view is in the address, to reload and to share
+  component: function InventoryRoute() {
+    const navigate = inventoryRoute.useNavigate();
+    return (
+      <InventoryHealthPage
+        view={viewOf(inventoryRoute.useSearch())} // the router keeps what the validation left out
+        onView={(search) => {
+          void navigate({ search });
+        }}
+      />
+    );
+  },
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/members",
@@ -334,6 +355,7 @@ const routeTree = rootRoute.addChildren([
   runReviewRoute,
   plansRoute,
   planGridRoute,
+  inventoryRoute,
   membersRoute,
   apiKeysRoute,
   auditRoute,

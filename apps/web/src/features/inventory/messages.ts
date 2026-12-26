@@ -1,0 +1,42 @@
+import type { IntlShape } from "react-intl";
+
+import type { BadgeTone } from "../../design-system";
+import { catalogues, DEFAULT_LOCALE, type MessageId } from "../../i18n/locales";
+import type { StockState } from "./api";
+
+function known(prefix: string, name: string): MessageId | undefined {
+  const id = `${prefix}.${name}`;
+  return id in catalogues[DEFAULT_LOCALE] ? (id as MessageId) : undefined;
+}
+
+/** The message for a problem code of the API. */
+export function errorMessage(code: string): MessageId {
+  return known("inventory.error", code) ?? "inventory.error.generic";
+}
+
+export function stateName(intl: IntlShape, state: StockState): string {
+  return intl.formatMessage({ id: `inventory.state.${state}` });
+}
+
+/** Why an item-location has no levels, in words; a reason this app does not know is still said to be one. */
+export function reasonMessage(uncomputed: string | null): MessageId {
+  return known("inventory.reason", uncomputed ?? "") ?? "inventory.reason.other";
+}
+
+const TONES: Record<StockState, BadgeTone> = {
+  out_of_stock: "danger",
+  at_risk: "warning",
+  excess: "accent",
+  healthy: "success",
+  no_balance: "neutral",
+  no_levels: "neutral",
+};
+
+export function stateTone(state: StockState): BadgeTone {
+  return TONES[state];
+}
+
+/** "12.5 days": to a tenth, which is more than a forecast knows. */
+export function daysOf(intl: IntlShape, days: number): string {
+  return intl.formatMessage({ id: "inventory.days" }, { days: Math.round(days * 10) / 10 });
+}

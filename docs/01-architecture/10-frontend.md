@@ -83,6 +83,14 @@ A plan's life is on the same pages (#415), with the steps of [planning engine §
 - **While the edits are applied,** the page asks for `carried-adjustments`, which answers `409 adjustments_pending` until all of them have ended: every 3 s, every 10 s after half a minute, only while the page is visible and for 5 minutes at most; then a button asks again. Until the answer, a line says that the table does not have all the edits, and neither the numbers nor the list of edits are read again on their own: a plan can have hundreds of them, and each would read every open row again. Then both are read again. An edit made meanwhile is said to come after them. When the report cannot be read, the line stays, and the reason is shown with a way to ask again.
 - **Edits to look at again:** those that were not applied, with the reason, and those that add over 10 % more or less than in the earlier version, the API's default, with what they added there and add here. One that was undone since is marked. Everyone who may read the plan sees the list.
 
+The inventory health screen (`features/inventory`, #112) at `/inventory` shows, for whoever has `data.read`, the newest stock balances next to the levels of a scope's published forecast ([inventory §9](06-inventory-optimization.md#9-outputs-and-ui)). It has tables only, no chart.
+
+- **Groups.** How many item-locations are out of stock, at risk, in excess, healthy, without a balance or without levels, and their median coverage, by segment or by location. A group's name opens what is in it, by the other grouping.
+- **Lists.** A count opens its item-locations under the groups, the worst first, and an item can be looked up by its exact code. One of them opens with a sentence that says why it is in its state, and the numbers behind it. Stock that is not in the forecast is said to be so.
+- **Reads.** The groups are read once for each grouping. A list is read only when it is opened, since each read takes the whole tenant's item-locations. Both come 50 at a time.
+- **The view is in the address:** scope, grouping, segment, location, and what the list is of.
+- **The day of the balances** is always shown, with their age, and a warning when they are old. Without any, the screen leads to the uploads.
+
 The upload screens (`features/data`, #394) take a CSV or XLSX file to a loaded dataset: `/data/uploads` lists the uploads, `/data/uploads/new` sends one, and `/data/uploads/$uploadId` opens at the step the upload is at: its check, the columns to map, the load, its quality report ([data platform §2.2](02-data-platform.md#22-data-quality-rules)), or what to fix. Reading needs `data.read`; sending, mapping and loading need `data.ingest`.
 
 - The browser sends the file straight to the object store with the upload's link, and never the user's token. The store must allow the app's origin (CORS, #383).
