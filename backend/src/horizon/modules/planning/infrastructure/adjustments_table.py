@@ -266,6 +266,12 @@ async def rows_to_fold(connection: AsyncConnection, plan_version_id: UUID, done:
     return int((await connection.execute(query)).scalar_one())
 
 
+async def recorded_folds(connection: AsyncConnection, plan_version_id: UUID) -> list[tuple[int, int]]:
+    """The `seq` of each fold of the version and how many series it has, in order."""
+    query = select(folds.c.seq, folds.c.series).where(folds.c.plan_version_id == plan_version_id)
+    return [(row.seq, row.series) for row in await connection.execute(query.order_by(folds.c.seq))]
+
+
 async def fold_before(connection: AsyncConnection, plan_version_id: UUID, seq: int) -> tuple[int, int]:
     """The `seq` of the last fold of the version that has no edit after `seq`, and how many series it has; zeros when
     there is none."""

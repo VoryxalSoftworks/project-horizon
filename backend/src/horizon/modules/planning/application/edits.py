@@ -101,7 +101,8 @@ async def measure(
     numbers = edit_reads.Numbers(
         version_id, plan.run_id, plan.versions, plan.run.periods, plan.progress, plan.run.forecast_table
     )
-    totals = await edit_reads.read_totals(ask, numbers, change, places)
+    slices = await edit_reads.read_slices(ask, numbers, change)
+    totals = Totals.of([await edit_reads.read_totals(ask, numbers, change, places, part) for part in slices])
     return Measured(version_id, plan.versions, change, totals, plan.progress.seq)
 
 

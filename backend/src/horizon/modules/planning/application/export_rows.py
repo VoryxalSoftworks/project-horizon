@@ -57,7 +57,7 @@ async def read_plan_rows(
     if run is None or series is None:
         raise ProjectionMismatch(f"run {version.run_id}: exported before it was loaded")
     serving = Serving(clickhouse, identities)
-    # A replay may leave an older fold without its rows: those of the edits are then read instead.
+    # ClickHouse may have lost the rows of a fold: those of the edits are then read instead.
     if folded and await count_added(partial(serving.query, context), "plan_folds", version_id, folded) != rows:
         folded = 0
     applied = Progress(edits_seq, tuple(seq for seq in failed if seq <= edits_seq), folded=folded)
