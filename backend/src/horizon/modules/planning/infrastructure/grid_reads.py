@@ -142,8 +142,8 @@ def _by_row(
         params |= {"after_last": int(after == OUTSIDE), "after": after}
     order, settings = "code = '', code", ""
     if page_of_skus:
-        # Both the sums and the choice of the SKUs stop after a granule or two of each data part. ClickHouse takes the
-        # setting from the end of the query only: inside the choice it does nothing.
+        # Both the sums and the choice of the SKUs stop once they have the page: later when a filter leaves few series.
+        # ClickHouse takes the setting from the end of the query only: inside the choice it does nothing.
         settings = " SETTINGS optimize_aggregation_in_order = 1"
         if table == run.forecast_table:
             order = "code"  # every series has an item
