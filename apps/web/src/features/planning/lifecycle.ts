@@ -116,6 +116,50 @@ export async function openPlansOn(run: Run): Promise<Plan[]> {
   return found.flatMap(({ items }) => items).filter((plan) => plan.run_id === run.id);
 }
 
+/** What a new version of a plan can stand on. */
+export interface Forecasts {
+  /** The plan's own run; undefined when it could not be read. */
+  own?: Run;
+  /** Its scope's published run, when that is another one. */
+  newer?: Run;
+  /** Whether the scope's published run is known. */
+  known: boolean;
+}
+
+/** Never fails: a copy on the plan's own run needs neither answer. */
+export async function forecastsFor(plan: Plan): Promise<Forecasts> {
+  const [own, published] = await Promise.all([
+    body(
+      api.GET("/v1/forecast-runs/{run_id}", { params: { path: { run_id: plan.run_id } } }),
+    ).catch(() => undefined),
+    currentRuns().then(
+      (runs) => runs.find(({ scope }) => scope === plan.scope),
+      () => undefined,
+    ),
+  ]);
+  return {
+    own,
+    newer: published?.id === plan.run_id ? undefined : published,
+    known: published !== undefined,
+  };
+}
+
+/** A new version with the edits of `planId`, on the run `runId` or, without one, on the same. Sent again with the same
+ * key, it makes one. */
+export function copyPlan(
+  planId: string,
+  name: string,
+  runId: string | undefined,
+  key: string,
+): Promise<Plan> {
+  return body(
+    api.POST("/v1/plan-versions/{plan_version_id}:copy", {
+      params: { path: { plan_version_id: planId }, header: { "Idempotency-Key": key } },
+      body: { name, run_id: runId },
+    }),
+  );
+}
+
 /** Sent again with the same key, it makes one plan. */
 export function createPlan(runId: string, name: string, key: string): Promise<Plan> {
   return body(

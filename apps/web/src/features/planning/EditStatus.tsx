@@ -13,15 +13,19 @@ export interface EditStatusProps {
   grid: Pick<GridState, "seq" | "refresh" | "refreshCode">;
   /** An edit ended that the grid's numbers do not have yet. */
   behind: boolean;
+  /** The edits of an earlier version are being applied, which `CarriedStatus` says. */
+  carrying: boolean;
 }
 
 /** Where the edits are: being applied, in the numbers, or refused. In the page from the start, so that a screen reader
  * says each change. */
-export function EditStatus({ edits, made, grid, behind }: EditStatusProps) {
+export function EditStatus({ edits, made, grid, behind, carrying }: EditStatusProps) {
   const intl = useIntl();
   const mine = edits.pages.items.filter((edit) => made.includes(edit.seq));
   const last = mine[0];
-  const status = statusOf(edits, behind, grid.refreshCode !== undefined, last);
+  const status = carrying
+    ? undefined
+    : statusOf(edits, behind, grid.refreshCode !== undefined, last);
   return (
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">
@@ -37,7 +41,7 @@ export function EditStatus({ edits, made, grid, behind }: EditStatusProps) {
         .map((edit) => (
           <p key={edit.id} role="alert" className="text-sm font-medium text-danger">
             {intl.formatMessage({ id: "planning.edits.isRefused" }, { seq: edit.seq })}{" "}
-            {intl.formatMessage({ id: refusalMessage(edit.error_code) })}
+            {intl.formatMessage({ id: refusalMessage(edit) })}
           </p>
         ))}
       {behind && grid.refreshCode !== undefined && (

@@ -264,6 +264,9 @@ const planGridRoute = createRoute({
         onSearch={(search, replace) => {
           void navigate({ search, replace, resetScroll: false });
         }}
+        onOpen={(id) => {
+          void navigate({ to: "/plans/$planId", params: { planId: id }, search: {} });
+        }}
       />
     );
   },

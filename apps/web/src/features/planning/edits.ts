@@ -7,6 +7,7 @@ import { ApiError, body, type Page } from "../../lib/apiError";
 import { rowsOf, type Bucket, type Path, type View } from "./view";
 
 export type Edit = components["schemas"]["AdjustmentOut"];
+export type CarriedEdit = components["schemas"]["CarriedAdjustmentOut"];
 export type Preview = components["schemas"]["PreviewOut"];
 type Change = components["schemas"]["PreviewIn"];
 
@@ -141,6 +142,16 @@ export function standingOn(error: unknown): Edit[] {
 export function listEdits(planId: string, cursor?: string): Promise<Page<Edit>> {
   return body(
     api.GET("/v1/plan-versions/{plan_version_id}/adjustments", {
+      params: { path: { plan_version_id: planId }, query: { limit: 50, cursor } },
+    }),
+  );
+}
+
+/** Of the edits that came from an earlier version: those that failed, or add more or less than there by over 10 %, the
+ * API's own threshold. Refused with `adjustments_pending` until all of them have ended. */
+export function listCarried(planId: string, cursor?: string): Promise<Page<CarriedEdit>> {
+  return body(
+    api.GET("/v1/plan-versions/{plan_version_id}/carried-adjustments", {
       params: { path: { plan_version_id: planId }, query: { limit: 50, cursor } },
     }),
   );
