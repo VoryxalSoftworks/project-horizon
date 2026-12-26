@@ -10,8 +10,10 @@ const AT_ONCE = 2;
 
 /** What the table shows of the ranges. */
 export interface Ranges {
-  /** By the key of the row. A row without one is on its way. */
+  /** By the key of the row. A row without one is on its way, unless there is a `code`. */
   rows: ReadonlyMap<string, RangeRow>;
+  /** Why some did not come. */
+  code: string | undefined;
   /** How many of the periods, from the first, are as near as those that the forecast was tested on. */
   measured: number;
 }
@@ -19,15 +21,12 @@ export interface Ranges {
 export interface RangesState extends Ranges {
   /** Why there are none at all. */
   unavailable: GridRanges["unavailable"];
-  /** Why some did not come. */
-  code: string | undefined;
   retry: () => void;
 }
 
 interface Read extends Ranges {
   key: string;
   unavailable: GridRanges["unavailable"];
-  code: string | undefined;
   /** The pages that are here. */
   pages: ReadonlySet<string>;
 }
@@ -52,6 +51,8 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
   /** Longer periods have none: the API is not asked. */
   const byWeek = view.bucket === undefined || view.bucket === "week";
   const running = useRef(new Set<string>());
+  /** `on`, for a request that waits: turned off, it is not repeated, but an answer on its way is kept. */
+  const isOn = useRef(on);
 
   const change = (update: (before: Read) => Read) => {
     setRead((before) => update(before.key === key ? before : nothing(key)));
@@ -60,11 +61,11 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
   const ask = (page: RowsPage) => {
     const mine = running.current;
     const name = pageKey(page);
-    const wanted = () => running.current === mine;
     const settle = (update: (before: Read) => Read) => {
       mine.delete(name);
-      if (wanted()) change(update);
+      if (running.current === mine) change(update);
     };
+    const wanted = () => running.current === mine && isOn.current;
     mine.add(name);
     patiently(() => readRanges(planId, view, page.path, page.cursor), wanted).then(
       (answer) => {
@@ -81,7 +82,8 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
         });
       },
       (error: unknown) => {
-        settle((before) => ({ ...before, code: codeOf(error) }));
+        // Turned off meanwhile: the page is asked for again when they come back.
+        settle((before) => (isOn.current ? { ...before, code: codeOf(error) } : before));
       },
     );
   };
@@ -91,7 +93,10 @@ export function useRanges(planId: string, view: View, on: boolean, grid: GridSta
     return () => {
       running.current = new Set(); // what is on its way is not wanted any more
     };
-  }, [key, on]);
+  }, [key]);
+  useEffect(() => {
+    isOn.current = on;
+  }, [on]);
   const asks = on && byWeek && !grid.busy && read.unavailable === null && read.code === undefined;
   useEffect(() => {
     if (!asks) return;

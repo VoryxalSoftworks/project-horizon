@@ -976,5 +976,6 @@
   "planning.ranges.spoken": "{value}, de {low} a {high}",
   "planning.ranges.forecast": "pronóstico {low} – {high}",
   "planning.ranges.spokenEdited": "{value}, ajustado. El pronóstico es {forecast}, de {low} a {high}",
+  "planning.ranges.spokenNone": "{value}, sin rango",
   "planning.ranges.failed": "No se pudieron leer los rangos. Los números no se ven afectados."
 }

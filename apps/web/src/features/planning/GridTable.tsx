@@ -315,10 +315,15 @@ export function GridTable({
     const found = row.consensus[place];
     const value = found === undefined ? "–" : quantity(found);
     if (ranges === undefined) return { value };
-    if (range === undefined) return { value, note: "…", spoken: value };
+    if (range === undefined)
+      return { value, note: ranges.code === undefined ? "…" : "", spoken: value };
     const [low, high] = [range.low?.[place], range.high?.[place]];
     if (low === undefined || high === undefined)
-      return { value, note: intl.formatMessage({ id: "planning.ranges.none" }) };
+      return {
+        value,
+        note: intl.formatMessage({ id: "planning.ranges.none" }),
+        spoken: intl.formatMessage({ id: "planning.ranges.spokenNone" }, { value }),
+      };
     const between = { value, low: quantity(low), high: quantity(high) };
     const forecast = quantity(row.values[place] ?? 0);
     // The range is the forecast's: under a number that an edit changed, it says so.

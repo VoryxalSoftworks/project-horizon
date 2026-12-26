@@ -976,5 +976,6 @@
   "planning.ranges.spoken": "{value}, de {low} a {high}",
   "planning.ranges.forecast": "previsão {low} – {high}",
   "planning.ranges.spokenEdited": "{value}, ajustado. A previsão é {forecast}, de {low} a {high}",
+  "planning.ranges.spokenNone": "{value}, sem faixa",
   "planning.ranges.failed": "Não foi possível ler as faixas. Os números não são afetados."
 }

@@ -976,5 +976,6 @@
   "planning.ranges.spoken": "{value}, from {low} to {high}",
   "planning.ranges.forecast": "forecast {low} – {high}",
   "planning.ranges.spokenEdited": "{value}, edited. The forecast is {forecast}, from {low} to {high}",
+  "planning.ranges.spokenNone": "{value}, no range",
   "planning.ranges.failed": "The ranges could not be read. The numbers are not affected."
 }

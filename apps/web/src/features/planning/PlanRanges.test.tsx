@@ -31,7 +31,7 @@ let series: number; // of every row
 let changed: (ranges: Ranges) => Ranges;
 /** What the numbers, and the ranges, inside a row wait for. */
 let numbersWait: (query: GridQuery) => Promise<void> | undefined;
-let rangesWait: () => Promise<void> | undefined;
+let rangesWait: (query: GridQuery) => Promise<void> | undefined;
 /** The only edit: the first number of "Bebidas" becomes 9.000 once it is applied. */
 let edit: Edit | undefined;
 
@@ -87,7 +87,7 @@ async function api(request: Request): Promise<Response> {
   }
   rangeQueries.push(query);
   const code = refusals.shift();
-  await rangesWait();
+  await rangesWait(query);
   return code === undefined
     ? Response.json(changed(rangesOf(query, pageSize)))
     : Response.json({ code }, { status: STATUS[code] ?? 409 });
@@ -186,6 +186,50 @@ describe("the switch of the ranges", () => {
     expect(asked).toEqual(["numbers", "ranges"]);
   });
 
+  it("keeps an answer that comes while they are off", async () => {
+    const { wait, release } = gate();
+    rangesWait = () => wait;
+    open(ON);
+    await row(/Bebidas/);
+    await waitFor(() => {
+      expect(rangesAsked()).toHaveLength(1);
+    });
+    fireEvent.click(await box());
+    await waitFor(() => {
+      expect(screen.queryByText("…")).not.toBeInTheDocument();
+    });
+    release();
+    await settled();
+    fireEvent.click(await box());
+    expect(await screen.findByText("1.350 – 1.650")).toBeInTheDocument();
+    expect(rangesAsked()).toHaveLength(1);
+  });
+
+  it("never shows the ranges of another view, however late they come", async () => {
+    const { wait, release } = gate();
+    rangesWait = ({ first }) => (first === null || first === undefined ? wait : undefined);
+    changed = (ranges) => {
+      const { first } = rangeQueries.at(-1) ?? {};
+      const later = first !== null && first !== undefined;
+      const rows = ranges.rows.map((one) => (later ? { ...one, low: [1200, 0.04] } : one));
+      return { ...ranges, rows };
+    };
+    const router = open(ON);
+    await row(/Bebidas/);
+    await waitFor(() => {
+      expect(rangesAsked()).toHaveLength(1);
+    });
+    const search = { ranges: true as const, first: "2027-01-04" };
+    await act(() => router.navigate({ to: ".", search }));
+    expect(await screen.findByText("1.200 – 1.650")).toBeInTheDocument();
+    expect(rangeQueries.map(({ first }) => first)).toEqual([undefined, "2027-01-04"]);
+    changed = (ranges) => ranges;
+    release();
+    await settled();
+    expect(screen.getByText("1.200 – 1.650")).toBeInTheDocument();
+    expect(screen.queryByText("1.350 – 1.650")).not.toBeInTheDocument();
+  });
+
   it("asks for the ranges of each open row and page, when no numbers are waiting", async () => {
     pageSize = 2;
     const { wait, release } = gate();
@@ -226,6 +270,7 @@ describe("the switch of the ranges", () => {
   it("keeps the switch in the address and works by keyboard", async () => {
     const router = open();
     const found = await box();
+    const steps = router.history.length;
     expect(found.tagName).toBe("INPUT"); // the browser's own: Tab reaches it and Space changes it
     expect(found).not.toHaveAttribute("tabindex");
     fireEvent.click(found);
@@ -242,6 +287,7 @@ describe("the switch of the ranges", () => {
     await waitFor(() => {
       expect(router.state.location.search).toEqual({});
     });
+    expect(router.history.length).toBe(steps); // not a step to go back to
   });
 
   it("keeps the same rows and weeks in sight as the cells grow and shrink", async () => {
@@ -325,6 +371,7 @@ describe("what the ranges do not cover", () => {
     const none = await row(/Limpeza/);
     expect(within(none).getByText("0 de 12 medidas")).toBeInTheDocument();
     expect(within(none).getAllByText(ptBR["planning.ranges.none"])).toHaveLength(2);
+    expect(heard(/Limpeza/)).toEqual(["1.501, sem faixa", "0,05, sem faixa"]);
     const outside = await row(new RegExp(ptBR["planning.outside"]));
     expect(within(outside).queryByText(/medidas/)).not.toBeInTheDocument();
     const untested = ptBR["planning.ranges.untestedColumn"];
@@ -358,6 +405,7 @@ describe("when the ranges do not come", () => {
     open(ON);
     expect(await screen.findByRole("alert")).toHaveTextContent(ptBR["planning.ranges.failed"]);
     expect(heard(/Bebidas/)).toEqual(["1.500", "0,05"]);
+    expect(screen.queryByText("…")).not.toBeInTheDocument(); // nothing is on its way
     await settled();
     expect(rangesAsked()).toHaveLength(1);
     expect(await axeViolations()).toEqual([]);
