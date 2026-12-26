@@ -648,6 +648,7 @@
   "admin.action.upload.requested": "Envio de arquivo: iniciado",
   "admin.action.upload.inspected": "Envio de arquivo: verificado",
   "admin.action.upload.rejected": "Envio de arquivo: recusado",
+  "admin.action.usage.expired": "Uso: registros antigos excluídos",
   "admin.action.usage.limit_warning": "Uso: aviso de limite",
   "admin.action.user.account_deleted": "Conta: excluída",
   "admin.action.user.corrected": "Conta: dados corrigidos",

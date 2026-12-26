@@ -435,7 +435,7 @@ The run's lake outputs stay, so a run's rows can be loaded again from the lake, 
 | A run, 400 days after it ended (one that never ended: after its longest life) | It is published, a plan version of any state is built on it, an export of it has not expired, or a run being computed compares its models with it |
 | A **frozen** plan, 2 years after it was frozen on Essencial, 5 on Profissional, or after the years of the contract (`billing.subscriptions.frozen_plan_years`, `admin set-plan --frozen-plan-years`) | No period is known (Enterprise without a recorded one, or no plan), the plan or the period changed in the last 30 days, an export of it has not expired, or a draft or a version in review was made from it |
 
-- A **hold** (`tenancy.retention_holds`, `admin retention-hold`) keeps everything of a tenant. Plan versions that are not frozen are never deleted, and they keep their runs.
+- A **hold** (`tenancy.retention_holds`, `admin retention-hold`) keeps everything of a tenant that these passes delete, its usage records, and every month of the audit log ([security §10](08-multi-tenancy-and-security.md#10-audit-log)). Plan versions that are not frozen are never deleted, and they keep their runs.
 - **The rule is in the database** (`forecasting.runs_past_retention()`, `planning.frozen_plans_past_retention()`), with the periods; no setting changes them. `admin retention-preview` reads the same rule and says what holds each. The worker holds no `DELETE`: it may only execute `forecasting.expire_runs` and `planning.expire_frozen_plans`, which apply the rule on the database's clock. They refuse a caller whose clock is a day away, and let 500 runs and 50 plans of a tenant go in a week.
 - **PostgreSQL goes first**, unlike the projection pass, whose rows can be loaded again: a run without its files must not look usable. One transaction deletes the rows, lists them in `forecasting.expired_runs` or `planning.expired_plans`, and audits the pass with counts (`forecast_run.expired`, `plan_version.expired`; also a pass that found nothing). A transaction that publishes, pins, exports or copies one of them at the same time makes the pass wait and leave it, or fails itself.
 - **Then ClickHouse and the lake**, from those lists: `forecast`, `forecast_errors`, `forecast_series` and `inventory_policies` and the prefix `outputs/forecast_runs/run={run_id}/` of a run; `plan_edits` and `plan_folds` of a plan; and the `_by_code` tables of both (§4.3). What went is audited too (`forecast_run.purged`, `plan_version.purged`). A row of a list stays open for at least 7 days, the longest life of a workflow's grant, and until a pass finds nothing left. So a pass that stopped is finished by its retry or by the next one, and what a late workflow wrote goes too.
@@ -512,8 +512,62 @@ The first production cell is sized from the result of this test ([infrastructure
 | Curated snapshots | Last 26 snapshots per tenant and grain + every snapshot referenced by a forecast run or a published plan | Enforced after each commit, for demand (§2.4) and inventory (§2.5) snapshots; plans reference none themselves: the run a plan is built on holds its own |
 | Forecast runs | 400 days after they ended; a run a plan version is built on is **pinned** until the last such plan is deleted | Needed for accuracy at lag and audit. Deleted run by run, never by partition, from every store ([§4.4](#44-forecast-retention-per-run)) |
 | Frozen plans | 2 years on Essencial, 5 on Profissional, or what the contract says (at least 2); without a known period they stay | Key evidence for FVA and accuracy. Deleted with the pins only they hold ([§4.4](#44-forecast-retention-per-run)). Versions in another state are not deleted |
-| Audit log | 5 years | Append-only; whole months are dropped. Each day's digest stays locked in the audit bucket as long as its month is kept ([security §10](08-multi-tenancy-and-security.md#10-audit-log)) |
+| Audit log | 5 years after the end of the month | Append-only; whole months are dropped, for all tenants at once ([security §10](08-multi-tenancy-and-security.md#10-audit-log)). A hold of any tenant keeps every month. Each day's digest is locked in the audit bucket as long as its month is kept, and deleted after 6 years |
+| Usage records and warnings | 5 years after the end of the month | `billing.expire_usage`, from the daily usage job, by whole months: a month's peak comes from its days. A hold keeps the tenant's own |
 | Tenant deletion | Data removed within 30 days of contract end, certificate of deletion issued | The tenant is closed first, and its data waits at least 14 days ([ADR-0026](../02-adr/0026-close-a-tenant-before-erasing-it.md)); erasure is [#462](https://github.com/VoryxalSoftworks/project-horizon/issues/462). Backups age out within 35 days |
+
+### Every table and prefix
+
+`horizon.core.retention` declares how long each table and bucket prefix keeps its rows or files, its data class, and what deletes them. A test compares it with the databases' catalogs, the lake's layout, the bucket policies and this table, and checks that what is named does the deleting. A new table fails it until it is declared.
+
+- **`erasure of the tenant (#462)`** means that nothing deletes these rows before the tenant is erased, and erasure is not built yet. It says what happens today; nobody chose it as a period.
+- **`nothing: no tenant's data`** marks what belongs to the platform.
+- Plans that are not frozen are among them too: their function deletes frozen ones only (§4.4).
+
+<!-- retention -->
+| Where | Data class | Kept | Deleted by |
+|---|---|---|---|
+| PostgreSQL: `audit.dropped_months`, `audit.month_holds`, `public.alembic_version` | technical | Always | nothing: no tenant's data |
+| PostgreSQL: `audit.events` | evidence | 5 years after its month | database function `audit.drop_expired_month` |
+| PostgreSQL: `billing.subscriptions`, `forecasting.published_runs`, `forecasting.run_schedules`, `ingestion.column_mappings`, `ingestion.dq_settings`, `inventory.policies`, `inventory.segmentation_settings`, `tenancy.feature_flags`, `tenancy.retention_holds`, `webhooks.endpoints` | configuration | While it is set, or until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `billing.usage_daily`, `billing.usage_warnings` | evidence | 5 years after its month | database function `billing.expire_usage` |
+| PostgreSQL: `catalog.channels`, `catalog.channels_history`, `catalog.customers`, `catalog.customers_history`, `catalog.hierarchies`, `catalog.hierarchy_leaves`, `catalog.hierarchy_levels`, `catalog.hierarchy_nodes`, `catalog.hierarchy_versions`, `catalog.item_locations`, `catalog.items`, `catalog.items_history`, `catalog.locations`, `catalog.locations_history`, `forecasting.events`, `ingestion.batches`, `ingestion.uploads` | business | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `core.consumed_events`, `core.outbox` | technical | 7 days after delivery | scheduled workflow `outbox-dispatch` |
+| PostgreSQL: `core.due_work` | technical | While the work is due again | foreign key `tenancy.tenants` |
+| PostgreSQL: `forecasting.expired_runs`, `identity.api_keys`, `ingestion.agents`, `planning.expired_plans`, `tenancy.closings` | evidence | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `forecasting.exports` | derived | With its run or its plan | database function `forecasting.expire_runs` |
+| PostgreSQL: `forecasting.pruned_projections`, `forecasting.run_accuracy`, `forecasting.run_projections`, `forecasting.runs` | derived | With its run: 400 days | database function `forecasting.expire_runs` |
+| PostgreSQL: `forecasting.run_pins`, `planning.adjustment_folds`, `planning.adjustments`, `planning.grid_load_failures`, `planning.plan_version_hierarchies`, `planning.plan_versions` | business | Frozen: 2 or 5 years, or the contract's | database function `planning.expire_frozen_plans` |
+| PostgreSQL: `identity.user_preferences`, `notifications.preferences`, `tenancy.members` | personal | Until the user is deleted or the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `ingestion.demand_snapshot_files`, `ingestion.demand_snapshots`, `ingestion.dq_readiness` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
+| PostgreSQL: `ingestion.dq_batch_profiles`, `ingestion.dq_reports`, `ingestion.dq_series` | derived | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `ingestion.inventory_snapshot_files`, `ingestion.inventory_snapshots` | business | The last 26 versions, and those in use | database function `ingestion.remove_inventory_snapshots` |
+| PostgreSQL: `ingestion.retention_sweeps` | technical | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `notifications.deliveries` | personal | With its notice | foreign key `notifications.notices` |
+| PostgreSQL: `notifications.notices` | personal | 90 days | scheduled workflow `notification-mail` |
+| PostgreSQL: `planning.grid_loads` | technical | A run's: with it. A hierarchy's: until the tenant is erased | database function `forecasting.expire_runs` |
+| PostgreSQL: `platform.grant_runs` | technical | Until the grant expires | scheduled workflow `grant-runs-purge` |
+| PostgreSQL: `platform.idempotency_keys` | technical | 24 hours | scheduled workflow `idempotency-purge` |
+| PostgreSQL: `tenancy.member_changes` | personal | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `tenancy.tenants` | configuration | Until the tenant is erased | erasure of the tenant (#462) |
+| PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |
+| ClickHouse: `demand_history`, `forecast`, `forecast_errors`, `forecast_errors_by_code`, `inventory_balance_snapshots`, `inventory_balances`, `inventory_policies`, `snapshot_files` | derived | 7 days after nothing uses it | scheduled workflow `projection-retention` |
+| ClickHouse: `forecast_errors_all` | derived | As `forecast_errors` and its table by code | no rows of its own: reads `forecast_errors` |
+| ClickHouse: `forecast_series`, `forecast_series_by_code` | derived | With its run: 400 days | scheduled workflow `run-retention` |
+| ClickHouse: `hierarchy_members` | derived | Until the tenant is erased | erasure of the tenant (#462) |
+| ClickHouse: `plan_edits`, `plan_edits_by_code`, `plan_folds`, `plan_folds_by_code` | business | Frozen: 2 or 5 years, or the contract's | scheduled workflow `plan-retention` |
+| ClickHouse: `plan_edits_all` | derived | As `plan_edits` and its table by code | no rows of its own: reads `plan_edits` |
+| ClickHouse: `plan_folds_all` | derived | As `plan_folds` and its table by code | no rows of its own: reads `plan_folds` |
+| ClickHouse: `schema_migrations` | technical | Always | nothing: no tenant's data |
+| Buckets: `audit/` | evidence | 6 years | bucket lifecycle `audit_digests` |
+| Buckets: `benchmarks/public/`, `models/` | technical | Always | nothing: no tenant's data |
+| Buckets: `tenant=*/curated/` | business | The last 26 versions, and those in use | database function `ingestion.remove_demand_snapshots` |
+| Buckets: `tenant=*/exports/` | derived | 7 days | bucket lifecycle `exports` |
+| Buckets: `tenant=*/features/` | derived | Nothing writes there yet | erasure of the tenant (#462) |
+| Buckets: `tenant=*/outputs/forecast_runs/` | derived | With its run: 400 days | scheduled workflow `run-retention` |
+| Buckets: `tenant=*/raw/` | business | 3 years | bucket lifecycle `raw` |
+| Buckets: `tenant=*/uploads/` | business | 30 days | bucket lifecycle `uploads` |
+<!-- /retention -->
 
 ## 7. Data exports and sharing
 

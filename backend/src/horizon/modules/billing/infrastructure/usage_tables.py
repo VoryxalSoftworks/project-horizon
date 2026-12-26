@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
@@ -19,6 +19,7 @@ from sqlalchemy import (
     case,
     func,
     select,
+    text,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -142,3 +143,10 @@ async def warnings_of(connection: AsyncConnection, meter: Meter, month: date) ->
     return [
         UsageWarning(row.threshold, row.quantity, row.limit, row.raised_at) for row in await connection.execute(query)
     ]
+
+
+async def expire(connection: AsyncConnection, clock: datetime) -> tuple[int, int]:
+    """Delete the records and warnings of the months past their retention (migration e2b7f4a91c60). How many of each."""
+    query = text("SELECT days, warnings FROM billing.expire_usage(:clock)")
+    row = (await connection.execute(query, {"clock": clock})).one()
+    return int(row.days), int(row.warnings)

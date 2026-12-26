@@ -59,7 +59,8 @@ Creating a tenant also enrols it in the weekly retention passes: of the projecti
 runs and frozen plans (issue #463); `projection-retention-enroll` does it for tenants made before them. The last two
 delete for good: `retention-preview` first lists what they would delete and what holds the rest, one line each, as
 `<run|plan> <id> <since> <due|what holds it>`, and deletes nothing. `retention-hold` stops both for a tenant, until
-`--release`. `projection-redrive` starts the projection load
+`--release`. It also keeps the tenant's usage records and, for every tenant, the audit log's old months (issue #464).
+`projection-redrive` starts the projection load
 of one completed run once more, as its own workflow on the projection queue, after a failed load; it needs the
 API's grant key (HORIZON_KEY_SERVICE, HORIZON_GRANT_KEY) and Temporal, and is audited.
 
@@ -514,12 +515,16 @@ async def _audit(settings: Settings, tenant_ids: Sequence[UUID], period: tuple[d
                     result = await audit.seal_pending(UnitOfWork(engine), digests, context, now=now)
                     print(f"{tenant_id} sealed {len(result.sealed)} day(s), through {result.through or '-'}")
                     continue
-                findings = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
+                checked = await audit.check_period(UnitOfWork(engine), digests, context, *period, now=now)
             except Exception as error:  # noqa: BLE001 - one tenant's failure must not stop the others
                 print(f"{tenant_id} failed: {type(error).__name__}", file=sys.stderr)
                 clean = False
                 continue
-            for finding in findings:
+            for month in checked.dropped:
+                print(f"{tenant_id} {month:%Y-%m} not checked: dropped, more than 5 years old", file=sys.stderr)
+            for month in checked.unproved:
+                print(f"{tenant_id} {month:%Y-%m} not all checked: digests of it have expired", file=sys.stderr)
+            for finding in checked.findings:
                 clean = False
                 event = "" if finding.event_id is None else f" {finding.event_id}"
                 print(f"{finding.tenant_id} {finding.day.isoformat()} {finding.kind.value}{event}")
@@ -749,7 +754,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "retention-preview", help="list the runs and frozen plans past their retention, and what holds them"
     )
     preview.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
-    hold = commands.add_parser("retention-hold", help="delete none of a tenant's old runs and frozen plans")
+    hold = commands.add_parser(
+        "retention-hold",
+        help="delete none of a tenant's old runs, frozen plans and usage, and no month of the audit log",
+    )
     hold.add_argument("--tenant", type=UUID, required=True, help="the tenant id")
     either = hold.add_mutually_exclusive_group(required=True)
     either.add_argument("--reference", help="the id of the request to hold them, no names")
@@ -921,6 +929,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             changed = asyncio.run(_hold_retention(settings, arguments.tenant, arguments.reference))
             state = "released" if arguments.release else "held"
             print(f"retention {state}; audited" if changed else f"retention was {state} before; nothing changed")
+            if not arguments.release:
+                print("it also keeps every month of the audit log, for all tenants. If one may turn 5 years old in it,")
+                print("turn off the audit bucket's lifecycle rule: docs/04-operations/data-retention.md, section 6")
             return 0
         if arguments.command == "reset-second-factor":
             done = asyncio.run(_reset_second_factor(settings, arguments.user))

@@ -42,6 +42,27 @@ resource "oci_objectstorage_bucket" "audit" {
   depends_on = [oci_identity_policy.object_storage_service]
 }
 
+# Digests go 6 years after the seal (infra/lake/retention.json), after the retention rule lets them. Turn the rule off
+# while a retention hold keeps months of the log longer than that (docs/04-operations/data-retention.md).
+resource "oci_objectstorage_object_lifecycle_policy" "audit" {
+  namespace = data.oci_objectstorage_namespace.this.namespace
+  bucket    = oci_objectstorage_bucket.audit.name
+
+  rules {
+    name        = "digests-delete"
+    action      = "DELETE"
+    is_enabled  = true
+    target      = "objects"
+    time_amount = local.lake_retention.audit_digests.delete_after_days
+    time_unit   = "DAYS"
+    object_name_filter {
+      inclusion_prefixes = ["audit/"]
+    }
+  }
+
+  depends_on = [oci_identity_policy.object_storage_service]
+}
+
 resource "oci_identity_group" "audit" {
   compartment_id = var.tenancy_ocid
   name           = "${local.name}-audit-digests"

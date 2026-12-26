@@ -1,10 +1,11 @@
 {
-  "comment": "Lifecycle of the lake by data class (docs/01-architecture/02-data-platform.md §6). Objects carry the tag horizon-class=<class>. Read by tools/lake_local.py and the aws-environment and oci-compact-environment Terraform modules.",
+  "comment": "Lifecycle of the lake by data class (docs/01-architecture/02-data-platform.md §6). Objects carry the tag horizon-class=<class>. audit_digests is the audit bucket's one rule: six years from the seal, a year more than the log keeps the day. Read by tools/lake_local.py and the aws-environment and oci-compact-environment Terraform modules.",
   "classes": {
     "raw": {"infrequent_access_after_days": 395, "delete_after_days": 1095},
     "uploads": {"delete_after_days": 30},
     "exports": {"delete_after_days": 7}
   },
+  "audit_digests": {"delete_after_days": 2192},
   "incomplete_multipart_upload_after_days": 7,
   "noncurrent_version_after_days": 7
 }

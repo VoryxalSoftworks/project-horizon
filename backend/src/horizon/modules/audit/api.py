@@ -8,11 +8,12 @@ the change is marked `horizon.core.auditing.audited`. The runtimes cannot alter 
 
 The audit worker (`audit_rt`) seals each closed day into a locked digest (`seal_pending`) and checks a period
 against the digests (`check_period`), one tenant at a time (issue #213). It does both every day, by
-`DailyAuditWorkflow` on its own task queue, for each tenant `enroll` made due.
+`DailyAuditWorkflow` on its own task queue, for each tenant `enroll` made due. The same workflow drops the log's
+oldest month once it ended 5 years ago (issue #464).
 """
 
 from horizon.modules.audit.application.enrolment import enroll
-from horizon.modules.audit.application.integrity import SealResult, check_period, seal_pending
+from horizon.modules.audit.application.integrity import CheckResult, SealResult, check_period, seal_pending
 from horizon.modules.audit.application.log import list_events, record
 from horizon.modules.audit.domain.errors import AuditError
 from horizon.modules.audit.domain.event import Actor, ActorType, Event
@@ -34,6 +35,7 @@ __all__: list[str] = [
     "ActorType",
     "AuditError",
     "Caller",
+    "CheckResult",
     "DigestStore",
     "Event",
     "EventFilter",

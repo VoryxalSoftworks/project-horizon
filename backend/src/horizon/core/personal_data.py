@@ -301,7 +301,11 @@ KEPT_ELSEWHERE: tuple[tuple[str, str, str], ...] = (
         "90 days",
         "The run was already going. The same command, run again, deletes it",
     ),
-    ("Digests of the audit log: ids and hashes", "5 years", "Locked in the audit bucket: nobody can shorten it"),
+    (
+        "Digests of the audit log: ids and hashes",
+        "6 years",
+        "Locked in the audit bucket for 5 of them: nobody can shorten it",
+    ),
     ("Workflow histories: the user's id", "The environment's workflow retention", "Technical, with ids only"),
     ("Keycloak's sign-in and admin events: id, e-mail, IP", "30 days", "Security investigation"),
     ("Backups", "Up to 35 days", "Not edited. After a restore the deletions since then run again (runbook)"),

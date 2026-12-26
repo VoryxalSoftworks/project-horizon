@@ -47,7 +47,8 @@ def worker_activities(
     unit_of_work: UnitOfWork, active_series: CountActiveSeries | None
 ) -> Sequence[Callable[..., Any]]:
     """The activities of `BILLING_TASK_QUEUE`. Without an active series count (no ClickHouse), each day fails."""
-    return (UsageActivities(unit_of_work, active_series).record,)
+    activities = UsageActivities(unit_of_work, active_series)
+    return (activities.record, activities.expire)
 
 
 WORKFLOWS: Sequence[type] = (DailyUsageWorkflow,)

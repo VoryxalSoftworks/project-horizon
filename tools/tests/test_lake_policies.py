@@ -154,3 +154,12 @@ def test_both_clouds_lock_the_audit_bucket() -> None:
     assert 'versioning     = "Disabled"' in oci  # OCI refuses retention rules on a versioned bucket
     for text in (aws, oci):
         assert re.search(r'audit_bucket\s+= "horizon-audit-\$\{var\.environment\}-\$\{', text)
+
+
+def test_digests_outlive_the_months_they_prove_in_both_clouds() -> None:
+    spec = json.loads((LAKE / "retention.json").read_text(encoding="utf-8"))
+    longest_lock = 5 * 366 + 31  # days, never less than five years and the month of the day
+    assert spec["audit_digests"]["delete_after_days"] >= longest_lock + 300
+    for module in ("aws-environment", "oci-compact-environment"):
+        text = (ROOT / f"infra/terraform/modules/{module}/audit.tf").read_text(encoding="utf-8")
+        assert "local.lake_retention.audit_digests.delete_after_days" in text, module
