@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from horizon.core.lake import InvalidLakePath, LakeLayout
-from horizon.core.platform.object_storage import ListedObject, ObjectStorage
+from horizon.core.platform.object_storage import ListedObject, ListingPage, ObjectStorage
 from horizon.core.tenancy import TenantContext
 
 
@@ -40,16 +40,26 @@ async def erase_objects(
 
 
 async def _pages(storage: ObjectStorage, context: TenantContext) -> AsyncIterator[list[ListedObject]]:
-    """The tenant's objects in the order of their keys, never held whole."""
-    after = ""
-    while page := await _page(storage, context, after):
-        yield page
-        after = page[-1].key
+    """The tenant's objects in the order of their keys, never held whole. An empty page is not the end: the store says
+    when there is no more."""
+    more: str | None = None
+    while True:
+        page = await _page(storage, context, more)
+        if page.objects:
+            yield page.objects
+        if page.more is None:
+            return
+        more = page.more
 
 
-async def _page(storage: ObjectStorage, context: TenantContext, after: str) -> list[ListedObject]:
+async def _page(storage: ObjectStorage, context: TenantContext, more: str | None) -> ListingPage:
     root = LakeLayout(context).root  # tenant=<id>/
-    page = await storage.page(root, after)
-    if not all(each.key.startswith(root) for each in page):
+    page = await storage.page(root, more)
+    if not all(each.key.startswith(root) for each in page.objects):
         raise InvalidLakePath("the store listed an object outside the tenant's prefix: nothing of this page is deleted")
     return page
+
+
+async def lingers(storage: ObjectStorage, context: TenantContext) -> bool:
+    """Whether an old version, a delete marker or an unfinished upload of the tenant is still there."""
+    return await storage.lingers(LakeLayout(context).root)

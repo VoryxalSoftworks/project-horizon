@@ -23,7 +23,7 @@ from horizon.core import clickhouse_erasure, lake_erasure
 from horizon.core.clickhouse import ClickHouseError, identifier
 from horizon.core.db_roles import ADMIN
 from horizon.core.lake import InvalidLakePath
-from horizon.core.platform.object_storage import ListedObject, ObjectStorage, ObjectStorageError
+from horizon.core.platform.object_storage import ListedObject, ListingPage, ObjectStorage, ObjectStorageError
 from horizon.core.settings import load_settings, local_lake_credentials
 from horizon.core.tenancy import TenantContext
 
@@ -186,10 +186,15 @@ def bucket(monkeypatch: pytest.MonkeyPatch, local_lake: None) -> Iterator[tuple[
     finally:
         users.user_remove(user)
         users.policy_remove(user)
-        for page in admin._client.get_paginator("list_object_versions").paginate(Bucket=name):
-            for each in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
-                admin._client.delete_object(Bucket=name, Key=each["Key"], VersionId=each["VersionId"])
+        purge(admin, "")
         admin._client.delete_bucket(Bucket=name)
+
+
+def purge(admin: ObjectStorage, prefix: str) -> None:
+    """Remove every version and marker, as the bucket's lifecycle does later."""
+    for page in admin._client.get_paginator("list_object_versions").paginate(Bucket=admin.bucket, Prefix=prefix):
+        for each in [*page.get("Versions", []), *page.get("DeleteMarkers", [])]:
+            admin._client.delete_object(Bucket=admin.bucket, Key=each["Key"], VersionId=each["VersionId"])
 
 
 def versions(admin: ObjectStorage, prefix: str) -> set[tuple[str, str, bool]]:
@@ -253,6 +258,43 @@ def test_more_objects_than_one_page_go_a_page_at_a_time(
     asyncio.run(scenario())
 
 
+def test_an_empty_page_is_not_the_end_of_a_listing() -> None:
+    acme = TenantContext(uuid.uuid4())
+
+    class Sparse:
+        """Pages as S3 may answer them: some with nothing, and more to come."""
+
+        deleted: tuple[str, ...] = ()
+
+        async def page(self, prefix: str, more: str | None) -> ListingPage:
+            at = int(more or 0)
+            found = [ListedObject(f"{prefix}raw/{at}", 1)] if at % 2 else []
+            return ListingPage(found, str(at + 1) if at < 5 else None)
+
+        async def delete_many(self, keys: list[str]) -> None:
+            self.deleted += tuple(keys)
+
+    store = Sparse()
+    assert asyncio.run(lake_erasure.erase_objects(store, acme, Pieces())) == 3  # type: ignore[arg-type]
+    assert [key[-5:] for key in store.deleted] == ["raw/1", "raw/3", "raw/5"]
+
+
+def test_old_versions_and_delete_markers_are_seen(bucket: tuple[ObjectStorage, ObjectStorage]) -> None:
+    admin, job = bucket
+    acme, globex = TenantContext(uuid.uuid4()), TenantContext(uuid.uuid4())
+    asyncio.run(put(admin, globex, "raw/a"))
+    assert not asyncio.run(lake_erasure.lingers(job, acme))
+    asyncio.run(put(admin, acme, "raw/a"))
+    asyncio.run(lake_erasure.erase_objects(job, acme, Pieces()))
+    assert asyncio.run(lake_erasure.count_objects(job, acme)) == {}
+    assert asyncio.run(lake_erasure.lingers(job, acme))  # the version, and the marker over it
+    [(key, version, _)] = versions(admin, f"tenant={acme.tenant_id}/")
+    admin._client.delete_object(Bucket=admin.bucket, Key=key, VersionId=version)
+    assert asyncio.run(lake_erasure.lingers(job, acme))  # the marker alone
+    purge(admin, f"tenant={acme.tenant_id}/")
+    assert not asyncio.run(lake_erasure.lingers(job, acme))
+
+
 def test_the_job_may_not_read_an_object_or_remove_a_version(bucket: tuple[ObjectStorage, ObjectStorage]) -> None:
     admin, job = bucket
     acme = TenantContext(uuid.uuid4())
@@ -274,8 +316,9 @@ def test_a_store_that_lists_another_tenant_s_object_deletes_nothing() -> None:
     class Wrong:
         deleted = 0
 
-        async def page(self, prefix: str, after: str) -> list[ListedObject]:
-            return [ListedObject(f"{prefix}raw/a", 1), ListedObject(f"tenant={uuid.uuid4()}/raw/a", 1)]
+        async def page(self, prefix: str, more: str | None) -> ListingPage:
+            theirs = f"tenant={uuid.uuid4()}/raw/a"
+            return ListingPage([ListedObject(f"{prefix}raw/a", 1), ListedObject(theirs, 1)], None)
 
         async def delete_many(self, keys: list[str]) -> None:
             self.deleted += 1
