@@ -16,7 +16,7 @@ def the_conftest(request: pytest.FixtureRequest) -> ModuleType:
 
 
 @pytest.mark.parametrize("files", [0, 1, 2, 7, 60])
-@pytest.mark.parametrize("parts", [1, 2, 3, 4])
+@pytest.mark.parametrize("parts", [1, 2, 3, 4, 5])
 def test_every_file_is_in_exactly_one_part(request: pytest.FixtureRequest, files: int, parts: int) -> None:
     conftest = the_conftest(request)
     items = [SimpleNamespace(path=Path(f"test_{file}.py"), test=test) for file in range(files) for test in "ab"]
@@ -43,8 +43,8 @@ def test_a_file_without_a_time_is_shared_too(request: pytest.FixtureRequest) -> 
 def test_parts_take_about_the_same_time(request: pytest.FixtureRequest) -> None:
     conftest = the_conftest(request)
     times = json.loads(conftest.TIMES.read_text(encoding="utf-8"))
-    shares = conftest.share_files([Path(name) for name in times], 4, times)
-    assert shares == conftest.share_files([Path(name) for name in reversed(times)], 4, times), "each job finds the same"
+    shares = conftest.share_files([Path(name) for name in times], 5, times)
+    assert shares == conftest.share_files([Path(name) for name in reversed(times)], 5, times), "each job finds the same"
     seconds = [sum(times[file.name] for file in share) for share in shares]
     assert max(seconds) - min(seconds) <= 0.1 * max(seconds)
     assert all(
