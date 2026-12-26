@@ -28,7 +28,7 @@ def test_every_heavy_job_is_covered() -> None:
 
 
 def test_docs_only_change_skips_the_heavy_jobs() -> None:
-    assert jobs("docs/01-architecture/02-data-platform.md", "README.md", ".github/roadmap/backlog/phase-0.toml") == set()
+    assert jobs("docs/01-architecture/05-planning-engine.md", "README.md", ".github/roadmap/backlog/phase-0.toml") == set()
 
 
 @pytest.mark.parametrize(
