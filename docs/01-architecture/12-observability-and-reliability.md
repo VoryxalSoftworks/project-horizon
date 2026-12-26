@@ -67,13 +67,14 @@ flowchart LR
 | Store | Mechanism | RPO | RTO |
 |---|---|---|---|
 | Aurora PostgreSQL | Continuous backup, PITR 35 days; daily snapshot copied to the DR region (encrypted) | ≤ 5 min (in region) / ≤ 24 h (cross-region) | ≤ 1 h (in region) / ≤ 8 h (region loss) |
-| S3 lake | Versioning; Object Lock on raw zone; cross-region replication of raw + curated + pinned outputs | ≤ 15 min (replication) | ≤ 8 h (region loss) |
+| S3 lake | Versioning; cross-region replication of raw + curated + pinned outputs, deletions included | ≤ 15 min (replication) | ≤ 8 h (region loss) |
 | ClickHouse | Daily backups to S3 (clickhouse-backup); can be **rebuilt** from lake + PostgreSQL | 24 h from backup; 0 by rebuild | ≤ 4 h from backup; ≤ 12 h full rebuild of a large cell |
 | Redis | None (cache only) | — | Minutes (warm-up) |
 | Temporal | Managed by Temporal Cloud | — | In-flight workflows re-driven from PostgreSQL state if the namespace is lost |
 | Keycloak | Stored in Aurora | As Aurora | As Aurora |
 | Secrets, KMS | Multi-region replica keys for DR region | — | — |
 
+- **No copy of any store lives longer than 35 days**, in either region, and no lock keeps one longer: the certificate of a tenant's erasure gives that date ([ADR-0028](../02-adr/0028-erase-a-closed-tenant.md)). The lake has no Object Lock for the same reason; only the audit bucket has. After a restore, the erasures since the restored moment run again ([runbook](../04-operations/tenant-offboarding.md#8-after-a-restore-from-a-backup)).
 - **Restore drills** quarterly: restore Aurora to a point in time in staging, rebuild ClickHouse from the lake for one large tenant, and record timings against the RTOs.
 - A **full region-loss game day** yearly from Phase 2.
 

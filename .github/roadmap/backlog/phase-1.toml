@@ -1258,6 +1258,23 @@ acceptance = [
 ]
 prereqs = []
 
+# #498
+[[issue]]
+key = "p1-audit-address-retention"
+milestone = "m1-production"
+area = "security"
+title = "security: the audit log keeps IP address and browser for 6 months"
+outcome = "The audit log keeps the IP address and the browser of a person for 6 months, for every tenant, and the rest of each event for its 5 years. Marco Civil (Lei 12.965/2014) art. 15 obliges keeping access records for 6 months; LGPD (Lei 13.709/2018) art. 16 supports no longer period for these two columns once they are no longer needed."
+acceptance = [
+  "The IP address and the browser of an event are gone 6 months after it, for every tenant, and never before; a retention hold keeps them",
+  "The integrity check accepts what was cleared on time, and still reports any other change, a column cleared early included",
+  "What stays, the hashes included, does not let the address be guessed",
+  "No runtime role gains an `UPDATE` or a `DELETE` on the log",
+  "Events that exist before the change follow the same rule",
+  "`tenant-certify` of #462 finds the rule in place and issues certificates",
+]
+prereqs = ["p1-audit-usage-retention"]
+
 [[issue]]
 key = "p1-lgpd"
 milestone = "m1-production"
