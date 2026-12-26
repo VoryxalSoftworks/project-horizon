@@ -45,12 +45,15 @@ class Refused(Exception):  # noqa: N818 - an answer, not a failure of this proce
 
 @contextmanager
 def the_file() -> Iterator[None]:
-    """Whatever goes wrong inside is the file's fault: it is read here, and nothing is written."""
+    """Whatever goes wrong inside is the file's fault: it is read here, and nothing is written. But an error with a
+    number comes from the operating system, not from the library, and says nothing about the file."""
     try:
         yield
     except (MemoryError, pa.ArrowMemoryError):
         raise Refused(Rejection.LIMITS_EXCEEDED) from None
     except (pa.ArrowException, OSError, ValueError, NotImplementedError, OverflowError) as error:
+        if isinstance(error, OSError) and error.errno is not None:
+            raise
         encrypted = "decrypt" in str(error).lower()
         raise Refused(Rejection.ENCRYPTED if encrypted else Rejection.UNREADABLE) from None
 

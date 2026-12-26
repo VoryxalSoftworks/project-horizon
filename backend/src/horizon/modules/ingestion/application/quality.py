@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import tempfile
 from contextlib import aclosing
 from datetime import date
-from pathlib import Path
 from uuid import UUID
 
 import pyarrow as pa
@@ -41,6 +39,7 @@ from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
 from horizon.modules.ingestion.infrastructure import history_tables, quality_tables, tables
 from horizon.modules.ingestion.infrastructure.pieces import ROW, Spill, is_large, piece_count, pieces_by_key
 from horizon.modules.ingestion.infrastructure.quality_tables import StoredReport
+from horizon.modules.ingestion.infrastructure.scratch import scratch
 
 logger = logging.getLogger("horizon.ingestion")
 
@@ -130,8 +129,8 @@ async def _assess_in_pieces(
     count = piece_count(await lake.table_manifest(prefix))
     firsts: list[date] = []
     rows = 0
-    with tempfile.TemporaryDirectory(prefix="horizon-check-", ignore_cleanup_errors=True) as directory:
-        spill = Spill(Path(directory))
+    with scratch() as directory:
+        spill = Spill(directory)
         async with aclosing(lake.read_parts(prefix)) as parts:
             async for part in parts:
                 if (first := _first_period(part, contract.fact.period)) is not None:

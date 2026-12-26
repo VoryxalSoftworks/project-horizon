@@ -207,7 +207,8 @@ def _whole(values: Any) -> tuple[Any, Any]:  # noqa: ANN401 - pyarrow arrays
     elif pa.types.is_decimal(kind):
         values = _wide(values)
         low, high = (pa.scalar(Decimal(end), pa.decimal256(19, 0)) for end in _INT64)
-        fits = pc.and_(_within(values, low, high), pc.equal(pc.round(values), values))
+        roomy = pc.cast(values, pa.decimal256(76, kind.scale))  # rounding 9.9 needs one digit more than it has
+        fits = pc.and_(_within(values, low, high), pc.equal(pc.round(roomy), roomy))
     elif pa.types.is_uint64(kind):
         fits = pc.less_equal(values, pa.scalar(_INT64[1], pa.uint64()))
     else:

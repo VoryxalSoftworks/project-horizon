@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -46,6 +45,7 @@ from horizon.modules.ingestion.domain.uploads import (
 from horizon.modules.ingestion.infrastructure import tables
 from horizon.modules.ingestion.infrastructure.parquet_reader import ParquetRefused, inspect_parquet, stage_parquet
 from horizon.modules.ingestion.infrastructure.parsing import TooManyRows, UnreadableFile, read_header, read_rows
+from horizon.modules.ingestion.infrastructure.scratch import scratch
 
 logger = logging.getLogger("horizon.ingestion")
 
@@ -183,8 +183,8 @@ async def _receive(
 
 async def _receive_parquet(lake: TenantLake, upload: Upload) -> tuple[str, tuple[str, ...]] | Rejection | None:
     """As `_receive`. The file goes to disk, and a process of its own reads it (`parquet_reader`)."""
-    with tempfile.TemporaryDirectory(prefix="horizon-upload-", ignore_cleanup_errors=True) as directory:
-        path = Path(directory) / stored_name(upload.file_format)
+    with scratch() as directory:
+        path = directory / stored_name(upload.file_format)
         try:
             sha256 = await lake.download_file(lake.layout.uploads(upload.id), path.name, path)
         except ObjectNotFound:
@@ -204,12 +204,12 @@ async def _stage_parquet(
 ) -> tuple[int | None, list[dict[str, object]]]:
     """Stage a Parquet file under `prefix`: its rows, or None and the problems. Neither the file nor its rows are
     ever whole in memory."""
-    with tempfile.TemporaryDirectory(prefix="horizon-stage-", ignore_cleanup_errors=True) as directory:
-        path = Path(directory) / stored_name(upload.file_format)
+    with scratch() as directory:
+        path = directory / stored_name(upload.file_format)
         try:
             if await lake.download_file(lake.layout.uploads(upload.id), path.name, path) != upload.sha256:
                 raise ParquetRefused(Rejection.CHANGED)
-            staged = await stage_parquet(path, mapping, Path(directory))
+            staged = await stage_parquet(path, mapping, directory)
         except ObjectNotFound:
             return None, [{"rule": "file", "reason": Rejection.CHANGED.value}]
         except ParquetRefused as refused:

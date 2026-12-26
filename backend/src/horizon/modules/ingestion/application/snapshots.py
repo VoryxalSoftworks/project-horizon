@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 from uuid import UUID
 
 import pyarrow as pa
@@ -53,6 +51,7 @@ from horizon.modules.ingestion.domain.snapshots import (
 from horizon.modules.ingestion.domain.uploads import Batch, BatchStatus
 from horizon.modules.ingestion.infrastructure import snapshot_tables, tables
 from horizon.modules.ingestion.infrastructure.pieces import Spill, is_large
+from horizon.modules.ingestion.infrastructure.scratch import scratch
 
 # Merges before giving the attempt back to Temporal, which waits and retries. A merge is done again only when
 # another batch changed the months at the edges of this one's window meanwhile.
@@ -294,8 +293,8 @@ async def batch_in_pieces(lake: TenantLake, raw: LakePrefix, fact: FactShape) ->
         async for part in parts:
             await asyncio.to_thread(cutter.count, part)
     cutter.cut()
-    with tempfile.TemporaryDirectory(prefix="horizon-commit-", ignore_cleanup_errors=True) as directory:
-        spill = Spill(Path(directory))
+    with scratch() as directory:
+        spill = Spill(directory)
         async with aclosing(lake.read_parts(raw)) as parts:
             async for part in parts:
                 await asyncio.to_thread(lambda rows: spill.add(cutter.pieces(rows), rows), part)

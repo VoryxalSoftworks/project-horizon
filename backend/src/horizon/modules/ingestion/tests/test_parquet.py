@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import io
 import random
 import struct
@@ -23,8 +24,9 @@ from horizon.core.canonical.contracts import CONTRACTS, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.modules.ingestion.domain.conform import conform
 from horizon.modules.ingestion.domain.mapping import ColumnMapping, MappingOptions
-from horizon.modules.ingestion.domain.uploads import FileFormat, Rejection, sniff
+from horizon.modules.ingestion.domain.uploads import MAX_ROWS, FileFormat, Rejection, sniff
 from horizon.modules.ingestion.infrastructure import parquet_reader
+from horizon.modules.ingestion.infrastructure.parquet_process import Refused, the_file
 from horizon.modules.ingestion.infrastructure.parquet_reader import (
     ParquetRefused,
     ReaderFailed,
@@ -299,6 +301,36 @@ def test_a_failure_that_is_not_the_files_is_raised(tmp_path: Path) -> None:
 def test_the_reader_gets_nothing_of_the_workers_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HORIZON_PG_PASSWORD", "not-a-secret")
     assert not any(name.startswith(("HORIZON", "AWS")) for name in parquet_reader._environment())
+
+
+def test_more_rows_than_a_file_may_have_are_staged(tmp_path: Path) -> None:
+    """The limit of CSV and XLSX files does not apply to an extract, but to master data it does."""
+    rows = MAX_ROWS + 50_000
+    amounts = random.Random(1).randbytes(rows)  # noqa: S311 - test data, not smaller than a byte a row
+    quantities = pa.Array.from_buffers(pa.uint8(), rows, [None, pa.py_buffer(amounts)])
+    table = pa.table(
+        {"Data": pa.repeat(pa.scalar(MONDAY), rows), "Produto": pa.array(range(rows), pa.int32()), "Qtd": quantities}
+    )
+    data = written(table, compression="zstd")
+    mapping = ColumnMapping(
+        "demand_history",
+        {"period_start": "Data", "item_code": "Produto", "quantity": "Qtd"},
+        MAPPING.constants,
+        grain=MAPPING.grain,
+    )
+
+    staged = stage(tmp_path, data, mapping)
+
+    assert not staged.problems and sum(count for _, count in staged.parts) == rows
+    channels = ColumnMapping("channels", {"channel_code": "Produto"}, {"name": "x"})
+    assert refusal(lambda: stage(tmp_path, data, channels)) is Rejection.TOO_MANY_ROWS
+
+
+def test_an_error_of_the_disk_is_not_the_files() -> None:
+    with pytest.raises(OSError, match="disk"), the_file():
+        raise OSError(errno.EIO, "disk")
+    with pytest.raises(Refused, match="unreadable"), the_file():
+        raise OSError("Couldn't deserialize thrift")
 
 
 def test_parts_are_cut_by_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

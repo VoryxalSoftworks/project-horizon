@@ -100,6 +100,8 @@ def test_whole_numbers_keep_their_value_or_do_not_fit() -> None:
     )
     for kind in (pa.decimal64(18, 2), pa.decimal128(38, 2), pa.decimal256(60, 2)):
         assert read(pa.array([Decimal(2), Decimal("2.50"), None], kind), "int64") == ([2, None, None], [1])
+    for full in (pa.decimal32(2, 1), pa.decimal128(2, 1), pa.decimal256(2, 1)):  # no digit left to round up to 10
+        assert read(pa.array([Decimal("9.9"), Decimal("9.0")], full), "int64") == ([None, 9], [0])
     edge = [Decimal(2**63 - 1), Decimal(2**63), Decimal(-(2**63))]
     assert read(pa.array(edge, pa.decimal128(38, 0)), "int64") == ([2**63 - 1, None, -(2**63)], [1])
     assert read(pa.array(["7", "99999999999999999999", "1.5"]), "int64") == ([7, None, None], [1, 2])
