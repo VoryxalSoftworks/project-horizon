@@ -123,13 +123,13 @@ The **data readiness score** (§2.6) is per tenant. Onboarding uses it ([custome
 
 ### 2.3 File upload
 
-A file upload (CSV or XLSX) is the first source that runs this pipeline. The code is in `horizon.modules.ingestion`.
+A file upload (CSV, XLSX or Parquet, the format of Bridge Agents) is the first source that runs this pipeline. The code is in `horizon.modules.ingestion`.
 
 1. **URL.** The API records an upload and returns a pre-signed PUT URL for `uploads/{upload_id}/source.<ext>`. The URL is good for 15 minutes and for one exact size, content type and tag. It is also write-once (`If-None-Match: *`). The tenant sends the file straight to the lake, so the bytes never pass through the API.
 2. **Inspect.** A workflow on the `horizon-ingest` task queue checks the file:
    - the real size against the declared size;
    - the type from the file's own bytes, not its name;
-   - the header row.
+   - the header row, or the columns of a Parquet file.
 
    It records the file's SHA-256 and the header. If a check fails, it rejects the upload with a reason code. While the URL still works, a file that hasn't arrived yet is waited for. Once the URL has expired, the upload is rejected as not received.
 3. **Map.** A tenant's column mapping is saved per dataset and *header signature*, the set of the file's column names. The next file with the same columns reuses it. A mapping says, for each canonical column, which source column or constant it comes from. It also says how the file writes dates and decimals, because Brazilian exports use `dd/mm/yyyy` and `1.234,56`. For demand history and inventory it declares the grain: the key columns and the period (day, week or month) of one row.
@@ -144,7 +144,20 @@ A file upload (CSV or XLSX) is the first source that runs this pipeline. The cod
 7. **Profile.** After a demand history commit, the workflow reads the new snapshot for the readiness score (§2.6). If this fails the batch stays `committed`, and the next snapshot is profiled again.
 8. **Load.** Last, the new demand snapshot's month files are loaded into ClickHouse (§4), so that its rows can be browsed without a forecast run. If this fails the batch stays `committed`, and the files are loaded with the next snapshot that lists them, or before a forecast run on this one is published. The step is skipped when the ingest worker has no ClickHouse settings, so give both the ingest and the projection workers the same ones. Inventory is not loaded.
 
-One ingest worker handles at most 4 files at once. A file is held in memory while it is staged, checked or committed, up to about 1 GB for the largest one (2,000,000 rows). More files wait in Temporal, so give the pod memory for 4 and add pods for more load.
+One ingest worker handles at most 4 files at once, and each takes up to about 1 GB of memory. A CSV, an XLSX or a master data file, of at most 2,000,000 rows, is held whole while it is staged, checked or committed. A larger Parquet extract never is (below). More files wait in Temporal, so give the pod memory for 4, about 4 GB of temporary disk for each, and add pods for more load.
+
+**Parquet files** ([#317](https://github.com/VoryxalSoftworks/project-horizon/issues/317)) come mostly from Bridge Agents. A file of 500 MB can hold 150 million rows, and says itself how large its pages are, so it is neither trusted nor held:
+
+- **A process of its own** reads it (`parquet_process`), with 1 GiB of memory (on Linux), 10 minutes, no credentials and one file to read. A file that breaks a limit or crashes the library ends that process, and only its own upload fails.
+- **Rows are read 65,536 at a time**, whatever the row groups, and only the columns that the mapping names.
+- **Rows.** A fact extract has no fixed limit: it may have one row per byte of its file (real ones take 3 to 5 bytes a row), or 2,000,000 if that is more. A master data file has at most 2,000,000 rows, since the catalog loads it in one transaction.
+- **Types.** Dates, numbers and whole-number codes are read as their types, never through text. A timestamp is a date only at midnight, on the calendar of its own zone. A decimal becomes the nearest double. Text columns follow the mapping's options, as in a CSV. A value that does not fit fails the batch, with its row number, and is never rounded or cut.
+- **Refused files** get a reason code: `encrypted`, `unsupported_columns` (nested, or more than 2,000), `limits_exceeded`, `too_many_rows`, `invalid_header` or `unreadable`.
+
+**Large batches.** A fact batch above 2,000,000 rows is checked and committed in pieces, on temporary disk, with the same report and rows as a whole one:
+
+- The check spreads the rows by a hash of the grain's keys, about 500,000 in each piece, so that all rows of a series are together. A piece above 4,000,000 rows has series with far more rows than periods: the batch is quarantined with `series_too_long`.
+- The commit sorts the rows into pieces of about 1,000,000, by month and series, and writes each month's files as it goes.
 
 A workflow that runs out of retries, for example because the store or the database is down for several minutes, leaves its upload waiting or its batch `staging`, `staged` or `validated`. Asking again (`complete_upload`, or `start_ingestion` with the same dataset and mapping) resumes it: when the attempt's workflow ended without completing, the API takes the next attempt with a compare-and-set on the row's `run_attempt` and starts it under its own workflow id (`<upload_id>.r<n>`, with its own grant). Of concurrent requests only one takes it, and the others start the same id, which runs once. A resumed stage workflow starts from the batch's state, so a validated batch goes on to its commit. A workflow that failed, timed out or was terminated counts as ended; one that completed does not, so a validated hierarchy batch waiting for the others is not resumed: the last of the three is, and its commit loads all three. An attempt that keeps failing is started at most 100 times. A finished upload or batch is never resumed.
 
@@ -169,7 +182,7 @@ A **demand snapshot** is one version of a tenant's demand history at one grain. 
 - **Who removes them.** The rule is the database function `ingestion.remove_demand_snapshots`, which only `worker_rt` may execute. The runtime roles still cannot update or delete snapshot rows, so a worker can apply this rule and nothing else. The function refuses to keep fewer than 26 versions. It refuses to run without a bound tenant, names that tenant in every statement, and refuses to run if its owner could bypass RLS. It takes the grain's lock itself, the one a commit takes.
 - **Audit.** Each removal is a `demand_snapshot.removed` audit event, with the version and the number of its files to delete.
 - **Files.** A removed version's files are deleted once no remaining snapshot lists them, so a file that a newer version shares stays. On the versioned bucket a delete leaves a delete marker, and the earlier version stays for 7 days (§6).
-- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/` and `curated/inventory_snapshot/`, whichever dataset the commit was of. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 15 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists each dataset once and deletes at most 5,000 files of each, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
+- **Orphan files.** Once a day per tenant, the worker sweeps `curated/demand_history/` and `curated/inventory_snapshot/`, whichever dataset the commit was of. It deletes the files that no snapshot lists, under the prefixes of attempts that are not snapshots and whose uuid7 time is more than 24 h old. A commit attempt lasts at most 30 minutes, so none can still record them. The same sweep deletes the files of a removed version whose delete failed. A sweep lists each dataset once and deletes at most 5,000 files of each, and the next commit carries on with the rest. It lists files rather than prefixes because a removed version's prefix keeps the files newer versions share, for as long as those versions stay. A sweep that fails is taken again after 30 minutes.
 - **A new reference.** A table that starts to reference demand snapshots, such as a published plan, must be added to the function. A test fails until it is.
 
 Inventory snapshots follow the same retention, with a function of their own (§2.5).

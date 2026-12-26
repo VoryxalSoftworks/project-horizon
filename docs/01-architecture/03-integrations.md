@@ -144,7 +144,12 @@ Agent traffic comes from inside customer networks, from machines Horizon does no
 
 Customer pushes through the public API (`/v1/imports`) use user or API-key tokens and stay on the main `api`. They are authenticated like any other API call.
 
-The agent converts query results to **Parquet** locally (columnar, compressed). This cuts upload size by 5 to 20 times compared with CSV, which matters on the slow links common at plants and distribution centres.
+The agent converts query results to **Parquet** locally (columnar, compressed). This cuts upload size by 5 to 20 times compared with CSV, which matters on the slow links common at plants and distribution centres. Ingestion reads it as described in the [data platform](02-data-platform.md#23-file-upload). What a connector must send:
+
+- a flat table, not encrypted, without nested columns;
+- a day as a date, not as a timestamp. Parquet keeps the instant in UTC, so midnight in São Paulo becomes 03:00 there, and is refused rather than moved to another day;
+- codes as text or whole numbers, never as floats;
+- a missing value as null, never as NaN.
 
 ## 4. Outbound integrations
 

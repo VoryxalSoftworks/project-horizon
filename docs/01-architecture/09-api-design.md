@@ -298,7 +298,7 @@ One Lua script checks and spends both buckets atomically with the server's clock
 
 ## 4. Bulk data endpoints
 
-The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
+The ingestion API is built for volume: file bytes never pass through the API. File uploads (CSV, XLSX, Parquet; [data platform §2.3](02-data-platform.md#23-file-upload)) work like this:
 
 1. `POST /v1/uploads` with the file's name, content type and exact size → `201` with the upload id, a **pre-signed, write-once PUT URL** for that size and type, the headers to send and the expiry (15 minutes). It accepts `Idempotency-Key`; a replay returns the same URL, so after the expiry ask for a new upload.
 2. The client sends the file to the URL with one `PUT` (no API bottleneck).
