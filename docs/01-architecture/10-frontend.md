@@ -142,7 +142,7 @@ The grid is the most important screen.
 
 **Ranges** (#426): a switch above the table, off at each new visit, shows the low and the high value of `grid:ranges` ([API §4](09-api-design.md#4-bulk-data-endpoints)) in a second line under each number. While it is off, nothing is asked. Rows and columns are larger while it is on.
 
-- **The numbers go first.** Each page of rows on screen is asked for its ranges when no request for numbers waits, from the top down, 2 at a time; until then the line shows "…". Those read stay while the view does. A failure is one message with a way to ask again, and the numbers stay.
+- **The numbers go first.** Each page of rows on screen is asked for its ranges when no request for numbers waits, from the top down, 2 at a time; until then the line shows "…". Those read stay while the view does, also when they come after the switch was turned off. A failure is one message with a way to ask again, and the numbers stay.
 - **What they do not cover is said in words:** what a range means and that the largest groups cannot be checked, beside the switch; "not tested" in the header of the weeks past the run's backtest; "4 of 12 measured" under the number of series; "no range" in a cell. Months and quarters are not asked for. For a run without ranges the first answer says so, and no other row asks.
 - **Beside edits.** The range is the forecast's, and an edit does not move it. Under a number that an edit changed, the line says "forecast 65,012 – 80,144", and a screen reader hears both numbers. The numbers are read again after an edit, the ranges are not. While a number is typed, its range stays in sight under the field.
 
