@@ -551,7 +551,7 @@ The first production cell is sized from the result of this test ([infrastructure
 | PostgreSQL: `tenancy.member_changes` | personal | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `tenancy.tenants` | configuration | Until the tenant is erased | erasure of the tenant (#462) |
 | PostgreSQL: `webhooks.deliveries` | technical | 90 days | scheduled workflow `webhook-delivery` |
-| ClickHouse: `demand_history`, `forecast`, `forecast_errors`, `forecast_errors_by_code`, `inventory_policies`, `snapshot_files` | derived | 7 days after nothing uses it | scheduled workflow `projection-retention` |
+| ClickHouse: `demand_history`, `forecast`, `forecast_errors`, `forecast_errors_by_code`, `inventory_balance_snapshots`, `inventory_balances`, `inventory_policies`, `snapshot_files` | derived | 7 days after nothing uses it | scheduled workflow `projection-retention` |
 | ClickHouse: `forecast_errors_all` | derived | As `forecast_errors` and its table by code | no rows of its own: reads `forecast_errors` |
 | ClickHouse: `forecast_series`, `forecast_series_by_code` | derived | With its run: 400 days | scheduled workflow `run-retention` |
 | ClickHouse: `hierarchy_members` | derived | Until the tenant is erased | erasure of the tenant (#462) |
