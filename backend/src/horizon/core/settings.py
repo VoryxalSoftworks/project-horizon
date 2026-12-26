@@ -36,7 +36,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, WORKER, local_password
+from horizon.core.db_roles import ADMIN, API, AUDITOR, INGEST, LOCAL_DATABASE_ROLES, OFFBOARD, WORKER, local_password
 from horizon.core.permissions import ROLES
 
 Environment = Literal["local", "ci", "preview", "sandbox", "dev", "staging", "production"]
@@ -95,6 +95,7 @@ LOCAL_LAKE_USERS: dict[str, str] = {  # PostgreSQL role → lake user
     WORKER: "horizon-worker",
     INGEST: "horizon-gateway",
     AUDITOR: "horizon-audit",
+    OFFBOARD: "horizon-offboard",  # the job that erases a closed tenant: lists and deletes, reads nothing
 }
 # The audit worker's bucket: the sealed days' digests, under Object Lock (08 §10). Its own bucket, never the lake.
 LOCAL_AUDIT_BUCKET = "horizon-audit-local"  # horizon-audit-{env}-{region} deployed
