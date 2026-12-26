@@ -109,6 +109,14 @@ def test_totals_are_those_of_their_parts() -> None:
     assert Totals.of([]) == Totals(0, 0, 0, 0, 0)
 
 
+def test_all_that_there_is_can_be_taken_away() -> None:
+    for current in (1234.4999999999998, 1234.5, 1234.5000000000002):  # the same sum, added up in another order
+        found = effect(change(operation=Operation.DELTA, value=-1234.5), Totals(1, current, 1, 1, 1))
+        assert (found.after, found.factor) == (0, 0)
+    with pytest.raises(InvalidAdjustment, match="more than there is"):
+        effect(change(operation=Operation.DELTA, value=-1234.5001), Totals(1, 1234.5, 1, 1, 1))
+
+
 def test_an_edit_may_change_the_design_limit() -> None:
     assert effect(change(), Totals(2_000_001, 1, 1, 2_000_000, 0)).changed == 2_000_000
     with pytest.raises(InvalidAdjustment, match="2000000 series"):

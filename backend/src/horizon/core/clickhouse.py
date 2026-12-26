@@ -153,7 +153,7 @@ class ClickHouse:
     async def query(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> list[Row]:
         """The rows of a `SELECT` (written without `FORMAT`)."""
         response = await self._send(who, f"{sql}\nFORMAT JSONEachRow", params, None, body_is_query=True)
-        return [json.loads(line) for line in response.text.splitlines() if line]
+        return [json.loads(line) for line in response.text.split("\n") if line]
 
     async def parquet(self, who: Credentials, sql: str, params: Mapping[str, Value] | None = None) -> bytes:
         """The rows of a `SELECT` (written without `FORMAT`) as a Parquet file. The server answers when it has all of

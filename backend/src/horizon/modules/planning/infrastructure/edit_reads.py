@@ -11,7 +11,7 @@ from uuid import UUID
 
 from horizon.core.clickhouse import Row, Value
 from horizon.core.clickhouse_loads import COLUMNS
-from horizon.modules.planning.domain.edits import Basis, Change, Effect, Progress, Span, Totals
+from horizon.modules.planning.domain.edits import ROUNDING, Basis, Change, Effect, Progress, Span, Totals
 from horizon.modules.planning.domain.grid import Hierarchy
 from horizon.modules.planning.infrastructure.grid_reads import Applied, added_parts, condition
 
@@ -19,6 +19,7 @@ from horizon.modules.planning.infrastructure.grid_reads import Applied, added_pa
 # or ClickHouse does not know the inserts of one for repeats of the other's, and a late one counts twice: stop the
 # projection workers to change this.
 SLICE_CELLS = 5_000_000
+SLICE_SERIES = 400_000  # and series: a slice has up to twice as many, and the reader answers 1,000,000 rows
 
 Ask = Callable[[str, Mapping[str, Value]], Awaitable[list[Row]]]  # a query as the tenant's reader
 
@@ -69,7 +70,7 @@ def split(first: str, last: str, series: int, most: int) -> list[Slice]:
 async def read_slices(ask: Ask, numbers: Numbers, change: Change | None) -> list[Slice]:
     """Slices that hold each series of the change's scope once, or each of the run. They come from the rows of the run
     and its hierarchies alone, which never change, so asking again gives the same."""
-    most = max(1, SLICE_CELLS // numbers.periods)
+    most = max(1, min(SLICE_CELLS // numbers.periods, SLICE_SERIES))
     params: dict[str, Value] = {"run": numbers.run_id, "most": most}
     scope = "" if change is None else _scope(change, numbers.hierarchies, params)
     rows = await ask(
@@ -94,42 +95,45 @@ def _rows(
     numbers: Numbers, change: Change, span: Span, part: Slice, columns: str, none: str, values: str
 ) -> tuple[str, dict[str, Value]]:
     """The rows of the forecast and of the edits in the slice, each with `columns`, and as `was` its statistical values
-    in the span, or `none`, and as `now` those it gives the plan. `values` is what to keep of the periods of a row. A
-    series may have several rows in either table."""
+    in the span, or `none`, as `now` those it gives the plan, and as `size` all that these add or take away. `values`
+    is what to keep of the periods of a row. A series may have several rows in either table."""
     params: dict[str, Value] = {
         "run": numbers.run_id,
         "zero": numbers.progress.zero,
+        "rounding": ROUNDING,
         "first": span.skipped + 1,
         "length": span.length,
     }
     scope = _scope(change, numbers.hierarchies, params) + part.where(params)
-    forecast, added = (
-        values.format(f"arraySlice({name}, {{first:UInt32}}, {{length:UInt32}})") for name in ("forecast", "added")
-    )
+    in_span = [f"arraySlice({name}, {{first:UInt32}}, {{length:UInt32}})" for name in ("forecast", "added")]
+    forecast, added = (values.format(one) for one in in_span)
+    forecast_size, added_size = (f"arraySum(value -> abs(value), {one}) AS size" for one in in_span)
     edits = "".join(
-        f" UNION ALL SELECT {columns}, {none} AS was, {added} AS now FROM {table} WHERE {of}{scope}"  # noqa: S608
+        f" UNION ALL SELECT {columns}, {none} AS was, {added} AS now, {added_size} FROM {table} WHERE {of}{scope}"  # noqa: S608
         for table, of in added_parts(Applied(numbers.version_id, numbers.progress), params)
     )
     sql = (
-        f"SELECT {columns}, {forecast} AS was, was AS now FROM {numbers.forecast_table} "  # noqa: S608 - fixed pieces
+        f"SELECT {columns}, {forecast} AS was, was AS now, {forecast_size} FROM {numbers.forecast_table} "  # noqa: S608 - fixed pieces
         f"WHERE run_id = {{run:UUID}}{scope}{edits}"
     )
     return sql, params
 
 
-def _sells(total: str) -> str:
-    """Whether a series that adds up to this is not at zero."""
-    return f"{total} > {{zero:Float64}}"
+# Whether a series is not at zero: by its statistical values, and by those of the plan, whose edits may cancel the
+# forecast, and each other, but for what rounding leaves.
+_FORECAST = "statistical > {zero:Float64}"
+_SELLS = "current > greatest({zero:Float64}, {rounding:Float64} * size)"
 
 
 async def read_totals(ask: Ask, numbers: Numbers, change: Change, span: Span, part: Slice) -> Totals:
-    """Those of the slice. The periods of a row are added up first, so that the store holds two numbers per series."""
+    """Those of the slice. The periods of a row are added up first, so that the store holds three numbers per series."""
     rows, params = _rows(numbers, change, span, part, "series_id", "0.", "arraySum({})")
     (row,) = await ask(
-        f"SELECT count() AS series, sumIf(current, {_sells('current')}) AS current_total, "  # noqa: S608
-        f"sum(statistical) AS statistical_total, countIf({_sells('current')}) AS selling, "
-        f"countIf({_sells('statistical')}) AS forecast FROM ("
-        f"SELECT series_id, sum(was) AS statistical, sum(now) AS current FROM ({rows}) GROUP BY series_id)",
+        f"SELECT count() AS series, sumIf(current, {_SELLS}) AS current_total, "  # noqa: S608
+        f"sum(statistical) AS statistical_total, countIf({_SELLS}) AS selling, "
+        f"countIf({_FORECAST}) AS forecast FROM ("
+        f"SELECT series_id, sum(was) AS statistical, sum(now) AS current, sum(size) AS size "
+        f"FROM ({rows}) GROUP BY series_id)",
         params,
     )
     return Totals(
@@ -148,14 +152,15 @@ def added_rows(
     of the run, zero outside its own. It changes those that `read_totals` counts, by the same sums."""
     none = "arrayWithConstant({length:UInt32}, 0.)"
     rows, params = _rows(numbers, change, span, part, f"series_id, {COLUMNS}", none, "{}")
-    source, basis = ("now", "current") if found.basis is Basis.CONSENSUS else ("was", "statistical")
+    basis, changed = ("now", _SELLS) if found.basis is Basis.CONSENSUS else ("was", _FORECAST)
     params |= {"factor": found.factor, "before": span.skipped, "after": numbers.periods - span.skipped - span.length}
     sql = (
         f"SELECT series_id, {COLUMNS}, arrayConcat(arrayWithConstant({{before:UInt32}}, 0.), "  # noqa: S608
-        f"arrayMap((basis, value) -> basis * {{factor:Float64}} - value, {basis}, current), "
+        f"arrayMap((basis, value) -> basis * {{factor:Float64}} - value, basis_values, plan_values), "
         f"arrayWithConstant({{after:UInt32}}, 0.)) AS added FROM ("
-        f"SELECT series_id, {COLUMNS}, sumForEach(was) AS statistical, sumForEach(now) AS current, "
-        f"sum(arraySum({source})) AS total FROM ({rows}) GROUP BY series_id, {COLUMNS}) WHERE {_sells('total')}"
+        f"SELECT series_id, {COLUMNS}, sumForEach({basis}) AS basis_values, sumForEach(now) AS plan_values, "
+        f"sum(arraySum(was)) AS statistical, sum(arraySum(now)) AS current, sum(size) AS size "
+        f"FROM ({rows}) GROUP BY series_id, {COLUMNS}) WHERE {changed}"
     )
     return sql, params
 

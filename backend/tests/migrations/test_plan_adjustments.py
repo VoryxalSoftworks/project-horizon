@@ -11,7 +11,8 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from functools import partial
 from itertools import product as every
 from typing import Any
 
@@ -24,6 +25,7 @@ from test_forecast_runs import HORIZON
 from test_plan_grid import KEYS, LEVELS, UNPLACED, WEEKS, Grid, build, node, series
 
 from horizon.core.clickhouse import RETRYABLE, ClickHouse, ClickHouseError
+from horizon.core.clickhouse import Serving as CoreServing
 from horizon.core.db_roles import API, WORKER
 from horizon.modules.planning.application.apply_edits import apply_edits, replay_edits
 from horizon.modules.planning.domain import edits as rules
@@ -652,12 +654,16 @@ def cut(monkeypatch: pytest.MonkeyPatch, most: int) -> None:
     monkeypatch.setattr(edit_reads, "SLICE_CELLS", most * HORIZON)
 
 
-@pytest.mark.parametrize("most", [3, 20, 10**6])  # an item has 9 or 10 series: cut inside, two items each, one slice
-def test_an_edit_in_slices_is_the_same_edit(grid: Run, monkeypatch: pytest.MonkeyPatch, most: int) -> None:
+# An item has 9 or 10 series: cut inside, two items each, one slice; and two items each in the tables ordered by a hash.
+@pytest.mark.parametrize(("most", "by_code"), [(3, True), (20, True), (10**6, True), (20, False)])
+def test_an_edit_in_slices_is_the_same_edit(
+    grid: Run, monkeypatch: pytest.MonkeyPatch, most: int, by_code: bool
+) -> None:
     cut(monkeypatch, most)
     monkeypatch.setattr(rules, "FOLD_ROWS", 1)
 
     async def scenario(g: Grid) -> None:
+        monkeypatch.setattr(g.serving.clickhouse, "by_code", by_code)
         plan, inserted = await Plan.new(g), 0
         real = ClickHouse.insert
 
@@ -681,6 +687,40 @@ def test_an_edit_in_slices_is_the_same_edit(grid: Run, monkeypatch: pytest.Monke
         await plan.from_forecast(700, ("product", 1, ["I3"]))
         await plan.check()
         assert len(await plan.folds()) >= 2
+
+    grid(scenario)
+
+
+def test_a_large_series_brought_to_zero_is_at_zero(grid: Run) -> None:
+    """Week by week, each an edit that is small beside it: what rounding leaves of its sum is not something to sell."""
+
+    async def scenario(g: Grid) -> None:
+        s, run, version, weeks, many = g.serving, uuid.uuid4(), uuid.uuid4(), 52, 400
+        week = "(cityHash64(number, {}) % 1000000007) / 977"  # about 5e5
+        series = "toUUID(getSetting('SQL_tenant_id')), {of:UUID}, %s number, toString(number), '', '', '', '', "
+        batch = await s.identities.batch(g.acme.tenant_id)
+        await s.clickhouse.execute(
+            batch,
+            f"INSERT INTO forecast_series_by_code SELECT {series % "toDate('2026-01-01'), 'test',"} 1, "  # noqa: S608
+            f"toDate('2026-01-05'), {weeks}, arrayMap(w -> {week.format('w')}, range({weeks})) FROM numbers({many})",
+            {"of": run},
+        )
+        await s.clickhouse.execute(
+            batch,
+            f"INSERT INTO plan_edits_by_code SELECT {series % 'toUInt32(seq + 1),'} "  # noqa: S608
+            f"arrayMap(w -> if(w = {weeks - 1} - seq, 0 - {week.format('w')}, 0.), range({weeks})) "
+            f"FROM (SELECT one % {many} AS number, intDiv(one, {many}) AS seq "
+            f"FROM (SELECT number AS one FROM numbers({many * weeks})))",
+            {"of": version},
+        )
+        done = rules.Progress(seq=weeks, last=weeks, largest=1e6)
+        numbers = edit_reads.Numbers(version, run, {}, weeks, done, "forecast_series_by_code")
+        first = date(2026, 1, 5)
+        change = rules.Change(rules.Operation.SET_TOTAL, 1, (), first, first + timedelta(weeks=weeks - 1), None)
+        ask = partial(CoreServing(s.clickhouse, s.identities).query, g.acme)
+        (part,) = await edit_reads.read_slices(ask, numbers, change)
+        found = await edit_reads.read_totals(ask, numbers, change, rules.Span(0, weeks), part)
+        assert (found.series, found.selling, found.current, found.forecast) == (many, 0, 0, many)
 
     grid(scenario)
 
@@ -712,6 +752,8 @@ def test_a_worker_that_stops_between_slices_adds_nothing_twice(grid: Run, monkey
                     now = await plan.seq()
                     if now == seq and stops % 5 == 1:  # some of its rows are there, and no read has them
                         assert same(await plan.everything(), before)
+                        export = await plan.ask("POST", "/exports", json={"format": "csv"})
+                        refused(export, 409, "adjustments_pending")
             else:
                 raise AssertionError("it never ended")
             monkeypatch.setattr(ClickHouse, "insert", real)

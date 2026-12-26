@@ -299,4 +299,4 @@ async def _keep(
         del found  # before the next slice is read
     held = [await edit_reads.count_added(ask, table, version_id, seq, part) for part in slices]
     if held != list(expected) or await edit_reads.count_added(ask, table, version_id, seq) != sum(expected):
-        raise ProjectionMismatch(f"plan version {version_id}, edit {seq}: ClickHouse does not hold its rows")
+        raise ProjectionMismatch(f"plan version {version_id}, {table} {seq}: ClickHouse does not hold its rows")

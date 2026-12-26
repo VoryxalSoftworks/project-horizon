@@ -27,6 +27,7 @@ from horizon.modules.planning.domain.grid import OUTSIDE, Bucket, Filter, Hierar
 ZERO = 1e-9
 NOISE = 1e-15  # and so is less than this share of the largest edit: what is left of it once it is undone
 MAX_SERIES = 2_000_000  # that one edit changes: the design limit of a tenant (00-overview §8)
+ROUNDING = 1e-13  # of a series's own amounts: a sum of them that is less is what rounding left, over up to 156 periods
 FOLD_ROWS = 10_000  # fewer cost a read nothing
 LARGEST = 1e15  # above it, a float no longer tells one unit from the next
 
@@ -175,6 +176,8 @@ def effect(change: Change, totals: Totals) -> Effect:
             after = before * change.value
         case Operation.UNDO:
             raise InvalidAdjustment("an undo takes back what an edit added: it is not spread")
+    if abs(after) <= ROUNDING * before:  # all of it is taken away, but for what rounding left of the sum
+        after = 0.0
     if after < 0:
         raise InvalidAdjustment("the edit takes away more than there is")
     if source <= ZERO or (from_zero and after == 0):
