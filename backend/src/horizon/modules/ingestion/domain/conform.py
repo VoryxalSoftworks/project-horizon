@@ -1,9 +1,10 @@
 """Conform: turn a file's text columns into a table in a dataset's canonical schema (02-data-platform §2).
 
-Every source value arrives as text. Text is trimmed and an empty cell is missing (null), never zero. A value
-that is not text of its column's type, or a required column left empty, is a problem: conforming reports
-every problem with counts and row numbers, and stores nothing. Data quality rules beyond the schema (grain,
-duplicates, allowed codes) run later, on the conformed table (`domain.quality`).
+Every value of a CSV or XLSX file arrives as text (Parquet columns have types: `domain.typed`). Text is trimmed
+and an empty cell is missing (null), never zero. A value that is not text of its column's type, or a required
+column left empty, is a problem: conforming reports every problem with counts and row numbers, and stores
+nothing. Data quality rules beyond the schema (grain, duplicates, allowed codes) run later, on the conformed
+table (`domain.quality`).
 """
 
 from __future__ import annotations
@@ -40,34 +41,34 @@ def conform(table: pa.Table, mapping: ColumnMapping, contract: DatasetContract) 
     problems: list[Problem] = []
     for column, target in zip(contract.columns, schema, strict=True):
         if column.name in mapping.columns:
-            text = _cleaned(table.column(mapping.columns[column.name]).combine_chunks())
+            text = cleaned(table.column(mapping.columns[column.name]).combine_chunks())
         elif column.name in mapping.constants:
-            text = _cleaned(pa.array([mapping.constants[column.name]] * rows, pa.string()))
+            text = cleaned(pa.array([mapping.constants[column.name]] * rows, pa.string()))
         else:
             arrays.append(pa.nulls(rows, target.type))
             continue
-        typed, bad = _typed(text, column, mapping.options)
-        if (count := _count(bad)) > 0:
-            problems.append(Problem("type", column.name, count, _first(bad)))
+        typed, bad = typed_text(text, column, mapping.options)
+        if (rows_bad := count(bad)) > 0:
+            problems.append(Problem("type", column.name, rows_bad, first_rows(bad)))
         if column.required:
             empty = pc.is_null(text)
-            if (count := _count(empty)) > 0:
-                problems.append(Problem("required", column.name, count, _first(empty)))
+            if (rows_empty := count(empty)) > 0:
+                problems.append(Problem("required", column.name, rows_empty, first_rows(empty)))
         arrays.append(typed)
     if problems:
         raise ConformFailed(problems)
     return pa.Table.from_arrays(arrays, schema=schema)
 
 
-def _cleaned(text: Any) -> Any:  # noqa: ANN401 - pyarrow arrays
+def cleaned(text: Any) -> Any:  # noqa: ANN401 - pyarrow arrays
     trimmed = pc.utf8_trim_whitespace(text)
     return pc.if_else(pc.equal(trimmed, pa.scalar("")), pa.scalar(None, pa.string()), trimmed)
 
 
-def _typed(text: Any, column: Column, options: MappingOptions) -> tuple[Any, Any]:  # noqa: ANN401 - pyarrow arrays
+def typed_text(text: Any, column: Column, options: MappingOptions) -> tuple[Any, Any]:  # noqa: ANN401 - pyarrow arrays
     """The column in its contract type, and a mask of the cells whose text is not of that type."""
     if column.type == "string":
-        return text, pa.array([False] * len(text))
+        return text, pa.array([False] * len(text), pa.bool_())
     if column.type == "date":
         parsed = pc.strptime(text, format=options.date_format, unit="s", error_is_null=True)
         parsed = pc.if_else(pc.less(pc.year(parsed), pa.scalar(1)), pa.scalar(None, parsed.type), parsed)  # no year 0
@@ -79,13 +80,18 @@ def _typed(text: Any, column: Column, options: MappingOptions) -> tuple[Any, Any
     grouping = "." if options.decimal_separator == "," else ","
     plain = pc.replace_substring(pc.if_else(fits, text, pa.scalar(None, pa.string())), grouping, "")
     plain = pc.replace_substring(plain, options.decimal_separator, ".")
-    return pc.cast(plain, pa.int64() if column.type == "int64" else pa.float64()), bad
+    number = pc.cast(plain, pa.float64())
+    if column.type != "int64":
+        return number, bad
+    fits = pc.less(pc.abs(number), pa.scalar(2.0**63))  # more digits than 64 bits hold are not a value of the column
+    plain = pc.if_else(fits, plain, pa.scalar(None, pa.string()))
+    return pc.cast(plain, pa.int64()), pc.or_(bad, pc.invert(pc.fill_null(fits, True)))
 
 
-def _count(mask: Any) -> int:  # noqa: ANN401 - a pyarrow boolean array
+def count(mask: Any) -> int:  # noqa: ANN401 - a pyarrow boolean array
     return int(pc.sum(mask).as_py() or 0)
 
 
-def _first(mask: Any) -> tuple[int, ...]:  # noqa: ANN401 - a pyarrow boolean array
+def first_rows(mask: Any) -> tuple[int, ...]:  # noqa: ANN401 - a pyarrow boolean array
     indices = pc.indices_nonzero(mask).slice(0, FIRST_ROWS)
     return tuple(int(i) for i in indices.to_pylist() if i is not None)

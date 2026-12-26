@@ -43,8 +43,11 @@ async def codes_missing(
 ) -> dict[str, list[str]]:
     """The codes of `table`, by key column, that master data lacks: candidates for `add_missing`, found before any
     lock (02-data-platform §2.2)."""
-    codes = {key: [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()] for key in keys}
-    return await find_missing_codes(unit_of_work, context, codes)
+    return await find_missing_codes(unit_of_work, context, {key: codes_of(table, key) for key in keys})
+
+
+def codes_of(table: pa.Table, key: str) -> list[str]:
+    return [str(code) for code in pc.unique(table.column(key)).drop_null().to_pylist()]
 
 
 async def add_missing(

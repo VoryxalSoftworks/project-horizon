@@ -131,7 +131,9 @@ def http_put(url: str, body: bytes, headers: Mapping[str, str]) -> int:
         return exc.code
 
 
-async def uploaded(context: TenantContext, body: bytes, filename: str = "vendas.csv") -> ingestion.Upload:
+async def uploaded(
+    context: TenantContext, body: bytes, filename: str = "vendas.csv", content_type: str = CSV
+) -> ingestion.Upload:
     """Request a URL as the API, send the file as the tenant would, and inspect it as the worker."""
     async with runtime(API) as (work, storage):
         ticket = await ingestion.request_upload(
@@ -139,7 +141,7 @@ async def uploaded(context: TenantContext, body: bytes, filename: str = "vendas.
             storage,
             context,
             filename=filename,
-            content_type=CSV,
+            content_type=content_type,
             size=len(body),
             max_bytes=50 * MB,
             actor=ACTOR,

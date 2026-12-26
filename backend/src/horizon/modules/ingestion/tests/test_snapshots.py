@@ -4,7 +4,9 @@ import asyncio
 import io
 import random
 import uuid
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pyarrow as pa
@@ -13,12 +15,20 @@ import pytest
 from horizon.core.canonical.contracts import DEMAND_HISTORY, FactShape, Grain
 from horizon.core.canonical.validation import arrow_schema
 from horizon.core.ids import uuid7
-from horizon.core.lake import TenantLake
+from horizon.core.lake import LakePrefix, TenantLake
 from horizon.core.platform.object_storage import ObjectStorage
 from horizon.core.tenancy import TenantContext
 from horizon.modules.ingestion.application import snapshots
-from horizon.modules.ingestion.application.snapshots import merge
-from horizon.modules.ingestion.domain.snapshots import DemandSnapshot, by_month, month_of, window_of
+from horizon.modules.ingestion.application.snapshots import batch_in_pieces, merge, whole_batch
+from horizon.modules.ingestion.domain.snapshots import (
+    DemandSnapshot,
+    Merged,
+    PieceCutter,
+    SnapshotFile,
+    by_month,
+    month_of,
+    window_of,
+)
 
 GRAIN = Grain(frozenset({"item_code"}), "day")
 assert DEMAND_HISTORY.fact is not None
@@ -35,6 +45,9 @@ class MemoryStorage(ObjectStorage):
     async def put(self, key: str, body: io.BytesIO, *, tags: object, content_type: str) -> None:  # type: ignore[override]
         assert key not in self.objects, "a file of a snapshot is written once"
         self.objects[key] = body.read()
+
+    async def exists(self, key: str) -> bool:
+        return key in self.objects
 
     async def get(self, key: str) -> memoryview:
         self.reads.append(key)
@@ -62,7 +75,8 @@ def rows_of(tables: Iterable[pa.Table]) -> Rows:
 class History:
     """Commits batches one after the other, as `commit_batch` does, without its database."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, in_pieces: bool = False) -> None:
+        self.in_pieces = in_pieces  # as the commit of a large batch
         self.storage = MemoryStorage()
         self.lake = TenantLake(self.storage, TenantContext(uuid.uuid4()))
         self.snapshots: list[DemandSnapshot] = []
@@ -72,7 +86,7 @@ class History:
         snapshot_id, batch_id, table = uuid7(), uuid7(), demand(rows)
         prefix = self.lake.layout.curated("demand_history", snapshot_id)
         before = () if base is None else base.files
-        files, replaced = asyncio.run(merge(self.lake, prefix, batch_id, table, before, FACT)).onto(before)
+        files, replaced = asyncio.run(self.merge(prefix, batch_id, table, before)).onto(before)
         self.snapshots.append(
             DemandSnapshot(
                 id=snapshot_id,
@@ -90,6 +104,16 @@ class History:
         )
         return self.snapshots[-1]
 
+    async def merge(
+        self, prefix: LakePrefix, batch_id: uuid.UUID, table: pa.Table, base: Sequence[SnapshotFile]
+    ) -> Merged:
+        if not self.in_pieces:
+            return await merge(self.lake, prefix, batch_id, await whole_batch(table, FACT), base, FACT)
+        raw = self.lake.layout.raw("demand_history", date(2026, 1, 1), batch_id)
+        await self.lake.write_table(raw, table)
+        async with batch_in_pieces(self.lake, raw, FACT) as rows:
+            return await merge(self.lake, prefix, batch_id, rows, base, FACT)
+
     def read(self, snapshot: DemandSnapshot) -> Rows:
         async def tables() -> list[pa.Table]:
             return [table async for table in self.lake.read_files([file.file for file in snapshot.files])]
@@ -104,11 +128,11 @@ def small_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(snapshots, "PART_ROWS", 7)
 
 
-@pytest.mark.parametrize("seed", range(30))
+@pytest.mark.parametrize(("seed", "in_pieces"), [*((n, False) for n in range(30)), *((n, True) for n in range(10))])
 @pytest.mark.usefixtures("small_parts")
-def test_snapshots_hold_what_a_plain_model_holds(seed: int) -> None:
+def test_snapshots_hold_what_a_plain_model_holds(seed: int, in_pieces: bool) -> None:
     rng = random.Random(seed)  # noqa: S311 - test data
-    history, model, sources = History(), Rows(), dict[tuple[str, date], uuid.UUID]()
+    history, model, sources = History(in_pieces=in_pieces), Rows(), dict[tuple[str, date], uuid.UUID]()
     expected: list[Rows] = []
     for _ in range(15):
         start = date(2026, 1, 1) + timedelta(days=rng.randrange(rng.choice([20, 300])))
@@ -201,7 +225,7 @@ def test_a_merge_fits_every_base_with_the_same_edge_months() -> None:
     first = history.commit({("A", date(2026, month, 10)): 1.0 for month in (1, 2, 3)})
     prefix = history.lake.layout.curated("demand_history", uuid7())
     batch = demand({("A", date(2026, 2, 20)): 5.0})
-    merged = asyncio.run(merge(history.lake, prefix, uuid7(), batch, first.files, FACT))
+    merged = asyncio.run(history.merge(prefix, uuid7(), batch, first.files))
 
     other_month = history.commit({("A", date(2026, 3, 20)): 2.0})
     assert merged.fits(other_month.files)
@@ -243,3 +267,59 @@ def test_a_month_keeps_each_series_together_in_time_order() -> None:
         ("B", 2),
         ("B", 9),
     ]
+
+
+@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.usefixtures("small_parts")
+def test_a_commit_in_pieces_makes_the_same_snapshot(seed: int) -> None:
+    """The same batches, whole and in pieces, one after the other: the same rows, window and replaced rows,
+    and the same files for the months that fit one."""
+    rng = random.Random(seed)  # noqa: S311 - test data
+    whole, split = History(), History(in_pieces=True)
+    for _ in range(6):
+        start = date(2026, 1, 1) + timedelta(days=rng.randrange(60))
+        days = [start + timedelta(days=n) for n in range(rng.choice([1, 20, 90]))]
+        batch = {(f"SKU{i}", d): float(rng.randrange(100)) for i in range(4) for d in days if rng.random() < 0.4}
+        batch = dict(rng.sample(sorted(batch.items()), len(batch)))  # in no order
+
+        one, other = whole.commit(batch), split.commit(batch)
+
+        assert (one.window, one.rows, one.rows_replaced) == (other.window, other.rows, other.rows_replaced)
+        assert whole.read(one) == split.read(other)
+        for month in {file.month for file in one.files}:
+            single, several = ([f for f in s.files if f.month == month] for s in (one, other))
+            if len(single) == 1:
+                assert [f.file.sha256 for f in single] == [f.file.sha256 for f in several]
+        for file in other.files:  # what a file says of its periods covers its rows
+            days_in_it = [day for _, day in split.read(replace(other, files=(file,)))]
+            assert file.file.rows <= 7 and file.periods.first <= min(days_in_it) <= max(days_in_it) <= file.periods.last
+
+
+@pytest.mark.parametrize("order", ["sorted", "shuffled", "one item"])
+def test_pieces_are_of_about_the_same_size_and_in_order(order: str) -> None:
+    rng = random.Random(3)  # noqa: S311 - test data
+    codes = [("SKU" if order == "one item" else f"SKU{n // 9:05d}", f"L{n:05d}") for n in range(20_000)]
+    series = [(item, place if rng.random() < 0.95 else None, n) for n, (item, place) in enumerate(codes)]
+    if order == "shuffled":
+        rng.shuffle(series)
+    records = [
+        {"period_start": date(2026, 1, 1), "item_code": item, "location_code": place, "observation_state": "observed"}
+        for item, place, _ in series
+    ]
+    records += [{"period_start": date(2026, month, 1), "item_code": "A", "observation_state": "x"} for month in (2, 3)]
+    table = pa.Table.from_pylist(records, schema=arrow_schema(DEMAND_HISTORY))
+    cutter = PieceCutter(FACT, 1_000, table.num_rows)
+    for start in range(0, table.num_rows, 3_000):
+        cutter.count(table.slice(start, 3_000))
+    cutter.cut()
+
+    piece = cutter.pieces(table).to_pylist()
+
+    assert cutter.is_cut(date(2026, 1, 1)) and not cutter.is_cut(date(2026, 2, 1))
+    assert piece[-1] == piece[-2] == max(piece)  # two small months share the last piece
+    # The rows of a piece come before those of the next, as `by_month` orders them: without a code last.
+    ordered = sorted(zip(series, piece, strict=False), key=lambda one: (one[0][0], one[0][1] is None, one[0][1] or ""))
+    assert [number for _, number in ordered] == sorted(piece[:-2])
+    if order != "one item":  # there, the rows without a location are repeated keys, which no cut can part
+        sizes = Counter(piece[:-2])
+        assert len(sizes) == 23 and max(sizes.values()) <= 1_000
