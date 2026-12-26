@@ -791,6 +791,7 @@
   "planning.madeFrom": "Made from <link>{name} (version {version})</link>, on {same, select, yes {the same forecast} other {another forecast}}.",
   "planning.madeFrom.unknown": "Made from <link>another version</link>, which could not be read now.",
   "planning.carried.waiting": "The edits of the earlier version are still being applied. The table does not have all of them yet.",
+  "planning.carried.queued": "Your edit is saved, and will be applied after those of the earlier version.",
   "planning.carried.slow": "The edits of the earlier version are not done yet, and this page has stopped checking. The table does not have all of them.",
   "planning.carried.done": "The edits of the earlier version are done, and none needs another look.",
   "planning.carried.some": "Some edits of the earlier version need another look in this one.",

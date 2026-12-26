@@ -150,9 +150,14 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
   };
 
   const basedOn = plan.based_on;
-  const carried = useCarried(plan.id, basedOn !== null);
+  const carried = useCarried(plan.id, basedOn !== null, grid.pending);
   const { carrying } = carried;
   const report = useRef<HTMLElement>(null);
+  const carriedStatus = useRef<HTMLParagraphElement>(null);
+  const lookAgain = () => {
+    carriedStatus.current?.focus();
+    carried.look();
+  };
   const edits = useEdits(plan.id, { seq: grid.newest, pending: grid.pending }, carrying);
   const [asked, setAsked] = useState<Asked>();
   /** The edits made on this page: how each one ended is said. */
@@ -205,7 +210,12 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
       <PlanHeader plan={plan} onPlan={setPlan} onCopied={onCopied} />
       {basedOn !== null && <MadeFrom plan={plan} basedOn={basedOn} takesFocus={isNew} />}
       {basedOn !== null && (
-        <CarriedStatus carried={carried} onShow={() => report.current?.focus()} />
+        <CarriedStatus
+          ref={carriedStatus}
+          carried={carried}
+          onLook={lookAgain}
+          onShow={() => report.current?.focus()}
+        />
       )}
       {canEdit && (
         <p className="text-sm text-fg-muted">{intl.formatMessage({ id: "planning.edit.hint" })}</p>
@@ -273,7 +283,13 @@ function PlanGrid({ plan: loaded, levels, search, onSearch, isNew, onCopied }: P
           />
         ))}
       {basedOn !== null && (
-        <CarriedCard ref={report} carried={carried} edits={edits.pages.items} levels={levels} />
+        <CarriedCard
+          ref={report}
+          carried={carried}
+          onLook={lookAgain}
+          edits={edits.pages.items}
+          levels={levels}
+        />
       )}
       <EditList
         ref={list}

@@ -62,22 +62,30 @@ export function MadeFrom({ plan, basedOn, takesFocus }: MadeFromProps) {
 }
 
 export interface CarriedStatusProps {
+  /** Takes the focus when the report is asked for again: the button that had it goes. */
+  ref: Ref<HTMLParagraphElement>;
   carried: Carried;
+  onLook: () => void;
   /** Goes to the edits to look at. */
   onShow: () => void;
 }
 
 /** Where the edits of the earlier version are. In the page from the start, so that a screen reader says each change. */
-export function CarriedStatus({ carried, onShow }: CarriedStatusProps) {
+export function CarriedStatus({ ref, carried, onLook, onShow }: CarriedStatusProps) {
   const intl = useIntl();
   const status = statusOf(carried);
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
-      <p role="status" className="font-medium empty:sr-only">
+      <p
+        ref={ref}
+        role="status"
+        tabIndex={-1}
+        className="font-medium empty:sr-only focus:outline-none"
+      >
         {status !== undefined && intl.formatMessage({ id: status })}
       </p>
       {carried.stopped && (
-        <Button size="sm" variant="secondary" onClick={carried.look}>
+        <Button size="sm" variant="secondary" onClick={onLook}>
           {intl.formatMessage({ id: "planning.edits.look" })}
         </Button>
       )}
@@ -93,7 +101,8 @@ export function CarriedStatus({ carried, onShow }: CarriedStatusProps) {
 function statusOf({ pages, carrying, waited, stopped }: Carried) {
   if (stopped) return "planning.carried.slow";
   if (carrying) return "planning.carried.waiting";
-  if (pages.state !== "ready") return undefined; // the card says why
+  if (pages.state === "loading") return waited ? "common.loading" : undefined;
+  if (pages.state === "failed") return undefined; // the card says why
   if (pages.items.length > 0) return "planning.carried.some";
   return waited ? "planning.carried.done" : undefined;
 }
@@ -101,17 +110,18 @@ function statusOf({ pages, carrying, waited, stopped }: Carried) {
 export interface CarriedCardProps {
   ref: Ref<HTMLElement>;
   carried: Carried;
+  onLook: () => void;
   /** The plan's edits that are here: one of them can have taken back an edit of the report. */
   edits: readonly Edit[];
   levels: Levels;
 }
 
 /** The edits of the earlier version to look at again: not applied, or with another effect than there. */
-export function CarriedCard({ ref, carried, edits, levels }: CarriedCardProps) {
+export function CarriedCard({ ref, carried, onLook, edits, levels }: CarriedCardProps) {
   const intl = useIntl();
   const words = useEditWords(levels);
-  const { pages, carrying, look } = carried;
-  if (carrying || pages.state === "loading") return null;
+  const { pages, stopped } = carried;
+  if (stopped || pages.state === "loading") return null;
   const gone = undone(edits);
   return (
     <Card
@@ -121,7 +131,7 @@ export function CarriedCard({ ref, carried, edits, levels }: CarriedCardProps) {
       title={intl.formatMessage({ id: "planning.carried.title" })}
     >
       {pages.state === "failed" && (
-        <Failure message={errorMessage} code={pages.code ?? "unexpected"} onRetry={look} />
+        <Failure message={errorMessage} code={pages.code ?? "unexpected"} onRetry={onLook} />
       )}
       {pages.state === "ready" && (
         <p className="text-fg-muted">

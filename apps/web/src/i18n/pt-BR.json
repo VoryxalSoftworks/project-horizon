@@ -791,6 +791,7 @@
   "planning.madeFrom": "Feita a partir de <link>{name} (versão {version})</link>, {same, select, yes {na mesma previsão} other {em outra previsão}}.",
   "planning.madeFrom.unknown": "Feita a partir de <link>outra versão</link>, que não pôde ser lida agora.",
   "planning.carried.waiting": "Os ajustes da versão anterior ainda estão sendo aplicados. A tabela ainda não tem todos eles.",
+  "planning.carried.queued": "O seu ajuste foi salvo e será aplicado depois dos da versão anterior.",
   "planning.carried.slow": "Os ajustes da versão anterior ainda não terminaram, e esta página parou de verificar. A tabela ainda não tem todos eles.",
   "planning.carried.done": "Os ajustes da versão anterior terminaram, e nenhum precisa ser revisto.",
   "planning.carried.some": "Há ajustes da versão anterior para rever nesta.",

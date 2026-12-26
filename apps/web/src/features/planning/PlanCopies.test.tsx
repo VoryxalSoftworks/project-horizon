@@ -63,6 +63,8 @@ let copies: { from: string; key: string | null; body: { name: string; run_id?: s
 let asked: Record<string, number>;
 /** The codes of the next refusals, by the end of the path; "lost": it is done, and its answer is lost. */
 let refusals: Record<string, string[] | undefined>;
+/** Whether the edits are of the numbers that a new one changes. */
+let overlaps: boolean;
 
 function carry(count: number, change: Partial<CarriedEdit> = {}) {
   for (let left = count; left > 0; left -= 1) {
@@ -133,9 +135,26 @@ async function api(request: Request, me: Me): Promise<Response> {
     return Response.json(made, { status: 201 });
   }
   const own = id === COPY_ID ? edits : [];
+  if (rest === "/adjustments:preview")
+    return Response.json({
+      seq: applied(),
+      before: 1500.4,
+      after: 2000,
+      statistical: 1500.4,
+      basis: "consensus",
+      series: 10,
+      series_changed: 10,
+      series_at_zero: 0,
+      others: overlaps ? own : [],
+    });
+  if (rest === "/adjustments" && request.method === "POST") {
+    carry(1, { ...waiting, carried_from: null, created_by: me.user_id });
+    return Response.json({ ...edits.at(-1), unseen: [] }, { status: 202 });
+  }
   if (rest === "/adjustments") return page([...own].reverse(), searchParams.get("cursor"));
   if (rest === "/carried-adjustments") {
-    if (own.some(({ status }) => status === "pending")) return refuse("adjustments_pending");
+    if (own.some(({ status, carried_from: from }) => status === "pending" && from !== null))
+      return refuse("adjustments_pending");
     const report = own.filter(
       ({ status, delta, delta_before: before }) =>
         status === "failed" || Math.abs((delta ?? 0) - before) > 0.1 * Math.abs(before),
@@ -167,6 +186,17 @@ const send = (name: string) => {
   fireEvent.change(screen.getByLabelText(ptBR["planning.plans.name"]), { target: { value: name } });
   fireEvent.click(screen.getByRole("button", { name: ptBR["planning.copy.create"] }));
 };
+/** A new total in the first number of the grid. */
+async function typeTotal() {
+  const grid = await screen.findByRole("treegrid");
+  act(() => {
+    grid.focus();
+  });
+  for (const key of ["End", "ArrowLeft", "F2"]) fireEvent.keyDown(grid, { key });
+  const field = await screen.findByRole("textbox");
+  fireEvent.change(field, { target: { value: "2000" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+}
 const said = (id: keyof typeof ptBR) => screen.findByText(ptBR[id]);
 const madeFrom = () => screen.findByText(/^Feita a partir de.*previsão\.$/);
 const report = () => screen.findByRole("region", { name: ptBR["planning.carried.title"] });
@@ -189,6 +219,7 @@ beforeEach(() => {
   copies = [];
   asked = {};
   refusals = {};
+  overlaps = true;
   // jsdom has no layout: without a size, nothing is on screen.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
@@ -405,17 +436,90 @@ describe("while the edits are being applied", () => {
     expect(asked.adjustments).toBeLessThanOrEqual(2);
   });
 
-  it("does not take edits on later pages for ended ones when the report cannot be read", async () => {
+  it("goes on saying so when the report cannot be read", async () => {
     carry(120, waiting);
     refusals["carried-adjustments"] = ["forbidden"];
     open(COPY_ID);
     await screen.findByRole("treegrid");
-    await report();
+    const card = within(await report());
+    expect(card.getByRole("alert")).toHaveTextContent(ptBR["planning.error.forbidden"]);
+    await said("planning.carried.waiting");
     asked = {};
-    apply(edits.slice(0, 30));
-    await pass(5000);
-    expect(asked.adjustments).toBeGreaterThan(0); // the list is followed
-    expect(asked.query).toBeUndefined();
+    apply(edits.slice(0, 100));
+    await pass(20_000);
+    expect(asked).toEqual({}); // the grid is not read for each edit
+    apply();
+    fireEvent.click(card.getByRole("button", { name: ptBR["common.retry"] }));
+    const done = await said("planning.carried.done");
+    expect(done).toHaveFocus();
+  });
+
+  it("tries again by itself when the first answer does not come", async () => {
+    carry(1, waiting);
+    refusals["carried-adjustments"] = ["unreachable"];
+    open(COPY_ID);
+    await said("planning.carried.waiting");
+    apply();
+    await pass(REPORT_MS);
+    await said("planning.carried.done");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says at once what does not pass, also while edits wait", async () => {
+    carry(1, waiting);
+    refusals["carried-adjustments"] = ["adjustments_pending", "forbidden"];
+    open(COPY_ID);
+    await said("planning.carried.waiting");
+    await pass(REPORT_MS);
+    expect(within(await report()).getByRole("alert")).toHaveTextContent(
+      ptBR["planning.error.forbidden"],
+    );
+  });
+
+  it("asks nothing while the page is hidden", async () => {
+    carry(1, waiting);
+    open(COPY_ID);
+    await said("planning.carried.waiting");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    asked = {};
+    await pass(20_000);
+    expect(asked["carried-adjustments"]).toBeUndefined();
+    hidden.mockReturnValue(false);
+    apply();
+    await pass(REPORT_MS);
+    await said("planning.carried.done");
+  });
+
+  it("lets nobody confirm a total over them", async () => {
+    carry(1, waiting);
+    open(COPY_ID);
+    await said("planning.carried.waiting");
+    await typeTotal();
+    await said("planning.edit.waiting");
+    const confirm = () => button(ptBR["planning.edit.confirmOver"]);
+    expect(await confirm()).toHaveAttribute("aria-disabled", "true");
+    apply();
+    await pass(REPORT_MS);
+    await waitFor(async () => {
+      expect(await confirm()).toHaveAttribute("aria-disabled", "false");
+    });
+  });
+
+  it("says that an edit made meanwhile comes after those of the earlier version", async () => {
+    carry(1, waiting);
+    overlaps = false;
+    open(COPY_ID);
+    await said("planning.carried.waiting");
+    await typeTotal();
+    await said("planning.edit.before");
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Campanha" } });
+    fireEvent.click(dialog.getByRole("button", { name: ptBR["planning.edit.confirm"] }));
+    await said("planning.carried.queued");
+    apply();
+    await pass(10_000);
+    await said("planning.edits.isApplied");
+    expect(screen.queryByText(ptBR["planning.carried.queued"])).not.toBeInTheDocument();
   });
 
   it("asks less often, and stops after five minutes", async () => {
@@ -430,7 +534,7 @@ describe("while the edits are being applied", () => {
     expect(asked["carried-adjustments"]).toBeUndefined();
     apply();
     fireEvent.click(await button(ptBR["planning.edits.look"]));
-    await said("planning.carried.done");
+    expect(await said("planning.carried.done")).toHaveFocus();
   });
 
   it("asks nothing once the person left the page", async () => {
@@ -512,12 +616,13 @@ describe("the edits to look at again", () => {
   });
 
   it("says why the report cannot be read, and reads it again", async () => {
-    refusals["carried-adjustments"] = ["unreachable"];
+    refusals["carried-adjustments"] = ["forbidden"];
     open(COPY_ID);
     const card = within(await report());
-    expect(card.getByRole("alert")).toHaveTextContent(ptBR["planning.error.unreachable"]);
+    expect(card.getByRole("alert")).toHaveTextContent(ptBR["planning.error.forbidden"]);
     fireEvent.click(card.getByRole("button", { name: ptBR["common.retry"] }));
     await said("planning.carried.none");
+    expect(await said("planning.carried.done")).toHaveFocus();
   });
 });
 

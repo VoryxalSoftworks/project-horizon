@@ -13,7 +13,7 @@ export interface EditStatusProps {
   grid: Pick<GridState, "seq" | "refresh" | "refreshCode">;
   /** An edit ended that the grid's numbers do not have yet. */
   behind: boolean;
-  /** The edits of an earlier version are being applied, which `CarriedStatus` says. */
+  /** The edits of an earlier version are being applied, which `CarriedStatus` says: those made here come after. */
   carrying: boolean;
 }
 
@@ -23,9 +23,8 @@ export function EditStatus({ edits, made, grid, behind, carrying }: EditStatusPr
   const intl = useIntl();
   const mine = edits.pages.items.filter((edit) => made.includes(edit.seq));
   const last = mine[0];
-  const status = carrying
-    ? undefined
-    : statusOf(edits, behind, grid.refreshCode !== undefined, last);
+  const queued = last?.status === "pending" ? "planning.carried.queued" : undefined;
+  const status = carrying ? queued : statusOf(edits, behind, grid.refreshCode !== undefined, last);
   return (
     <>
       <p role="status" className="text-sm font-medium empty:sr-only">

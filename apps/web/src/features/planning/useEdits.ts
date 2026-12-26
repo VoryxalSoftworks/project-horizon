@@ -91,8 +91,6 @@ export function useEdits(
   const newest = edits[0]?.seq ?? 0;
   const waiting = edits.findLast((edit) => edit.status === "pending");
   const known = read !== undefined && read.code === undefined;
-  // Edits are applied in order. When the oldest one here waits, those on the next pages may wait too.
-  const unsure = waiting !== undefined && waiting === edits.at(-1) && read?.next !== null;
   const ended = waiting === undefined ? newest : waiting.seq - 1;
   const following =
     known && !carrying && (waiting !== undefined || seen.pending || seen.seq > newest);
@@ -155,7 +153,7 @@ export function useEdits(
       more: read === undefined || read.next === null || read.loading ? undefined : more,
       loadingMore: read?.loading ?? false,
     },
-    settled: carrying || unsure ? 0 : ended,
+    settled: carrying ? 0 : ended,
     pending: waiting !== undefined || seen.pending,
     stopped: following && stoppedAt === asks,
     look: () => {
