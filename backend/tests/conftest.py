@@ -1,8 +1,9 @@
 """Shared fixtures for the backend tests."""
 
 import hashlib
+import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
@@ -27,21 +28,40 @@ if "PYTEST_XDIST_WORKER" in os.environ:
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 
+TIMES = Path(__file__).with_name("integration_times.json")  # seconds of the slow files, from tools/integration_times.py
+SHORT = 10.0  # seconds, about, of a file that is not there
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption("--part", metavar="I/N", help="run only every Nth test file, from the Ith (CI splits the suite)")
+    parser.addoption("--part", metavar="I/N", help="run only one of N shares of the test files (CI splits the suite)")
+
+
+def share_files(files: Iterable[Path], parts: int, times: Mapping[str, float]) -> list[list[Path]]:
+    """The files in `parts` shares that take about the same time, each with its slowest files first: every file, the
+    slowest first, goes to the share with the least so far. The same for the same files and times, so that jobs that
+    know nothing of each other agree. Old times make the shares uneven and leave no file out."""
+    seconds = {file: times.get(file.name, SHORT) for file in files}
+    shares: list[list[Path]] = [[] for _ in range(parts)]
+    filled = [0.0] * parts
+    for file in sorted(seconds, key=lambda file: (-seconds[file], file)):
+        least = filled.index(min(filled))
+        shares[least].append(file)
+        filled[least] += seconds[file]
+    return shares
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Keep the files of `--part I/N`. Whole files, so module fixtures run once; in turn, so slow neighbours part."""
+    """Keep the files of `--part I/N`, the slowest first. Whole files, so module fixtures run once."""
     option: str | None = config.getoption("--part")
     if option is None:
         return
     part, parts = (int(number) for number in option.split("/"))
     if not 1 <= part <= parts:
         raise pytest.UsageError("--part is I/N, with I from 1 to N")
-    kept = set(sorted({item.path for item in items})[part - 1 :: parts])
-    config.hook.pytest_deselected(items=[item for item in items if item.path not in kept])
-    items[:] = [item for item in items if item.path in kept]
+    times = json.loads(TIMES.read_text(encoding="utf-8"))
+    place = {file: at for at, file in enumerate(share_files({item.path for item in items}, parts, times)[part - 1])}
+    config.hook.pytest_deselected(items=[item for item in items if item.path not in place])
+    items[:] = sorted((item for item in items if item.path in place), key=lambda item: place[item.path])
 
 
 @pytest.fixture(autouse=True)

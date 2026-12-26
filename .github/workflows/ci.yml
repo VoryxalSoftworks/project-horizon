@@ -199,7 +199,7 @@ jobs:
           cache-dependency-path: apps/bridge-agent/go.sum
       - run: uv sync --locked
       # As many processes as in `backend`, whole files at a time: every test has its own databases and tenants.
-      - run: uv run --no-sync pytest -m integration -n logical --maxprocesses 4 --dist loadfile --cov --cov-report= --durations=0 --durations-min=1 --part ${{ matrix.part }}/4
+      - run: uv run --no-sync pytest -m integration -n logical --maxprocesses 4 --dist loadfile --no-loadscope-reorder --cov --cov-report= --durations=0 --durations-min=1 --part ${{ matrix.part }}/4
         env:
           COVERAGE_FILE: .coverage.${{ matrix.part }}
       - uses: actions/upload-artifact@v4
