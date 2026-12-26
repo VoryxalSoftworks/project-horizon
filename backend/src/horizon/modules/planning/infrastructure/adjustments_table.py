@@ -1,5 +1,5 @@
-"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38, 4e8a1c6d9f27 and
-a4f8d2c6b173). Every function runs inside a tenant transaction."""
+"""`planning.adjustments` and `planning.adjustment_folds` (migrations 9b2d5f7a1c38, 4e8a1c6d9f27, a4f8d2c6b173 and
+7c3e9a1d5f84). Every function runs inside a tenant transaction."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     Column,
     Date,
     DateTime,
@@ -35,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from horizon.core.http.pagination import PageParams, paginate, query_digest
 from horizon.core.ids import uuid7
 from horizon.modules.planning.domain.demand_types import DemandType
-from horizon.modules.planning.domain.edits import ZERO, Change, Edit, EditStatus, Operation, Progress
+from horizon.modules.planning.domain.edits import ZERO, Basis, Change, Edit, EditStatus, Operation, Progress, Rule
 from horizon.modules.planning.domain.grid import Filter, Hierarchy, Level
 
 adjustments = Table(
@@ -62,6 +63,10 @@ adjustments = Table(
     Column("ended_at", DateTime(timezone=True)),
     Column("undoes", Integer),
     Column("carried_from", Integer),
+    Column("rule", Text),
+    Column("reference_periods", Integer),
+    Column("basis", Text),
+    Column("shares", ARRAY(Float)),
 )
 folds = Table(
     "adjustment_folds",
@@ -78,11 +83,24 @@ def _edit(row: RowMapping) -> Edit:
     scope = tuple(Filter(Level(Hierarchy(one["hierarchy"]), one["level"]), tuple(one["codes"])) for one in row["scope"])
     demand_type = None if row["demand_type"] is None else DemandType(row["demand_type"])
     change = Change(
-        Operation(row["operation"]), row["value"], scope, row["first_period"], row["last_period"], demand_type
+        Operation(row["operation"]),
+        row["value"],
+        scope,
+        row["first_period"],
+        row["last_period"],
+        demand_type,
+        None if row["rule"] is None else Rule(row["rule"]),
+        row["reference_periods"],
     )
     kept = ("id", "plan_version_id", "seq", "base_seq", "reason", "created_by", "created_at")
     ended = ("series", "delta", "error_code", "ended_at", "undoes", "carried_from")
-    return Edit(change=change, status=EditStatus(row["status"]), **{name: row[name] for name in (*kept, *ended)})
+    return Edit(
+        change=change,
+        status=EditStatus(row["status"]),
+        basis=None if row["basis"] is None else Basis(row["basis"]),
+        shares=None if row["shares"] is None else tuple(row["shares"]),
+        **{name: row[name] for name in (*kept, *ended)},
+    )
 
 
 async def progress(connection: AsyncConnection, plan_version_id: UUID) -> Progress:
@@ -142,6 +160,8 @@ def _asked(change: Change) -> dict[str, Any]:
         "first_period": change.first,
         "last_period": change.last,
         "demand_type": change.demand_type,
+        "rule": change.rule,
+        "reference_periods": change.reference_periods,
     }
 
 
@@ -187,8 +207,8 @@ async def carried_pending(connection: AsyncConnection, plan_version_id: UUID) ->
 async def read_carried(
     connection: AsyncConnection, plan_version_id: UUID, based_on: UUID, threshold: float, page: PageParams
 ) -> tuple[list[tuple[Edit, float]], str | None]:
-    """One page of the edits that came from `based_on` and failed, or add an amount that differs from the one there by
-    more than `threshold` of it; each with that one. In order."""
+    """One page of the edits that came from `based_on` and failed, were shared by something else than there, or add an
+    amount that differs from the one there by more than `threshold` of it; each with that one. In order."""
     earlier = adjustments.alias("earlier")
     before = func.abs(earlier.c.delta)
     # What is left of a sum of floats is no change.
@@ -208,6 +228,7 @@ async def read_carried(
             or_(
                 adjustments.c.status == EditStatus.FAILED.value,
                 func.abs(adjustments.c.delta - earlier.c.delta) > allowed,
+                adjustments.c.basis != earlier.c.basis,  # null, so not true, for an edit without a rule
             ),
         )
     )
@@ -299,6 +320,23 @@ async def next_pending(connection: AsyncConnection, plan_version_id: UUID, up_to
     )
     row = (await connection.execute(query.order_by(adjustments.c.seq).limit(1))).mappings().first()
     return None if row is None else _edit(row)
+
+
+async def keep_shares(
+    connection: AsyncConnection, edit_id: UUID, basis: Basis, shares: Sequence[float]
+) -> tuple[Basis, tuple[float, ...]]:
+    """Keep what an edit is shared by before its first row is written, once: those that count are the answer. The last
+    bits of a sum are not the same each time, and every attempt has to write the same rows."""
+    await connection.execute(
+        update(adjustments)
+        .where(adjustments.c.id == edit_id, _PENDING, adjustments.c.basis.is_(None))
+        .values(basis=basis.value, shares=list(shares))
+    )
+    query = select(adjustments.c.basis, adjustments.c.shares).where(adjustments.c.id == edit_id)
+    row = (await connection.execute(query)).one()
+    if row.basis is None:  # another attempt ended it as failed
+        return basis, tuple(shares)
+    return Basis(row.basis), tuple(row.shares)
 
 
 async def end_edit(connection: AsyncConnection, edit_id: UUID, status: EditStatus, **result: object) -> None:

@@ -59,6 +59,9 @@ function add(change: Partial<Edit> = {}): Edit {
     value: 1000,
     undoes: null,
     carried_from: null,
+    rule: "proportional",
+    reference_periods: null,
+    basis: "consensus",
     scope: [{ hierarchy: "product", level: 3, codes: ["BEB"] }],
     first: "2027-01-04",
     last: "2027-01-04",
@@ -129,6 +132,8 @@ async function api(request: Request, me: Me): Promise<Response> {
       series: 12,
       series_changed: 10,
       series_at_zero: 2,
+      series_from_zero: 0,
+      series_to_zero: 0,
       others: [...edits].reverse(),
     });
   if (again) return Response.json({ ...edits.at(-1), unseen: [] }, { status: 202 });
@@ -238,6 +243,7 @@ describe("editing a cell", () => {
     await closed();
     expect(edited()[0]?.body).toEqual({
       operation: "set_total",
+      rule: "proportional",
       value: 72000,
       scope: [{ hierarchy: "product", level: 3, codes: ["BEB"] }],
       first: "2027-01-04",

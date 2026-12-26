@@ -3,6 +3,9 @@ worker's clients."""
 
 from __future__ import annotations
 
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -19,13 +22,15 @@ from horizon.core.workflows.conventions import TenantScoped
 from horizon.core.workflows.projection_queue import heartbeats
 from horizon.modules.audit.api import Actor
 from horizon.modules.planning.application.apply_edits import apply_edits
-from horizon.modules.planning.application.grid_load import LoadRun, load_grid
+from horizon.modules.planning.application.grid_load import LoadHistory, LoadRun, load_grid, load_history
 from horizon.modules.planning.application.plan_retention import expire_plans
-from horizon.modules.planning.domain.errors import PlanVersionNotFound
+from horizon.modules.planning.domain.errors import GridNotReady, PlanVersionNotFound
 from horizon.modules.planning.infrastructure.grid_loads_table import record_failure
 from horizon.modules.planning.workflows.edits import PLAN_EDITS, PlanEditsInput
 from horizon.modules.planning.workflows.grid_load import GRID_LOAD, GridLoadInput
 from horizon.modules.planning.workflows.plan_retention import EXPIRE_PLANS
+
+logger = logging.getLogger(__name__)
 
 
 def _tenant() -> TenantContext:
@@ -43,31 +48,54 @@ class GridActivities:
         clickhouse: ClickHouse,
         identities: TenantIdentities,
         load_run: LoadRun,
+        load_history: LoadHistory,
     ) -> None:
         self._unit_of_work = unit_of_work
         self._storage = storage
         self._clickhouse = clickhouse
         self._identities = identities
         self._load_run = load_run
+        self._load_history = load_history
 
     @activity.defn(name=GRID_LOAD)
     @not_audited("copies a run's results and hierarchy versions, which their own events record, into the serving store")
     async def load(self, arg: GridLoadInput) -> None:
-        await self._load(_tenant(), UUID(arg.plan_version_id))
+        context, version_id = _tenant(), UUID(arg.plan_version_id)
+        await self._load(context, version_id)
+        await self._load_past(context, version_id)
 
     async def _load(self, context: TenantContext, version_id: UUID) -> None:
+        async with self._failures(context, version_id), heartbeats():
+            await load_grid(
+                self._unit_of_work,
+                self._storage,
+                self._clickhouse,
+                self._identities,
+                context,
+                version_id,
+                load_run=self._load_run,
+                beat=activity.heartbeat,
+            )
+
+    async def _load_past(self, context: TenantContext, version_id: UUID) -> None:
+        """What the series sold, for the edits that are shared by it."""
+        async with self._failures(context, version_id), heartbeats():
+            await load_history(
+                self._unit_of_work,
+                self._storage,
+                self._clickhouse,
+                self._identities,
+                context,
+                version_id,
+                load=self._load_history,
+                beat=activity.heartbeat,
+            )
+
+    @asynccontextmanager
+    async def _failures(self, context: TenantContext, version_id: UUID) -> AsyncIterator[None]:
+        """What to do with the failure of a load: ask again, or record it as one for good."""
         try:
-            async with heartbeats():
-                await load_grid(
-                    self._unit_of_work,
-                    self._storage,
-                    self._clickhouse,
-                    self._identities,
-                    context,
-                    version_id,
-                    load_run=self._load_run,
-                    beat=activity.heartbeat,
-                )
+            yield
         except (ClickHouseError, HorizonError) as error:
             if isinstance(error, ClickHouseError) and error.code in RETRYABLE:
                 # Busy, or the tenant's earlier load still runs.
@@ -84,6 +112,13 @@ class GridActivities:
         context = _tenant()
         # The edits of a version made from an earlier one may come before its load, and would find no numbers.
         await self._load(context, UUID(arg.plan_version_id))
+        history_later = False
+        try:
+            await self._load_past(context, UUID(arg.plan_version_id))
+        except Exception as error:  # whatever it is, the edits that have no need of the history do not wait for it
+            # One that is for good is recorded, and then those that need it fail.
+            history_later = not (isinstance(error, ApplicationError) and error.non_retryable)
+            logger.warning("the history of a plan's series was not loaded", exc_info=error)
         try:
             async with heartbeats():
                 await apply_edits(
@@ -93,8 +128,11 @@ class GridActivities:
                     context,
                     UUID(arg.plan_version_id),
                     arg.seq,
+                    history_later=history_later,
                     beat=activity.heartbeat,
                 )
+        except GridNotReady as error:
+            raise ApplicationError(str(error), type="history") from None
         except ClickHouseError as error:  # busy, or the tenant's earlier load still runs; else the edit has ended
             raise ApplicationError(str(error), type="clickhouse") from None
 

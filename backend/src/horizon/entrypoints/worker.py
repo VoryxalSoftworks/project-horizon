@@ -269,6 +269,7 @@ def _grid_activities(resources: Resources) -> Sequence[Callable[..., Any]]:
         resources.clickhouse,
         resources.identities,
         forecasting.load_grid_series,
+        forecasting.load_grid_history,
     )
     return (made.load, made.apply_edits, made.expire)
 

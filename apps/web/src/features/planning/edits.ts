@@ -99,7 +99,7 @@ export function previewTotal(planId: string, cell: Cell, value: number): Promise
   return body(
     api.POST("/v1/plan-versions/{plan_version_id}/adjustments:preview", {
       params: { path: { plan_version_id: planId } },
-      body: { ...cell, operation: "set_total", value },
+      body: { ...cell, operation: "set_total", rule: "proportional", value },
     }),
   );
 }
@@ -116,7 +116,14 @@ export function setTotal(
   return body(
     api.POST("/v1/plan-versions/{plan_version_id}/adjustments", {
       params: { path: { plan_version_id: planId }, header: { "Idempotency-Key": key } },
-      body: { ...cell, operation: "set_total", value, base_seq: baseSeq, reason },
+      body: {
+        ...cell,
+        operation: "set_total",
+        rule: "proportional",
+        value,
+        base_seq: baseSeq,
+        reason,
+      },
     }),
   );
 }

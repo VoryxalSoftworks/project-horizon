@@ -69,6 +69,7 @@ from horizon.modules.forecasting.application.forecast import (
     read_forecast,
     read_forecast_errors,
 )
+from horizon.modules.forecasting.application.grid_history import load_grid_history
 from horizon.modules.forecasting.application.grid_series import GridSeries, load_grid_series
 from horizon.modules.forecasting.application.profiling import (
     CORRECTIONS_SCHEMA,
@@ -227,6 +228,7 @@ __all__ = [
     "forecast_schema",
     "group_range",
     "get_run",
+    "load_grid_history",
     "load_grid_series",
     "published_run",
     "run_history",

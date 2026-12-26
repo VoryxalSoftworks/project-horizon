@@ -77,6 +77,9 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
   "first": "2027-03-01",
   "last": "2027-05-31",
   "demand_type": null,
+  "rule": "proportional",
+  "reference_periods": null,
+  "basis": "consensus",
   "reason": "Easter campaign confirmed with key accounts",
   "created_by": "u_29f…",
   "created_at": "2027-02-10T14:03:11.204Z",
@@ -117,22 +120,39 @@ All changes to plan values are **adjustment events** stored in PostgreSQL (`plan
 
 ### 5.1 Disaggregation
 
-**Implemented** (#431): `proportional`, with the plan's current values as its basis. All three operations multiply the values of the scope by one factor, so nothing goes below zero, and a delta that takes away more than there is gets refused. A series at zero stays at zero. Where the whole scope is at zero, the statistical forecast is the basis; where that is zero too, the edit is `422 nothing_to_spread`. Values keep their decimals. An edit is of one demand type: with several in the plan, the request names it (`422 demand_type_required`). The rest of this section is #107 and #108.
+When a user edits an aggregate, the change is spread to its leaves by a rule, `rule`, that each edit names.
 
-When a user edits an aggregate, the change must be spread to leaves. Methods:
+**Implemented** (#431, #107):
 
-| Method | Basis | Typical use |
+| Rule | The weight of a series | Typical use |
 |---|---|---|
-| `proportional` | Current values of a basis measure in the scope (default: the measure being edited; fallback: statistical, then history) | Most edits |
-| `equal` | Equal split across leaves | New listings, rare |
-| `history` | Proportional to history over a reference window | When current values are zero |
-| `custom_weights` | Weights provided by an attribute or another measure | Allocation by store size, by target |
+| `proportional` (default) | What it has in the plan | Most edits |
+| `equal` | The same for all | New listings, rare |
+| `reference` | What it sold in the last `reference_periods` before the plan: at most and by default one year, 52 weeks or 12 months | When current values are zero, or say nothing about how a group sells |
 
-**Locks** are honoured: locked leaves keep their values; the change is spread over unlocked leaves only. If the whole scope is locked, the adjustment is rejected with a clear error.
+Three products have 60, 40 and 0 in the plan, and sold 100, 100 and 200:
 
-**Zero-basis handling:** if the basis sums to zero in the scope, the engine falls back down the chain (current → statistical → history → equal) and records which fallback was used.
+| Rule | `set_total` 200 | `delta` +100 |
+|---|---|---|
+| `proportional` | 120, 80, 0 | 120, 80, 0 |
+| `equal` | 66.67 each | 93.33, 73.33, 33.33 |
+| `reference` | 50, 50, 100 | 85, 65, 50 |
 
-**Integer rounding (optional per tenant):** largest-remainder rounding keeps totals exact when values must be whole units.
+- **`proportional` multiplies** the values of the scope by one factor, so a series at zero stays at zero. Nothing goes below zero, and a delta that takes away more than there is gets refused.
+- **Zero basis.** Where the plan's values add up to zero in the scope, `proportional` falls back to the forecast, then to the history of the last year, then to equal shares. The preview says which, and the log records it (`basis`). A `scale` stops at the forecast: `422 nothing_to_spread`.
+- **`equal` and `reference` share between series, and the shape over time stays:** each period keeps its part of the scope's total, in the plan or, when that is zero, in the forecast. When both are zero, every period has the same part.
+- **`set_total` replaces, `delta` adds.** So under `reference`, a series that sells in the plan and sold nothing then goes to zero with a total, and stays as it is with a delta. The preview counts the series that leave zero and those that go to zero.
+- **They only give.** A `scale`, or a `delta` below zero, is `proportional`: `422 invalid_adjustment` otherwise. In other shares it would leave some series below zero.
+- **The reference never changes.** It is the demand of the data snapshot that the plan's run was made from, which stays while the plan does. A net return, or no record, weighs nothing. Where nothing was sold in the whole scope: `422 nothing_to_spread`.
+- **Totals.** Values keep their decimals and nothing is rounded, so there is no remainder to place. The worker adds up the rows of each edit and fails one that is off by more than 0.01 of a unit, or 10⁻¹² of the total when that is more.
+- **The log keeps the outcome:** `basis`, and the shares that were worked out, kept before the first row is written. With them, and with each series added up in a fixed order, a replay gives the same rows byte for byte. Edits made before #107 have no rule in the log: they are proportional, stop at the forecast, and come back equal but for the last bits.
+- An edit is of one demand type: with several in the plan, the request names it (`422 demand_type_required`).
+
+**Later:** weights from an attribute or another measure (`custom_weights`), for an allocation by store size or by target.
+
+**Locks** (#108) are honoured: locked leaves keep their values; the change is spread over unlocked leaves only. If the whole scope is locked, the adjustment is rejected with a clear error.
+
+**Integer rounding (later, optional per tenant):** totals stay exact when values must be whole units.
 
 ### 5.2 Execution
 
@@ -155,14 +175,14 @@ When a user edits an aggregate, the change must be spread to leaves. Methods:
 
 **Implemented** (#433): `POST /v1/plan-versions/{id}:copy` makes a new draft from an earlier version, on the same run or on the newer one that its scope has published. A version never changes its run (§2), so the edits go to a new version and the earlier one stays as it is, whatever its state.
 
-- **What is copied.** The edits that the version's numbers have, in their order, into the log of the new one: each has its own `seq` there and names the one it came from (`carried_from`). An edit that failed is left out, and so are an edit and its undo, both. The scope, periods, value, reason and author stay. From there on they are edits of the new version: they can be undone, and nothing of that reaches the earlier one.
+- **What is copied.** The edits that the version's numbers have, in their order, into the log of the new one: each has its own `seq` there and names the one it came from (`carried_from`). An edit that failed is left out, and so are an edit and its undo, both. The scope, periods, value, rule, reason and author stay. From there on they are edits of the new version: they can be undone, and nothing of that reaches the earlier one.
 - **Whole and once.** The version (`based_on`) and its edits are one transaction, with the earlier version locked. While that one has edits to apply, the answer is `409 adjustments_pending`. The database refuses an edit carried twice into one version.
 - **They are applied as any edit is** (§5.2), after the version's run and hierarchies are loaded. Until then the grid says `pending`. A grid query asks again for edits that have waited over 30 s, since what applies them may have been lost.
 - **On the same run** the new version has the same hierarchy versions, and so the same numbers at every level.
-- **On a newer run** it has the latest hierarchy versions. `set_total` keeps the planner's target. `scale` multiplies the new forecast and `delta` adds its amount to it. A scope is its codes: an item that has moved to another category is in the edits of that one.
+- **On a newer run** it has the latest hierarchy versions. `set_total` keeps the planner's target. `scale` multiplies the new forecast and `delta` adds its amount to it. The shares of a rule are worked out again: `reference` looks at as many periods, right before the new run. A scope is its codes: an item that has moved to another category is in the edits of that one.
 - **Periods that the newer run does not have.** `scale` applies to those that are left. A total or a delta needs all of its periods: put on fewer, it would raise them more than its author asked, so it fails with `periods_gone`. So does an edit with no period left, and every edit when the runs have different buckets.
 - **One demand type.** An edit made where the run had one type names it in the copy, so it is not spread over the types that a newer run adds. Where the run had none, and the newer one has several, the edit fails with `demand_type_required`.
-- **The report:** `GET …/carried-adjustments` lists the copied edits that failed, with the reason, and those whose effect, what they add in all, changed by more than `threshold`, 10 % of what they added in the earlier version unless asked otherwise. It waits for all of them (`409 adjustments_pending`).
+- **The report:** `GET …/carried-adjustments` lists the copied edits that failed, with the reason, those that fell back to another `basis` than in the earlier version, and those whose effect, what they add in all, changed by more than `threshold`, 10 % of what they added in the earlier version unless asked otherwise. It waits for all of them (`409 adjustments_pending`).
 
 The page of a plan version makes the copy and shows the report ([frontend §2](10-frontend.md#2-application-structure)).
 

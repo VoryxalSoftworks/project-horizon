@@ -725,6 +725,8 @@
   "planning.edit.atZero": "Series that stay at zero",
   "planning.edit.basis.consensus": "The new total is spread over the series and periods in the proportions of the numbers now.",
   "planning.edit.basis.statistical": "The numbers now are zero: the new total is spread in the proportions of the statistical forecast.",
+  "planning.edit.basis.history": "The numbers now and the forecast are zero: the new total is spread by what each series sold in the last year.",
+  "planning.edit.basis.equal": "The series have no numbers, no forecast and no sales in the last year: the new total is spread equally over all of them.",
   "planning.edit.stale": "These numbers changed while you were checking them, and nothing was saved. Check the current values before you confirm.",
   "planning.edit.behind": "These numbers changed after the plan was read on this page. Check the current values before you confirm.",
   "planning.edit.meanwhile": "Edits made meanwhile",

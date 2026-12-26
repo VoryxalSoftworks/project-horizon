@@ -46,7 +46,7 @@ from horizon.modules.forecasting import api as forecasting
 from horizon.modules.forecasting.application import runs
 from horizon.modules.forecasting.application.forecast import forecast_schema
 from horizon.modules.planning import api as planning
-from horizon.modules.planning.application.grid_load import load_grid
+from horizon.modules.planning.application.grid_load import load_grid, load_history
 from horizon.modules.planning.domain.demand_types import DemandType
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -162,15 +162,9 @@ class Grid:
 
     async def load(self, version: str) -> None:
         s = self.serving
-        await load_grid(
-            self.work,
-            self.storage,
-            s.clickhouse,
-            s.identities,
-            self.acme,
-            uuid.UUID(version),
-            load_run=forecasting.load_grid_series,
-        )
+        of = (self.work, self.storage, s.clickhouse, s.identities, self.acme, uuid.UUID(version))
+        await load_grid(*of, load_run=forecasting.load_grid_series)
+        await load_history(*of, load=forecasting.load_grid_history)
 
     async def query(self, rows: list[tuple[str, int]], version: str = "", **body: Any) -> httpx.Response:  # noqa: ANN401
         levels = [{"hierarchy": name, "level": level} for name, level in rows]
@@ -214,7 +208,9 @@ async def build(stack: Any, opened: AsyncExitStack[Any]) -> Grid:  # noqa: ANN40
     opened.push_async_callback(admin.close)
 
     def worker(load_run: Any = forecasting.load_grid_series) -> Worker:  # noqa: ANN401
-        activities = planning.GridActivities(work, storage, s.clickhouse, s.identities, load_run)
+        activities = planning.GridActivities(
+            work, storage, s.clickhouse, s.identities, load_run, forecasting.load_grid_history
+        )
         return Worker(
             client,
             task_queue=PROJECTION_TASK_QUEUE,

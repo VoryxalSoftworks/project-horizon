@@ -1368,8 +1368,9 @@ export interface paths {
         /**
          * List Carried Adjustments
          * @description Of the edits that the version took from the one it was made from, those to look at, in order: the ones that could
-         *     not be applied (`failed`), and the ones whose effect, `delta`, changed by more than `threshold`. Empty for a version
-         *     that was not made from another. `409 adjustments_pending` until all of them are applied.
+         *     not be applied (`failed`), those shared by something else than there (`basis`), and those whose effect, `delta`,
+         *     changed by more than `threshold`. Empty for a version that was not made from another. `409 adjustments_pending`
+         *     until all of them are applied.
          */
         get: operations["list_carried_adjustments_v1_plan_versions__plan_version_id__carried_adjustments_get"];
         put?: never;
@@ -2026,6 +2027,16 @@ export interface components {
             /** @description Needed when the plan's series are of several demand types */
             demand_type?: components["schemas"]["DemandType"] | null;
             /**
+             * @description How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year's history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope's shape over time and take a `set_total`, or a `delta` that is not below zero
+             * @default proportional
+             */
+            rule: components["schemas"]["Rule"];
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: how many of the plan's own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out
+             */
+            reference_periods?: number | null;
+            /**
              * Base Seq
              * @description The `seq` of the numbers that its author saw
              */
@@ -2079,6 +2090,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2244,9 +2264,10 @@ export interface components {
         };
         /**
          * Basis
+         * @description What an edit was shared by.
          * @enum {string}
          */
-        Basis: "consensus" | "statistical";
+        Basis: "consensus" | "statistical" | "history" | "equal";
         /** BatchOut */
         BatchOut: {
             /**
@@ -2351,6 +2372,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -2549,6 +2579,15 @@ export interface components {
              */
             last: string;
             demand_type: components["schemas"]["DemandType"] | null;
+            /** @description How it is shared between the series of the scope; null for an undo */
+            rule: components["schemas"]["Rule"] | null;
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: the periods before the plan it looks at
+             */
+            reference_periods: number | null;
+            /** @description What it was shared by, once applied: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold, or `equal`. Null for an undo, and for an edit made before there were rules */
+            basis: components["schemas"]["Basis"] | null;
             /** Reason */
             reason: string;
             /** Created By */
@@ -4841,6 +4880,16 @@ export interface components {
             last?: string | null;
             /** @description Needed when the plan's series are of several demand types */
             demand_type?: components["schemas"]["DemandType"] | null;
+            /**
+             * @description How the edit is shared between the series of the scope. `proportional`: by what each has in the plan or, when that is all zero, in the forecast, then in the last year's history, then equally; a series at zero stays there while others are not. `equal`: the same for each, also for those at zero. `reference`: by what each sold in the last periods before the plan. The last two keep the scope's shape over time and take a `set_total`, or a `delta` that is not below zero
+             * @default proportional
+             */
+            rule: components["schemas"]["Rule"];
+            /**
+             * Reference Periods
+             * @description Of the rule `reference`: how many of the plan's own periods, right before its first one, to look at. At most a year of them, 52 weeks or 12 months, which is what it is when left out
+             */
+            reference_periods?: number | null;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -4861,7 +4910,7 @@ export interface components {
              * @description What it adds up to in the forecast, without edits
              */
             statistical: number;
-            /** @description The values whose proportions the edit keeps: the plan's own or, when they are all zero, the statistical forecast's */
+            /** @description What the edit is shared by: `consensus`, the plan's own values, `statistical`, the forecast's, `history`, what each series sold before the plan, or `equal` */
             basis: components["schemas"]["Basis"];
             /**
              * Series
@@ -4872,9 +4921,19 @@ export interface components {
             series_changed: number;
             /**
              * Series At Zero
-             * @description Those that stay at zero: there is nothing to be proportional to
+             * @description Those that stay at zero: they have no part in the edit
              */
             series_at_zero: number;
+            /**
+             * Series From Zero
+             * @description Those at zero that get something
+             */
+            series_from_zero: number;
+            /**
+             * Series To Zero
+             * @description Those with something now that are left with nothing
+             */
+            series_to_zero: number;
             /**
              * Others
              * @description The edits of the same scope, the newest 20
@@ -4981,6 +5040,12 @@ export interface components {
              */
             roles: ("tenant-admin" | "planning-admin" | "demand-planner" | "supply-planner" | "contributor" | "approver" | "viewer")[];
         };
+        /**
+         * Rule
+         * @description How an edit is shared between the series of its scope.
+         * @enum {string}
+         */
+        Rule: "proportional" | "equal" | "reference";
         /** @enum {string} */
         RunExportKind: "forecast" | "holdout";
         /** RunOut */
