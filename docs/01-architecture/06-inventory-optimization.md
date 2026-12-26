@@ -117,7 +117,7 @@ For networks with central and regional stock, single-echelon policies double-buf
 | Recommendations inbox | Ranked by value at risk; bulk accept with filters |
 | Projection chart | On hand, planned receipts, demand fan chart, safety stock band for a single item-location |
 
-**Implemented: inventory health in the API** (`forecasting.application.inventory_health`, #489; the screen is #112). It compares the levels of a forecast run (§4) with the newest stock balances, which have a projection of their own ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). ClickHouse works the states out when they are asked for, so new balances count at once, without a new run.
+**Implemented: inventory health in the API** (`forecasting.application.inventory_health`, #489; the [screen](10-frontend.md#2-application-structure) is #112). It compares the levels of a forecast run (§4) with the newest stock balances, which have a projection of their own ([data platform §4](02-data-platform.md#4-serving-store-clickhouse)). ClickHouse works the states out when they are asked for, so new balances count at once, without a new run.
 
 - **Available** is on hand less allocated and blocked. The **position** is available plus in transit. A column that the file does not have counts as zero. Open purchase orders are not in the balances: a tenant whose file has no `in_transit` either sees what is already on order as at risk.
 - **Coverage** is available over the expected demand per day, in days, so that it reads the same for daily, weekly and monthly data. The demand is the one over the lead time and the review period, so an item-location without a lead time has no coverage.
